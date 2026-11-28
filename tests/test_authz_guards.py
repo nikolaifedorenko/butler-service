@@ -196,14 +196,15 @@ def test_smtp_host_change_requires_password(admin_client):
 def test_impersonated_punch_is_marked_manual(admin_client, db):
     """В-3: действовать «как сотрудник» можно, но отметка ручная и подписана, кто вошёл."""
     from app.modules.timesheet.adapters.orm import Punch
+    from tests.conftest import isolated_employee
 
-    emp_id = _emp_id(db, "fedorov")
-    assert admin_client.post("/api/auth/impersonate", json={"employee_id": emp_id}).status_code == 200
-    r = admin_client.post("/api/punches", json={"kind": "auto"})
-    assert r.status_code == 200, r.text
-    assert r.json()["punch"]["source"] == "manual"
-    p = db.get(Punch, r.json()["punch"]["id"])
-    assert p.note.startswith("поставил admin в режиме «как сотрудник»"), p.note
+    with isolated_employee("Сотрудник для проверки отметки") as emp_id:
+        assert admin_client.post("/api/auth/impersonate", json={"employee_id": emp_id}).status_code == 200
+        r = admin_client.post("/api/punches", json={"kind": "auto"})
+        assert r.status_code == 200, r.text
+        assert r.json()["punch"]["source"] == "manual"
+        p = db.get(Punch, r.json()["punch"]["id"])
+        assert p.note.startswith("поставил admin в режиме «как сотрудник»"), p.note
 
 
 def test_photo_of_closed_night_report_cannot_be_deleted(app_stack, db):

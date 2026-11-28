@@ -33,7 +33,10 @@ ROLE_DEFAULTS: dict[str, set[str]] = {ROLE_ADMIN: set(), ROLE_MANAGER: set(),
 def load_catalog(perms: Iterable[Perm]) -> None:
     """Каталог прав и права ролей по умолчанию из манифестов; администратору — все права."""
     perms = list(perms)
-    PERMISSIONS[:] = [{"key": p.key, "section": p.section, "title": p.title, "admin_only": p.admin_only} for p in perms]
+    PERMISSIONS[:] = [
+        {"key": p.key, "section": p.section, "title": p.title} | ({"admin_only": True} if p.admin_only else {})
+        for p in perms
+    ]
     ALL_KEYS[:] = [p.key for p in perms]
     GRANTABLE_KEYS.clear()
     GRANTABLE_KEYS.update(p.key for p in perms if not p.admin_only)

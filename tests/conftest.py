@@ -216,6 +216,31 @@ def db(app_stack):
 
 
 @contextmanager
+def isolated_employee(full_name: str):
+    """Сотрудник теста без общей истории Табеля, графика и отметок."""
+    from sqlalchemy import delete
+
+    from app.core.db import SessionLocal
+    from app.core.identity import UserSession
+    from app.core.time import local_date
+    from app.modules.people.application.catalog import Employee, EmploymentPeriod
+    from app.modules.timesheet.adapters.orm import Punch, ScheduleShift, TabelDay
+
+    with SessionLocal.begin() as session:
+        employee = Employee(full_name=full_name, schedule_group="Смена 1", hired_at=local_date())
+        session.add(employee)
+        session.flush()
+        employee_id = employee.id
+    try:
+        yield employee_id
+    finally:
+        with SessionLocal.begin() as session:
+            for model in (UserSession, Punch, ScheduleShift, TabelDay, EmploymentPeriod):
+                session.execute(delete(model).where(model.employee_id == employee_id))
+            session.execute(delete(Employee).where(Employee.id == employee_id))
+
+
+@contextmanager
 def _counting():
     """Контекст: сколько SQL-операторов выполнено (см. fixture sql_counter)."""
     from sqlalchemy import event
