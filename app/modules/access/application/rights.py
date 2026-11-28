@@ -18,7 +18,7 @@ from app.core.db import transactional
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.core.identity import AccessGrant, AccessGroup, AccessGroupMember, Role, User
 from app.core.permissions import (
-    ALL_KEYS,
+    GRANTABLE_KEYS,
     PERMISSIONS,
     ROLE_DEFAULTS,
     effective_permissions,
@@ -68,7 +68,7 @@ class GrantsIn(BaseModel):
 
 
 def _replace_grants(db: Session, where, make, grants: dict[str, str]) -> dict:
-    bad = [k for k, v in grants.items() if k not in ALL_KEYS or v not in (*EFFECTS, "default")]
+    bad = [k for k, v in grants.items() if k not in GRANTABLE_KEYS or v not in (*EFFECTS, "default")]
     if bad:
         raise Validation(f"Неизвестные права или значения: {', '.join(bad)}")
     db.execute(delete(AccessGrant).where(where))

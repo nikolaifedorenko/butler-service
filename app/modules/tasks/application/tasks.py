@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass
 
-from sqlalchemy import and_, delete, false, or_, select, text
+from sqlalchemy import and_, delete, false, or_, select, text, true
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -33,8 +33,8 @@ def _assignable(db: Session, principal: Principal) -> dict[int, str]:
     if "tasks.assign" not in principal.gate_permissions:
         return {}
     stmt = select(Employee.id, Employee.full_name).where(Employee.active.is_(True), Employee.deleted_at.is_(None))
-    if not principal.is_admin:
-        eligible_role = select(AssignmentRule.to_role).where(AssignmentRule.from_role == principal.role)
+    if "tasks.manage_all" not in principal.gate_permissions:
+        eligible_role = select(AssignmentRule.to_role).where(AssignmentRule.from_role == principal.gate_role)
         account = select(User.id).where(User.employee_id == Employee.id, User.is_active.is_(True),
                                         User.role.in_(eligible_role)).exists()
         stmt = stmt.where(account)
@@ -56,13 +56,13 @@ class Access:
 
     def manages(self, task: Task) -> bool:
         return self.can_use_team and (
-            self.principal.is_admin or self.authored(task) or task.assignee_id in self.targets)
+            "tasks.manage_all" in self.principal.gate_permissions or self.authored(task) or task.assignee_id in self.targets)
 
     def can_assign(self, task: Task) -> bool:
         return bool(self.targets) and self.manages(task)
 
     def can_progress(self, task: Task) -> bool:
-        return self.principal.is_admin or (
+        return "tasks.manage_all" in self.principal.gate_permissions or (
             "tasks.view" in self.principal.gate_permissions and task.assignee_id == _employee_id(self.principal)
         )
 
@@ -78,6 +78,8 @@ class Access:
     def team(self) -> ColumnElement[bool]:
         if not self.can_use_team:
             raise Forbidden("Нет доступа к задачам команды")
+        if "tasks.manage_all" in self.principal.gate_permissions:
+            return true()
         authored = Task.author_user_id == self.principal.user.id
         if self.principal.impersonated:
             authored = and_(authored, Task.author_employee_id == _employee_id(self.principal))
@@ -109,7 +111,7 @@ def list_tasks(db: Session, principal: Principal, scope: TaskScope, *, active_on
     stmt = select(Task, Employee.full_name).join(Employee, Task.assignee_id == Employee.id)
     if scope == "mine":
         stmt = stmt.where(access.mine())
-    elif not principal.is_admin:
+    else:
         stmt = stmt.where(access.team())
     if active_only:
         stmt = stmt.where(Task.status != "done")
@@ -219,13 +221,7 @@ def add_comment(db: Session, principal: Principal, task_id: int, payload: TaskCo
     return _detail(db, task, access)
 
 
-def _admin(principal: Principal) -> None:
-    if not principal.is_admin:
-        raise Forbidden("Правила назначения меняет только администратор")
-
-
-def rules(db: Session, principal: Principal) -> dict:
-    _admin(principal)
+def rules(db: Session) -> dict:
     roles = db.scalars(select(Role).order_by(Role.rank.desc(), Role.code))
     rows = db.scalars(select(AssignmentRule).order_by(AssignmentRule.from_role, AssignmentRule.to_role))
     return {"roles": [{"code": role.code, "title": role.title} for role in roles],
@@ -234,7 +230,6 @@ def rules(db: Session, principal: Principal) -> dict:
 
 @transactional
 def replace_rules(db: Session, principal: Principal, payload: TaskRulesIn) -> dict:
-    _admin(principal)
     # Вторая одновременная замена матрицы сначала дожидается фиксации первой.
     db.execute(text("LOCK TABLE task_assignment_rules IN SHARE ROW EXCLUSIVE MODE"))
     codes = set(db.scalars(select(Role.code)))
@@ -247,4 +242,4 @@ def replace_rules(db: Session, principal: Principal, payload: TaskRulesIn) -> di
         db.add_all([AssignmentRule(from_role=a, to_role=b) for a, b in sorted(pairs)])
         db.flush()
         audit(db, principal, "tasks_rules", "task_assignment_rules", {"before": sorted(before), "after": sorted(pairs)})
-    return rules(db, principal)
+    return rules(db)

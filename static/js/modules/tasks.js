@@ -215,7 +215,7 @@ export function createTodayTasks({ current, draw }) {
         body: { status, revision: task.revision }, silent: true }));
     } catch (problem) {
       if (!current()) return;
-      conflict = problem.status === 409;
+      conflict = problem.statusCode === 409;
       if (!conflict) error = problem.message;
     } finally {
       if (current()) {

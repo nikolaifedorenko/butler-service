@@ -167,7 +167,7 @@ function accessMatrix(grants, baseline, idPrefix) {
     const count = $$('select[data-perm]', group).filter(field => field.value !== 'default').length;
     $('[data-grant-count]', group).textContent = count;
   };
-  return rightsBySection(state.access.permissions,
+  return rightsBySection(state.access.permissions.filter(permission => !permission.admin_only),
     rights => html`Задано вручную: <span data-grant-count>${rights.filter(p => grants[p.key]).length}</span> из ${rights.length}`,
     p => {
       const v = grants[p.key] || 'default';
