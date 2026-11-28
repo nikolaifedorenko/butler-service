@@ -1,0 +1,17 @@
+"""Оперативные задачи сотрудников."""
+from __future__ import annotations
+
+from app.core.manifest import EVERYONE, SUPERVISOR_UP, MenuItem, ModuleManifest, Perm
+
+MODULE = ModuleManifest(
+    name="tasks", title="Задачи", order=78, layer=5,
+    routers=("app.modules.tasks.interface.tasks_api:router",),
+    models=("app.modules.tasks.adapters.orm",),
+    permissions=(
+        Perm("tasks.view", "Задачи", "Смотреть свои задачи и менять их статус", EVERYONE),
+        Perm("tasks.assign", "Задачи", "Назначать задачи по настроенным правилам", SUPERVISOR_UP),
+        Perm("tasks.rules", "Задачи", "Настраивать правила назначения задач"),
+    ),
+    audit_actions={"tasks_rules": "Правила назначения задач"},
+    menu=(MenuItem("tasks", "Задачи", 59, ("tasks.assign",)),),
+)
