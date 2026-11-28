@@ -11,7 +11,7 @@ from app.core.errors import Conflict, Forbidden, ServiceError, Validation
 from app.core.permissions import effective_permissions
 
 from ..adapters.orm import PushSubscription
-from ..domain.validation import push_endpoint, subscription_keys
+from ..adapters.validation import push_endpoint, subscription_keys
 from .config import push_config
 
 

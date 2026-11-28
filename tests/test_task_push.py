@@ -268,7 +268,7 @@ def test_delivery_uses_pinned_address_and_does_not_follow_redirect(monkeypatch):
     import ssl
 
     from app.modules.task_push.adapters import webpush
-    from app.modules.task_push.domain.validation import push_endpoint
+    from app.modules.task_push.adapters.validation import push_endpoint
 
     lookups = []
     connections = []
@@ -396,7 +396,7 @@ def test_push_tries_other_vetted_addresses_before_sending(monkeypatch):
     import ipaddress
 
     from app.modules.task_push.adapters import webpush
-    from app.modules.task_push.domain.validation import push_endpoint
+    from app.modules.task_push.adapters.validation import push_endpoint
 
     addresses = [ipaddress.ip_address("2001:4860:4860::8888"), ipaddress.ip_address("8.8.8.8")]
     attempts, sent = [], []

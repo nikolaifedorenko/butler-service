@@ -13,8 +13,7 @@ import http_ece  # type: ignore[import-untyped]
 from cryptography.hazmat.primitives.asymmetric import ec
 from py_vapid import Vapid  # type: ignore[import-untyped]
 
-from ..application.config import VapidConfig
-from ..domain.validation import push_endpoint, subscription_keys
+from .validation import VapidConfig, push_endpoint, subscription_keys
 
 type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 _NAT64_NETWORKS = (ipaddress.IPv6Network("64:ff9b::/96"), ipaddress.IPv6Network("64:ff9b:1::/48"))

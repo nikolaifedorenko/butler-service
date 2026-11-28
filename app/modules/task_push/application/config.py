@@ -2,23 +2,15 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.core.config import settings
 
-from ..domain.validation import decode_key, encode_key
+from ..adapters.validation import VapidConfig, decode_key, encode_key
 
 _SUBJECT = re.compile(r"mailto:[^\s@]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+")
-
-
-@dataclass(frozen=True)
-class VapidConfig:
-    public_key: str
-    private_key: ec.EllipticCurvePrivateKey = field(repr=False)
-    subject: str
 
 
 def push_config() -> VapidConfig | None:

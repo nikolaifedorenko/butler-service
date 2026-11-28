@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import re
+from dataclasses import dataclass, field
 from urllib.parse import SplitResult, urlsplit
 
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -15,6 +16,13 @@ _PROVIDER_PATHS = {
 }
 _WINDOWS_PUSH = re.compile(r"wns[0-9]+-[a-z0-9]+\.notify\.windows\.com")
 _WINDOWS_QUERY = re.compile(r"token=(?:[A-Za-z0-9._~+=/-]|%[0-9A-Fa-f]{2})+")
+
+
+@dataclass(frozen=True)
+class VapidConfig:
+    public_key: str
+    private_key: ec.EllipticCurvePrivateKey = field(repr=False)
+    subject: str
 
 
 def push_endpoint(value: str) -> SplitResult:
