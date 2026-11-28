@@ -77,11 +77,13 @@ async function load(view) {
       if (registration.pushManager) {
         view.registration = registration;
         view.key = key;
+        view.publicKey = config.public_key;
         const binding = view.binding;
         if (binding?.active) {
           const existing = await registration.pushManager.getSubscription();
           if (!current(view)) return;
-          if (binding === view.binding && existing?.endpoint !== binding.endpoint) {
+          if (binding === view.binding
+              && (existing?.endpoint !== binding.endpoint || binding.publicKey !== view.publicKey)) {
             view.binding = { ...binding, active: false };
           }
         }
