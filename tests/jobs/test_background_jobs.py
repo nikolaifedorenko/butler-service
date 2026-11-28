@@ -17,7 +17,9 @@ def _specs():
 def test_background_work_is_declared_in_manifests(app_stack):
     specs = _specs()
     assert {n: s.every_seconds for n, s in specs.items()} == {
-        "night_sync": 60, "notify_outbox": 60, "media_cleanup": 24 * 3600}
+        "night_sync": 60, "notify_outbox": 60, "media_cleanup": 24 * 3600,
+        "task_assignment_push": None,
+    }
 
 
 def test_every_job_has_a_resolvable_handler(app_stack):
