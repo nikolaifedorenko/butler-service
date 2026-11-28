@@ -25,6 +25,9 @@ dependencies = [
     # шифрование секретов уведомлений в БД (Fernet) ключом NOTIFY_SECRET_KEY —
     # notify/application/secrets.py
     "cryptography>=44",
+    # Web Push: шифрование RFC 8291 и подпись VAPID RFC 8292.
+    "http-ece>=1.2.1",
+    "py-vapid>=1.9.6",
     "prometheus-client>=0.20",     # метрики /metrics при METRICS_ENABLED=1
     "argon2-cffi>=23.1",
 ]

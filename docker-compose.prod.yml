@@ -27,6 +27,8 @@ x-app-env: &app-env
   POSTGRES_DB: ${POSTGRES_DB:-timetrack}
   # шифрование секретов уведомлений в БД (25.10.2026); "новый,старый" — смена ключа
   NOTIFY_SECRET_KEY: ${NOTIFY_SECRET_KEY:?задайте NOTIFY_SECRET_KEY в .env — см. шапку файла}
+  TASK_PUSH_VAPID_PRIVATE_KEY: ${TASK_PUSH_VAPID_PRIVATE_KEY:-}
+  TASK_PUSH_VAPID_SUBJECT: ${TASK_PUSH_VAPID_SUBJECT:-}
   APP_TZ: ${APP_TZ:-Europe/Moscow}
   TZ: ${APP_TZ:-Europe/Moscow}
   # боевые нормы: cookie только по TLS, IP из XFF (приложение стоит за своим

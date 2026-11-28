@@ -1,7 +1,7 @@
 """Конфигурация приложения (читается из .env / переменных окружения)."""
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -76,6 +76,9 @@ class Settings(BaseSettings):
     # ключ Fernet шифрования секретов уведомлений в БД (токен бота, пароль SMTP);
     # "новый,старый" — смена ключа
     notify_secret_key: str = ""
+    # Web Push для задач: 32 байта закрытого ключа P-256 в base64url и контакт VAPID.
+    task_push_vapid_private_key: SecretStr = SecretStr("")
+    task_push_vapid_subject: str = ""
 
     @model_validator(mode="after")
     def _resolve_database_url(self) -> Settings:
