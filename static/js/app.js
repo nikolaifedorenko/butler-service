@@ -16,7 +16,7 @@ import { MODULE_SCREENS, MODULE_VIEWS, registerModule } from './registry.js';
 import { close as closePalette, paletteBoot, paletteInit, togglePalette } from './ui/palette.js';
 import { carsState } from './modules/cars.js';
 import { nightState } from './modules/night.js';
-import { settingsUI } from './modules/settings.js';
+import { settingsOpen, settingsUI } from './modules/settings.js';
 import { staysResetUserState } from './modules/stays_filters.js';
 import { staysGuestsResetUserState } from './modules/stays_guests.js';
 
@@ -245,8 +245,20 @@ export function renderCategoryFooter(categories) {
     ? html`${state.timeCategories.map(c => `${c.code} ${c.start}–${c.end}`).join(' · ')}<br>` : nothing, mount(el));
 }
 
+const settingsAddress = () => location.hash.startsWith('#/settings/') && state.menu?.some(item => item.id === 'settings');
+window.addEventListener('hashchange', () => {
+  if (state.user && settingsAddress()) navigate('settings');
+});
+
 export function navigate(view) {
   if (!state.user) return;
+  if (view === 'access' || view === 'audit') {
+    if (state.menu?.some(item => item.id === 'settings')) settingsOpen(view);
+    return;
+  }
+  if (view !== 'settings' && location.hash.startsWith('#/settings/')) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
   if (GRAFIK_ALIAS[view]) { state.grafikLayer = view; view = GRAFIK_ALIAS[view]; }
   if (state.view !== view) {
     if ($('#modal #task-create-form')) closeModal();
@@ -445,7 +457,7 @@ async function enterApp(me, view = startView()) {
       toast('Не удалось открыть задачу.', 'err');
     }
   }
-  navigate(view);
+  navigate(view === 'today' && settingsAddress() ? 'settings' : view);
 }
 
 export function renderUserChip() {

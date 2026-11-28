@@ -24,6 +24,5 @@ MODULE = ModuleManifest(
         "access_role_update": "Роль: изменена",
         "access_role_delete": "Роль: удалена",
     },
-    settings_screens=(Screen("access", "Права доступа", 510, "Администрирование", "access.manage",
-                             external="access"),),
+    settings_screens=(Screen("access", "Права доступа", 510, "Администрирование", "access.manage"),),
 )

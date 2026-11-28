@@ -3,7 +3,7 @@
    Модуль на lit-html (ADR-0013, раздел 7). */
 'use strict';
 
-import { can, navigate, registerModule } from '../app.js';
+import { can, registerModule } from '../app.js';
 import { $, api, closeModal, dateRu, openModal, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { renderEngineSettings } from './engine_settings.js';
@@ -65,7 +65,7 @@ async function settingsScreenSystem(host) {
     ${settingsPanelView('Изменения настроек за 30 дней', health?.recent?.length
       ? html`${health.recent.map(r => html`<div class="kv"><span class="k">${stamp(r.ts)} · ${r.actor || '—'}</span>
           <span class="v" style="text-align:left;font-weight:600">${r.title || "Изменение настроек"}</span></div>`)}
-        <div style="margin-top:10px"><button class="btn btn-sm btn-ghost" data-nav="audit" @click=${() => navigate('audit')}>Весь журнал аудита →</button></div>`
+        <div style="margin-top:10px"><button class="btn btn-sm btn-ghost" data-nav="audit" @click=${() => settingsGo('audit')}>Весь журнал аудита →</button></div>`
       : html`<p class="hint" style="margin:0">Изменений не было.</p>`)}
     ${settingsPanelView('Диагностика и права', html`
       <div class="grid-2">
@@ -76,7 +76,7 @@ async function settingsScreenSystem(host) {
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-content:flex-start">
           <button class="btn btn-sm" id="sy-selfcheck" @click=${checkService}>Проверить состояние системы</button>
-          ${can('access.manage') ? html`<button class="btn btn-sm" data-nav="access" @click=${() => navigate('access')}>Права доступа ↗</button>` : nothing}
+          ${can('access.manage') ? html`<button class="btn btn-sm" data-nav="access" @click=${() => settingsGo('access')}>Права доступа</button>` : nothing}
           <button class="btn btn-sm btn-ghost" data-go="expert" @click=${() => settingsGo('expert')}>Режим эксперта (JSON)</button>
         </div>
       </div>`)}

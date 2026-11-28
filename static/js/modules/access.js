@@ -14,18 +14,26 @@ import { html, mount, nothing, render } from '../ui/html.js';
 
 state.accessTab = state.accessTab || 'roles';
 
-registerModule({ views: { access: loadAccess }, screens: { access: { icon: 'shield' } } });
+registerModule({ screens: { access: { icon: 'shield', render: renderAccess } } });
+
+function renderAccess(host, tab) {
+  render(html`<div id="view-access"></div>`, mount(host));
+  state.accessTab = tab || 'roles';
+  return loadAccess();
+}
 
 const ACCESS_TABS = [['roles', 'Роли'], ['groups', 'Группы'], ['users', 'Пользователи']];
 const canEditTaskRules = () => state.user?.role === 'admin' && !state.user.impersonated && can('tasks.rules');
 
 async function loadAccess() {
   const host = $('#view-access');
+  if (!host || state.view !== 'settings' || !can('access.manage')) return;
   const auth = authContextSnapshot(), fresh = loadGeneration('access');
-  const current = () => fresh() && state.view === 'access' && authContextIsCurrent(auth);
+  const current = () => fresh() && state.view === 'settings' && host.isConnected && authContextIsCurrent(auth);
   const tabs = canEditTaskRules() ? [...ACCESS_TABS, ['task-rules', 'Правила задач']] : ACCESS_TABS;
   if (!tabs.some(([id]) => id === state.accessTab)) state.accessTab = 'roles';
   const tab = state.accessTab;
+  history.replaceState(null, '', '#/settings/access' + (tab === 'roles' ? '' : '/' + tab));
   const draw = body => render(html`
     <div class="page-head">
       <div><h2>Права доступа</h2><div class="sub">Итоговое право = права роли → группы (запрет сильнее разрешения) →

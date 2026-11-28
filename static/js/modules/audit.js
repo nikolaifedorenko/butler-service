@@ -4,23 +4,32 @@
    ЖУРНАЛ АУДИТА — отдельная вкладка с фильтрами и выгрузкой
    Модуль на lit-html (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
-import { registerModule } from '../app.js';
-import { $, api, downloadBlob, state } from '../core.js';
+import { can, registerModule } from '../app.js';
+import { $, api, authContextIsCurrent, authContextSnapshot, downloadBlob, loadGenerationFor, state } from '../core.js';
 import { html, mount, render } from '../ui/html.js';
 
 state.auditQ = state.auditQ || { q: '', action: '', actor: '', date_from: '', date_to: '', offset: 0 };
 const AUDIT_PAGE = 100;
 
-registerModule({ views: { audit: loadAudit }, screens: { audit: { icon: 'list' } } });
+registerModule({ screens: { audit: { icon: 'list', render: renderAudit } } });
+
+function renderAudit(host) {
+  render(html`<div id="view-audit"></div>`, mount(host));
+  return loadAudit();
+}
 
 async function loadAudit() {
   const f = state.auditQ;
   const host = $('#view-audit');
+  if (!host || state.view !== 'settings' || !can('audit.view')) return;
+  const fresh = loadGenerationFor(host);
+  const auth = authContextSnapshot();
   const qs = () => new URLSearchParams({ q: f.q, action: f.action, actor: f.actor, date_from: f.date_from, date_to: f.date_to }).toString()
     .replace(/(date_from|date_to)=(&|$)/g, '');
   let data = null;
   let error = '';
   try { data = await api(`/api/audit?${qs()}&limit=${AUDIT_PAGE}&offset=${f.offset}`); } catch (e) { error = e.message; }
+  if (!fresh() || state.view !== 'settings' || !host.isConnected || !authContextIsCurrent(auth)) return;
   const pretty = p => { try { const o = JSON.parse(p); return Object.keys(o).length ? JSON.stringify(o, null, 0) : ''; } catch { return p; } };
   const go = () => {
     Object.assign(f, { q: $('#af-q', host).value.trim(), action: $('#af-action', host).value, actor: $('#af-actor', host).value.trim(),
