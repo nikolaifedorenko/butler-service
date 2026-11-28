@@ -113,3 +113,28 @@ self.addEventListener('fetch', e => {
     return hit || net;
   }));
 });
+
+// Содержимое задачи загружает подписанный пользователь после открытия приложения.
+function taskId(payload) {
+  return payload && Object.keys(payload).length === 1 && Number.isSafeInteger(payload.task_id) && payload.task_id > 0
+    ? payload.task_id : null;
+}
+
+self.addEventListener('push', event => {
+  let id;
+  try { id = taskId(event.data?.json()); } catch { return; }
+  if (id === null) return;
+  event.waitUntil(self.registration.showNotification('Новая задача', {
+    icon: '/static/icons/icon-192.png', tag: 'task:' + id, data: { task_id: id },
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const id = taskId(event.notification.data);
+  if (id === null) return;
+  const url = new URL('/', self.registration.scope);
+  url.searchParams.set('task', String(id));
+  // Открытая вкладка может содержать несохранённую форму.
+  event.waitUntil(self.clients.openWindow(url.href));
+});
