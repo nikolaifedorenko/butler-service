@@ -54,10 +54,13 @@ async function settingsScreenNotify(host) {
 
   const saveTelegram = async () => {
     const body = { notify_telegram_api: $('#nt-api', host).value.trim() };
-    const token = $('#nt-token', host).value.trim();
+    const tokenInput = $('#nt-token', host);
+    const entered = tokenInput.value;
+    const token = entered.trim();
     if (token) body.notify_telegram_token = token;      // пустое поле = «не менять»
     try {
       const r = await api('/api/notify/config', { method: 'PUT', body });
+      if (tokenInput.value === entered) tokenInput.value = '';
       toast(`Настройки Telegram сохранены${r.changed.length ? ` (${r.changed.length})` : ''}`, 'ok');
       again();
     } catch (e) { toast(e.message, 'err'); }
@@ -96,10 +99,12 @@ async function settingsScreenNotify(host) {
       notify_email_from: $('#ne-from', host).value.trim(), notify_email_reply_to: $('#ne-reply', host).value.trim(),
       notify_timeout: $('#ne-timeout', host).value.trim(),
     };
-    const pass = $('#ne-pass', host).value;
+    const passwordInput = $('#ne-pass', host);
+    const pass = passwordInput.value;
     if (pass) body.notify_smtp_password = pass;          // пустое поле = «не менять»
     try {
       await api('/api/notify/config', { method: 'PUT', body });
+      if (passwordInput.value === pass) passwordInput.value = '';
       toast('Настройки почты сохранены', 'ok');
       again();
     } catch (e) { toast(e.message, 'err'); }
