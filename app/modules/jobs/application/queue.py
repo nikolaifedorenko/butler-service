@@ -35,13 +35,17 @@ class Claimed:
 
 
 def enqueue(db: Session, name: str, payload: Optional[dict[str, Any]] = None, *, run_at: Optional[dt.datetime] = None,
-            max_attempts: int = 3, schedule_name: Optional[str] = None) -> int:
+            max_attempts: int = 3, schedule_name: Optional[str] = None, commit: bool = True) -> int:
     """Положить задачу в очередь; возвращает её номер. Фиксирует транзакцию вызывающего: так
-    задача не пропадёт, если после постановки процесс упадёт."""
+    задача не пропадёт, если после постановки процесс упадёт. commit=False оставляет
+    запись в транзакции прикладной операции."""
     job = Job(name=name, payload=dict(payload or {}), run_at=run_at or _now(), max_attempts=max_attempts,
               schedule_name=schedule_name)
     db.add(job)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return job.id
 
 
