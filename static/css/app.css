@@ -1466,3 +1466,53 @@ tr.fund-retired td .badge { text-decoration: none; }
   .ge-filters[open] { flex-basis: 100%; }
   .ge-filter-panel { position: static; width: 100%; margin-block-start: var(--space-1); }
 }
+
+/* Задачи */
+.task-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; margin-block-end: var(--space-3); }
+.task-filters .field { margin: 0; min-width: min(100%, 155px); max-width: 100%; }
+.task-list, .task-history { list-style: none; padding: 0; margin: 0; }
+.task-list { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-0); }
+.task-list li + li { border-block-start: 1px solid var(--line); }
+.task-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 22%) minmax(90px, 15%); align-items: center;
+  width: 100%; gap: var(--space-3); min-height: var(--target-touch); padding: var(--space-3);
+  background: none; color: var(--text); font: inherit; border: 0; text-align: start; cursor: pointer; }
+.task-team .task-row { grid-template-columns: minmax(0, 1fr) minmax(110px, 22%) minmax(120px, 24%) minmax(90px, 13%); }
+.task-row:hover { background: var(--surface-1); }
+.task-row > span { min-width: 0; overflow-wrap: anywhere; }
+.task-row-title { font-weight: 700; }
+.task-overdue, .task-form-error { color: var(--danger-fg); }
+.task-form-error { margin-block: var(--space-2); font-size: var(--text-sm); }
+.task-context { display: grid; gap: var(--space-1); }
+.task-context p, .task-history p { margin: 0; }
+.task-context .btn { justify-self: start; }
+.task-detail { display: grid; gap: var(--space-3); min-width: 0; }
+.task-detail-status, .task-actions, .task-mine-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.task-detail dl { display: flex; gap: var(--space-4); flex-wrap: wrap; margin: 0; }
+.task-detail dt { color: var(--muted); font-size: var(--text-sm); }
+.task-detail dd { margin: 0; font-weight: 600; }
+.task-detail h4, .task-mine h4 { margin: 0 0 var(--space-1); font-size: var(--text-sm); }
+.task-description, .task-history p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-description { margin: 0; }
+.task-history li { border-block-start: 1px solid var(--line); padding-block: var(--space-2); }
+.task-history time { font-size: var(--text-sm); }
+.task-history strong { margin-inline-end: var(--space-1); }
+.task-comment .field, .task-reassign .field { margin-block-end: var(--space-2); }
+.task-mine { display: grid; gap: var(--space-2); }
+.task-mine-empty { margin: 0; }
+.task-mine-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-3); }
+.task-mine .task-mine-title { min-height: var(--target-compact); padding: 0; color: var(--text); font-weight: 700;
+  white-space: normal; overflow-wrap: anywhere; text-align: start; justify-content: start; max-width: 100%; }
+.task-mine-meta { font-size: var(--text-sm); }
+.task-mine-more { justify-self: start; }
+.task-mine-upcoming summary { min-height: var(--target-compact); cursor: pointer; }
+.task-mine-upcoming .task-list { margin-block-start: var(--space-1); }
+.task-mine-error { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+@media (max-width: 650px) {
+  .task-team .task-row, .task-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-2); }
+  .task-row-title { grid-column: 1 / -1; }
+  .task-mine-upcoming summary, .task-mine .task-mine-title { min-height: var(--target-touch); }
+}
+@media (max-width: 380px) {
+  .task-mine-row { grid-template-columns: minmax(0, 1fr); }
+  .task-mine-row [data-my-task-progress] { justify-self: start; }
+}
