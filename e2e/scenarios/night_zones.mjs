@@ -365,16 +365,12 @@ const $ = (s, root) => (root || window.document).querySelector(s);
     /* ── 11. Общие настройки доставки (этап 4) ── */
     console.log('\n11 · Общие настройки «Чаты и Почта»');
     window.navigate('settings');
-    await waitFor(() => window.location.hash.startsWith('#/settings/'));
-    const hasNotifyScreen = $$('#st-nav [data-st]').some(b => b.dataset.st === 'notify');
-    if (!hasNotifyScreen) {
-      /* сценарий можно запускать под любой ролью: без settings.edit (супервайзер, батлер)
-         экран общих настроек доставки не показывается — это и проверяем */
-      check('без права settings.edit экран «Чаты и Почта» скрыт', true, LOGIN);
-    } else {
-      check('экран в общих настройках, не в справочнике обхода',
-        $$('#st-nav [data-st]').some(b => b.dataset.st === 'notify'));
-      (await import('/static/js/modules/settings.js')).settingsGo('notify');
+    const notifyAllowed = window.state.perms.includes('settings.edit');
+    const notify = () => $('#view-settings.active #st-nav [data-st=notify]');
+    check('подменю настроек соответствует правам', await waitFor(() =>
+      !!$('#view-settings.active #st-nav [data-st=overview]') && !!notify() === notifyAllowed));
+    if (notifyAllowed && notify()) {
+      click(notify());
       check('экран «Чаты и Почта» открылся', await waitFor(() =>
         window.location.hash === '#/settings/notify' && /Чаты и Почта/.test(text('#st-body'))),
         window.location.hash);
