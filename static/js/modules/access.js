@@ -4,29 +4,131 @@
    ПРАВА ДОСТУПА — роли (базовые группы), группы доступа, индивидуальные права
    Модуль на lit-html (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
-import { loadPerms, registerModule } from '../app.js';
-import { $, $$, api, closeModal, confirmDialog, openModal, roleTitle, state, toast } from '../core.js';
+import { can, loadPerms, registerModule } from '../app.js';
+import {
+  $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, loadGeneration, openModal, roleTitle,
+  state, toast,
+} from '../core.js';
+import { dataState } from '../ui/data_state.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 
 state.accessTab = state.accessTab || 'roles';
 
 registerModule({ views: { access: loadAccess }, screens: { access: { icon: 'shield' } } });
 
+const ACCESS_TABS = [['roles', 'Роли'], ['groups', 'Группы'], ['users', 'Пользователи']];
+const canEditTaskRules = () => state.user?.role === 'admin' && !state.user.impersonated && can('tasks.rules');
+
 async function loadAccess() {
   const host = $('#view-access');
+  const auth = authContextSnapshot(), fresh = loadGeneration('access');
+  const current = () => fresh() && state.view === 'access' && authContextIsCurrent(auth);
+  const tabs = canEditTaskRules() ? [...ACCESS_TABS, ['task-rules', 'Правила задач']] : ACCESS_TABS;
+  if (!tabs.some(([id]) => id === state.accessTab)) state.accessTab = 'roles';
   const tab = state.accessTab;
-  let error = '';
-  try { state.access = await api('/api/access'); } catch (e) { error = e.message; }
-  render(html`
+  const draw = body => render(html`
     <div class="page-head">
       <div><h2>Права доступа</h2><div class="sub">Итоговое право = права роли → группы (запрет сильнее разрешения) →
         индивидуальные права пользователя (решают окончательно)</div></div>
       <div class="spacer"></div>
-      <div class="seg" id="ac-tabs">${[['roles', 'Роли'], ['groups', 'Группы'], ['users', 'Пользователи']].map(([t, l]) =>
-        html`<button data-t=${t} class=${tab === t ? 'active' : ''} @click=${() => { state.accessTab = t; loadAccess(); }}>${l}</button>`)}</div>
+      <div class="seg" id="ac-tabs">${tabs.map(([t, l]) => html`<button type="button" data-t=${t}
+        class=${tab === t ? 'active' : ''} aria-pressed=${tab === t}
+        @click=${() => { state.accessTab = t; loadAccess(); }}>${l}</button>`)}</div>
     </div>
-    <div id="ac-body">${error ? html`<div class="panel"><div class="empty">${error}</div></div>`
-      : ({ roles: accessRoles, groups: accessGroups, users: accessUsers })[tab]()}</div>`, mount(host));
+    <div id="ac-body">${body}</div>`, mount(host));
+  if (tab === 'task-rules') {
+    await loadTaskRules(draw, () => current() && canEditTaskRules());
+    return;
+  }
+  try {
+    const access = await api('/api/access');
+    if (current()) {
+      state.access = access;
+      draw(({ roles: accessRoles, groups: accessGroups, users: accessUsers })[tab]());
+    }
+  } catch (e) {
+    if (current()) draw(html`<div class="panel"><div class="empty">${e.message}</div></div>`);
+  }
+}
+
+function readTaskRules(data) {
+  if (!Array.isArray(data?.roles) || !Array.isArray(data?.rules)) {
+    throw new Error('Не удалось прочитать правила задач.');
+  }
+  return data;
+}
+
+async function loadTaskRules(draw, current) {
+  const retrying = document.activeElement?.id === 'task-rules-retry';
+  draw(dataState('loading', 'Загружаем правила задач…'));
+  try {
+    const data = readTaskRules(await api('/api/tasks/rules', { silent: true }));
+    if (!current()) return;
+    taskRuleMatrix(data, draw, current);
+    if (retrying && document.activeElement === document.body) $('#task-rules-title')?.focus();
+  } catch {
+    if (!current()) return;
+    draw(dataState('error', 'Не удалось загрузить правила задач.', html`
+      <button type="button" class="btn btn-sm" id="task-rules-retry" @click=${loadAccess}>Повторить</button>`));
+    if (retrying && document.activeElement === document.body) $('#task-rules-retry')?.focus();
+  }
+}
+
+function taskRuleMatrix(data, draw, current) {
+  const key = (from, to) => JSON.stringify([from, to]);
+  const savedKeys = rules => new Set(rules.map(({ from_role, to_role }) => key(from_role, to_role)));
+  let saved = savedKeys(data.rules), draft = new Set(saved), saving = false, error = '';
+  const changed = () => saved.size !== draft.size || [...saved].some(pair => !draft.has(pair));
+  const sourceRoles = () => data.roles.filter(({ code }) => code !== 'admin');
+
+  async function save() {
+    if (!current() || saving || !changed()) return;
+    const rules = sourceRoles().flatMap(({ code: from_role }) => data.roles
+      .filter(({ code }) => draft.has(key(from_role, code))).map(({ code: to_role }) => ({ from_role, to_role })));
+    saving = true;
+    error = '';
+    paint();
+    try {
+      const updated = readTaskRules(await api('/api/tasks/rules', { method: 'PUT', body: { rules }, silent: true }));
+      if (!current()) return;
+      data = updated;
+      saved = savedKeys(data.rules);
+      draft = new Set(saved);
+      toast('Правила задач сохранены', 'ok');
+    } catch (e) {
+      if (current()) error = e.message;
+    } finally {
+      saving = false;
+      if (current()) paint();
+    }
+  }
+
+  function paint() {
+    draw(html`<section class="panel" aria-labelledby="task-rules-title">
+      <h3 class="panel-title" id="task-rules-title" tabindex="-1">Назначение задач по ролям</h3>
+      <p class="hint">Администратор может назначать задачи всем активным сотрудникам.</p>
+      <div class="table-wrap" role="region" aria-label="Матрица правил задач" tabindex="0">
+        <table class="data" aria-label="Кто кому может назначать задачи">
+          <thead><tr><th scope="col">Кто назначает</th>${data.roles.map(role =>
+            html`<th scope="col">${role.title}</th>`)}</tr></thead>
+          <tbody>${sourceRoles().map(from => html`<tr><th scope="row">${from.title}</th>${data.roles.map(to => {
+            const pair = key(from.code, to.code);
+            return html`<td><label class="v4-user-check"><input type="checkbox"
+              aria-label=${`${from.title} → ${to.title}`} .checked=${draft.has(pair)} ?disabled=${saving}
+              @change=${event => {
+                if (event.currentTarget.checked) draft.add(pair); else draft.delete(pair);
+                paint();
+              }}></label></td>`;
+          })}</tr>`)}</tbody>
+        </table>
+      </div>
+      ${error ? html`<p class="alert danger" role="alert">${error}</p>` : nothing}
+      <p><button type="button" class="btn btn-primary" aria-disabled=${saving || !changed()} @click=${save}>
+        ${saving ? 'Сохраняем…' : 'Сохранить правила'}
+      </button></p>
+    </section>`);
+  }
+  paint();
 }
 
 function rightsBySection(permissions, summary, permissionView) {
