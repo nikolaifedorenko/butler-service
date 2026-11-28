@@ -61,12 +61,16 @@ class Access:
         return bool(self.targets) and self.manages(task)
 
     def can_progress(self, task: Task) -> bool:
-        return self.principal.is_admin or task.assignee_id == _employee_id(self.principal)
+        return self.principal.is_admin or (
+            "tasks.view" in self.principal.gate_permissions and task.assignee_id == _employee_id(self.principal)
+        )
 
     def can_read(self, task: Task) -> bool:
         return self.can_progress(task) or self.manages(task)
 
     def mine(self) -> ColumnElement[bool]:
+        if "tasks.view" not in self.principal.gate_permissions:
+            raise Forbidden("Нет доступа к своим задачам")
         employee_id = _employee_id(self.principal)
         return Task.assignee_id == employee_id if employee_id is not None else false()
 
@@ -99,13 +103,15 @@ def assignees(db: Session, principal: Principal) -> list[dict]:
     return [{"id": wid, "name": name} for wid, name in _assignable(db, principal).items()]
 
 
-def list_tasks(db: Session, principal: Principal, scope: TaskScope) -> dict:
+def list_tasks(db: Session, principal: Principal, scope: TaskScope, *, active_only: bool = False) -> dict:
     access = _access(db, principal)
     stmt = select(Task, Employee.full_name).join(Employee, Task.assignee_id == Employee.id)
     if scope == "mine":
         stmt = stmt.where(access.mine())
     elif not principal.is_admin:
         stmt = stmt.where(access.team())
+    if active_only:
+        stmt = stmt.where(Task.status != "done")
     rows = db.execute(stmt.order_by(Task.status == "done", Task.due_at, Task.id)).all()
     visibility = sources.for_tasks(db, principal, (task for task, _ in rows))
     moment = now()

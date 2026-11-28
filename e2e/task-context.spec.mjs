@@ -87,8 +87,16 @@ test('ссылка из задачи возвращает к сохранённ�
   } }));
   await page.locator('#sidenav [data-view=tasks]').click();
   await page.locator(`[data-team-task="${created.id}"]`).click();
+  const panel = page.getByRole('dialog', { name: taskTitle, exact: true });
+  const link = panel.getByRole('button', { name: /^Событие/ });
+  const comment = panel.getByLabel('Комментарий');
+  await comment.fill('Проверить время вручения');
+  await link.click();
+  await expect(comment).toHaveValue('Проверить время вручения');
+  await expect(panel.getByRole('alert')).toContainText('Сохраните комментарий');
+  await comment.fill('');
   const requested = page.waitForRequest(req => new URL(req.url()).pathname === '/api/stays/guest-events');
-  await page.getByRole('dialog', { name: taskTitle, exact: true }).getByRole('button', { name: /^Событие/ }).click();
+  await link.click();
   expect(new URL((await requested).url()).searchParams.get('month')).toBe('2027-02-01');
   await expect(calendar(page).locator(`[data-ge-date="${eventDate}"]`)).toHaveAttribute('aria-pressed', 'true');
 });

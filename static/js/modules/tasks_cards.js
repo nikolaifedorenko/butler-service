@@ -234,6 +234,13 @@ export function openTaskDetails(id, { returnFocusTo, onChanged } = {}) {
 
       function openSource() {
         const source = task.source;
+        if (busy) return;
+        if (source.kind !== 'reservation' && comment.trim()) {
+          errorMessage = 'Сохраните комментарий или очистите поле перед переходом.';
+          draw();
+          $('.task-comment textarea', host)?.focus({ preventScroll: true });
+          return;
+        }
         const generation = ++sourceRevision;
         const trigger = () => $('[data-task-source]', host);
         const visible = () => current() && generation === sourceRevision;

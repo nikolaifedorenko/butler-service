@@ -43,6 +43,10 @@ def test_task_lifecycle_keeps_due_and_history(manager_client, employee_client):
     done = employee_client.patch(url, json={"revision": task["revision"], "status": "done"})
     assert done.status_code == 200, done.text
     assert done.json()["status"] == "done" and not done.json()["overdue"]
+    archived = employee_client.get(API, params={"scope": "mine"}).json()["tasks"]
+    active = employee_client.get(API, params={"scope": "mine", "active_only": True}).json()["tasks"]
+    assert task["id"] in {row["id"] for row in archived}
+    assert task["id"] not in {row["id"] for row in active}
     assert employee_client.patch(url, json={"revision": task["revision"], "status": "in_progress"}).status_code == 409
     comment = manager_client.post(url + "/comments", json={"text": " Передано в смене "})
     assert comment.status_code == 200, comment.text
@@ -209,3 +213,22 @@ def test_assignment_generation_changes_only_when_assignee_changes(admin_client, 
     restored = admin_client.patch(url, json={"revision": reassigned["revision"], "assignee_id": owner}).json()
     assert not assignment_is_current(db, task_id, owner, initial)
     assert assignment_is_current(db, task_id, owner, restored["history"][-1]["id"])
+
+
+def test_assignment_permission_alone_does_not_grant_personal_task_access(db, employee_client, manager_client):
+    user_id, employee_id = account(employee_client)
+    task = create(manager_client, employee_id).json()
+    url = f"{API}/{task['id']}"
+    assignment = AccessGrant(user_id=user_id, permission="tasks.assign", effect="allow")
+    own_tasks = AccessGrant(user_id=user_id, permission="tasks.view", effect="deny")
+    db.add_all([assignment, own_tasks])
+    db.commit()
+    try:
+        assert employee_client.get(API, params={"scope": "team"}).is_success
+        assert employee_client.get(API, params={"scope": "mine"}).status_code == 403
+        assert employee_client.get(url).status_code == 404
+        assert employee_client.patch(url, json={"status": "done", "revision": task["revision"]}).status_code == 404
+    finally:
+        db.delete(assignment)
+        db.delete(own_tasks)
+        db.commit()

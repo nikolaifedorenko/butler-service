@@ -9,8 +9,10 @@ export const canAssignTasks = () => can('tasks.assign');
 
 const blankFilters = () => ({ status: '', assignee: '', due: '' });
 const taskDay = task => task.due_at.slice(0, 10);
-async function readTasks(scope, signal) {
-  const response = await api(`/api/tasks?scope=${scope}`, { silent: true, signal });
+async function readTasks(scope, { signal, activeOnly = false } = {}) {
+  const params = new URLSearchParams({ scope });
+  if (activeOnly) params.set('active_only', 'true');
+  const response = await api('/api/tasks?' + params, { silent: true, signal });
   if (!Array.isArray(response?.tasks) || typeof response.today !== 'string') throw new Error('Не удалось загрузить задачи.');
   return response;
 }
@@ -101,7 +103,7 @@ function loadTasks() {
     error = false;
     draw();
     try {
-      const result = await readTasks(scope, started.signal);
+      const result = await readTasks(scope, { signal: started.signal });
       if (!current() || request !== started) return;
       data = result;
       if (filters.assignee && !data.tasks.some(t => String(t.assignee.id) === filters.assignee)) filters.assignee = '';
@@ -172,7 +174,7 @@ export function createTodayTasks({ current, draw }) {
     error = '';
     draw();
     try {
-      const result = await readTasks('mine');
+      const result = await readTasks('mine', { activeOnly: true });
       if (!current() || request !== started) return;
       data = result;
     } catch {

@@ -28,8 +28,9 @@ RULES = require_perm("tasks.rules")
 
 
 @router.get("", response_model=TaskListOut)
-def list_tasks(scope: TaskScope = "mine", principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
-    return tasks.list_tasks(db, principal, scope)
+def list_tasks(scope: TaskScope = "mine", active_only: bool = False,
+               principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
+    return tasks.list_tasks(db, principal, scope, active_only=active_only)
 
 
 @router.post("", response_model=TaskDetailOut)

@@ -248,6 +248,10 @@ export function renderCategoryFooter(categories) {
 export function navigate(view) {
   if (!state.user) return;
   if (GRAFIK_ALIAS[view]) { state.grafikLayer = view; view = GRAFIK_ALIAS[view]; }
+  if (state.view !== view) {
+    if ($('#modal #task-create-form')) closeModal();
+    if ($('#drawer [data-task-detail], #drawer #task-create-form')) closeDrawer();
+  }
   state.view = view;
   $$('.view').forEach(v => v.classList.remove('active'));
   let el = $(`#view-${view}`);

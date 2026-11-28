@@ -195,3 +195,32 @@ test('после переназначения задача исчезает из
   await expect(trigger).toHaveCount(0);
   await expect(own.getByRole('heading', { name: 'Мои задачи' })).toBeFocused();
 });
+
+test('переход из палитры закрывает старую карточку даже при запоздавшем ответе', async ({ page }) => {
+  await mockTasks(page);
+  const requested = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route('**/api/tasks/32', async route => {
+    requested.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  await login(page, 'admin');
+  await nav(page).click();
+  await team(page).getByRole('button', { name: /Согласовать трансфер/ }).click();
+  await requested.promise;
+  try {
+    await page.keyboard.press('Control+k');
+    await page.locator('#palette-q').fill('Шахматка');
+    await page.getByRole('option', { name: /^Шахматка/ }).click();
+    await expect(page.locator('#view-stays')).toBeVisible();
+    await expect(taskPanel(page)).toBeHidden();
+    const detail = page.waitForResponse('**/api/tasks/32');
+    release.resolve();
+    await (await detail).finished();
+    await expect(taskPanel(page)).toBeHidden();
+    await expect(page.locator('#app')).not.toHaveJSProperty('inert', true);
+  } finally {
+    release.resolve();
+  }
+});
