@@ -245,7 +245,8 @@ export function renderCategoryFooter(categories) {
     ? html`${state.timeCategories.map(c => `${c.code} ${c.start}–${c.end}`).join(' · ')}<br>` : nothing, mount(el));
 }
 
-const settingsAddress = () => location.hash.startsWith('#/settings/') && state.menu?.some(item => item.id === 'settings');
+const settingsHash = /^#\/settings\/[a-z_-]+(?:\/[a-z_-]+)?$/;
+const settingsAddress = () => settingsHash.test(location.hash) && state.menu?.some(item => item.id === 'settings');
 window.addEventListener('hashchange', () => {
   if (state.user && settingsAddress()) navigate('settings');
 });
@@ -519,6 +520,7 @@ const LOGIN_ERRORS = {
 // Нативный вход завершается редиректом. Отличаем его от обычного открытия новой вкладки.
 const loginSubmitted = 'butler.login-submitted';
 const taskLinkOnLogin = 'butler.task-link';
+const settingsLinkOnLogin = 'butler.settings-link';
 
 function parseTaskId(value) {
   if (!/^[1-9][0-9]*$/.test(value || '')) return null;
@@ -541,11 +543,20 @@ function takeTaskLink() {
   return parseTaskId(direct ?? remembered);
 }
 
+function restoreSettingsLink() {
+  try {
+    const hash = sessionStorage.getItem(settingsLinkOnLogin);
+    sessionStorage.removeItem(settingsLinkOnLogin);
+    if (!location.hash && settingsHash.test(hash || '')) history.replaceState(history.state, '', hash);
+  } catch { /* настройки открываются из меню */ }
+}
+
 $('#login-form').addEventListener('submit', () => {
   try {
     sessionStorage.setItem(loginSubmitted, '1');
     const taskId = parseTaskId(new URLSearchParams(location.search).get('task'));
     if (taskId) sessionStorage.setItem(taskLinkOnLogin, String(taskId));
+    if (settingsHash.test(location.hash)) sessionStorage.setItem(settingsLinkOnLogin, location.hash);
   } catch { /* /me всё равно привяжет вкладку */ }
 });
 
@@ -665,6 +676,7 @@ export async function bootApp() {
         return;
       }
       state.user = me.user;
+      if (fromLogin) restoreSettingsLink();
       await enterApp(me);
       return;
     }

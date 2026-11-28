@@ -11,7 +11,7 @@ import { html, mount, render } from '../ui/html.js';
 state.auditQ = state.auditQ || { q: '', action: '', actor: '', date_from: '', date_to: '', offset: 0 };
 const AUDIT_PAGE = 100;
 
-registerModule({ screens: { audit: { icon: 'list', render: renderAudit } } });
+registerModule({ screens: { audit: { icon: 'list', render: renderAudit, preservesDraft: true } } });
 
 function renderAudit(host) {
   render(html`<div id="view-audit"></div>`, mount(host));
