@@ -438,7 +438,7 @@ async function enterApp(me, view = startView()) {
     try {
       const { requestTask } = await import('./modules/tasks.js');
       if (!authContextIsCurrent(auth)) return;
-      if (requestTask(taskId)) return;
+      if (requestTask(taskId)) { navigate('tasks'); return; }
     } catch (error) {
       if (!authContextIsCurrent(auth)) return;
       console.warn('Ссылка на задачу:', error);
