@@ -361,18 +361,18 @@ export async function settingsRenderScreen({ tab, section, focus = false } = {})
   settingsRenderNav();
   render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, mount(body));
   body.scrollTop = 0;
-  const current = () => gen === settingsRenderGen && body.isConnected && state.view === 'settings';
+  const visible = () => body.isConnected && state.view === 'settings';
   try {
     if (!item.preservesDraft) await settingsShellData;
-    if (!current()) return;
+    if (gen !== settingsRenderGen || !visible()) return;
     await item.render(body, tab);
   } catch (e) {
-    if (current()) {
+    if (gen === settingsRenderGen && visible()) {
       console.error('экран настроек', item.id, e);
       settingsFail(body, e);
     }
   }
-  if (!current()) return;
+  if (gen !== settingsRenderGen || !visible()) return;
   settingsUpdateDraftBars();
   if (section && focusSettingsSection(body, section)) return;
   if (focus) focusSettingsTarget((tab && body.querySelector('[aria-pressed="true"]')) || body.querySelector('h2'));
