@@ -15,5 +15,5 @@ export function taskContextAction(source) {
       if (current()) toast(error.message, 'err');
     }
   }
-  return html`<button type="button" class="btn btn-sm btn-ghost" aria-haspopup="dialog" @click=${open}>Поставить задачу</button>`;
+  return html`<button type="button" class="btn btn-ghost task-context-action" aria-haspopup="dialog" @click=${open}>Поставить задачу</button>`;
 }

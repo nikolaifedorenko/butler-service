@@ -1429,7 +1429,8 @@ tr.fund-retired td .badge { text-decoration: none; }
 .ge-person + .ge-person { margin-block-start: var(--space-2); }
 .ge .ge-person-name { justify-content: flex-start; max-width: 100%; min-height: var(--target-compact); padding: 0; color: var(--text);
   font-weight: 700; text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.ge .ge-booking { min-height: var(--target-compact); padding-inline: 0; color: var(--brand-fg-strong); }
+.ge .ge-booking, .ge .task-context-action { min-height: var(--target-compact); color: var(--brand-fg-strong); }
+.ge .ge-booking { padding-inline: 0; }
 .ge-person-meta { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block-end: var(--space-1); }
 .ge-status { color: var(--muted); font-size: var(--text-sm); }
 .ge-status[data-confirmed] { color: var(--ok-fg); }
@@ -1458,7 +1459,7 @@ tr.fund-retired td .badge { text-decoration: none; }
   .ge-filler { text-align: center; }
 }
 @media (max-width: 860px) {
-  .ge .ge-person-name, .ge .ge-booking { min-height: var(--target-touch); }
+  .ge .ge-person-name, .ge .ge-booking, .ge .task-context-action { min-height: var(--target-touch); }
 }
 @media (max-width: 510px) {
   .ge-filters { margin-inline-start: 0; }
