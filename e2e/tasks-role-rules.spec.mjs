@@ -99,8 +99,8 @@ test('роль сотрудника не открывает правила да�
   page.on('request', request => { if (request.url().endsWith('/api/tasks/rules')) requests++; });
   await login(page, 'ivanov');
   await openAccess(page);
-  await expect(view(page).getByRole('heading', { name: 'Права доступа' })).toBeVisible();
-  await expect(view(page).getByRole('button', { name: 'Правила задач' })).toHaveCount(0);
+  await expect(page.locator('#view-today')).toBeVisible();
+  await expect(view(page)).toHaveCount(0);
   expect(requests).toBe(0);
 });
 
