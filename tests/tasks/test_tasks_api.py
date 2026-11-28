@@ -91,7 +91,8 @@ def test_rules_allow_custom_roles_and_restore_deny_by_default(admin_client, app_
     user.role = code
     grant = AccessGrant(user_id=user.id, permission="tasks.assign", effect="allow")
     rules_grant = AccessGrant(user_id=user.id, permission="tasks.rules", effect="allow")
-    db.add_all([grant, rules_grant])
+    manage_grant = AccessGrant(user_id=user.id, permission="tasks.manage_all", effect="allow")
+    db.add_all([grant, rules_grant, manage_grant])
     db.commit()
     coordinator = _login(app_stack["app"], "smirnov")
     _, assignee = account(employee_client)
@@ -119,6 +120,7 @@ def test_rules_allow_custom_roles_and_restore_deny_by_default(admin_client, app_
         admin_client.put(API + "/rules", json={"rules": before["rules"]})
         db.delete(grant)
         db.delete(rules_grant)
+        db.delete(manage_grant)
         user.role = old_role
         db.commit()
 

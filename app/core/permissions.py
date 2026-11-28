@@ -24,6 +24,8 @@ from .roles import ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, ROLE_SUPERVISOR
 # bootstrap/registry.wire(). Объекты заполняются на месте — модули держат на них ссылки.
 PERMISSIONS: list[dict] = []
 ALL_KEYS: list[str] = []
+GRANTABLE_KEYS: set[str] = set()
+_ADMIN_ONLY_KEYS: set[str] = set()
 ROLE_DEFAULTS: dict[str, set[str]] = {ROLE_ADMIN: set(), ROLE_MANAGER: set(),
                                       ROLE_SUPERVISOR: set(), ROLE_EMPLOYEE: set()}
 
@@ -31,8 +33,12 @@ ROLE_DEFAULTS: dict[str, set[str]] = {ROLE_ADMIN: set(), ROLE_MANAGER: set(),
 def load_catalog(perms: Iterable[Perm]) -> None:
     """Каталог прав и права ролей по умолчанию из манифестов; администратору — все права."""
     perms = list(perms)
-    PERMISSIONS[:] = [{"key": p.key, "section": p.section, "title": p.title} for p in perms]
+    PERMISSIONS[:] = [{"key": p.key, "section": p.section, "title": p.title, "admin_only": p.admin_only} for p in perms]
     ALL_KEYS[:] = [p.key for p in perms]
+    GRANTABLE_KEYS.clear()
+    GRANTABLE_KEYS.update(p.key for p in perms if not p.admin_only)
+    _ADMIN_ONLY_KEYS.clear()
+    _ADMIN_ONLY_KEYS.update(p.key for p in perms if p.admin_only)
     for keys in ROLE_DEFAULTS.values():
         keys.clear()
     ROLE_DEFAULTS[ROLE_ADMIN].update(ALL_KEYS)
@@ -52,7 +58,8 @@ def _apply(perms: set[str], grants: Iterable[AccessGrant]) -> set[str]:
 
 def role_permissions(db: Session, role: str) -> set[str]:
     grants = db.scalars(select(AccessGrant).where(AccessGrant.role == role)).all()
-    return _apply(set(ROLE_DEFAULTS.get(role, set())), grants)
+    perms = _apply(set(ROLE_DEFAULTS.get(role, set())), grants)
+    return perms if role == ROLE_ADMIN else perms - _ADMIN_ONLY_KEYS
 
 
 def user_group_ids(db: Session, user_id: int) -> list[int]:
@@ -67,6 +74,8 @@ def effective_permissions(db: Session, user_id: int, role: str) -> set[str]:
     perms = _apply(perms, db.scalars(select(AccessGrant).where(AccessGrant.user_id == user_id)).all())
     if role == ROLE_ADMIN:
         perms.add("access.manage")
+    else:
+        perms.difference_update(_ADMIN_ONLY_KEYS)
     return perms & set(ALL_KEYS)
 
 
@@ -86,6 +95,7 @@ def require_perm(*keys: str):
         perms = principal_permissions(db, principal)
         # права, проверенные гейтом, — для чтений в том же запросе (без повторных запросов)
         principal.gate_permissions = perms
+        principal.gate_role = principal.role
         if not any(k in perms for k in keys):
             titles = ", ".join(next((p["title"] for p in PERMISSIONS if p["key"] == k), k) for k in keys)
             raise HTTPException(status_code=403, detail=f"Недостаточно прав: {titles}")

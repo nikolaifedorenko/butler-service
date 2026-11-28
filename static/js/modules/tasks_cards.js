@@ -170,7 +170,7 @@ export function openTaskDetails(id, { returnFocusTo, onChanged } = {}) {
           if (!current()) return;
           task = null;
           $('#drawer-title', dialog).textContent = 'Задача';
-          loadError = error.status === 403 || error.status === 404 ? 'denied' : 'retry';
+          loadError = error.statusCode === 403 || error.statusCode === 404 ? 'denied' : 'retry';
         }
         draw();
       }
@@ -190,7 +190,7 @@ export function openTaskDetails(id, { returnFocusTo, onChanged } = {}) {
           onChanged?.(updated);
         } catch (error) {
           if (!current()) return;
-          if (error.status === 409) {
+          if (error.statusCode === 409) {
             await read();
             if (!current()) return;
             errorMessage = 'Задача изменилась. Карточка обновлена.';

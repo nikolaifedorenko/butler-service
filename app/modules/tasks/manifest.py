@@ -10,7 +10,8 @@ MODULE = ModuleManifest(
     permissions=(
         Perm("tasks.view", "Задачи", "Смотреть свои задачи и менять их статус", EVERYONE),
         Perm("tasks.assign", "Задачи", "Назначать задачи по настроенным правилам", SUPERVISOR_UP),
-        Perm("tasks.rules", "Задачи", "Настраивать правила назначения задач"),
+        Perm("tasks.manage_all", "Задачи", "Управлять всеми задачами", admin_only=True),
+        Perm("tasks.rules", "Задачи", "Настраивать правила назначения задач", admin_only=True),
     ),
     audit_actions={"tasks_rules": "Правила назначения задач"},
     menu=(MenuItem("tasks", "Задачи", 59, ("tasks.assign",)),),

@@ -45,7 +45,7 @@ def assignees(principal: Principal = Depends(ASSIGN), db: Session = Depends(get_
 
 @router.get("/rules", response_model=TaskRulesOut)
 def rules(principal: Principal = Depends(RULES), db: Session = Depends(get_db)):
-    return tasks.rules(db, principal)
+    return tasks.rules(db)
 
 
 @router.put("/rules", response_model=TaskRulesOut)
