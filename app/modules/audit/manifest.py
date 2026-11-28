@@ -10,6 +10,5 @@ MODULE = ModuleManifest(
         Perm("audit.view", "Журнал аудита",
              "Просмотр журнала аудита", SUPERVISOR_UP),
     ),
-    settings_screens=(Screen("audit", "Журнал аудита", 520, "Администрирование", "audit.view",
-                             external="audit"),),
+    settings_screens=(Screen("audit", "Журнал аудита", 520, "Администрирование", "audit.view"),),
 )

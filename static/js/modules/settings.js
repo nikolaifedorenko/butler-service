@@ -27,7 +27,7 @@
 
 import { MODULE_SCREENS, can, navigate, registerModule } from '../app.js';
 import {
-  $, $$, api, closeModal, confirmDialog, cssColor, dateRu, hours, openModal, plural, state, toast, todayISO,
+  $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, cssColor, dateRu, hours, loadGenerationFor, openModal, plural, state, toast, todayISO,
   withAlpha,
 } from '../core.js';
 import { html, mount, nothing, render, svg } from '../ui/html.js';
@@ -69,6 +69,7 @@ export function settingsScreens() {
   const out = [];
   let group = null;
   (state.settingsScreens || []).forEach(({ group: g, ...s }) => {
+    if (!can(s.perm || 'settings.view')) return;
     if (g && g !== group) out.push({ group: g });
     group = g;
     out.push({ ...s, ...MODULE_SCREENS[s.id] });   // без group: запись с group — заголовок
@@ -82,7 +83,7 @@ function settingsTitle(id) { return settingsScreens().find(s => s.id === id)?.ti
    открывают свои модалки — единственное место правки справочника здесь.
    Hash читает loadSettings при входе в раздел. */
 export function settingsOpen(screenId) {
-  location.hash = `#/settings/${screenId}`;
+  history.replaceState(null, '', `#/settings/${screenId}`);
   navigate('settings');
 }
 
@@ -203,30 +204,33 @@ function settingsScreenAllowed(id) {
   return !!item && !item.external && (!item.perm || can(item.perm));
 }
 
+let settingsShellData;
+
 export async function loadSettings() {
   const host = $('#view-settings');
   if (!host) return;
-  render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, mount(host));
-  try {
-    settingsUI.data = await api('/api/settings', { silent: true });
-  } catch (e) {
-    /* Данные раздела недоступны (например, пункту «Настройки» хватит права
-       access.manage/audit.view — а /api/settings требует settings.view): оболочку
-       всё равно рисуем, external-экраны работают без данных, остальные покажут
-       свою ошибку в теле. */
-    settingsUI.data = null;
-  }
-
-  const fromHash = (location.hash.match(/^#\/settings\/([a-z_-]+)/) || [])[1];
+  const fresh = loadGenerationFor(host), auth = authContextSnapshot();
+  const current = () => fresh() && authContextIsCurrent(auth) && state.view === 'settings';
+  const route = location.hash.match(/^#\/settings\/([a-z_-]+)(?:\/([a-z_-]+))?$/);
+  const fromHash = route?.[1];
   const screen = settingsScreenAllowed(fromHash) ? fromHash
-    : (settingsScreenAllowed(settingsUI.screen) ? settingsUI.screen : 'overview');
+    : (!route && settingsScreenAllowed(settingsUI.screen) ? settingsUI.screen : settingsScreens().find(s => s.id)?.id);
+  if (!screen) { render(nothing, mount(host)); return; }
   settingsUI.screen = screen;
   if (!settingsUI.calYear) { settingsUI.calYear = state.year; settingsUI.calMonth = state.month; }
 
-  let health = null;
-  try { health = await settingsHealth(); } catch { health = null; }   // «Обзор» покажет причину
-
-  const errors = (health?.checks || []).filter(c => c.level === 'error').length;
+  const ready = can('settings.view')
+    ? Promise.all([
+      api('/api/settings', { silent: true }).catch(() => null),
+      api('/api/engine-settings/health', { silent: true }).catch(() => null),
+    ]) : Promise.resolve([null, null]);
+  settingsShellData = ready.then(([data, health]) => {
+    if (!current()) return;
+    settingsUI.data = data;
+    settingsUI.health = health;
+    const errors = (health?.checks || []).filter(c => c.level === 'error').length;
+    settingsRenderNav(health, errors);
+  });
   render(html`
     <div class="page-head">
       <div><h2>Настройки</h2>
@@ -241,8 +245,8 @@ export async function loadSettings() {
       <nav class="settings-nav" id="st-nav" aria-label="Под-разделы настроек"></nav>
       <div class="settings-body" id="st-body"></div>
     </div>`, mount(host));
-  settingsRenderNav(health, errors);
-  await settingsRenderScreen();
+  settingsRenderNav(null, 0);
+  await settingsRenderScreen({ tab: screen === fromHash ? route?.[2] : undefined });
 }
 
 function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
@@ -272,6 +276,7 @@ function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
     if (item.group) return html`<div class="nav-group">${item.group}</div>`;
     const c = counters[item.id];
     return html`<button class=${`nav-item${item.id === settingsUI.screen ? ' active' : ''}`} data-st=${item.id} title=${item.title}
+      aria-current=${item.id === settingsUI.screen ? 'page' : nothing}
       @click=${() => settingsGo(item.id)}>
       <svg viewBox="0 0 24 24" aria-hidden="true">${SETTINGS_ICONS[item.icon] || nothing}</svg>
       <span>${item.title}${item.external ? ' ↗' : ''}</span>
@@ -293,7 +298,8 @@ export function settingsGo(id, { tab, section } = {}) {
     settingsUI.screen = id;
     settingsRenderScreen({ tab, section });
   };
-  if (settingsDirty() && id !== settingsUI.screen) {
+  const previous = settingsScreens().find(s => s.id === settingsUI.screen);
+  if (id !== settingsUI.screen && !item.preservesDraft && !previous?.preservesDraft && settingsDirty()) {
     confirmDialog('Черновик не опубликован',
       'В справочниках есть несохранённые изменения. Перейти на другой экран и потерять черновик?',
       () => { settingsUI.draft = null; show(); },
@@ -345,21 +351,25 @@ export async function settingsRenderScreen({ tab, section } = {}) {
   /* fallback — «Обзор», а не settingsScreens()[1]: после перегруппировки
      под этим индексом может оказаться запись группы без render */
   const item = settingsScreens().find(s => s.id && s.id === settingsUI.screen)
-    || settingsScreens().find(s => s.id === 'overview');
+    || settingsScreens().find(s => s.id);
+  if (!item) return;
   settingsUI.screen = item.id;
   if (history.replaceState) history.replaceState(null, '', `#/settings/${item.id}`);
   settingsRenderNav();
   render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, mount(body));
   body.scrollTop = 0;
+  const visible = () => body.isConnected && state.view === 'settings';
   try {
+    if (!item.preservesDraft) await settingsShellData;
+    if (gen !== settingsRenderGen || !visible()) return;
     await item.render(body, tab);
   } catch (e) {
-    if (gen === settingsRenderGen) {
+    if (gen === settingsRenderGen && visible()) {
       console.error('экран настроек', item.id, e);
       settingsFail(body, e);
     }
   }
-  if (gen !== settingsRenderGen) return;   // пока ждали, открыли другой экран — не мешаем
+  if (gen !== settingsRenderGen || !visible()) return;
   settingsUpdateDraftBars();
   if (section) focusSettingsSection(body, section);
 }

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { login } from './helpers.mjs';
+import { DEMO_PASSWORD, login } from './helpers.mjs';
 
 const navigate = (page, view) => page.evaluate(view => window.navigate(view), view);
 
@@ -64,8 +64,9 @@ test('основное меню сворачивается на любом эк�
   await nav.getByRole('button', { name: 'Настройки' }).click();
   await expect(page.locator('#view-settings')).toBeVisible();
   await expect(nav).toHaveClass(/compact/);
+  await expect(page).toHaveURL(/#\/settings\/overview$/);
   await page.reload();
-  await expect(page.locator('#view-today.active')).toBeVisible();
+  await expect(page.locator('#view-settings.active')).toBeVisible();
   await expect(nav).toHaveClass(/compact/);
 
   await page.locator('#logout-btn').click();
@@ -148,4 +149,78 @@ test('режим просмотра глазами сотрудника не м�
   await expect(page.locator('#impersonation-bar')).toBeHidden();
   await expect(nav).toHaveClass(/compact/);
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('права и журнал открываются внутри настроек, а ссылка на правила задач переживает обновление', async ({ page }) => {
+  await login(page, 'admin');
+  await navigate(page, 'settings');
+  const nav = page.locator('#st-nav');
+  await nav.locator('[data-st=access]').click();
+  await expect(nav.locator('[data-st=access]')).toHaveAttribute('aria-current', 'page');
+  await page.locator('#view-access').getByRole('button', { name: 'Правила задач' }).click();
+  await expect(page).toHaveURL(/#\/settings\/access\/task-rules$/);
+  await page.reload();
+  await expect(page.locator('#view-access')).toBeVisible();
+  await expect(page.locator('#view-access [data-t=task-rules]')).toHaveAttribute('aria-pressed', 'true');
+  await nav.locator('[data-st=audit]').click();
+  await expect(page.locator('#view-audit')).toBeVisible();
+  await expect(nav.locator('[data-st=audit]')).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/#\/settings\/audit$/);
+});
+
+test('старший батлер возвращается из журнала через мобильный выбор, а закрытая ссылка ведёт к обзору', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, 'gromova');
+  await page.goto('/#/settings/access/task-rules');
+  await expect(page).toHaveURL(/#\/settings\/overview$/);
+  await page.locator('#st-pick').click();
+  await page.locator('[data-st-pick=audit]').click();
+  await expect(page.locator('#st-pick')).toContainText('Журнал аудита');
+  await page.locator('#st-pick').click();
+  await expect(page.locator('[data-st-pick=access]')).toHaveCount(0);
+  await page.locator('[data-st-pick=overview]').click();
+  await expect(page.locator('#st-body h2')).toHaveText('Обзор');
+});
+
+test('прямая ссылка на правила задач сохраняется при входе', async ({ page }) => {
+  await page.goto('/#/settings/access/task-rules');
+  await page.locator('#login-username').fill('admin');
+  await page.locator('#login-password').fill(DEMO_PASSWORD);
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.locator('#view-access [data-t=task-rules]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/#\/settings\/access\/task-rules$/);
+});
+
+test('проверка прав и журнала оставляет черновик расчёта доступным', async ({ page }) => {
+  await login(page, 'admin');
+  await navigate(page, 'settings');
+  const nav = page.locator('#st-nav');
+  await nav.locator('[data-st=calc]').click();
+  const change = page.locator('#cl-step button[data-v]:not(.active)').first();
+  const value = await change.getAttribute('data-v');
+  await change.click();
+  await expect(page.locator('[data-draft-bar]')).toBeVisible();
+  await nav.locator('[data-st=access]').click();
+  await expect(page.locator('#view-access')).toBeVisible();
+  await nav.locator('[data-st=audit]').click();
+  await expect(page.locator('#view-audit')).toBeVisible();
+  await nav.locator('[data-st=calc]').click();
+  await expect(page.locator('#cl-step .active')).toHaveAttribute('data-v', value);
+  await expect(page.locator('[data-draft-bar]')).toBeVisible();
+});
+
+test('задержка проверки расчёта не блокирует журнал аудита', async ({ page }) => {
+  await login(page, 'admin');
+  const delayed = Promise.withResolvers();
+  await page.route('**/api/engine-settings/health', async route => {
+    await delayed.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto('/#/settings/audit');
+    await expect(page.locator('#st-nav [data-st=audit]')).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#view-audit h2')).toHaveText('Журнал аудита');
+  } finally {
+    delayed.resolve();
+  }
 });
