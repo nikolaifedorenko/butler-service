@@ -431,7 +431,21 @@ async function enterApp(me, view = startView()) {
       toast('Справочники не загрузились. Обновите страницу.', 'err');
     }
   }
-  if (state.user === me.user) navigate(view);
+  if (state.user !== me.user) return;
+  const taskId = takeTaskLink();
+  if (taskId && (can('tasks.view') || can('tasks.assign'))) {
+    const auth = authContextSnapshot();
+    try {
+      const { requestTask } = await import('./modules/tasks.js');
+      if (!authContextIsCurrent(auth)) return;
+      if (requestTask(taskId)) return;
+    } catch (error) {
+      if (!authContextIsCurrent(auth)) return;
+      console.warn('Ссылка на задачу:', error);
+      toast('Не удалось открыть задачу.', 'err');
+    }
+  }
+  navigate(view);
 }
 
 export function renderUserChip() {
@@ -492,8 +506,35 @@ const LOGIN_ERRORS = {
 
 // Нативный вход завершается редиректом. Отличаем его от обычного открытия новой вкладки.
 const loginSubmitted = 'butler.login-submitted';
+const taskLinkOnLogin = 'butler.task-link';
+
+function parseTaskId(value) {
+  if (!/^[1-9][0-9]*$/.test(value || '')) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+function takeTaskLink() {
+  const url = new URL(location.href);
+  const direct = url.searchParams.get('task');
+  let remembered;
+  try {
+    remembered = sessionStorage.getItem(taskLinkOnLogin);
+    sessionStorage.removeItem(taskLinkOnLogin);
+  } catch { /* прямая ссылка остаётся доступна */ }
+  if (url.searchParams.has('task')) {
+    url.searchParams.delete('task');
+    history.replaceState(history.state, '', url);
+  }
+  return parseTaskId(direct ?? remembered);
+}
+
 $('#login-form').addEventListener('submit', () => {
-  try { sessionStorage.setItem(loginSubmitted, '1'); } catch { /* /me всё равно привяжет вкладку */ }
+  try {
+    sessionStorage.setItem(loginSubmitted, '1');
+    const taskId = parseTaskId(new URLSearchParams(location.search).get('task'));
+    if (taskId) sessionStorage.setItem(taskLinkOnLogin, String(taskId));
+  } catch { /* /me всё равно привяжет вкладку */ }
 });
 
 $('#logout-btn').onclick = async () => {
