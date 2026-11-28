@@ -190,3 +190,25 @@ test('service worker показывает только общее уведомл
   expect(opened).toEqual(['https://butler.example/?task=321']);
   expect(closed).toBe(2);
 });
+
+test('после смены ключа уведомления переподключаются по явному нажатию', async ({ page }) => {
+  const endpoint = 'https://push.example.test/old-key';
+  const calls = await fixture(page, { foreignEndpoint: endpoint });
+  await page.evaluate(async previousEndpoint => {
+    const { authContextSnapshot } = await import('/static/js/core.js');
+    localStorage.setItem('butler.task-push.v1', JSON.stringify({
+      context: authContextSnapshot().context, endpoint: previousEndpoint, active: true, publicKey: 'old-key',
+    }));
+  }, endpoint);
+  const section = await mount(page);
+  const enable = section.getByRole('button', { name: 'Включить уведомления о задачах' });
+  await expect(enable).toBeEnabled();
+  await expect(section.getByText('Подключите уведомления заново.')).toBeVisible();
+  expect(await page.evaluate(() => window.unsubscribedPush)).toEqual([]);
+  await enable.click();
+  await expect(section.getByText('Уведомления о задачах включены в этой сессии.')).toBeVisible();
+  expect(await page.evaluate(() => window.unsubscribedPush)).toEqual([endpoint]);
+  expect(calls).toHaveLength(1);
+  expect(calls[0][0]).toBe('PUT');
+  expect(calls[0][1].endpoint).not.toBe(endpoint);
+});

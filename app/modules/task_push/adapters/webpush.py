@@ -71,13 +71,24 @@ def _post(endpoint: SplitResult, headers: dict[str, str], data: bytes) -> int:
     host = endpoint.netloc
     addresses = _public_addresses(host)
     target = urlunsplit(("", "", endpoint.path, endpoint.query, ""))
-    connection = _PinnedHTTPSConnection(host, addresses[0])
-    try:
-        connection.request("POST", target, body=data, headers=headers)
-        with connection.getresponse() as response:
-            return response.status
-    finally:
-        connection.close()
+    last_error: OSError | None = None
+    for address in dict.fromkeys(addresses):
+        connection = _PinnedHTTPSConnection(host, address)
+        try:
+            connection.connect()
+        except OSError as error:
+            connection.close()
+            last_error = error
+            continue
+        # IP можно сменить до отправки запроса. После POST повтором управляет очередь.
+        try:
+            connection.request("POST", target, body=data, headers=headers)
+            with connection.getresponse() as response:
+                return response.status
+        finally:
+            connection.close()
+    assert last_error is not None
+    raise last_error
 
 
 def send_push(endpoint: str, p256dh: str, auth: str, config: VapidConfig, task_id: int) -> int:

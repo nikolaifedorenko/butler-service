@@ -390,3 +390,46 @@ def test_real_tasks_enqueue_only_current_assignment_delivery(
         handler(db, job.payload)
 
     assert sent == [push_device[1]["endpoint"]]
+
+
+def test_push_tries_other_vetted_addresses_before_sending(monkeypatch):
+    import ipaddress
+
+    from app.modules.task_push.adapters import webpush
+    from app.modules.task_push.domain.validation import push_endpoint
+
+    addresses = [ipaddress.ip_address("2001:4860:4860::8888"), ipaddress.ip_address("8.8.8.8")]
+    attempts, sent = [], []
+
+    class Connection:
+        def __init__(self, host, address):
+            assert host == "fcm.googleapis.com"
+            self.address = address
+            self.connected = False
+
+        def connect(self):
+            attempts.append(self.address)
+            if self.address == addresses[0]:
+                raise TimeoutError()
+            self.connected = True
+
+        def request(self, method, path, *, body, headers):
+            if not self.connected:
+                self.connect()
+            sent.append((self.address, method, path, body))
+
+        def getresponse(self):
+            from contextlib import nullcontext
+            from types import SimpleNamespace
+
+            return nullcontext(SimpleNamespace(status=201))
+
+        def close(self):
+            self.connected = False
+
+    monkeypatch.setattr(webpush, "_public_addresses", lambda _: addresses)
+    monkeypatch.setattr(webpush, "_PinnedHTTPSConnection", Connection)
+    endpoint = push_endpoint(subscription("multiple-addresses")["endpoint"])
+    assert webpush._post(endpoint, {}, b"encrypted") == 201
+    assert attempts == addresses
+    assert sent == [(addresses[1], "POST", "/fcm/send/multiple-addresses", b"encrypted")]

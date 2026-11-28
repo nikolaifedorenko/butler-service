@@ -87,8 +87,10 @@ async function load(view) {
         }
       }
     }
-    view.message = !view.key ? UNAVAILABLE : view.binding?.active ? 'Уведомления о задачах включены в этой сессии.'
-      : Notification.permission === 'denied' ? 'Разрешите уведомления в настройках браузера.' : '';
+    if (!view.key) view.message = UNAVAILABLE;
+    else if (view.binding?.active) view.message = 'Уведомления о задачах включены в этой сессии.';
+    else if (Notification.permission === 'denied') view.message = 'Разрешите уведомления в настройках браузера.';
+    else view.message = view.binding ? 'Подключите уведомления заново.' : '';
   } catch {
     if (current(view)) view.message = UNAVAILABLE;
   }
@@ -111,8 +113,8 @@ async function enable(view) {
     let subscription = await manager.getSubscription();
     if (!current(view)) return;
     const binding = readBinding(view.auth) || view.binding;
-    if (subscription && subscription.endpoint !== binding?.endpoint) {
-      // Прежний адрес мог принадлежать другому сотруднику на этом устройстве.
+    if (subscription && (subscription.endpoint !== binding?.endpoint || binding.publicKey !== view.publicKey)) {
+      // Прежняя подписка может принадлежать другой сессии или использовать заменённый ключ.
       const removed = await subscription.unsubscribe();
       if (!current(view)) return;
       if (!removed && await manager.getSubscription()) throw new Error('Не удалось убрать прежнюю подписку');
@@ -122,7 +124,7 @@ async function enable(view) {
     if (!subscription) subscription = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: view.key });
     if (!current(view)) return;
     const { endpoint, keys } = subscription.toJSON();
-    const pending = { context: view.auth.context, endpoint, active: false };
+    const pending = { context: view.auth.context, endpoint, publicKey: view.publicKey, active: false };
     // Адрес нужен и при потерянном ответе PUT, чтобы пользователь мог отозвать подписку.
     localStorage.setItem(BINDING_KEY, JSON.stringify(pending));
     view.binding = pending;
@@ -169,7 +171,7 @@ export function mountTaskPush(host) {
   if (!mountedSession || mountedSession.user !== state.user
       || mountedSession.auth.context !== auth.context || mountedSession.auth.eventId !== auth.eventId) {
     const view = { auth, user: state.user, hosts: new Set([host]), binding: readBinding(auth),
-      message: 'Проверяем доступность уведомлений…', busy: false, key: null, registration: null };
+      message: 'Проверяем доступность уведомлений…', busy: false, key: null, publicKey: null, registration: null };
     mountedSession = view;
     draw(view);
     void load(view);
