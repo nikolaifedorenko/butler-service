@@ -1,10 +1,11 @@
-import { can, registerModule } from '../app.js';
+import { can, navigate, registerModule } from '../app.js';
 import { $, api, authContextIsCurrent, authContextSnapshot, loadGenerationFor, state, toast, todayISO } from '../core.js';
 import { dataState } from '../ui/data_state.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { periodNav } from '../ui/period_nav.js';
 import { openReservationCard } from './stays.js';
 import { openGuestCard } from './stays_forms.js';
+import { taskContextAction } from './task_context.js';
 
 const TITLE = 'Календарь событий';
 const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -37,7 +38,15 @@ const denied = () => dataState('error', 'Календарь событий не�
 const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && Number.isFinite(dateValue(value).valueOf()) && iso(dateValue(value)) === value;
 
+let requestedDate;
+
 registerModule({ views: { guestevents: loadGuestEvents } });
+
+export function openGuestEventsAt(date) {
+  if (!isDate(date)) return;
+  requestedDate = { date, auth: authContextSnapshot() };
+  navigate('guestevents');
+}
 
 function stepDay(day, delta) {
   const date = dateValue(day);
@@ -140,6 +149,9 @@ function eventCard(event, today, details, openCard) {
         ${can('stays.view') && person.reservation_id ? html`<button type="button" class="btn btn-sm btn-ghost ge-booking"
           data-ge-booking=${person.guest_id} aria-haspopup="dialog" aria-label=${'Открыть бронь гостя ' + person.name}
           @click=${() => openCard(event, person, true)}>Открыть бронь</button>` : nothing}
+        ${taskContextAction({
+          kind: 'event', guest_id: person.guest_id, event_date: event.date, label: event.title + ' · ' + person.name,
+        })}
       </div>`;
     })}
   </article>`;
@@ -156,14 +168,16 @@ function loadGuestEvents() {
   }
 
   let today = todayISO();
-  let selected = today;
+  const date = requestedDate && authContextIsCurrent(requestedDate.auth) ? requestedDate.date : null;
+  requestedDate = null;
+  let selected = date || today;
   let filters = emptyFilters();
   let payload = null;
   let fault = '';
   let pending = false;
   let controller = null;
   let cardRequest = 0;
-  let followToday = true;
+  let followToday = !date;
   const month = () => firstOfMonth(selected);
   const dayButton = () => $(`[data-ge-date="${selected}"]`, host);
   const filterButton = () => $('.ge-filters summary', host);
