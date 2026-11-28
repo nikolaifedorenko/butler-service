@@ -831,6 +831,7 @@ tr.v4-click:hover td { background: var(--surface-1); }
   border-radius: var(--r-sm); padding: 8px 12px; font: inherit; font-size: 15px; color: var(--text); cursor: pointer; }
 .st-pick-item:hover { background: var(--surface-3); }
 .st-pick-item.active { background: var(--panel); border-color: var(--line-strong); font-weight: 700; }
+.settings-heading .settings-search { margin-inline-start: auto; width: min(100%, 28rem); }
 .settings-search { display: flex; align-items: center; gap: 9px; background: var(--panel);
   border: 1px solid var(--line); color: var(--muted); border-radius: var(--r-sm); padding: 7px 12px;
   font-size: 13px; cursor: pointer; min-width: 230px; }
@@ -969,6 +970,7 @@ tr.v4-click:hover td { background: var(--surface-1); }
   .settings-nav { width: 100%; flex: none; position: static; max-height: none; padding: 6px; }
   .settings-nav .nav-group, .settings-nav .nav-foot, .settings-nav .nav-item { display: none; }
   .settings-nav-pick { display: flex; }
+  .settings-heading .settings-search { margin-inline-start: 0; width: 100%; }
   .settings-search { min-width: 0; min-height: var(--target-touch); }
 }
 

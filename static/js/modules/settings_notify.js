@@ -164,7 +164,7 @@ async function settingsScreenNotify(host) {
         <div data-notify-channel="telegram"><dt>Telegram</dt><dd>${telegramStatus}</dd></div>
         <div data-notify-channel="email"><dt>Почта</dt><dd>${emailStatus}</dd></div>
       </dl>
-      <p class="hint">Проверьте канал тестовым сообщением. Результаты отправок доступны в журнале.</p>`)}
+      <p class="hint">Проверьте канал тестовым сообщением. Результаты отправок доступны в журнале.</p>`, nothing, 'notify-channels')}
 
     ${settingsPanelView('Telegram', html`
       <div class="grid-2">

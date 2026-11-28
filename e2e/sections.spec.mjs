@@ -30,13 +30,13 @@ for (const username of ROLES) {
       const html = await rendered(page, `#view-${view}`, `раздел «${view}»`);
       if (JUNK.test(html.replace(/<[^>]*>/g, ' '))) junk.push(view);
     }
-    /* экраны Настроек приходят из манифестов: в навигации должны быть все, а не часть */
+    /* Режим эксперта открывается из «Системы». Остальные экраны должны быть в подменю. */
     if (views.includes('settings')) {
       await page.evaluate(() => window.navigate('settings'));
       await page.locator('#st-nav [data-st]').first().waitFor();
-      const expected = await page.evaluate(() => (window.state.settingsScreens || []).filter(s => !s.external).length);
+      const expected = await page.evaluate(() => (window.state.settingsScreens || []).filter(s => !s.external && s.id !== 'expert').map(s => s.id));
       const ids = await page.$$eval('#st-nav [data-st]', els => els.filter(b => !b.textContent.includes('↗')).map(b => b.dataset.st));
-      expect(ids.length, 'в под-навигации не все экраны из манифестов').toBe(expected);
+      expect(ids, 'в подменю не те экраны, что в манифестах').toEqual(expected);
       for (const id of ids) {
         await page.locator(`#st-nav [data-st="${id}"]`).click();
         const html = await rendered(page, '#st-body', `экран настроек «${id}»`);

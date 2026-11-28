@@ -9,12 +9,20 @@ test('оболочка Настроек: навигация по экранам 
   await login(page, 'admin');
   await open(page, 'settings');
   const view = page.locator('#view-settings');
-  await expect(view.locator('#st-body')).toContainText('Действующая версия справочников');
-  for (const id of ['groups', 'calendar', 'shifts', 'docs', 'system', 'expert', 'overview']) {
+  await expect(view.locator('#st-body')).toContainText('Правила расчёта');
+  await expect(view.locator('[data-st=expert]')).toHaveCount(0);
+  for (const id of ['groups', 'calendar', 'shifts', 'docs', 'system']) {
     await view.locator(`[data-st=${id}]`).click();
     await expect(view.locator(`[data-st=${id}]`)).toHaveClass(/active/);
     await expect(view.locator('#st-body .page-head h2')).toBeVisible();
   }
+  await view.getByRole('button', { name: 'Режим эксперта (JSON)' }).click();
+  await expect(view.locator('#st-body h2')).toHaveText('Режим эксперта (JSON)');
+  await expect(view.locator('[data-st=system]')).toHaveAttribute('aria-current', 'location');
+  await view.getByRole('button', { name: '← Система' }).click();
+  await expect(view.locator('#st-body h2')).toHaveText('Система');
+  await view.locator('[data-st=overview]').click();
+  await expect(view.locator('#st-body h2')).toHaveText('Обзор');
   expect(errors).toEqual([]);
 });
 

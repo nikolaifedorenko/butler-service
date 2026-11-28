@@ -232,11 +232,8 @@ export async function loadSettings() {
     settingsRenderNav(health, errors);
   });
   render(html`
-    <div class="page-head">
-      <div><h2>Настройки</h2>
-        <div class="sub">Правила расчёта и деньги · справочники Табеля · словарь смен · документы.
-          Каждый экран имеет собственный адрес — на него можно дать ссылку</div></div>
-      <div class="spacer"></div>
+    <div class="page-head settings-heading">
+      <h2>Настройки</h2>
       <button class="settings-search" id="st-search" aria-label="Поиск по настройкам" @click=${() => settingsSearchPalette()}>
         <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span>Поиск по настройкам…</span></button>
@@ -261,13 +258,16 @@ function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
     shifts: { n: (state.shiftTypes || []).filter(x => !x.archived).length },
     calendar: s.rules_upcoming ? { n: s.rules_upcoming } : null,
   };
-  const allowed = settingsScreens().filter(x => !x.perm || can(x.perm));
+  const screens = settingsScreens();
+  const current = screens.find(item => item.id === settingsUI.screen);
+  const activeId = current?.navParent || current?.id;
+  const allowed = screens.filter(item => !item.navParent);
   /* телефон: вместо ленты из тридцати кнопок — одна кнопка с текущим экраном и список в окне */
   const pick = () => openModal({
     title: 'Раздел настроек',
     body: html`<div class="st-pick-list">${allowed.map(item => (item.group
       ? html`<div class="nav-group">${item.group}</div>`
-      : html`<button class=${`st-pick-item${item.id === settingsUI.screen ? ' active' : ''}`} data-st-pick=${item.id}
+      : html`<button class=${`st-pick-item${item.id === activeId ? ' active' : ''}`} data-st-pick=${item.id}
         @click=${() => { closeModal(); settingsGo(item.id); }}>${item.title}${item.external ? ' ↗' : ''}</button>`))}</div>`,
   });
   render(html`<button class="settings-nav-pick" id="st-pick" @click=${pick}>
@@ -275,8 +275,8 @@ function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
     ${allowed.map(item => {
     if (item.group) return html`<div class="nav-group">${item.group}</div>`;
     const c = counters[item.id];
-    return html`<button class=${`nav-item${item.id === settingsUI.screen ? ' active' : ''}`} data-st=${item.id} title=${item.title}
-      aria-current=${item.id === settingsUI.screen ? 'page' : nothing}
+    return html`<button class=${`nav-item${item.id === activeId ? ' active' : ''}`} data-st=${item.id} title=${item.title}
+      aria-current=${item.id === activeId ? (current?.navParent ? 'location' : 'page') : nothing}
       @click=${() => settingsGo(item.id)}>
       <svg viewBox="0 0 24 24" aria-hidden="true">${SETTINGS_ICONS[item.icon] || nothing}</svg>
       <span>${item.title}${item.external ? ' ↗' : ''}</span>
@@ -288,7 +288,7 @@ function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
 }
 const navCache = { health: null, errors: 0 };
 
-export function settingsGo(id, { tab, section } = {}) {
+export function settingsGo(id, { tab, section, focus = false } = {}) {
   const item = settingsScreens().find(s => s.id === id);
   if (!item) return;
   if (item.perm && !can(item.perm)) { toast(`Нет права на экран «${item.title}»`, 'warn'); return; }
@@ -296,7 +296,7 @@ export function settingsGo(id, { tab, section } = {}) {
   const show = () => {
     if (id === settingsUI.screen && !tab && section && focusSettingsSection($('#st-body'), section)) return;
     settingsUI.screen = id;
-    settingsRenderScreen({ tab, section });
+    settingsRenderScreen({ tab, section, focus });
   };
   const previous = settingsScreens().find(s => s.id === settingsUI.screen);
   if (id !== settingsUI.screen && !item.preservesDraft && !previous?.preservesDraft && settingsDirty()) {
@@ -331,7 +331,10 @@ export function closedPeriodText(lc, { recalcNote = true } = {}) {
 let settingsRenderGen = 0;
 
 function focusSettingsSection(host, section) {
-  const target = host?.querySelector(`#${CSS.escape(section)}`);
+  return focusSettingsTarget(host?.querySelector(`#${CSS.escape(section)}`));
+}
+
+function focusSettingsTarget(target) {
   if (!target) return false;
   if (target.tabIndex < 0) target.tabIndex = -1;
   target.focus({ preventScroll: true });
@@ -339,7 +342,7 @@ function focusSettingsSection(host, section) {
   return true;
 }
 
-export async function settingsRenderScreen({ tab, section } = {}) {
+export async function settingsRenderScreen({ tab, section, focus = false } = {}) {
   const gen = ++settingsRenderGen;
   const old = $('#st-body');
   if (!old) return;
@@ -371,7 +374,8 @@ export async function settingsRenderScreen({ tab, section } = {}) {
   }
   if (gen !== settingsRenderGen || !visible()) return;
   settingsUpdateDraftBars();
-  if (section) focusSettingsSection(body, section);
+  if (section && focusSettingsSection(body, section)) return;
+  if (focus) focusSettingsTarget((tab && body.querySelector('[aria-pressed="true"]')) || body.querySelector('h2'));
 }
 
 /* Черновик версии справочников: одна плавающая панель на всех экранах, где он есть. */
@@ -398,7 +402,7 @@ export function settingsDraftBarView() {
     <span class="spacer"></span>
     <button class="btn btn-sm" data-draft-diff data-draft-act disabled @click=${draftDiff}>Что изменилось</button>
     <button class="btn btn-sm" data-draft-reset data-draft-act disabled @click=${draftReset}>Сбросить</button>
-    <button class="btn btn-sm btn-primary" data-draft-publish data-draft-act disabled @click=${() => settingsPublishModal()}>Опубликовать версию…</button>
+    <button class="btn btn-sm btn-primary" data-draft-publish data-draft-act disabled @click=${() => settingsPublishModal()}>Опубликовать с даты…</button>
   </div>`;
 }
 
@@ -604,9 +608,13 @@ export function settingsHealthBannerView(health) {
     <b>${errors.length
       ? `${errors.length} ${plural(errors.length, 'ошибка', 'ошибки', 'ошибок')} конфигурации — расчёт остановится`
       : `${warns.length} ${plural(warns.length, 'предупреждение', 'предупреждения', 'предупреждений')}`}</b>
-    <ul>${checks.slice(0, 12).map(c => html`<li>
-      <span>${c.level === 'error' ? '⛔' : '⚠'} ${c.text}</span>
-      <button data-go=${c.screen} @click=${() => settingsGo(c.screen)}>${settingsTitle(c.screen) || c.screen} →</button></li>`)}
+    <ul>${checks.slice(0, 12).map(c => {
+      const tab = c.code === 'APP-SVC-NO-CHANNEL' ? 'services' : undefined;
+      const title = tab ? 'Открыть службы' : settingsTitle(c.screen);
+      return html`<li><span>${c.level === 'error' ? '⛔' : '⚠'} ${c.text}</span>
+        ${title && settingsScreenAllowed(c.screen) ? html`<button data-go=${c.screen}
+          @click=${() => settingsGo(c.screen, { tab })}>${title} →</button>` : nothing}</li>`;
+    })}
       ${checks.length > 12 ? html`<li><span>… и ещё ${checks.length - 12}</span></li>` : nothing}</ul></div>`;
 }
 
@@ -617,9 +625,13 @@ function settingsSearchIndex() {
   const out = [];
   const screens = settingsScreens().filter(s => s.id && (!s.perm || can(s.perm)));
   const allowed = new Set(screens.map(s => s.id));
-  screens.forEach(s => out.push({
+  screens.filter(s => !s.navParent).forEach(s => out.push({
     title: s.title, hint: s.external ? 'отдельная вкладка приложения' : 'под-раздел настроек',
     screen: s.id, external: s.external || null }));
+  if (allowed.has('access') && can('tasks.rules') && state.user?.role === 'admin' && !state.user.impersonated) {
+    out.push({ title: 'Правила задач', hint: 'Кто может ставить задачи', keywords: 'назначение задач исполнителям',
+      screen: 'access', tab: 'task-rules' });
+  }
   const p = settingsPayload();
   if (p) {
     Object.keys(p.day_code_policy || {}).forEach(c => out.push({
@@ -631,7 +643,7 @@ function settingsSearchIndex() {
     Object.keys(p.weights || {}).forEach(k => out.push({
       title: `Вес кода УТ «${k}» = ${p.weights[k]}`, hint: 'переработка и банк часов', screen: 'calc' }));
     (p.groups || []).forEach(g => out.push({ title: `Группа «${g}»`, hint: 'группы сотрудников', screen: 'groups' }));
-    out.push({ title: 'Лимит опоздания', hint: `${p.late_limit_minutes} мин`, screen: 'calc', section: 'cl-late' });
+    out.push({ title: 'Лимит опоздания', keywords: 'опоздание ранний уход', hint: `${p.late_limit_minutes} мин`, screen: 'calc', section: 'cl-late' });
     out.push({ title: 'Шаг расчёта', hint: `${p.step_minutes} мин`, screen: 'calc', section: 'cl-step' });
     out.push({ title: 'Период расчёта', hint: settingsGranularityText(p.period_granularity), screen: 'calc', section: 'cl-gran' });
     out.push({ title: 'Часовой пояс', hint: String(p.tz || ''), screen: 'calc', section: 'cl-tz' });
@@ -642,6 +654,8 @@ function settingsSearchIndex() {
   /* Справочники группы «Объект» — статические записи: содержимое
      экраны подгружают сами, а найти их поиском можно уже отсюда. */
   out.push(
+    { title: 'Каналы доставки', hint: 'Telegram и почта', keywords: 'рассылка сообщения уведомления smtp',
+      screen: 'notify', section: 'notify-channels' },
     { title: 'Зоны ночного обхода', hint: 'справочник обхода: зоны, объекты', screen: 'night', tab: 'areas' },
     { title: 'Чек-листы зон', hint: 'шаблон зоны и индивидуальные пункты объекта', screen: 'night', tab: 'items' },
     { title: 'Ответственные службы', hint: 'получатели недостатков: чат и почта', screen: 'night', tab: 'services' },
@@ -662,9 +676,8 @@ function settingsSearchPalette() {
   const index = settingsSearchIndex();
   openModal({
     title: 'Поиск по настройкам', wide: true,
-    subtitle: `${index.length} ${plural(index.length, 'пункт', 'пункта', 'пунктов')} · экраны, справочники, правила, смены`,
     body: html`<div class="search-palette">
-      <input type="search" id="sp-q" placeholder="например: переработки, окно, лимит, Смена 1…" autocomplete="off">
+      <input type="search" id="sp-q" aria-label="Что найти" placeholder="Например, опоздание или правила задач" autocomplete="off">
       <div class="res" id="sp-res"></div></div>`,
     onMount(m) {
       const q = m.querySelector('#sp-q'), res = m.querySelector('#sp-res');
@@ -673,7 +686,7 @@ function settingsSearchPalette() {
       const pick = x => {
         if (!x) return;
         closeModal();
-        if (x.screen !== settingsUI.screen || x.tab || x.section) settingsGo(x.screen, x);
+        settingsGo(x.screen, { ...x, focus: true });
       };
       const draw = () => render(list.length ? html`${list.slice(0, 40).map((x, i) => html`<button data-i=${i} class=${i === sel ? 'sel' : ''}
           @click=${() => pick(x)}>
@@ -681,9 +694,12 @@ function settingsSearchPalette() {
           <small>${settingsTitle(x.screen) || ''}${x.external ? ' ↗' : ''}</small></button>`)}`
         : html`<p class="hint" style="padding:10px">Ничего не найдено</p>`, res);
       const filter = () => {
-        const s = q.value.trim().toLowerCase();
-        list = !s ? index : index.filter(x =>
-          `${x.title} ${x.hint || ''} ${settingsTitle(x.screen) || ''}`.toLowerCase().includes(s));
+        const normalize = value => value.toLowerCase().replaceAll('ё', 'е');
+        const words = normalize(q.value).trim().split(/\s+/).filter(Boolean);
+        list = index.filter(x => {
+          const text = normalize([x.title, x.hint, x.keywords, settingsTitle(x.screen)].join(' '));
+          return words.every(word => text.includes(word));
+        });
         sel = 0;
         draw();
       };

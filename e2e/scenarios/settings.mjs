@@ -95,16 +95,16 @@ const $ = s => window.document.querySelector(s);
     });
     const navIds = $$('#st-nav [data-st]').map(b => b.dataset.st);
     console.log('  под-экраны:', navIds.join(', '));
-    for (const id of ['overview', 'calc', 'pay', 'codes', 'groups', 'calendar', 'shifts', 'docs', 'system', 'expert']) {
+    for (const id of ['overview', 'calc', 'pay', 'codes', 'groups', 'calendar', 'shifts', 'docs', 'system', 'access', 'audit']) {
       check(`в под-навигации есть «${id}»`, navIds.includes(id));
     }
     check('hash-адрес экрана', window.location.hash === '#/settings/overview', window.location.hash);
   
     /* ── 1. Обзор: паспорт, здоровье, «вступит в силу» ── */
     console.log('\n1 · Обзор');
-    check('действующая версия справочников видна', /версия справочников|справочники по умолчанию/i.test(text('#st-body')));
+    check('действующие правила расчёта видны', /Правила расчёта.*Действуют/i.test(text('#st-body')));
     check('здоровье конфигурации отрисовано', !!$('.health', $('#st-body')) || /Конфигурация здорова/.test(text('#st-body')));
-    check('счётчики паспорта', /Шаг расчёта/.test(text('#st-body')) && /Кодов Табеля/.test(text('#st-body')));
+    check('запланированные изменения на обзоре', /Вступит в силу/.test(text('#st-body')));
     check('нет мусора в DOM', !/undefined|NaN|\[object Object\]/.test($('#st-body').innerHTML));
   
     /* ── 2. Правила оплаты: «Оплачиваются ли переработки» за 1 клик ── */
@@ -267,7 +267,8 @@ const $ = s => window.document.querySelector(s);
     check('«Электрокары»: кнопка возврата к операциям', !!$('#cd-to-cars'));
     await go('system');
     check('данные системы и версии', /Данные системы/.test(text('#st-body')) && /Версии справочников/.test(text('#st-body')));
-    await go('expert');
+    check('режим эксперта находится внутри системы', !navIds.includes('expert') && !!$('#st-body [data-go="expert"]'));
+    click($('#st-body [data-go="expert"]'));
     check('режим эксперта: JSON тот же конфигурации', await waitFor(() => !!$('#es-json')));
   
     /* ── 9. Поиск ⌘K ── */

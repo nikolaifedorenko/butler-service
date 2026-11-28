@@ -54,7 +54,8 @@ async function settingsScreenCalc(host) {
     const stepSec = (Number(d.step_minutes) || 15) * 60;
     render(html`
     ${settingsHeadView('Расчёт',
-      'Настройте период, округление, дневные и ночные часы и порядок учёта переработки.')}
+      edit ? 'Изменения попадут в расчёт после публикации с выбранной даты.'
+        : 'Только просмотр. Здесь видны действующие правила расчёта.')}
     ${settingsPanelView('Допустимое опоздание и ранний уход', html`
       <div style="display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap">
         <label class="field" style="margin:0;width:170px"><span>Допустимое отклонение, мин</span>
