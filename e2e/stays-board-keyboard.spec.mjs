@@ -9,8 +9,26 @@ async function board(page, user = 'admin') {
   return grid;
 }
 
-test('шахматка даёт одну остановку Tab и открывает выбранную стрелками бронь', async ({ page }) => {
+async function keyboardBoard(page) {
   const grid = await board(page);
+  // В последние дни месяца демо-брони видны только короткими отрезками.
+  // Берём следующий месяц, где видны целые брони и несколько броней в строке.
+  const nextMonth = await page.evaluate(() => {
+    const { attDate, year, month } = window.state;
+    const [todayYear, todayMonth, day] = attDate.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    if (year !== todayYear || month !== todayMonth || lastDay - day >= 7) return null;
+    return new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
+  });
+  if (nextMonth) {
+    await page.getByRole('button', { name: 'Следующий месяц' }).click();
+    await expect(grid.locator(`.sb-head [data-day="${nextMonth}"]`)).toBeVisible();
+  }
+  return grid;
+}
+
+test('шахматка даёт одну остановку Tab и открывает выбранную стрелками бронь', async ({ page }) => {
+  const grid = await keyboardBoard(page);
   const selected = grid.locator('button.sb-bar[tabindex="0"]');
   await expect(selected).toHaveCount(1);
   await page.locator('#view-stays .sb-exports summary').focus();
@@ -111,7 +129,7 @@ test('клавиатурный фокус возвращается к откры
 for (const [width, height] of [[320, 640], [390, 844]]) {
   test(`при ${width}px стрелки не прячут фокус под панелями шахматки`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    const grid = await board(page);
+    const grid = await keyboardBoard(page);
     const active = grid.locator('button.sb-bar[tabindex="0"]');
     await active.focus();
     for (let i = 0; i < 4; i++) {
