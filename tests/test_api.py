@@ -82,32 +82,33 @@ class TestApi(unittest.TestCase):
         self.assertEqual(edit.status_code, 403)
 
     def test_05_set_cell_and_see_it_in_grid(self):
+        from tests.conftest import isolated_employee
+
         # Целевая дата — «сегодня + 3 дня»; сетка запрашивается за МЕСЯЦ целевой даты.
         target = local_date() + dt.timedelta(days=3)
         date = target.isoformat()
-        emps = client.get("/api/employees").json()
-        emp = next(e for e in emps if e["full_name"].startswith("Иванов"))
-        r = client.put("/api/tabel/cell", json={
-            "employee_id": emp["id"], "date": date, "code": "Я", "hours": 12, "note": "тест"})
-        self.assertEqual(r.status_code, 200, r.text)
-        grid = client.get("/api/schedule", params={"year": target.year, "month": target.month}).json()
-        row = next(x for x in grid["rows"] if x["employee"]["id"] == emp["id"])
-        cell = row["cells"][date]
-        self.assertEqual(cell["tabel"]["code"], "Я")
-        self.assertEqual(cell["tabel"]["value"], "Я 12")
-        self.assertEqual(cell["tabel"]["note"], "тест")
-        # График генерируется из Табеля по окну CFG-WINDOWS (16.3)
-        gen = [x for x in cell["shifts"] if x["source"] == "generated"]
-        self.assertTrue(gen, "смена должна быть сгенерирована из Табеля")
-        self.assertIn(("08:00", "20:00"), [(x["start_hm"], x["end_hm"]) for x in gen])
-        # больничный: код без часов — смены нет
-        r = client.put("/api/tabel/cell", json={
-            "employee_id": emp["id"], "date": date, "code": "Б"})
-        self.assertEqual(r.status_code, 200, r.text)
-        grid = client.get("/api/schedule", params={"year": target.year, "month": target.month}).json()
-        row = next(x for x in grid["rows"] if x["employee"]["id"] == emp["id"])
-        self.assertEqual(row["cells"][date]["tabel"]["code"], "Б")
-        self.assertEqual(row["cells"][date]["shifts"], [])
+        with isolated_employee("Сотрудник для проверки табеля") as employee_id:
+            r = client.put("/api/tabel/cell", json={
+                "employee_id": employee_id, "date": date, "code": "Я", "hours": 12, "note": "тест"})
+            self.assertEqual(r.status_code, 200, r.text)
+            grid = client.get("/api/schedule", params={"year": target.year, "month": target.month}).json()
+            row = next(x for x in grid["rows"] if x["employee"]["id"] == employee_id)
+            cell = row["cells"][date]
+            self.assertEqual(cell["tabel"]["code"], "Я")
+            self.assertEqual(cell["tabel"]["value"], "Я 12")
+            self.assertEqual(cell["tabel"]["note"], "тест")
+            # График генерируется из Табеля по окну CFG-WINDOWS (16.3)
+            gen = [x for x in cell["shifts"] if x["source"] == "generated"]
+            self.assertTrue(gen, "смена должна быть сгенерирована из Табеля")
+            self.assertIn(("08:00", "20:00"), [(x["start_hm"], x["end_hm"]) for x in gen])
+            # больничный: код без часов — смены нет
+            r = client.put("/api/tabel/cell", json={
+                "employee_id": employee_id, "date": date, "code": "Б"})
+            self.assertEqual(r.status_code, 200, r.text)
+            grid = client.get("/api/schedule", params={"year": target.year, "month": target.month}).json()
+            row = next(x for x in grid["rows"] if x["employee"]["id"] == employee_id)
+            self.assertEqual(row["cells"][date]["tabel"]["code"], "Б")
+            self.assertEqual(row["cells"][date]["shifts"], [])
 
     def test_07_punch_flow_for_manager_herself(self):
         r = client.post("/api/punches", json={"kind": "IN"})

@@ -27,6 +27,7 @@ class Perm:
     section: str
     title: str
     roles: tuple[str, ...] = ADMIN_ONLY
+    admin_only: bool = False
 
 
 @dataclass(frozen=True)

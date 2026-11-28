@@ -218,7 +218,7 @@ if (e1.status !== 422 || !Array.isArray(e1.payload)) process.exit(2);
 const e2 = httpError({ message: 'Перехват области', area: 7 }, 409);
 if (e2.message !== 'Перехват области' || e2.payload.area !== 7 || e2.status !== 409) process.exit(3);
 const e3 = httpError('Период закрыт', 409);
-if (e3.message !== 'Период закрыт' || e3.status !== undefined) process.exit(4);
+if (e3.message !== 'Период закрыт' || e3.status !== undefined || e3.statusCode !== 409) process.exit(4);
 const e4 = httpError([], 422);
 if (e4.message !== 'Ошибка 422') process.exit(5);
 process.exit(0);

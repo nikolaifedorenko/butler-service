@@ -31,6 +31,7 @@ import { boardState, renderButlersBoard, renderDayBoard, renderOccupancyGrid } f
 import { filterPanelTemplate, STAYS_SORTS, staysSortRows } from './stays_filters.js';
 import { previewStaysPdf, printStaysBoard } from './stays_print.js';
 import { paletteRegister } from '../ui/palette.js';
+import { taskContextAction } from './task_context.js';
 
 registerModule({ views: { stays: enterStays, mystays: loadMyStays } });
 
@@ -780,6 +781,7 @@ export async function openReservationCard(rid, onChanged, { isCurrent = () => tr
       ${card.companions?.length ? html`<h4>Сопровождающие</h4>${card.companions.map(c => html`<div>${STAYS_COMPANION[c.kind] || c.kind} — ${c.description}</div>`)}` : nothing}
       ${card.logistics ? html`<h4>Логистика</h4>${card.logistics.length ? card.logistics.map(l => html`<div>${l.date ? dateRu(l.date) : ''} ${l.time} ${l.description}</div>`) : html`<span class="muted">нет</span>`}
         ${card.note ? html`<h4>Примечание</h4><p>${card.note}</p>` : nothing}` : nothing}
+      ${taskContextAction({ kind: 'reservation', reservation_id: rid, label: 'Бронь ' + (card.number || '#' + card.id) })}
       <h4>История изменений</h4>
       <div class="sb-history">${history.length ? history.map(h => html`<div><b>${h.ts.slice(0, 16).replace('T', ' ')}</b> · ${h.actor} · ${h.title}
         <div class="muted">${diffText(h.diff)}</div></div>`) : html`<span class="muted">записей нет</span>`}</div>`,

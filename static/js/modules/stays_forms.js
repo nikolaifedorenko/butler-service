@@ -14,6 +14,7 @@ import { html, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, optionView, textInput } from '../ui/form.js';
 import { guestPickContent, guestPickName } from '../ui/guest_picker.js';
 import { renderFamilyTree } from './stays_family.js';
+import { taskContextAction } from './task_context.js';
 import {
   STAYS_ESCORT_MODE, STAYS_SPECIAL_MARK, staysAddDays, staysFund, staysToday, staysWeight,
 } from './stays.js';
@@ -580,7 +581,9 @@ export async function openGuestCard(gid, onChanged, options = {}) {
       <div id="gc-history" class="sb-history">${g.stays.length ? g.stays.map(x => html`<div><b>${x.number || '#' + x.reservation_id}</b> · ${x.units.join(' → ') || 'без объекта'}
         · ${dateRu(x.date_from)}–${dateRu(x.date_to)} · ${STAYS_ROLE[x.role]} · ${x.status_title}
         ${x.butlers.length ? html`<div class="muted">вели: ${x.butlers.join(', ')}</div>` : nothing}</div>`) : html`<span class="muted">проживаний нет</span>`}</div>`,
-    footer: html`<button class="btn btn-ghost" data-close>${fromFamily ? 'К дереву' : 'Закрыть'}</button>${edit ? html`<button class="btn btn-primary" id="gc-edit">Изменить профиль</button>` : nothing}`,
+    footer: html`<button class="btn btn-ghost" data-close>${fromFamily ? 'К дереву' : 'Закрыть'}</button>
+      ${taskContextAction({ kind: 'guest', guest_id: gid, label: name })}
+      ${edit ? html`<button class="btn btn-primary" id="gc-edit">Изменить профиль</button>` : nothing}`,
     onMount(m) {
       $('[data-close]', m).onclick = closeDrawer;
       const content = m.firstElementChild;

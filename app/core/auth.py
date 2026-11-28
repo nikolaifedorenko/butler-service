@@ -28,6 +28,7 @@ class Principal:
     # права, проверенные гейтом require_perm, — для чтений в том же запросе; пусто — гейт не проходили
     gate_permissions: set[str] = field(default_factory=set)
     auth_context: str | None = None
+    gate_role: str | None = None  # код роли для матриц, заполняется require_perm
 
     @property
     def role(self) -> str:

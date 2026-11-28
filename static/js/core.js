@@ -291,7 +291,8 @@ function parseBody(text, status) {
    раньше он попадал в тост сырым JSON («[{"loc":["body","year"]…»). Теперь:
    «year: Input should be a valid integer» — поле и причина. Структурные 409
    ({message, …} — «перехват области», «всё равно закрыть?») сохраняют прежний
-   контракт: e.message = msg.message, e.payload/e.status для логики вызывающего. */
+   контракт: e.message = msg.message, e.payload/e.status для логики вызывающего.
+   statusCode доступен при любом формате ответа. */
 function httpError(msg, status) {
   if (msg && typeof msg === 'object') {
     if (Array.isArray(msg)) {
@@ -302,14 +303,14 @@ function httpError(msg, status) {
         return field ? `${field}: ${text}` : text;
       });
       const e = new Error(parts.filter(Boolean).join('; ') || `Ошибка ${status}`);
-      e.payload = msg; e.status = status;
+      e.payload = msg; e.status = status; e.statusCode = status;
       return e;
     }
     const e = new Error(msg.message || JSON.stringify(msg));
-    e.payload = msg; e.status = status;
+    e.payload = msg; e.status = status; e.statusCode = status;
     return e;
   }
-  return new Error(String(msg));
+  return Object.assign(new Error(String(msg)), { statusCode: status });
 }
 export async function api(path, opts = {}) {
   const started = auth;

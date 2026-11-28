@@ -87,6 +87,7 @@ forbidden_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 allow_indirect_imports = True
 
@@ -111,6 +112,7 @@ forbidden_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 allow_indirect_imports = True
 
@@ -135,6 +137,7 @@ forbidden_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 allow_indirect_imports = True
 
@@ -159,6 +162,7 @@ forbidden_modules =
     app.modules.notify
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 allow_indirect_imports = True
 
@@ -166,7 +170,7 @@ allow_indirect_imports = True
 name = Слои модулей: импорт только вниз, соседи по слою независимы (ADR-0013, раздел 5)
 type = layers
 layers =
-    app.modules.board | app.modules.settings
+    app.modules.board | app.modules.settings | app.modules.tasks
     app.modules.access | app.modules.docs | app.modules.employees | app.modules.stays
     app.modules.guests | app.modules.night
     app.modules.audit | app.modules.cars | app.modules.fund | app.modules.notify | app.modules.timesheet
@@ -193,6 +197,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     openpyxl
@@ -218,6 +223,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.access.domain
@@ -243,6 +249,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.audit.domain
@@ -268,6 +275,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.board.domain
@@ -293,6 +301,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.cars.domain
@@ -318,6 +327,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.docs.domain
@@ -343,6 +353,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.employees.domain
@@ -368,6 +379,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.exchange.domain
@@ -393,6 +405,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.fund.domain
@@ -418,6 +431,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.guests.domain
@@ -443,6 +457,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.jobs.domain
@@ -468,6 +483,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.night.domain
@@ -493,6 +509,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.notify.domain
@@ -518,6 +535,7 @@ source_modules =
     app.modules.notify
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.people.domain
@@ -543,6 +561,7 @@ source_modules =
     app.modules.notify
     app.modules.people
     app.modules.stays
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.settings.domain
@@ -568,11 +587,38 @@ source_modules =
     app.modules.notify
     app.modules.people
     app.modules.settings
+    app.modules.tasks
     app.modules.timesheet
 forbidden_modules =
     app.modules.stays.domain
     app.modules.stays.adapters
     app.modules.stays.interface
+allow_indirect_imports = True
+
+[importlinter:contract:tasks-private]
+name = R3: domain/adapters/interface tasks приватны
+type = forbidden
+source_modules =
+    app.modules.access
+    app.modules.audit
+    app.modules.board
+    app.modules.cars
+    app.modules.docs
+    app.modules.employees
+    app.modules.exchange
+    app.modules.fund
+    app.modules.guests
+    app.modules.jobs
+    app.modules.night
+    app.modules.notify
+    app.modules.people
+    app.modules.settings
+    app.modules.stays
+    app.modules.timesheet
+forbidden_modules =
+    app.modules.tasks.domain
+    app.modules.tasks.adapters
+    app.modules.tasks.interface
 allow_indirect_imports = True
 
 [importlinter:contract:timesheet-private]
@@ -594,6 +640,7 @@ source_modules =
     app.modules.people
     app.modules.settings
     app.modules.stays
+    app.modules.tasks
 forbidden_modules =
     app.modules.timesheet.domain
     app.modules.timesheet.adapters

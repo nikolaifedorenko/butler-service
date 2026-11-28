@@ -17,6 +17,7 @@ import { dataState } from '../ui/data_state.js';
 import { openOtNoteModal } from './me.js';
 import { openOwnReservationCard, openReservationCard, openTodayDayBoard } from './stays.js';
 import { guestPreferenceLabel } from './stays_forms.js';
+import { createTodayTasks } from './tasks.js';
 
 registerModule({ views: { today: loadToday } });
 
@@ -50,6 +51,9 @@ async function loadToday() {
   const blocks = Object.keys(paths).filter(key => paths[key]);
   const errors = new Set(), pending = new Set();
   const view = { busy: false, statusRevision: 0, cardRequest: 0, current, blocks, errors, pending, refresh };
+  if (owner.employee_id != null && can('tasks.view')) {
+    view.tasks = createTodayTasks({ current, draw: () => draw(view) });
+  }
 
   async function read(key) {
     const revision = view.statusRevision;
@@ -74,8 +78,9 @@ async function loadToday() {
     draw(view);
     await Promise.all(keysToRead.map(read));
   }
+  view.tasks?.refresh();
   await refresh();
-  if (current()) poll('today', refresh);
+  if (current()) poll('today', () => { refresh(); view.tasks?.refresh(); });
 }
 
 function draw(view) {
@@ -328,6 +333,7 @@ function screen(view) {
       ${state.user.role === 'supervisor' && can('stays.view') ? html`<div class="only-mobile today-day-link">
         <button class="btn" @click=${openTodayDayBoard}>Табло дня</button>
       </div>` : nothing}
+      ${view.tasks?.view() || nothing}
       ${allFailed ? loadError(view, 'all') : html`
         ${todayBlock(view, 'mine', mineBlocks)}
         ${todayBlock(view, 'board', boardBlock)}
