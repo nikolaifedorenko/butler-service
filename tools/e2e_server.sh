@@ -11,6 +11,12 @@ DB="${2:-e2e}"
 MODE="${3:-}"
 cd "$ROOT"
 export DEMO_SEED=1 DATABASE_URL="$(python3 "$HERE/scenario_db.py" "$DB")"
+# Сценарии проверяют сохранение секретов на свежей демо-базе.
+# Ключ этого запуска нужен только тестовому серверу.
+if [ -z "${NOTIFY_SECRET_KEY:-}" ]; then
+  NOTIFY_SECRET_KEY="$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+  export NOTIFY_SECRET_KEY
+fi
 APP_TZ="Europe/Moscow"
 if [ "$MODE" = "night" ]; then
   APP_TZ="$(python3 - <<'PY'
