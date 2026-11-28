@@ -16,6 +16,7 @@ from app.core.identity import Role, User
 from app.core.roles import ROLE_ADMIN
 from app.core.time import from_local, now, to_local
 from app.modules.people.application.catalog import Employee
+from app.modules.task_push.application.assignment import enqueue_assignment
 
 from ..adapters.orm import AssignmentRule, Task, TaskEvent
 from . import sources
@@ -172,7 +173,8 @@ def create(db: Session, principal: Principal, payload: TaskCreateIn) -> dict:
                 source_event_date=source.event_date if source else None)
     db.add(task)
     db.flush()
-    _event(db, task, principal, "created", f"Задача создана · исполнитель {access.targets[task.assignee_id]}")
+    event = _event(db, task, principal, "created", f"Задача создана · исполнитель {access.targets[task.assignee_id]}")
+    enqueue_assignment(db, task.id, task.assignee_id, assignment_id=event.id)
     return _detail(db, task, access)
 
 
@@ -200,7 +202,9 @@ def update(db: Session, principal: Principal, task_id: int, payload: TaskChangeI
     if changes:
         task.revision += 1
         for kind, message in changes:
-            _event(db, task, principal, kind, message)
+            event = _event(db, task, principal, kind, message)
+            if kind == "assigned":
+                enqueue_assignment(db, task.id, task.assignee_id, assignment_id=event.id)
     return _detail(db, task, access)
 
 

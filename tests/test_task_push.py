@@ -30,14 +30,7 @@ def subscription(label: str, **changes) -> dict:
 
 
 @pytest.fixture
-def push_enabled(monkeypatch, app_stack):
-    from app.core import permissions
-
-    # На отдельной ветке подписок каталог ещё не включает манифест «Задач».
-    if "tasks.view" not in permissions.ALL_KEYS:
-        monkeypatch.setattr(permissions, "ALL_KEYS", [*permissions.ALL_KEYS, "tasks.view", "tasks.assign"])
-        for role in ["employee", "manager", "supervisor"]:
-            monkeypatch.setitem(permissions.ROLE_DEFAULTS, role, permissions.ROLE_DEFAULTS[role] | {"tasks.view"})
+def push_enabled(monkeypatch):
     monkeypatch.setitem(settings.__dict__, "task_push_vapid_private_key", SecretStr(b64(b"\x01" * 32)))
     monkeypatch.setitem(settings.__dict__, "task_push_vapid_subject", "mailto:push@example.org")
 
@@ -336,10 +329,64 @@ def test_task_permission_controls_registration_but_not_revocation(employee_clien
         assert employee_client.request("DELETE", SUBSCRIPTION, json={"endpoint": payload["endpoint"]}).status_code == 204
         db.add(allowed)
         db.commit()
-        assert employee_client.get(CONFIG).json()["enabled"] is True
-        assert employee_client.put(SUBSCRIPTION, json=payload).status_code == 204
+        assert employee_client.get(CONFIG).json() == {"enabled": False, "public_key": None}
+        assert employee_client.put(SUBSCRIPTION, json=payload).status_code == 403
     finally:
         db.delete(denied)
         if allowed.id is not None:
             db.delete(allowed)
         db.commit()
+
+
+def test_real_tasks_enqueue_only_current_assignment_delivery(
+    db, admin_client, manager_client, push_device, monkeypatch,
+):
+    from importlib import import_module
+
+    from sqlalchemy import select
+
+    from app.core.manifest import registered
+    from app.modules.jobs.adapters.orm import Job
+    from app.modules.task_push.application import assignment
+
+    first_employee, _ = push_device
+    second_employee = manager_client.get("/api/auth/me").json()["user"]["employee_id"]
+    second_device = subscription("second-assignee")
+    assert manager_client.put(SUBSCRIPTION, json=second_device).status_code == 204
+
+    tasks = "/api/tasks"
+    created = admin_client.post(tasks, json={
+        "title": "Проверить готовность",
+        "assignee_id": first_employee,
+        "due_at": "2099-01-01T12:00:00",
+    })
+    assert created.status_code == 200
+    task = created.json()
+    url = f'{tasks}/{task["id"]}'
+    assert admin_client.post(f"{url}/comments", json={"text": "Уточнить детали"}).status_code == 200
+    changed = admin_client.patch(url, json={"status": "in_progress", "revision": task["revision"]}).json()
+    reassigned = admin_client.patch(url, json={
+        "assignee_id": second_employee, "revision": changed["revision"],
+    }).json()
+    reassigned_back = admin_client.patch(url, json={
+        "assignee_id": first_employee, "revision": reassigned["revision"],
+    }).json()
+    assert admin_client.patch(url, json={
+        "assignee_id": first_employee, "revision": reassigned_back["revision"],
+    }).status_code == 200
+
+    jobs = list(db.scalars(select(Job).where(Job.name == assignment.ASSIGNMENT_JOB).order_by(Job.id)))
+    assert [job.payload["assignee_id"] for job in jobs] == [first_employee, second_employee, first_employee]
+    assert [entry["id"] for entry in reassigned_back["history"] if entry["kind"] in ("created", "assigned")] == [
+        job.payload["assignment_id"] for job in jobs
+    ]
+
+    sent = []
+    monkeypatch.setattr(assignment, "send_push", lambda endpoint, *args: sent.append(endpoint) or 201)
+    spec = next(spec for module in registered() for spec in module.jobs if spec.name == assignment.ASSIGNMENT_JOB)
+    path, name = spec.handler.split(":")
+    handler = getattr(import_module(path), name)
+    for job in jobs:
+        handler(db, job.payload)
+
+    assert sent == [push_device[1]["endpoint"]]

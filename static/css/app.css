@@ -1516,3 +1516,12 @@ tr.fund-retired td .badge { text-decoration: none; }
   .task-mine-row { grid-template-columns: minmax(0, 1fr); }
   .task-mine-row [data-my-task-progress] { justify-self: start; }
 }
+
+.task-push-settings { margin-block-end: var(--space-3); }
+.task-push-settings summary {
+  width: fit-content;
+  min-height: var(--target-touch);
+  align-content: center;
+  color: var(--brand-fg-strong);
+  cursor: pointer;
+}

@@ -35,3 +35,17 @@ test('ссылка из push сохраняется после входа с р�
   await page.locator('#login-form button[type=submit]').click();
   await expect(drawer(page)).toBeVisible();
 });
+
+test('сотрудник находит настройки уведомлений в личном списке задач', async ({ page }) => {
+  await stubTask(page);
+  await page.route('**/api/task-push/config', route => route.fulfill({
+    json: { enabled: false, public_key: null },
+  }));
+  await login(page, 'ivanov');
+  await page.getByRole('button', { name: 'Все мои задачи', exact: true }).click();
+  const settings = page.locator('#view-tasks details').filter({ hasText: 'Уведомления о задачах' });
+  await settings.getByText('Уведомления о задачах', { exact: true }).click();
+  await expect(settings.getByText('Уведомления о задачах недоступны.')).toBeVisible();
+  await expect(settings.getByRole('button', { name: 'Включить уведомления о задачах' })).toBeDisabled();
+  await expect(page.locator('#view-tasks').getByRole('button', { name: /Подготовить поздравление/ })).toBeVisible();
+});

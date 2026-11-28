@@ -26,7 +26,7 @@ def eligible(principal: Principal) -> bool:
 
 
 def has_task_access(db: Session, user_id: int, role: str) -> bool:
-    return bool({"tasks.view", "tasks.assign"} & effective_permissions(db, user_id, role))
+    return "tasks.view" in effective_permissions(db, user_id, role)
 
 
 def _owner(principal: Principal) -> tuple[int, int, int]:

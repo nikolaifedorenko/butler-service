@@ -1,6 +1,7 @@
 import { can, navigate, registerModule } from '../app.js';
 import { $, api, authContextIsCurrent, authContextSnapshot, loadGenerationFor, state, subscribeAuthContext } from '../core.js';
 import { dataState } from '../ui/data_state.js';
+import { mountTaskPush } from './task_push.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { openTaskDetails, openTaskForm, taskDeadline, taskStatus, taskStatuses } from './tasks_cards.js';
 
@@ -131,6 +132,9 @@ function loadTasks() {
           @click=${() => openTaskForm({ onSaved: refresh, returnFocusTo: () => $('[data-new-task]', host) || heading() })}>Новая задача</button>`
         : canAssignTasks() ? html`<button type="button" class="btn" @click=${() => navigate('tasks')}>Командные задачи</button>` : nothing}
       </header>
+      ${state.user?.employee_id != null && !state.user.impersonated ? html`<details class="task-push-settings">
+        <summary>Уведомления о задачах</summary><div data-task-push></div>
+      </details>` : nothing}
       ${data ? taskFilters(filters, people, team, update) : nothing}
       ${error ? dataState('error', 'Не удалось загрузить задачи.', html`<button type="button" class="btn btn-sm"
         @click=${refresh}>Повторить</button>`) : nothing}
@@ -139,6 +143,7 @@ function loadTasks() {
         : dataState('empty', Object.values(filters).some(Boolean) ? 'Задач по выбранным фильтрам нет' : 'Задач пока нет'))
         : error ? nothing : dataState('loading', 'Загружаем задачи…')}
     </div>`, mount(host));
+    mountTaskPush($('[data-task-push]', host));
   }
 
   refresh();
