@@ -17,8 +17,11 @@ test('поиск приводит к правилам задач, лимиту �
   await settings(page);
   for (const words of ['правила задач', 'кто может ставить задачи']) {
     const result = await search(page, words);
-    await result.getByRole('button', { name: /Правила задач/ }).click();
-    await expect(page.locator('#view-access [data-t=task-rules]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(result.getByRole('button', { name: /Правила задач/ })).toBeVisible();
+    await page.keyboard.press('Enter');
+    const rules = page.locator('#view-access [data-t=task-rules]');
+    await expect(rules).toHaveAttribute('aria-pressed', 'true');
+    await expect(rules).toBeFocused();
   }
   let result = await search(page, 'опоздание');
   await result.getByRole('button', { name: /Лимит опоздания/ }).click();
@@ -47,4 +50,23 @@ test('обзор старшего батлера предлагает просм
   await page.locator('[data-st-pick=system]').click();
   await page.getByRole('button', { name: 'Режим эксперта (JSON)' }).click();
   await expect(page).toHaveURL(/#\/settings\/expert$/);
+});
+
+
+test('система показывает изменения настроек без ссылки на недоступный журнал', async ({ page }) => {
+  await page.route('**/api/auth/me', async route => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const me = await response.json();
+    return route.fulfill({ response, json: { ...me, permissions: me.permissions.filter(perm => perm !== 'audit.view') } });
+  });
+  await page.route('**/api/engine-settings/health', async route => {
+    const response = await route.fetch();
+    const health = await response.json();
+    return route.fulfill({ response, json: { ...health, recent: [{ title: 'Расчёт обновлён' }] } });
+  });
+  await settings(page);
+  await page.locator('#st-nav [data-st=system]').click();
+  await expect(page.getByText('Расчёт обновлён')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Весь журнал аудита/ })).toHaveCount(0);
 });

@@ -65,7 +65,8 @@ async function settingsScreenSystem(host) {
     ${settingsPanelView('Изменения настроек за 30 дней', health?.recent?.length
       ? html`${health.recent.map(r => html`<div class="kv"><span class="k">${stamp(r.ts)} · ${r.actor || '—'}</span>
           <span class="v" style="text-align:left;font-weight:600">${r.title || "Изменение настроек"}</span></div>`)}
-        <div style="margin-top:10px"><button class="btn btn-sm btn-ghost" data-nav="audit" @click=${() => settingsGo('audit')}>Весь журнал аудита →</button></div>`
+        ${can('audit.view') ? html`<div style="margin-top:10px"><button class="btn btn-sm btn-ghost" data-nav="audit"
+          @click=${() => settingsGo('audit')}>Весь журнал аудита →</button></div>` : nothing}`
       : html`<p class="hint" style="margin:0">Изменений не было.</p>`)}
     ${settingsPanelView('Диагностика и права', html`
       <div class="grid-2">

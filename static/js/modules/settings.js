@@ -281,7 +281,7 @@ function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
 }
 const navCache = { health: null, errors: 0 };
 
-export function settingsGo(id, { tab, section } = {}) {
+export function settingsGo(id, { tab, section, focus = false } = {}) {
   const item = settingsScreens().find(s => s.id === id);
   if (!item) return;
   if (item.perm && !can(item.perm)) { toast(`Нет права на экран «${item.title}»`, 'warn'); return; }
@@ -289,7 +289,7 @@ export function settingsGo(id, { tab, section } = {}) {
   const show = () => {
     if (id === settingsUI.screen && !tab && section && focusSettingsSection($('#st-body'), section)) return;
     settingsUI.screen = id;
-    settingsRenderScreen({ tab, section });
+    settingsRenderScreen({ tab, section, focus });
   };
   if (settingsDirty() && id !== settingsUI.screen) {
     confirmDialog('Черновик не опубликован',
@@ -323,7 +323,10 @@ export function closedPeriodText(lc, { recalcNote = true } = {}) {
 let settingsRenderGen = 0;
 
 function focusSettingsSection(host, section) {
-  const target = host?.querySelector(`#${CSS.escape(section)}`);
+  return focusSettingsTarget(host?.querySelector(`#${CSS.escape(section)}`));
+}
+
+function focusSettingsTarget(target) {
   if (!target) return false;
   if (target.tabIndex < 0) target.tabIndex = -1;
   target.focus({ preventScroll: true });
@@ -331,7 +334,7 @@ function focusSettingsSection(host, section) {
   return true;
 }
 
-export async function settingsRenderScreen({ tab, section } = {}) {
+export async function settingsRenderScreen({ tab, section, focus = false } = {}) {
   const gen = ++settingsRenderGen;
   const old = $('#st-body');
   if (!old) return;
@@ -360,7 +363,8 @@ export async function settingsRenderScreen({ tab, section } = {}) {
   }
   if (gen !== settingsRenderGen) return;   // пока ждали, открыли другой экран — не мешаем
   settingsUpdateDraftBars();
-  if (section) focusSettingsSection(body, section);
+  if (section && focusSettingsSection(body, section)) return;
+  if (focus) focusSettingsTarget((tab && body.querySelector('[aria-pressed="true"]')) || body.querySelector('h2'));
 }
 
 /* Черновик версии справочников: одна плавающая панель на всех экранах, где он есть. */
@@ -671,7 +675,7 @@ function settingsSearchPalette() {
       const pick = x => {
         if (!x) return;
         closeModal();
-        if (x.screen !== settingsUI.screen || x.tab || x.section) settingsGo(x.screen, x);
+        settingsGo(x.screen, { ...x, focus: true });
       };
       const draw = () => render(list.length ? html`${list.slice(0, 40).map((x, i) => html`<button data-i=${i} class=${i === sel ? 'sel' : ''}
           @click=${() => pick(x)}>
