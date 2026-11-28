@@ -83,3 +83,22 @@ test('заполненный SMTP с нечитаемым паролем тре�
   await expect(email).toContainText('Введите пароль заново');
   await expect(email).not.toContainText('Настроена');
 });
+
+for (const { input, save, field, confirmation } of [
+  { input: '#nt-token', save: '#nt-save', field: 'notify_telegram_token', confirmation: 'Настройки Telegram сохранены' },
+  { input: '#ne-pass', save: '#ne-save', field: 'notify_smtp_password', confirmation: 'Настройки почты сохранены' },
+]) {
+  test(`поле ${field} очищается после успешного сохранения`, async ({ page }) => {
+    await login(page, 'admin');
+    await page.route('**/api/notify/config', route => route.request().method() === 'PUT'
+      ? route.fulfill({ json: { changed: [field] } })
+      : route.continue());
+    await page.evaluate(() => window.navigate('settings'));
+    await page.locator('#st-nav [data-st=notify]').click();
+    const secret = page.locator(input);
+    await secret.fill('browser-test-1234');
+    await page.locator(save).click();
+    await expect(page.getByText(confirmation)).toBeVisible();
+    await expect(secret).toHaveValue('');
+  });
+}
