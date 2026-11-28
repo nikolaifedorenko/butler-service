@@ -13,7 +13,7 @@ import {
   settingsPanelView, settingsRenderScreen, settingsUI, settingsUpdateDraftBars,
 } from './settings.js';
 
-registerModule({ screens: { system: { render: settingsScreenSystem, icon: 'gear' }, expert: { render: settingsScreenExpert, icon: 'code' } } });
+registerModule({ screens: { system: { render: settingsScreenSystem, icon: 'gear' }, expert: { render: settingsScreenExpert, icon: 'code', hiddenFromNav: true } } });
 
 /* ══════════════════════════════════════════════════════════════════════
    ЭКРАН «СИСТЕМА» — данные, версии и откат, аудит настроек, диагностика, права

@@ -6,11 +6,10 @@
 import { can, registerModule } from '../app.js';
 import { api, closeModal, dateRu, openModal, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { fmtGdValue } from './dicts.js';
 import { settingsCodeModal, settingsWindowModal } from './settings_codes.js';
 import { settingsResolverModal, settingsWizard } from './settings_pay.js';
 import {
-  SETTINGS_MODS, settingsDiffModal, settingsDraftBarView, settingsEngine, settingsGo, settingsHeadView,
+  settingsDiffModal, settingsDraftBarView, settingsEngine, settingsGo, settingsHeadView,
   settingsHealth, settingsHealthBannerView, settingsPanelView, settingsUI,
 } from './settings.js';
 
@@ -22,41 +21,22 @@ registerModule({ screens: { overview: { render: settingsScreenOverview, icon: 'h
    ЭКРАН «ОБЗОР» — паспорт объекта: что действует, здорово ли, что вступит в силу
    ══════════════════════════════════════════════════════════════════════ */
 async function settingsScreenOverview(host) {
-  const [health, engine] = await Promise.all([settingsHealth(), settingsEngine()]);
+  const [health] = await Promise.all([settingsHealth(), settingsEngine()]);
   const v = health?.version || {};
-  const s = health?.stats || {};
-  const p = engine?.active?.payload || {};
   const upcoming = health?.upcoming || [];
   const recent = health?.recent || [];
   const go = id => () => settingsGo(id);
 
   render(html`
-    ${settingsHeadView('Обзор', 'Действующие настройки и предстоящие изменения.',
-      html`<button class="btn btn-sm" id="ov-versions" @click=${() => settingsVersionsModal()}>История версий</button>
-       <button class="btn btn-sm" id="ov-compare" @click=${() => settingsCompareWithPrevious()}>Сравнить с предыдущей</button>`)}
-    ${settingsPanelView('', html`
-      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-        <div style="flex:1;min-width:260px">
-          <div class="panel-title" style="margin-bottom:6px">Действующая версия справочников</div>
-          <div style="font-family:var(--font-display);font-size:21px">
-            ${v.id ? `Действует с ${dateRu(v.valid_from)}` : 'Справочники по умолчанию'}</div>
-          <div class="hint" style="margin-top:4px">${v.created_by || '—'}${v.created_at
-            ? ` · ${stamp(v.created_at)}` : ''}${v.note ? ` · «${v.note}»` : ''}</div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-sm btn-primary" id="ov-calc" @click=${go('calc')}>Настроить расчёт</button>
-          <button class="btn btn-sm" id="ov-system" @click=${go('system')}>Версии и откат</button>
-        </div>
-      </div>`)}
+    ${settingsHeadView('Обзор', 'Действующие настройки и предстоящие изменения.')}
     ${settingsHealthBannerView(health)}
-    <div class="stat-grid">
-      <div class="stat"><div class="k">Шаг расчёта</div><div class="v">${s.step_minutes ?? '—'} <small>мин</small></div></div>
-      <div class="stat info"><div class="k">Период</div><div class="v" style="font-size:19px">${s.period_granularity === 'half_month' ? 'полмесяца' : 'месяц'}</div></div>
-      <div class="stat"><div class="k">Лимит опоздания</div><div class="v">${s.late_limit_minutes ?? '—'} <small>мин</small></div></div>
-      <div class="stat"><div class="k">Кодов Табеля</div><div class="v">${s.codes ?? 0}</div></div>
-      <div class="stat"><div class="k">Окон (значений)</div><div class="v">${s.windows ?? 0}</div></div>
-      <div class=${`stat ${s.rules_active ? 'warn' : ''}`}><div class="k">Переопределений в месяце</div><div class="v">${s.rules_active ?? 0}</div></div>
-    </div>
+    ${settingsPanelView('Правила расчёта', html`
+      <p class="hint">${v.id ? `Действуют с ${dateRu(v.valid_from)}` : 'Действуют настройки по умолчанию.'}</p>
+      <div class="sb-line">
+        <button class="btn btn-sm btn-primary" id="ov-calc" @click=${go('calc')}>${can('settings.edit') ? 'Настроить расчёт' : 'Посмотреть расчёт'}</button>
+        <button class="btn btn-sm" id="ov-versions" @click=${() => settingsVersionsModal()}>История версий</button>
+        <button class="btn btn-sm btn-ghost" id="ov-compare" @click=${() => settingsCompareWithPrevious()}>Сравнить с предыдущей</button>
+      </div>`)}
     <div class="grid-2">
       ${settingsPanelView('Вступит в силу', upcoming.length
         ? upcoming.map(u => html`<div class="kv"><span class="k">${dateRu(u.date)} · ${u.kind === 'version' ? 'справочники' : 'правило'}</span>
@@ -66,25 +46,9 @@ async function settingsScreenOverview(host) {
       ${settingsPanelView('Изменения за 30 дней', recent.length
         ? html`${recent.map(r => html`<div class="kv"><span class="k">${stamp(r.ts)} · ${r.actor || '—'}</span>
             <span class="v" style="text-align:left;font-weight:600">${r.title || "Изменение настроек"}</span></div>`)}
-          <div style="margin-top:10px"><button class="btn btn-sm btn-ghost" data-go="audit" @click=${go('audit')}>Весь журнал аудита →</button></div>`
+          ${can('audit.view') ? html`<button class="btn btn-sm btn-ghost" data-go="audit" @click=${go('audit')}>Весь журнал аудита →</button>` : nothing}`
         : html`<p class="hint" style="margin:0">За последние 30 дней настройки не менялись.</p>`)}
     </div>
-    ${settingsPanelView('Что включено сейчас', html`
-      <div class="grid-2">
-        <div>${SETTINGS_MODS.filter(m => m.name !== 'counts_in_ut').map(m => html`
-          <div class="kv"><span class="k">${m.title}</span>
-            <span class="v">${fmtGdValue(m.name, (s.global_defaults || {})[m.name])}
-              <span class="badge muted">глобально</span></span></div>`)}
-          <div class="kv"><span class="k">Учитываются ли часы в УТ</span>
-            <span class="v">по коду дня <button class="btn btn-sm btn-ghost" data-go="codes" @click=${go('codes')}>коды →</button></span></div>
-        </div>
-        <div>
-          <div class="kv"><span class="k">Часовой пояс</span><span class="v">${s.tz || p.tz || '—'}</span></div>
-          <div class="kv"><span class="k">Каскад гашения</span><span class="v" style="font-weight:600">банк → ${(p.cascade_order || []).join(' → ')}</span></div>
-          <div class="kv"><span class="k">Порядок размещения</span><span class="v" style="font-weight:600">${(p.placement_order || []).join(' → ')}</span></div>
-          <div class="kv"><span class="k">Группы</span><span class="v" style="font-weight:600">${(p.groups || []).join(', ')}</span></div>
-        </div>
-      </div>`)}
     ${settingsPanelView('Быстрые действия', html`
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${can('settings.edit') ? html`<button class="btn btn-sm" id="ov-wizard" @click=${() => settingsWizard()}>+ Переопределение правила</button>` : nothing}
