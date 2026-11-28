@@ -14,7 +14,7 @@ import { html, mount, nothing, render } from '../ui/html.js';
 
 state.accessTab = state.accessTab || 'roles';
 
-registerModule({ screens: { access: { icon: 'shield', render: renderAccess } } });
+registerModule({ screens: { access: { icon: 'shield', render: renderAccess, preservesDraft: true } } });
 
 function renderAccess(host, tab) {
   render(html`<div id="view-access"></div>`, mount(host));

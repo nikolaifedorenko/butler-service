@@ -204,21 +204,14 @@ function settingsScreenAllowed(id) {
   return !!item && !item.external && (!item.perm || can(item.perm));
 }
 
+let settingsShellData;
+
 export async function loadSettings() {
   const host = $('#view-settings');
   if (!host) return;
   const fresh = loadGenerationFor(host), auth = authContextSnapshot();
   const current = () => fresh() && authContextIsCurrent(auth) && state.view === 'settings';
   const route = location.hash.match(/^#\/settings\/([a-z_-]+)(?:\/([a-z_-]+))?$/);
-  render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, mount(host));
-  const [data, health] = can('settings.view')
-    ? await Promise.all([
-      api('/api/settings', { silent: true }).catch(() => null),
-      api('/api/engine-settings/health', { silent: true }).catch(() => null),
-    ]) : [null, null];
-  if (!current()) return;
-  settingsUI.data = data;
-  settingsUI.health = health;
   const fromHash = route?.[1];
   const screen = settingsScreenAllowed(fromHash) ? fromHash
     : (!route && settingsScreenAllowed(settingsUI.screen) ? settingsUI.screen : settingsScreens().find(s => s.id)?.id);
@@ -226,7 +219,18 @@ export async function loadSettings() {
   settingsUI.screen = screen;
   if (!settingsUI.calYear) { settingsUI.calYear = state.year; settingsUI.calMonth = state.month; }
 
-  const errors = (health?.checks || []).filter(c => c.level === 'error').length;
+  const ready = can('settings.view')
+    ? Promise.all([
+      api('/api/settings', { silent: true }).catch(() => null),
+      api('/api/engine-settings/health', { silent: true }).catch(() => null),
+    ]) : Promise.resolve([null, null]);
+  settingsShellData = ready.then(([data, health]) => {
+    if (!current()) return;
+    settingsUI.data = data;
+    settingsUI.health = health;
+    const errors = (health?.checks || []).filter(c => c.level === 'error').length;
+    settingsRenderNav(health, errors);
+  });
   render(html`
     <div class="page-head">
       <div><h2>Настройки</h2>
@@ -241,7 +245,7 @@ export async function loadSettings() {
       <nav class="settings-nav" id="st-nav" aria-label="Под-разделы настроек"></nav>
       <div class="settings-body" id="st-body"></div>
     </div>`, mount(host));
-  settingsRenderNav(health, errors);
+  settingsRenderNav(null, 0);
   await settingsRenderScreen({ tab: screen === fromHash ? route?.[2] : undefined });
 }
 
@@ -294,7 +298,8 @@ export function settingsGo(id, { tab, section } = {}) {
     settingsUI.screen = id;
     settingsRenderScreen({ tab, section });
   };
-  if (settingsDirty() && id !== settingsUI.screen) {
+  const previous = settingsScreens().find(s => s.id === settingsUI.screen);
+  if (id !== settingsUI.screen && !item.preservesDraft && !previous?.preservesDraft && settingsDirty()) {
     confirmDialog('Черновик не опубликован',
       'В справочниках есть несохранённые изменения. Перейти на другой экран и потерять черновик?',
       () => { settingsUI.draft = null; show(); },
@@ -353,15 +358,18 @@ export async function settingsRenderScreen({ tab, section } = {}) {
   settingsRenderNav();
   render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, mount(body));
   body.scrollTop = 0;
+  const current = () => gen === settingsRenderGen && body.isConnected && state.view === 'settings';
   try {
+    if (!item.preservesDraft) await settingsShellData;
+    if (!current()) return;
     await item.render(body, tab);
   } catch (e) {
-    if (gen === settingsRenderGen) {
+    if (current()) {
       console.error('экран настроек', item.id, e);
       settingsFail(body, e);
     }
   }
-  if (gen !== settingsRenderGen) return;   // пока ждали, открыли другой экран — не мешаем
+  if (!current()) return;
   settingsUpdateDraftBars();
   if (section) focusSettingsSection(body, section);
 }
