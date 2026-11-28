@@ -258,13 +258,16 @@ function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
     shifts: { n: (state.shiftTypes || []).filter(x => !x.archived).length },
     calendar: s.rules_upcoming ? { n: s.rules_upcoming } : null,
   };
-  const allowed = settingsScreens().filter(x => !x.hiddenFromNav);
+  const screens = settingsScreens();
+  const current = screens.find(item => item.id === settingsUI.screen);
+  const activeId = current?.navParent || current?.id;
+  const allowed = screens.filter(item => !item.navParent);
   /* телефон: вместо ленты из тридцати кнопок — одна кнопка с текущим экраном и список в окне */
   const pick = () => openModal({
     title: 'Раздел настроек',
     body: html`<div class="st-pick-list">${allowed.map(item => (item.group
       ? html`<div class="nav-group">${item.group}</div>`
-      : html`<button class=${`st-pick-item${item.id === settingsUI.screen ? ' active' : ''}`} data-st-pick=${item.id}
+      : html`<button class=${`st-pick-item${item.id === activeId ? ' active' : ''}`} data-st-pick=${item.id}
         @click=${() => { closeModal(); settingsGo(item.id); }}>${item.title}${item.external ? ' ↗' : ''}</button>`))}</div>`,
   });
   render(html`<button class="settings-nav-pick" id="st-pick" @click=${pick}>
@@ -272,8 +275,8 @@ function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
     ${allowed.map(item => {
     if (item.group) return html`<div class="nav-group">${item.group}</div>`;
     const c = counters[item.id];
-    return html`<button class=${`nav-item${item.id === settingsUI.screen ? ' active' : ''}`} data-st=${item.id} title=${item.title}
-      aria-current=${item.id === settingsUI.screen ? 'page' : nothing}
+    return html`<button class=${`nav-item${item.id === activeId ? ' active' : ''}`} data-st=${item.id} title=${item.title}
+      aria-current=${item.id === activeId ? (current?.navParent ? 'location' : 'page') : nothing}
       @click=${() => settingsGo(item.id)}>
       <svg viewBox="0 0 24 24" aria-hidden="true">${SETTINGS_ICONS[item.icon] || nothing}</svg>
       <span>${item.title}${item.external ? ' ↗' : ''}</span>
@@ -622,7 +625,7 @@ function settingsSearchIndex() {
   const out = [];
   const screens = settingsScreens().filter(s => s.id && (!s.perm || can(s.perm)));
   const allowed = new Set(screens.map(s => s.id));
-  screens.filter(s => !s.hiddenFromNav).forEach(s => out.push({
+  screens.filter(s => !s.navParent).forEach(s => out.push({
     title: s.title, hint: s.external ? 'отдельная вкладка приложения' : 'под-раздел настроек',
     screen: s.id, external: s.external || null }));
   if (allowed.has('access') && can('tasks.rules') && state.user?.role === 'admin' && !state.user.impersonated) {

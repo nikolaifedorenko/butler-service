@@ -13,7 +13,7 @@ import {
   settingsPanelView, settingsRenderScreen, settingsUI, settingsUpdateDraftBars,
 } from './settings.js';
 
-registerModule({ screens: { system: { render: settingsScreenSystem, icon: 'gear' }, expert: { render: settingsScreenExpert, icon: 'code', hiddenFromNav: true } } });
+registerModule({ screens: { system: { render: settingsScreenSystem, icon: 'gear' }, expert: { render: settingsScreenExpert, icon: 'code', navParent: 'system' } } });
 
 /* ══════════════════════════════════════════════════════════════════════
    ЭКРАН «СИСТЕМА» — данные, версии и откат, аудит настроек, диагностика, права
@@ -112,7 +112,7 @@ async function settingsScreenExpert(host) {
   render(html`
     ${settingsHeadView('Режим эксперта (JSON)',
       'Откройте справочники расчёта и правила периода.',
-      html`<button class="btn btn-sm" data-go="overview" @click=${() => settingsGo('overview')}>← Обзор</button>`)}
+      html`<button class="btn btn-sm" data-go="system" @click=${() => settingsGo('system')}>← Система</button>`)}
     <div class="panel" id="st-expert"></div>`, mount(host));
   await renderEngineSettings($('#st-expert', host));
 }
