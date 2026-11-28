@@ -68,3 +68,27 @@ test('форма задачи из брони открывается повер�
   await page.keyboard.press('Escape');
   await expect(button).toBeFocused();
 });
+
+test('ссылка из задачи возвращает к сохранённой дате события', async ({ page }) => {
+  await login(page, 'admin');
+  const eventDate = '2027-02-13';
+  const taskTitle = 'Согласовать поздравление на 13 февраля ' + Date.now();
+  const created = await page.evaluate(async ({ eventDate, taskTitle }) => {
+    const { api } = await import('/static/js/core.js');
+    const [assignee] = await api('/api/tasks/assignees');
+    return api('/api/tasks', { method: 'POST', body: {
+      title: taskTitle, assignee_id: assignee.id, due_at: eventDate + 'T18:00',
+      source: { kind: 'event', guest_id: 1, event_date: eventDate },
+    } });
+  }, { eventDate, taskTitle });
+  await page.route(url => url.pathname === '/api/stays/guest-events', route => route.fulfill({ json: {
+    month: new URL(route.request().url()).searchParams.get('month'), today: fixtureDate,
+    filters: { guest_details: true, vip_codes: [] }, events: [],
+  } }));
+  await page.locator('#sidenav [data-view=tasks]').click();
+  await page.locator(`[data-team-task="${created.id}"]`).click();
+  const requested = page.waitForRequest(req => new URL(req.url()).pathname === '/api/stays/guest-events');
+  await page.getByRole('dialog', { name: taskTitle, exact: true }).getByRole('button', { name: /^Событие/ }).click();
+  expect(new URL((await requested).url()).searchParams.get('month')).toBe('2027-02-01');
+  await expect(calendar(page).locator(`[data-ge-date="${eventDate}"]`)).toHaveAttribute('aria-pressed', 'true');
+});
