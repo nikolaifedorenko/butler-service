@@ -92,12 +92,13 @@ def test_misc2_resend_uses_saved_cc(db, monkeypatch):
 
     monkeypatch.setattr("app.modules.notify.application.dispatch.deliver", fake_deliver)
     row = NotifyDispatch(domain="night", ref_id=1, channel="email", target="to@example.com",
-                         subject="Тема", message="Текст", status="failed", error="smtp down",
+                         subject="Тема", message="Текст", status="sending", error="smtp down",
                          attempts=1,   # как в БД после первой (неудачной) отправки
                          cc=["copy1@example.com", "copy2@example.com"],
                          media=[])
     db.add(row)
     try:
+        db.flush()
         out = deliver_row(db, row, cfg=object())     # cfg-заглушка: deliver перехвачен
         assert captured["cc"] == ("copy1@example.com", "copy2@example.com")
         assert out.status == "sent" and out.external_id == "ext-guard-1"
