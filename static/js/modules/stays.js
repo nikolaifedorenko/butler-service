@@ -673,11 +673,19 @@ function gridTemplate(data, fund, byUnit, holdsBy, blocksBy, names) {
   const st = staysState.sort;
   const rows = staysSortRows(data.units, st, fund);
   const pathOf = u => (u.group_path.length ? u.group_path.map(String) : ['none']);
-  const under = {};
-  rows.forEach(u => pathOf(u).forEach(k => { (under[k] ||= []).push(u); }));
+  const groupCounts = {};
+  const expandedRoots = new Set();
+  for (const u of rows) {
+    const path = pathOf(u);
+    for (const key of path) groupCounts[key] = (groupCounts[key] || 0) + 1;
+    const root = path[0];
+    if (!expandedRoots.has(root) && u.categories.some(c => expanded.has(cats[c.category_id]?.kind_id))) {
+      expandedRoots.add(root);
+    }
+  }
   const open = (key, depth) => {
     if (key in staysState.collapsed) return !staysState.collapsed[key];
-    return depth > 0 || under[key].some(u => u.categories.some(c => expanded.has(cats[c.category_id]?.kind_id)));
+    return depth > 0 || expandedRoots.has(key);
   };
   const title = (u, i) => (u.group_path.length ? groups[u.group_path[i]]?.title || u.group.split(' / ')[i] || '#' + u.group_path[i] : 'Без группы');
   const pct = (a, b) => `left:${a / n * 100}%;width:${(b - a + 1) / n * 100}%`;
@@ -711,7 +719,7 @@ function gridTemplate(data, fund, byUnit, holdsBy, blocksBy, names) {
         if (path.slice(0, k).some((key, d) => !open(key, d))) break;
         const isOpen = open(path[k], k);
         out.push(html`<div class="sb-sec" data-sec=${path[k]} data-open=${isOpen ? 1 : 0} style=${`--depth:${k}`}>
-          <span>${isOpen ? '▾' : '▸'} ${title(u, k)}</span><small>${under[path[k]].length}</small></div>`);
+          <span>${isOpen ? '▾' : '▸'} ${title(u, k)}</span><small>${groupCounts[path[k]]}</small></div>`);
       }
       prev = path;
       if (!path.every((key, d) => open(key, d))) return;
