@@ -220,22 +220,20 @@ def test_close_then_recalculate_last_closed(admin, emp, db):
 
 def test_closed_period_reads_saved_without_recalculation(admin, emp):
     """RUL-CLOSED-PERIOD-IMMUTABLE: правка данных после закрытия не меняет показ."""
-    r = admin.post("/api/punches", json={"kind": "in", "employee_id": emp["id"],
-                                         "ts": f"{emp['d1']}T06:00"})
+    r = admin.post("/api/punches/backfill-session", json={
+        "employee_id": emp["id"], "ts": f"{emp['d1']}T06:00", "end_ts": f"{emp['d1']}T07:00",
+    })
     assert r.status_code == 200, r.text
-    r = admin.post("/api/punches", json={"kind": "out", "employee_id": emp["id"],
-                                         "ts": f"{emp['d1']}T07:00"})
-    assert r.status_code == 200, r.text
-    saved = _row(admin, emp["id"])
-    card1 = next(c for c in saved["days"] if c["day"] == emp["d1"])
-    # снимок заморожен: живой расчёт дал бы 660 (06:00–18:00), сохранённый — 600 (08:00–18:00)
-    assert card1["fact_minutes"] == 600
-    # откат: удаляем добавленные отметки (журнал аудита сохраняет след)
-    punches = admin.get("/api/punches", params={"employee_id": emp["id"]}).json()
-    for p_ in punches:
-        if p_["ts"].startswith(emp["d1"]) and p_["ts"][11:16] in ("06:00", "07:00"):
-            admin.delete(f"/api/punches/{p_['id']}")
-    period_action("recalculate", emp["id"], PREV.year, PREV.month)
+    marks = r.json()
+    try:
+        saved = _row(admin, emp["id"])
+        card1 = next(c for c in saved["days"] if c["day"] == emp["d1"])
+        # Час новой смены войдёт в факт после пересчёта, сохранённый снимок ещё равен 600 минутам.
+        assert card1["fact_minutes"] == 600
+    finally:
+        for mark in (marks["punch"], marks["end_punch"]):
+            assert admin.delete(f"/api/punches/{mark['id']}").is_success
+        period_action("recalculate", emp["id"], PREV.year, PREV.month)
 
 
 def test_cannot_close_incomplete_period(admin, emp):
