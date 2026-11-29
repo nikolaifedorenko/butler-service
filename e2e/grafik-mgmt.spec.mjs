@@ -1,5 +1,5 @@
 /* Журнал отметок и «Управленческий Табель» (шаг 6г-1): разделы на lit-html и настоящих модулях. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 test('журнал отметок: таблица месяца, фильтр по сотруднику, окно «Отметка за сотрудника»', async ({ page }) => {

@@ -1,5 +1,5 @@
 /* «Ночной отчёт» и «Электрокары» (шаг 6е): уровни обхода, поиск, окна, история кара. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const open = (page, view) => page.evaluate(v => window.navigate(v), view);

@@ -70,14 +70,19 @@ jobs:
           echo "Gotenberg не поднялся за 2 минуты" >&2
           exit 1
 
-      - name: Тесты + порог покрытия (приложение ≥ 90 %, ядро расчёта ≥ 95 %)
-        # с 25.10.2026 порог блокирующий: DoD спецификации — ядро ≥ 95 % (сейчас 98 %),
-        # приложение — не ниже 90 % (сейчас 91 %)
-        # тесты идут параллельно, у каждого потока своя база (pyproject.toml: -n auto)
+      - name: Покрытие строк и ветвей Python
         run: |
-          python -m pytest tests/ -q --cov=app --cov-report=
-          python -m coverage report --skip-covered --skip-empty --fail-under=90 | tail -3
-          python -m coverage report --include='app/modules/timesheet/domain/*' --fail-under=95 | tail -1
+          python -m pytest tests/ -q --cov=app --cov-branch --cov-report=json:test-results/python-coverage.json
+          python tools/check_python_coverage.py test-results/python-coverage.json
+
+      - name: Отчёт покрытия Python
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-coverage
+          path: test-results/python-coverage.json
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Типы приложения (mypy, [tool.mypy] в pyproject.toml)
         run: python -m mypy
@@ -166,7 +171,7 @@ jobs:
         run: |
           uv sync --frozen --no-dev
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
 
       - name: Аудит npm-зависимостей (известные CVE)
         # блокирующий с 22.10.2026: находок нет — новая CVE остановит merge
@@ -181,7 +186,16 @@ jobs:
         # открытой смене
         run: |
           npx playwright install --with-deps chromium
-          npm run e2e
+          npm run e2e:coverage
+
+      - name: Отчёт покрытия JavaScript
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-coverage
+          path: test-results/browser-coverage.json
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Отчёт Playwright при падении
         if: failure()

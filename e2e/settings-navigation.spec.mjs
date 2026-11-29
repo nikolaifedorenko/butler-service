@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { DEMO_PASSWORD, login } from './helpers.mjs';
 
 const navigate = (page, view) => page.evaluate(view => window.navigate(view), view);

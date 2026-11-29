@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 test('правка из старой карточки гостя остаётся в форме после конфликта', async ({ page }) => {

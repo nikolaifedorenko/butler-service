@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 for (const colorScheme of ['light', 'dark']) {

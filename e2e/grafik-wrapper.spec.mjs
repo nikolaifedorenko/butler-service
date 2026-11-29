@@ -1,5 +1,5 @@
 /* Обёртка «График» (шаг 6г-4): панель слоёв, переключение, права. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const open = (page, view) => page.evaluate(v => window.navigate(v), view);

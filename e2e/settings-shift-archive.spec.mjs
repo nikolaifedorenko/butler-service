@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { DEMO_PASSWORD, login } from './helpers.mjs';
 
 async function openShifts(page) {

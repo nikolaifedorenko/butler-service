@@ -1,5 +1,5 @@
 /* «Мои отметки» и «Отметки» (шаг 6в-2): разделы на lit-html и настоящих модулях. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 async function open(page, view) {

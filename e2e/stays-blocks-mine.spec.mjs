@@ -1,5 +1,5 @@
 /* «Шахматка», «Блоки», «OOO» и «Мои гости» (шаг 6д-3). */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const open = (page, view) => page.evaluate(v => window.navigate(v), view);

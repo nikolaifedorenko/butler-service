@@ -1,5 +1,5 @@
 /* «Сегодня» (шаг 6в-3): стартовый экран с блоками по правам. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const today = page => page.locator('#view-today');

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 test('права роли свернуты по разделам и раскрываются с клавиатуры', async ({ page }) => {

@@ -9,13 +9,16 @@
     "screenshots": "SHOTS=1 playwright test e2e/screenshots.spec.mjs",
     "vendor": "node tools/vendor.mjs",
     "e2e": "playwright test",
-    "e2e:install": "playwright install chromium"
+    "e2e:install": "playwright install chromium",
+    "e2e:coverage": "node tools/browser_coverage.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
     "@playwright/test": "^1.65.1",
     "eslint": "^10.15.0",
     "globals": "^17.14.0",
+    "istanbul-lib-coverage": "3.2.2",
+    "istanbul-lib-instrument": "6.0.3",
     "lit-html": "^3.3.3"
   }
 }

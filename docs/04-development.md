@@ -66,7 +66,26 @@ PostgreSQL из предыдущего блока должен работать 
 * Архитектурные законы: `tests/test_modules_architecture.py`, `tests/engine/test_architecture.py`
   и `lint-imports` (`.importlinter`). Число прямых `commit`, `HTTPException` и эндпоинтов без модели
   ответа по модулям фиксирует `tests/test_transactions.py` — оно может только уменьшаться.
-* Покрытие в CI: приложение ≥ 90 %, ядро расчёта ≥ 95 %.
+### Покрытие строк и ветвей
+
+После настройки тестовой базы выполните из корня репозитория:
+
+```bash
+python -m pytest tests/ -q --cov=app --cov-branch --cov-report=json:test-results/python-coverage.json
+python tools/check_python_coverage.py test-results/python-coverage.json
+CI=1 npm run e2e:coverage
+```
+
+CI сохраняет отчёты `python-coverage` и `browser-coverage` в артефактах сборки.
+Порог покрытия строк Python — 90 % для приложения и 95 % для домена Табеля.
+Покрытие ветвей Python и оба показателя JavaScript пока служат исходным замером.
+
+Playwright использует временную копию статики с счётчиками Istanbul. В отчёт входят
+все файлы JavaScript из `static/js/` и `static/sw.js`, включая файлы без выполненных строк.
+Сторонние библиотеки из `static/vendor/` учитываются как внешние зависимости.
+Локальный JSON-отчёт браузера сохраняется в `test-results/browser-coverage.json`.
+Дополнительные аргументы после `npm run e2e:coverage --` передаются Playwright.
+Выбор отдельных сценариев даёт покрытие только этого прогона.
 
 ## 4.3 Проверки интерфейса
 

@@ -1,5 +1,5 @@
 /* Дизайн-система (шаг 6б): страница-образец, тёмная тема, контраст основных пар, переключатель темы. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 /** Относительная яркость и контраст по WCAG 2.x. */

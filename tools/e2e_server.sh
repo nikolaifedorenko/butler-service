@@ -29,4 +29,8 @@ PY
 )"
 fi
 export APP_TZ PYTHONPATH="$ROOT"
-exec python3 -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" --log-level warning
+target=app.main:app
+if [ -n "${BUTLER_COVERAGE_STATIC:-}" ]; then
+  target=e2e_coverage_app:app
+fi
+exec python3 -m uvicorn "$target" --app-dir "$HERE" --host 127.0.0.1 --port "$PORT" --log-level warning

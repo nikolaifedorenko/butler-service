@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { DEMO_PASSWORD, login } from './helpers.mjs';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Los_Angeles' });
