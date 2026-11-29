@@ -4,19 +4,21 @@
 
 * Python 3.15, менеджер зависимостей `uv` (`pyproject.toml` + `uv.lock`, с хешами пакетов).
 * Node ≥ 22 — для ESLint и Playwright.
-* Docker — для PostgreSQL.
+* Docker с Compose v2 — для PostgreSQL и сервиса PDF.
 
 ```bash
-docker compose up -d db          # PostgreSQL на 127.0.0.1:54329
-uv sync                          # окружение из uv.lock, с dev-группой
+uv sync --locked                  # окружение из uv.lock, с dev-группой
 source .venv/bin/activate
-npm install                      # ESLint, Playwright
+npm ci                           # ESLint, Playwright
 npx playwright install chromium  # один раз
 ```
 
-Запуск приложения без контейнера на базе из compose:
+На чистом Linux для системных библиотек браузера используйте `npx playwright install --with-deps chromium`.
+
+Для запуска приложения без контейнера поднимите локальную демо-базу.
 
 ```bash
+docker compose up -d --wait db
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=54329 POSTGRES_USER=postgres POSTGRES_PASSWORD=dev \
 POSTGRES_DB=postgres DEMO_SEED=1 \
 python -m uvicorn app.main:app --port 8000
@@ -24,14 +26,33 @@ python -m uvicorn app.main:app --port 8000
 
 ## 4.2 Тесты
 
+Поднимите PostgreSQL в отдельном проекте Compose. Pytest и Playwright пересоздают свои
+базы. Адрес через `TEST_DATABASE_SERVER` направляет обе команды в тестовый контейнер.
+
 ```bash
-python -m pytest tests/ -q                     # весь набор; параллельно (pytest-xdist), у каждого потока своя база
+DB_PORT=55429 docker compose -p butler-tests up -d --wait db
+export TEST_DATABASE_SERVER=postgresql+psycopg2://postgres:dev@127.0.0.1:55429
 python -m pytest tests/engine -q               # движок: приёмочные примеры EX-01…EX-55, инварианты
+python -m pytest tests/ -q                     # весь набор, отдельная база на процесс pytest-xdist
 python -m ruff check .                         # линтер Python
+npx playwright test
 ```
 
-* Тестам нужен PostgreSQL по адресу `TEST_DATABASE_SERVER`
-  (по умолчанию `postgresql+psycopg2://postgres:dev@127.0.0.1:54329`); у каждого потока своя схема.
+Для проверки реальной конвертации документов перед полным прогоном поднимите отдельный сервис
+PDF. Ниже используется та же версия, что в CI. Демо- и боевой Compose используют свою
+зафиксированную версию образа.
+
+```bash
+docker run --rm -d --name butler-test-pdf -p 127.0.0.1:55300:3000 gotenberg/gotenberg:9.5.1
+curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:55300/health
+GOTENBERG_URL=http://127.0.0.1:55300 python -m pytest tests/ -q
+docker stop butler-test-pdf
+```
+
+PostgreSQL из предыдущего блока должен работать во время прогона с PDF. Без `GOTENBERG_URL`
+проверки, которым нужна настоящая конвертация, пропускаются. После тестов остановите
+тестовый PostgreSQL командой `DB_PORT=55429 docker compose -p butler-tests down`.
+
 * Каталоги `tests/<модуль>/` повторяют модули; сквозные тесты лежат в корне `tests/`.
 * Бюджет SQL-запросов: тесты `*_budget*` фиксируют число запросов на эндпоинт. Каждый запрос API
   читает сессию из базы — это один запрос в бюджете.

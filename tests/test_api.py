@@ -170,11 +170,12 @@ class TestApi(unittest.TestCase):
         closed = day < this_month
         morning = dt.datetime(day.year, day.month, day.day, 8, 5)
         evening = dt.datetime(day.year, day.month, day.day, 21, 10)
-        for ts, kind in ((morning, "IN"), (evening, "OUT")):
-            r = client.post("/api/punches", json={"kind": kind, "employee_id": target["id"],
-                                                 "ts": ts.isoformat(timespec="minutes")})
-            self.assertEqual(r.status_code, 200, r.text)
-            self.assertTrue(r.json()["backfill"])
+        r = client.post("/api/punches/backfill-session", json={
+            "employee_id": target["id"], "ts": morning.isoformat(timespec="minutes"),
+            "end_ts": evening.isoformat(timespec="minutes"),
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["backfill"])
 
         def card():
             if closed:

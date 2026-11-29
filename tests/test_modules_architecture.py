@@ -3,8 +3,7 @@
 R6 (кросс-модульные FK строкой; relationship — только внутри модуля или
 на core; кросс-модульных связей нет — allowlist пуст с 20.10.2026) и публичная граница notify (R4).
 
-Обобщение эталонных проверок модуля notify (tests/test_notify_module.py, фаза
-C3) на все 9 модулей + core. Законы расчётного движка v7.1 (чистота домена,
+Проверки охватывают все модули из манифестов и core. Законы расчётного движка v7.1 (чистота домена,
 независимость конвейеров, размер файлов) — в tests/engine/test_architecture.py;
 они строже этих и остаются там (спецификация docs/09-raschet-v7-1.md, 13 п.5).
 
@@ -27,20 +26,6 @@ LAYERS = ("domain", "application", "ports", "adapters", "interface")
 # только в адаптерах и выше)
 STDLIB_OK = {"__future__", "dataclasses", "datetime", "json", "re", "types",
              "typing", "unicodedata", "collections", "zoneinfo"}
-
-# ORM-файлы для проверок R6 (модели живут только здесь + core)
-ORM_FILES = [
-    "app/core/identity.py",
-    "app/core/audit.py",
-    "app/core/media.py",
-    "app/core/settings_store.py",
-    "app/modules/timesheet/adapters/orm.py",
-    "app/modules/people/adapters/orm.py",
-    "app/modules/docs/adapters/orm.py",
-    "app/modules/night/adapters/orm.py",
-    "app/modules/cars/adapters/orm.py",
-    "app/modules/notify/adapters/orm.py",
-]
 
 # R6: кросс-модульных relationship() больше нет.
 # Допустимы: связи внутри своего unit (модуль; для core — весь core как одна
@@ -216,19 +201,33 @@ def _unit_of(path: pathlib.Path) -> str:
     return parts[2]  # app/modules/<mod>/...
 
 
+def _orm_files() -> dict[pathlib.Path, ast.Module]:
+    manifests = [ROOT / "app/core/manifest.py", *[_mod_root(name) / "manifest.py" for name in MODULES]]
+    result: dict[pathlib.Path, ast.Module] = {}
+    for path in manifests:
+        manifest = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(manifest):
+            if not isinstance(node, ast.Call) or getattr(node.func, "id", None) != "ModuleManifest":
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "models":
+                    for module in ast.literal_eval(keyword.value):
+                        model = ROOT.joinpath(*module.split(".")).with_suffix(".py")
+                        result[model] = ast.parse(model.read_text(encoding="utf-8"))
+    return result
+
+
 def test_r6_fk_are_strings_and_relationships_allowlisted():
     found_cross: dict[tuple[str, str], str] = {}
     # классы unit'а: core — все core-файлы (одна инфраструктурная единица),
     # модуль — его orm; цели «свой unit» и «core» легальны для всех
     unit_classes: dict[str, set] = {}
-    for rel in ORM_FILES:
-        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
-        unit_classes.setdefault(_unit_of(ROOT / rel), set()).update(
+    orm_files = _orm_files()
+    for path, tree in orm_files.items():
+        unit_classes.setdefault(_unit_of(path), set()).update(
             n.name for n in tree.body if isinstance(n, ast.ClassDef))
     core_classes = unit_classes.get("core", set())
-    for rel in ORM_FILES:
-        path = ROOT / rel
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for path, tree in orm_files.items():
         unit = _unit_of(path)
         local = unit_classes[unit] | core_classes
         for node in ast.walk(tree):
@@ -237,7 +236,7 @@ def test_r6_fk_are_strings_and_relationships_allowlisted():
                 if name == "ForeignKey":
                     assert node.args and isinstance(node.args[0], ast.Constant) \
                         and isinstance(node.args[0].value, str), \
-                        f"{rel}: ForeignKey не строкой: {ast.dump(node)[:120]}"
+                        f"{path.relative_to(ROOT)}: ForeignKey не строкой: {ast.dump(node)[:120]}"
         for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
             for st in cls.body:
                 if not (isinstance(st, ast.AnnAssign) and isinstance(st.value, ast.Call)):

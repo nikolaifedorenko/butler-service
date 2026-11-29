@@ -147,8 +147,10 @@ function employeeRow(r, d) {
   const cardByDay = {};
   (r.days || []).forEach(dv => { cardByDay[dv.day] = dv; });
   const outDays = new Set(r.out_of_staff_days || []);
-  return html`<tr data-emp=${r.employee.id} class="v4-click" @click=${() => mgmtDetail(r.employee.id)}>
-    <td class="who">${r.employee.short_name}<small>${r.employee.group}</small></td>
+  return html`<tr data-emp=${r.employee.id} class="v4-click"
+    @click=${event => mgmtDetail(r.employee.id, event.currentTarget.querySelector('button'))}>
+    <td class="who"><button type="button" class="v4-grid-button" aria-label=${`Открыть детали: ${r.employee.short_name}`}>
+      ${r.employee.short_name}</button><small>${r.employee.group}</small></td>
     ${d.days.map(day => dayCell(r, d, day, cardByDay, flagsByDay, outDays))}
     ${d.tariffs.map(t => html`<td class="num">${v4Hours((r.totals[t] || 0) / 60)}</td>`)}
     <td class="num" title="Общий долг / остаток после погашения">${hours(r.debt.total_h)}${r.state?.closed ? ` / ${hours(r.debt.residual_h)}` : ''}</td>
@@ -244,7 +246,7 @@ function dayCardRow(r, dv) {
     <td>${(dv.flags || []).map(f => html`<div class="v4-flagtext ${V4_FLAG_CLASS[f.code] || ''}">● ${f.title}${f.hint ? html` <small>${f.hint}</small>` : nothing}</div>`)}</td></tr>`;
 }
 
-async function mgmtDetail(empId) {
+async function mgmtDetail(empId, trigger) {
   const d = state.mgmt;
   let r;
   try {
@@ -256,6 +258,7 @@ async function mgmtDetail(empId) {
   const outDays = (r.out_of_staff_days || []);
   openModal({
     title: r.employee.full_name,
+    returnFocusTo: trigger ? () => trigger : null,
     subtitle: `${dateRu(d.period.start)} – ${dateRu(d.period.end)} · ${r.state?.closed ? 'период закрыт (сохранённые данные)' : 'просмотр (живой расчёт)'}`,
     wide: true,
     body: html`

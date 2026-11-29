@@ -6,7 +6,11 @@ from pathlib import Path
 
 import pytest
 from docx import Document as DocxDocument
+from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
 from PIL import Image
 
@@ -123,6 +127,89 @@ def test_template_roundtrip(tmp_path, monkeypatch):
 
     assert documents.delete_template("vacation") is True
     assert documents.delete_template("vacation") is False
+
+
+def test_fill_preserves_styles_around_split_placeholder(tmp_path, monkeypatch):
+    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    source = DocxDocument()
+    paragraph = source.add_paragraph()
+    paragraph.add_run("Сотрудник: ").bold = True
+    name = paragraph.add_run("{fu")
+    name.add_text("ll_")
+    name.underline = True
+    paragraph.add_run("name} · подпись").italic = True
+    source.save(tmp_path / "vacation.docx")
+
+    data = documents.fill_template("vacation", {"full_name": "Иванов\nИван"}, "")
+    heading, name, suffix = DocxDocument(io.BytesIO(data)).paragraphs[0].runs
+    assert heading.text == "Сотрудник: " and heading.bold
+    assert name.text == "Иванов\nИван" and name.underline
+    assert suffix.text == " · подпись" and suffix.italic
+
+
+def test_fill_preserves_picture_bookmark_and_link_in_same_paragraph(tmp_path, monkeypatch):
+    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    source = DocxDocument()
+    paragraph = source.add_paragraph()
+    bookmark = OxmlElement("w:bookmarkStart")
+    bookmark.set(qn("w:id"), "0")
+    bookmark.set(qn("w:name"), "employee")
+    paragraph._p.append(bookmark)
+    run = paragraph.add_run("{name}")
+    image = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(image, "PNG")
+    image.seek(0)
+    run.add_picture(image)
+    end = OxmlElement("w:bookmarkEnd")
+    end.set(qn("w:id"), "0")
+    paragraph._p.append(end)
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), paragraph.part.relate_to("https://example.com/", RT.HYPERLINK, is_external=True))
+    link_run = OxmlElement("w:r")
+    link_text = OxmlElement("w:t")
+    link_text.text = "{link_label}"
+    link_run.append(link_text)
+    link.append(link_run)
+    paragraph._p.append(link)
+    source.save(tmp_path / "vacation.docx")
+
+    assert documents.template_placeholders(tmp_path / "vacation.docx") == {"name", "link_label"}
+    data = documents.fill_template("vacation", {"name": "Иванов", "link_label": "Справка"}, "")
+    result = DocxDocument(io.BytesIO(data))
+    paragraph = result.paragraphs[0]
+    assert paragraph.runs[0].text == "Иванов"
+    assert len(result.inline_shapes) == 1
+    assert paragraph._p.xpath("./w:bookmarkStart/@w:name") == ["employee"]
+    assert paragraph._p.xpath("./w:bookmarkEnd/@w:id") == ["0"]
+    (link,) = paragraph.hyperlinks
+    assert link.text == "Справка" and link.url == "https://example.com/"
+
+
+def test_fill_replaces_each_original_match_in_the_same_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    source = DocxDocument()
+    paragraph = source.add_paragraph()
+    paragraph.add_run("A{first} · {second} / {missing}Z").underline = True
+    paragraph.add_run(" END").italic = True
+    source.save(tmp_path / "vacation.docx")
+
+    data = documents.fill_template("vacation", {"first": "", "second": " {first}\nC "}, "")
+    first, last = DocxDocument(io.BytesIO(data)).paragraphs[0].runs
+    assert first.text == "A ·  {first}\nC  / {missing}Z" and first.underline
+    assert last.text == " END" and last.italic
+
+
+def test_fill_visits_a_shared_header_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    source = DocxDocument()
+    source.sections[0].header.paragraphs[0].add_run("{first}")
+    source.add_section(WD_SECTION.NEW_PAGE)
+    source.save(tmp_path / "vacation.docx")
+
+    data = documents.fill_template("vacation", {"first": "{second}", "second": "Другой текст"}, "")
+    result = DocxDocument(io.BytesIO(data))
+    assert result.sections[1].header.is_linked_to_previous
+    assert [section.header.paragraphs[0].text for section in result.sections] == ["{second}", "{second}"]
 
 
 def test_fill_without_template_uses_fallback_text(tmp_path, monkeypatch):
