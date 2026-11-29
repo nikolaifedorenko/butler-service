@@ -381,5 +381,5 @@ def mine_guests(db: Session, employee_id: int, q: str = "", offset: int = 0, lim
 def mine_guest_card(db: Session, employee_id: int, g: Guest) -> dict:
     """Карточка своего гостя: профиль целиком (как у «Профили гостей целиком») и история
     проживаний — кто его вёл, отрезками («вёл я» / имя другого батлера)."""
-    return {**guest_dict(g), **guest_profile_extra(db, g), "links": links_of(db, g.id),
+    return {**guest_dict(g, with_revision=True), **guest_profile_extra(db, g), "links": links_of(db, g.id),
             "history": guest_led_history(db, g.id, employee_id)}
