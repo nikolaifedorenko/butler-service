@@ -136,6 +136,19 @@ class Reservation(ExternalRefColumns, Base):
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
 
 
+class ReservationEditLease(Base):
+    """Право редактировать бронь в одной вкладке активной сессии."""
+
+    __tablename__ = "stays_reservation_edit_leases"
+
+    reservation_id: Mapped[int] = mapped_column(ForeignKey("stays_reservations.id", ondelete="CASCADE"),
+                                                 primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("user_sessions.id", ondelete="CASCADE"), index=True)
+    token: Mapped[str] = mapped_column(String(32))
+    editor: Mapped[str] = mapped_column(String(256))
+    expires_at: Mapped[dt.datetime] = mapped_column(Moment)
+
+
 class Move(Base):
     """Переезд: с этой даты бронь живёт в другой категории (PoC §4.6)."""
 

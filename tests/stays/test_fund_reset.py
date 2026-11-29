@@ -20,7 +20,15 @@ from app.modules.fund.application.catalog import FundVersion, GroupState, UnitSt
 from app.modules.fund.application.fund_drafts import FundFileError
 from app.modules.fund.application.fund_versions import INITIAL_DATE
 from app.modules.guests.application.catalog import CustomField
-from app.modules.stays.adapters.orm import CoverageLine, Escort, Label, Ooo, StaysSettings
+from app.modules.stays.adapters.orm import (
+    CoverageLine,
+    Escort,
+    Label,
+    Ooo,
+    Reservation,
+    ReservationEditLease,
+    StaysSettings,
+)
 from app.modules.stays.application import fund_reset as fr
 
 from .helpers import API
@@ -121,12 +129,13 @@ def _stays_table(name: str) -> bool:
 
 
 def test_reset_tables_cover_whole_stays_schema():
-    """Каждая таблица stays_*, fund_* и guests* решена явно: данные шахматки (удаляются) или настройки (остаются)."""
+    """Для каждой таблицы явно указано, что с ней делает замена фонда."""
     stays = {t for t in Base.metadata.tables if _stays_table(t)}
     wipe = {m.__tablename__ for m in fr.WIPE}
     keep = {m.__tablename__ for m in fr.KEEP}
-    assert not wipe & keep
-    assert wipe | keep == stays, stays ^ (wipe | keep)
+    ephemeral = {m.__tablename__ for m in fr.DELETE_WITH_BOOKINGS}
+    assert not (wipe & keep or wipe & ephemeral or keep & ephemeral)
+    assert wipe | keep | ephemeral == stays, stays ^ (wipe | keep | ephemeral)
     assert keep == {"stays_settings", "stays_labels", "guests_fields", "stays_escorts", "fund_category_kinds",
                     "guests_vip_codes"}
 
@@ -257,6 +266,9 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
     before = _counts(db)
     assert before["reservations"] and before["guests"]
     fp = _preview(c, data).json()["fingerprint"]
+    reservation_id = db.scalar(select(Reservation.id).limit(1))
+    lease = c.post(f"{API}/reservations/{reservation_id}/edit-lease")
+    assert lease.status_code == 200, lease.text
     seen: dict = {}
     sheet_of = names
     real_wipe = fr.wipe
@@ -284,6 +296,7 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
     monkeypatch.setattr(fr, "wipe", checked_wipe)
     r = _reset(c, data, fp)
     assert r.status_code == 200, r.text
+    assert db.get(ReservationEditLease, reservation_id) is None
     body = r.json()
     assert seen["raw"] == tables                 # по листу на каждую удаляемую таблицу, все строки
     assert len(seen["hold"]) == 1 and "ремонт-резерв" in seen["hold"][0] and "AM" in seen["hold"][0]

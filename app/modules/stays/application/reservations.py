@@ -150,7 +150,8 @@ def _check_group(db: Session, doc: dict, rid: int | None) -> None:
             raise ReservationInvalid(f"Переезд группы вне дат брони {other.number or other.id}")
 
 
-def _sync_group(db: Session, r: Reservation, doc: dict) -> None:
+def _sync_group(db: Session, r: Reservation, doc: dict) -> set[int]:
+    versioned = {r.id}
     mine = sorted((m["move_date"], m["category_id"]) for m in doc["moves"])
     for other in _group_others(db, r.group_id, r.id):
         if other.category_id == r.category_id and _moves_of(db, other.id) == mine:
@@ -159,7 +160,9 @@ def _sync_group(db: Session, r: Reservation, doc: dict) -> None:
         db.execute(delete(Move).where(Move.reservation_id == other.id))
         db.add_all(Move(reservation_id=other.id, move_date=d, category_id=c) for d, c in mine)
         other.version += 1
+        versioned.add(other.id)
     db.flush()
+    return versioned
 
 
 def reservation_snapshot(db: Session, r: Reservation) -> dict:
@@ -291,8 +294,8 @@ def save_reservation(db: Session, doc: dict, rid: int | None,
         db.add(r)
     db.flush()
     _replace_children(db, r, doc)
-    _sync_group(db, r, doc)
-    _apply_pins(db, r, doc.get("pins"))
+    versioned = _sync_group(db, r, doc)
+    _apply_pins(db, r, doc.get("pins"), versioned)
     allocation.run_allocation(db)
     return r, before
 
@@ -340,7 +343,7 @@ def _replace_children(db: Session, r: Reservation, doc: dict) -> None:
     db.flush()
 
 
-def _apply_pins(db: Session, r: Reservation, pins: dict | None) -> None:
+def _apply_pins(db: Session, r: Reservation, pins: dict | None, versioned: set[int]) -> None:
     """pins — сегмент → объект (форма шлёт его на каждое сохранение). Пишутся только изменения:
     сегмент, чей объект закрепления (allocation.effective_pin) не сменился, не трогается — и части, отпущенные с этого
     закрепления (pin_invalid за границей версии), остаются в своём объекте. Новое закрепление
@@ -358,6 +361,7 @@ def _apply_pins(db: Session, r: Reservation, pins: dict | None) -> None:
             starts.setdefault(a.reservation_id, []).append(a.start_pos)
     cuts, morning = version_cuts(db), pos(local_date(), AM)
     for m in members:
+        changed = False
         live: dict[int, list[int]] = {}
         for p in pieces(segments(m.check_in, m.check_out, m.early, m.late, m.category_id, _moves_of(db, m.id)),
                         allocation.own_cuts(cuts, starts, m.id)):
@@ -373,14 +377,18 @@ def _apply_pins(db: Session, r: Reservation, pins: dict | None) -> None:
             if uid is None:
                 # «Авто» снимает только закрепление: объект замороженной части остаётся
                 for a in parts.values():
+                    changed |= a.pinned
                     a.pinned = False
                 continue
             for i in live.get(int(seg), []):
+                changed = True
                 part = parts.get(i)
                 if part is None:
                     part = Assignment(reservation_id=m.id, seg_index=i)
                     db.add(part)
                 part.unit_id, part.pinned, part.pin_unit_id = uid, True, None
+        if changed and m.id not in versioned:
+            m.version += 1
     db.flush()
 
 

@@ -9,11 +9,12 @@
 'use strict';
 
 import { can } from '../app.js';
-import { $, $$, api, closeDrawer, closeModal, dateRu, loadGenerationFor, MONTHS_GEN, openDrawer, openModal, toast } from '../core.js';
+import { $, $$, api, authContextIsCurrent, authContextSnapshot, closeDrawer, closeModal, dateRu, loadGenerationFor, MONTHS_GEN, openDrawer, openModal, toast } from '../core.js';
 import { html, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, optionView, textInput } from '../ui/form.js';
 import { guestPickContent, guestPickName } from '../ui/guest_picker.js';
 import { renderFamilyTree } from './stays_family.js';
+import { acquireReservationEditLease } from './stays_edit_lease.js';
 import { taskContextAction } from './task_context.js';
 import {
   STAYS_ESCORT_MODE, STAYS_SPECIAL_MARK, staysAddDays, staysFund, staysToday, staysWeight,
@@ -89,8 +90,9 @@ export function renderPreview(diff, el, refused, extra) {
 export function previewThenSave({ url, method, body, out, extra }) {
   return {
     async preview() {
+      const target = out();
       const r = await api(`${url}${url.includes('?') ? '&' : '?'}preview=1`, { method, body: body() });
-      renderPreview(r.diff || {}, out(), r.overbook_refused, extra?.(r));
+      if (target?.isConnected) renderPreview(r.diff || {}, target, r.overbook_refused, extra?.(r));
       return r;
     },
     async save() { return api(url, { method, body: body() }); },
@@ -100,13 +102,35 @@ export function previewThenSave({ url, method, body, out, extra }) {
 /* подвал форм с кнопкой «Проверить» */
 export const formFootView = () => html`<button class="btn btn-ghost" data-close>Отмена</button>
     <button class="btn" id="rf-preview">Проверить</button><button class="btn btn-primary" data-save>Сохранить</button>`;
-function staysBindFoot(m, flow, onSaved, okText) {
+function staysBindFoot(m, flow, onSaved, okText, lease) {
   $('[data-close]', m).onclick = closeModal;
   const check = $('#rf-preview', m);        // у форм без предпросмотра (новый гость) кнопки «Проверить» нет
-  if (check) check.onclick = async () => { try { await flow.preview(); } catch (e) { toast(e.message, 'err'); } };
-  $('[data-save]', m).onclick = async () => {
-    try { await flow.save(); closeModal(); toast(okText); if (onSaved) onSaved(); } catch (e) { toast(e.message, 'err'); }
+  const save = $('[data-save]', m);
+  const errorText = $('#rf-lease-error', m);
+  lease?.mount(message => {
+    check.disabled = save.disabled = true;
+    errorText.textContent = message;
+  });
+  let pending = false;
+  const run = action => async () => {
+    if (pending) return;
+    pending = true;
+    try { await action(); } catch (error) {
+      if (save.isConnected) {
+        lease?.reportConflict(error);
+        toast(error.message, 'err');
+      }
+    } finally { pending = false; }
   };
+  if (check) check.onclick = run(flow.preview);
+  save.onclick = run(async () => {
+    await flow.save();
+    lease?.consume();
+    if (!save.isConnected) return;
+    closeModal();
+    toast(okText);
+    onSaved?.();
+  });
 }
 
 /* Подвал форм OOO и блоков: «Сохранить» недоступно, пока предпросмотр говорит «не сохранится»
@@ -140,13 +164,34 @@ export function staysBindGatedFoot(m, flow, { onSaved, okText = 'Готово', 
 }
 
 /* ─────────────── Бронь ─────────────── */
+async function loadReservationEditor(id, isCurrent = () => true) {
+  const auth = authContextSnapshot();
+  const current = () => authContextIsCurrent(auth) && isCurrent();
+  const fund = await staysFund();
+  if (!current()) return;
+  if (!id) return { fund, r: null };
+  const lease = await acquireReservationEditLease(id);
+  try {
+    if (current()) {
+      const r = await api(`/api/stays/reservations/${id}`);
+      if (current()) return { fund, r, lease };
+    }
+  } catch (error) {
+    void lease.release();
+    throw error;
+  }
+  void lease.release();
+}
+
+const reservationLeaseErrorView = () => html`<div id="rf-lease-error" class="sp-warn" role="alert"></div>`;
+
 export async function openReservationForm(id, opts = {}) {
   /* opts.mine — батлер дополняет свою бронь: даты, объект, категория, метка, заказчик и главный
      гость заперты (сервер всё равно проверяет, stays.mine_res_edit) */
-  const fund = await staysFund();
+  const data = await loadReservationEditor(id, opts.isCurrent);
+  if (!data) return;
+  const { fund, r, lease } = data;
   const rFields = fund.fields.filter(f => f.target === 'reservation');
-  const r = id ? await api(`/api/stays/reservations/${id}`) : null;
-  if (opts.isCurrent && !opts.isCurrent()) return;
   const pins = new Map((r?.segments || []).filter(s => s.pinned).map(s => [s.index, s.unit_id]));
   const form = {
     occupants: (r?.occupants || []).map(o => ({ ...o })),
@@ -171,7 +216,9 @@ export async function openReservationForm(id, opts = {}) {
   const escortHint = e => (e ? `по правилам: ${e.rule_reasons?.length ? 'нужен — ' + e.rule_reasons.join(', ') : 'не нужен'}` : '');
   openModal({
     title: r ? `Бронь ${r.number || '#' + r.id}` : 'Новая бронь', wide: true,
+    onClose: lease?.release,
     body: html`
+      ${lease ? reservationLeaseErrorView() : nothing}
       <div class="grid-2">
         ${fieldRow('Номер брони (Fidelio)', textInput('rf-number', r?.number))}
         ${fieldRow('Категория', html`<select id="rf-category"></select>`)}
@@ -353,6 +400,7 @@ export async function openReservationForm(id, opts = {}) {
           logistics: form.logistics, companions: form.companions,
           pins: opts.mine ? null : Object.fromEntries([form.firstSegment, ...moves].map(({ pin }, i) => [i, pin])),
           version: r?.version,
+          edit_token: lease?.token,
         };
       };
       /* предпросмотр: подсказка правил на даты формы и смена кода («код 13 → 03» при смене главного) */
@@ -363,12 +411,13 @@ export async function openReservationForm(id, opts = {}) {
       const flow = previewThenSave({ url: r ? `/api/stays/reservations/${r.id}` : '/api/stays/reservations',
         method: r ? 'PUT' : 'POST', body, out: () => $('#rf-preview-out', m), extra: codeChange });
       const preview = flow.preview;
+      const escortOut = $('#rf-escort-hint', m);
       flow.preview = async () => {
         const res = await preview();
-        $('#rf-escort-hint', m).textContent = escortHint(res.result?.escort);
+        if (escortOut.isConnected) escortOut.textContent = escortHint(res.result?.escort);
         return res;
       };
-      staysBindFoot(m, flow, opts.onSaved, 'Бронь сохранена');
+      staysBindFoot(m, flow, opts.onSaved, 'Бронь сохранена', lease);
       /* связанных гостей батлера догружаем после привязки кнопок — иначе ранний клик «Сохранить» терялся */
       if (opts.mine) (async () => {
         /* батлер: вместо поиска по всем гостям — прямые связи проживающих брони и их родня по семейному
@@ -398,15 +447,22 @@ export async function openReservationForm(id, opts = {}) {
 }
 
 /* ─────────────── «Перенести» сегмент брони в другой объект или категорию ─────────────── */
-export async function openTransferForm(rid, segIndex, onSaved) {
-  const [fund, r] = await Promise.all([staysFund(), api(`/api/stays/reservations/${rid}`)]);
+export async function openTransferForm(rid, segIndex, onSaved, isCurrent) {
+  const data = await loadReservationEditor(rid, isCurrent);
+  if (!data) return;
+  const { fund, r, lease } = data;
   const seg = r.segments[segIndex];
+  if (!seg) {
+    void lease.release();
+    throw new Error('Сегмент брони изменился. Откройте карточку заново.');
+  }
   const units = cid => fund.units.filter(u => u.category_id === Number(cid) && u.active);
   const unitOptions = cid => html`<option value="">Авто</option>${units(cid).map(u =>
     html`<option value=${u.id} ?selected=${u.id === seg.unit_id && seg.pinned}>${u.label}</option>`)}`;
   openModal({
     title: `Перенести бронь ${r.number || '#' + r.id}`, subtitle: `${dateRu(seg.start)}–${dateRu(seg.end)}`,
-    body: html`${fieldRow('Категория', html`<select id="tf-cat">${fund.categories.map(c =>
+    onClose: lease.release,
+    body: html`${reservationLeaseErrorView()}${fieldRow('Категория', html`<select id="tf-cat">${fund.categories.map(c =>
         html`<option value=${c.id} ?selected=${c.id === seg.category_id}>${c.code} · ${c.title}</option>`)}</select>`)}
       ${fieldRow('Объект', html`<select id="tf-unit"></select>`)}
       <div id="rf-preview-out" class="sp-out"></div>`,
@@ -417,13 +473,13 @@ export async function openTransferForm(rid, segIndex, onSaved) {
       const body = () => {
         const cat = Number($('#tf-cat', m).value);
         const moves = r.moves.map((mv, i) => (i === segIndex - 1 ? { ...mv, category_id: cat } : mv));
-        return { ...r, category_id: segIndex === 0 ? cat : r.category_id, moves,
+        return { ...r, edit_token: lease.token, category_id: segIndex === 0 ? cat : r.category_id, moves,
           occupants: r.occupants.map(({ id: oid, guest_id, role, date_from, date_to }) => ({ id: oid, guest_id, role, date_from, date_to })),
           pins: { [segIndex]: $('#tf-unit', m).value ? Number($('#tf-unit', m).value) : null } };
       };
       const flow = previewThenSave({ url: `/api/stays/reservations/${rid}`, method: 'PUT', body,
         out: () => $('#rf-preview-out', m) });
-      staysBindFoot(m, flow, onSaved, 'Бронь перенесена');
+      staysBindFoot(m, flow, onSaved, 'Бронь перенесена', lease);
     },
   });
 }
