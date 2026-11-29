@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import os
 import re
+from collections.abc import Callable, Iterable
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -87,6 +88,22 @@ CONFIRM_WORD = "ЗАМЕНИТЬ"
 IDS_IGNORED = "ID в файле будут проигнорированы"
 SHEET_RESERVATIONS = "Брони"
 SHEET_GUESTS = "Гости"
+SHEET_TASK_LINKS = "Связи задач"
+
+type TaskLinks = Iterable[tuple[int, int | None, int | None]]
+_task_links_provider: Callable[[Session], TaskLinks] | None = None
+
+
+def set_task_links_provider(provider: Callable[[Session], TaskLinks]) -> None:
+    """Подключить чтение связей из модуля задач при сборке приложения."""
+    global _task_links_provider
+    _task_links_provider = provider
+
+
+def _task_links(db: Session) -> TaskLinks:
+    if _task_links_provider is None:
+        raise RuntimeError("Чтение связей задач не подключено")
+    return _task_links_provider(db)
 
 # рядом с data/uploads (Plan, Decision 4); имя копии — строго по шаблону: его же проверяет скачивание
 BACKUP_DIR = BASE_DIR / "data" / "backups" / "stays"
@@ -114,7 +131,7 @@ def reset_counts(db: Session) -> dict[str, int]:
 
 
 def reset_state(db: Session) -> dict:
-    """Отпечаток всех удаляемых строк и справочника, от которого зависит план загрузки."""
+    """Отпечаток удаляемых строк и связей, а также справочника для плана загрузки."""
     digest = sha256()
     for model in (*WIPE, CategoryKind):
         table = model.__table__
@@ -122,7 +139,12 @@ def reset_state(db: Session) -> dict:
         rows = select(*table.columns).order_by(*table.primary_key.columns)
         for row in db.execute(rows.execution_options(yield_per=1000)):
             digest.update(_canonical_json(list(row)) + b"\n")
-    return {"counts": reset_counts(db), "data_sha256": digest.hexdigest()}
+    digest.update(b"task_links\n")
+    detached_tasks = 0
+    for link in _task_links(db):
+        digest.update(_canonical_json(link) + b"\n")
+        detached_tasks += 1
+    return {"counts": reset_counts(db), "data_sha256": digest.hexdigest(), "detached_tasks": detached_tasks}
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -263,6 +285,7 @@ def preview(db: Session, parsed: ParsedFund, workbook: bytes) -> dict:
         raise FundFileError(errors)
     state = reset_state(db)
     return {"counts": state["counts"], "will_load": _will_load(plan), "warnings": _warnings(parsed),
+            "detached_tasks": state["detached_tasks"],
             "fingerprint": fingerprint(_confirmation_state(state, sha256(workbook).hexdigest(), plan))}
 
 
@@ -289,8 +312,8 @@ def _guest_name(g: Guest) -> str:
 
 def backup_bytes(db: Session) -> bytes:
     """Копия данных модуля: фонд на сегодня листами файла фонда (их же принимает загрузка),
-    брони и гости — листами «Брони», «Гости»; затем по листу на каждую таблицу WIPE со всеми
-    строками (_raw_sheets) — полная копия того, что удаляется (§9.3)."""
+    брони и гости — листами «Брони», «Гости». Лист «Связи задач» содержит прежние привязки.
+    Затем по листу на каждую таблицу WIPE со всеми удаляемыми строками."""
     sheets = fund_sheets(fund_on(db, local_date()), list(db.scalars(select(UnitFlag))))
     code = _latest(db, CategoryState.version_id, CategoryState.category_id, CategoryState.code)
     label = _latest(db, UnitState.version_id, UnitState.unit_id, UnitState.label)
@@ -325,6 +348,7 @@ def backup_bytes(db: Session) -> bytes:
            ([g.id, g.last_name, g.first_name, g.middle_name, g.phone, g.email, g.birth_date, yn[bool(g.special)], vip.get(g.vip_code_id or 0, ("", False))[0],
              _raw(g.preferences), _raw(g.special_dates), _raw(g.fields), g.note, g.ext_system, g.ext_instance, g.ext_id or ""]
             for g in guests.values())))
+    sheets.append(_sheet(SHEET_TASK_LINKS, ["ID задачи", "ID гостя", "ID брони"], _task_links(db)))
     sheets += _raw_sheets(db)
     return write_xlsx(sheets)
 
@@ -469,9 +493,9 @@ def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dic
     _release_ids(db, held)
     allocation.run_allocation(db)
     loaded = _will_load(plan)
-    audit(db, principal, "stays_reset", "stays", {"deleted": counts, "loaded": loaded,
-                                                  "backup": path.name, "filename": filename})
-    return {"deleted": counts, "loaded": loaded, "backup": path.name}
+    result = {"deleted": counts, "loaded": loaded, "backup": path.name, "detached_tasks": state["detached_tasks"]}
+    audit(db, principal, "stays_reset", "stays", {**result, "filename": filename})
+    return result
 
 
 def set_in_production(db: Session, principal, value: bool) -> bool:

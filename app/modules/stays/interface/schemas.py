@@ -75,6 +75,7 @@ class DeleteVersionOut(ApiModel):
 class ResetPreviewOut(ApiModel):
     counts: dict[str, int]
     will_load: dict[str, int]
+    detached_tasks: int
     warnings: list[str]
     fingerprint: str
 
@@ -84,6 +85,7 @@ class ResetOut(ApiModel):
     backup_url: str
     deleted: dict[str, int]
     loaded: dict[str, int]
+    detached_tasks: int
 
 
 class InProductionOut(ApiModel):
