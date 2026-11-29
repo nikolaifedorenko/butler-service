@@ -52,7 +52,7 @@ def reset_fund(file: UploadFile = File(...), confirm: str = Form(""), fingerprin
                db: Session = Depends(get_db)):
     """«Начальная загрузка (заменить всё)». ?preview=1 — что будет удалено и загружено,
     предупреждения и fingerprint; без него — замена: нужны confirm = «ЗАМЕНИТЬ» (иначе 422) и
-    fingerprint предпросмотра (данные изменились — 409). Пока «в эксплуатации» — 409."""
+    fingerprint предпросмотра (данные, файл или план изменились — 409). Пока «в эксплуатации» — 409."""
     data = read_upload(file, fund_xlsx.MAX_FILE_BYTES)
     if preview_flag:
         return fund_admin.reset_preview(db, data)

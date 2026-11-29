@@ -54,6 +54,11 @@ class ReservationIn(BaseModel):
     logistics: list[LogisticsIn] = []
     pins: Optional[dict[int, Optional[int]]] = None              # сегмент → объект; None — «авто»
     version: Optional[int] = None                                 # обязательна при правке
+    edit_token: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+
+
+class EditLeaseIn(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
 class StatusIn(BaseModel):

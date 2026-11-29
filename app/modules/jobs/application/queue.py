@@ -10,7 +10,7 @@ import datetime as dt
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import Update, select, update
 from sqlalchemy.orm import Session
 
 from app.core.time import now as _now
@@ -71,30 +71,31 @@ def claim_next(db: Session, *, now: Optional[dt.datetime] = None, lease_seconds:
     return taken
 
 
-def finish(db: Session, job_id: int, *, now: Optional[dt.datetime] = None) -> None:
-    """Задача выполнена."""
-    db.execute(update(Job).where(Job.id == job_id).values(
-        status=DONE, finished_at=now or _now(), locked_until=None))
-    db.commit()
+def _update_active_attempt(job: Claimed, moment: dt.datetime) -> Update:
+    return update(Job).where(Job.id == job.id, Job.status == RUNNING,
+                             Job.attempts == job.attempts, Job.locked_until >= moment)
 
 
-def fail(db: Session, job_id: int, error: str, *, now: Optional[dt.datetime] = None, base_delay: int = 30,
-         permanent: bool = False) -> str:
-    """Попытка не удалась: есть ещё попытки — задача вернётся в очередь через паузу, иначе — отказ
-    (``permanent`` — сразу отказ: повтор не поможет). Возвращает новый статус."""
+def finish(db: Session, job: Claimed, *, now: Optional[dt.datetime] = None) -> bool:
+    """Завершить действующую попытку. False, если воркер уже потерял захват."""
     moment = now or _now()
-    job = db.get(Job, job_id)
-    if job is None:
-        return FAILED
-    job.last_error = error[:4000]
-    job.locked_until = None
+    completed = db.scalar(_update_active_attempt(job, moment).values(
+        status=DONE, finished_at=moment, locked_until=None).returning(Job.id))
+    db.commit()
+    return completed is not None
+
+
+def fail(db: Session, job: Claimed, error: str, *, now: Optional[dt.datetime] = None, base_delay: int = 30,
+         permanent: bool = False) -> Optional[str]:
+    """Вернуть действующую попытку в очередь с паузой или отметить отказ (permanent — без повтора).
+    Возвращает новый статус или None, если воркер уже потерял захват."""
+    moment = now or _now()
+    change = _update_active_attempt(job, moment).values(last_error=error[:4000], locked_until=None)
     if job.attempts < job.max_attempts and not permanent:
-        job.status = QUEUED
-        job.run_at = moment + dt.timedelta(seconds=retry_delay(job.attempts, base_delay))
+        change = change.values(status=QUEUED, run_at=moment + dt.timedelta(seconds=retry_delay(job.attempts, base_delay)))
     else:
-        job.status = FAILED
-        job.finished_at = moment
-    status = job.status
+        change = change.values(status=FAILED, finished_at=moment)
+    status = db.scalar(change.returning(Job.status))
     db.commit()
     return status
 

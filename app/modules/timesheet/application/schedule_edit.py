@@ -25,8 +25,8 @@ from ..domain.types.entities import Shift
 from ..domain.types.errors import DomainError
 from . import schedule_view, timesheet_edit
 from .bulk import NothingWritten, all_or_nothing
-from .engine_common import engine_ports, now_utc
-from .errors import ApplicationError
+from .engine_common import engine_ports, lock_employee_inputs, now_utc
+from .errors import ApplicationError, TimesheetLockedError
 from .months import month_period
 from .period_params import ensure_period
 from .schedule_grid import month_bounds, month_bounds_utc, period_settings, visible_employees
@@ -83,6 +83,8 @@ def put_manual_shift(db: Session, principal: Principal, payload: ManualShiftIn) 
     ports = engine_ports(db, principal, now_utc())
     try:
         schedule_view.save_schedule_day(str(payload.employee_id), payload.date, shifts, ports)
+    except TimesheetLockedError:
+        raise
     except (DomainError, ApplicationError) as exc:
         # Проверки записи Графика (CHK-SHIFT-*) и редактируемость дня — ошибка ВВОДА: 422.
         # Общий перевод ошибок расчёта в 409 («настройки повреждены») здесь не подходит.
@@ -136,6 +138,7 @@ def add_absence(db: Session, principal: Principal, payload: AbsenceIn) -> int:
     for value in (payload.from_time, payload.until_time):
         if not _HHMM.match(value or ""):
             raise Validation("Время в формате ЧЧ:ММ")
+    lock_employee(db, payload.employee_id)
     if db.get(Employee, payload.employee_id) is None:
         raise NotFound("Сотрудник не найден")
     ports = engine_ports(db, principal, now_utc())
@@ -143,6 +146,8 @@ def add_absence(db: Session, principal: Principal, payload: AbsenceIn) -> int:
         absence_id = schedule_view.save_absence(str(payload.employee_id), payload.date,
                                                 payload.from_time, payload.until_time,
                                                 payload.next_day, ports)
+    except TimesheetLockedError:
+        raise
     except (DomainError, ApplicationError) as exc:
         # проверки записи отсутствия (CHK-ABSENCE-ORDER/LENGTH) — ошибка ВВОДА: 422
         raise Validation(error_text(exc)) from exc
@@ -163,9 +168,25 @@ def add_absence(db: Session, principal: Principal, payload: AbsenceIn) -> int:
 
 @transactional
 def remove_absence(db: Session, principal: Principal, absence_id: int) -> None:
-    ports = engine_ports(db, principal, now_utc())
-    schedule_view.drop_absence(absence_id, ports)
+    employee_id = db.scalar(select(ScheduleAbsence.employee_id).where(ScheduleAbsence.id == absence_id))
+    if employee_id is not None:
+        lock_employee(db, employee_id)
+        # Другой запрос мог удалить отсутствие, пока мы ждали сотрудника.
+        row = db.get(ScheduleAbsence, absence_id, populate_existing=True)
+        if row is not None:
+            ports = engine_ports(db, principal, now_utc())
+            first, last = _absence_days(row)
+            timesheet_edit.ensure_unlocked(str(employee_id), first, ports)
+            if last != first:
+                timesheet_edit.ensure_unlocked(str(employee_id), last, ports)
+            schedule_view.drop_absence(absence_id, ports)
     audit(db, principal, "schedule_absence_remove", f"absence:{absence_id}", {})
+
+
+def _absence_days(row: ScheduleAbsence) -> tuple[dt.date, dt.date]:
+    first = row.start_utc.astimezone(TZ).date()
+    last = (row.end_utc - dt.timedelta(microseconds=1)).astimezone(TZ).date()
+    return first, last
 
 
 # ── отсутствие на период: коды Табеля (первичный документ) ────────────────────
@@ -216,6 +237,7 @@ def _range_absence_as_schedule(db: Session, principal: Principal, payload: Range
     st = period_settings(db, month_period(payload.first.year, payload.first.month))
     ports = engine_ports(db, principal, now_utc())
     written, skipped, errors = 0, 0, []
+    lock_employee_inputs(db, payload.employee_ids)
     for employee_id in payload.employee_ids:
         periods = periods_of(db, employee_id)
         day = payload.first
@@ -305,6 +327,7 @@ def _range_absence_as_code(db: Session, principal: Principal, payload: RangeAbse
     # дни, которые ДЕЙСТВИТЕЛЬНО записаны: График перегенерируется один раз на
     # затронутый месяц после цикла, а не на каждую ячейку (на пределе 500×366 по-ячеечная перегенерация давала сотни тысяч запросов)
     touched: dict[int, list[dt.date]] = {}
+    lock_employee_inputs(db, payload.employee_ids)
     for employee_id in payload.employee_ids:
         periods = periods_of(db, employee_id)
         day = payload.first
@@ -368,14 +391,12 @@ def reset_month(db: Session, principal: Principal, payload: ClearMonthIn) -> dic
     журнала. Закрытые периоды не трогаются (RUL-CLOSED-PERIOD-IMMUTABLE)."""
     ensure_period(payload.year, payload.month)
     first, last = month_bounds(payload.year, payload.month)
-    emps, _ = visible_employees(db, first, last)
-    if payload.employee_ids is not None:
-        selected = set(payload.employee_ids)
-        if not selected:
-            raise Validation("Выберите сотрудников для сброса месяца")
-        emps = [emp for emp in emps if emp.id in selected]
-        if len(emps) != len(selected):
-            raise Conflict("Некоторые выбранные сотрудники недоступны. Обновите график и повторите выбор")
+    selected = None if payload.employee_ids is None else set(payload.employee_ids)
+    if selected is not None and not selected:
+        raise Validation("Выберите сотрудников для сброса месяца")
+    emps, _ = visible_employees(db, first, last, selected, for_update=True)
+    if selected is not None and len(emps) != len(selected):
+        raise Conflict("Некоторые выбранные сотрудники недоступны. Обновите график и повторите выбор")
     ports = engine_ports(db, principal, now_utc())
     lo_utc, hi_utc = month_bounds_utc(first, last)
     cleared, absences_cleared, skipped = 0, 0, 0
@@ -384,7 +405,6 @@ def reset_month(db: Session, principal: Principal, payload: ClearMonthIn) -> dic
         if locks[str(emp.id)] == "locked":
             skipped += 1
             continue
-        lock_employee(db, emp.id)        # График — вход закрытия периода (TOCTOU)
         manual = list(db.scalars(select(ScheduleShift).where(
             ScheduleShift.employee_id == emp.id, ScheduleShift.source == "manual",
             ScheduleShift.date >= first, ScheduleShift.date <= last)))
@@ -395,8 +415,12 @@ def reset_month(db: Session, principal: Principal, payload: ClearMonthIn) -> dic
             ScheduleAbsence.employee_id == emp.id, ScheduleAbsence.start_utc < hi_utc,
             ScheduleAbsence.end_utc > lo_utc)))
         for ab in absences:
+            start_day, end_day = _absence_days(ab)
+            if any(timesheet_edit.lock_state(str(emp.id), day, ports) == "locked"
+                   for day in (start_day, end_day) if not first <= day <= last):
+                continue
             db.delete(ab)
-        absences_cleared += len(absences)
+            absences_cleared += 1
         db.flush()      # rebuild не должен видеть удалённые строки (autoflush off)
         schedule_view.rebuild_generated_schedule(str(emp.id),
                                                  month_period(payload.year, payload.month),
