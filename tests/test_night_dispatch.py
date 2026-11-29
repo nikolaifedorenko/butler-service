@@ -489,3 +489,141 @@ def test_partial_telegram_failure_stays_in_dispatch_journal(employee_client, adm
         assert retry.status_code == 200, retry.text
         assert retry.json()["dispatch"]["status"] == "sent"
         assert [c["method"] for c in fake_telegram["calls"]] == ["sendMessage", "sendPhoto", "sendPhoto"]
+
+
+@pytest.mark.parametrize("second_outcome, sendable", [
+    ("rejected", True), ("sent", False), ("unknown", False), ("simultaneous", True),
+])
+def test_background_releases_only_groups_that_definitively_failed(
+        employee_client, admin_client, app_stack, open_shift, channels, monkeypatch, second_outcome, sendable):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.modules.night.application import night_notify
+    from app.modules.notify.application.dispatch import run_outbox
+    from app.modules.notify.ports.transports import UnknownDelivery
+
+    services = admin_client.get("/api/night/services").json()["services"]
+    service = next(row for row in services if row["name"] == "Техническая служба")
+    second_chat = -100785785785
+    updated = admin_client.put(f"/api/night/services/{service['id']}", json={
+        **{k: service[k] for k in SERVICE_FIELDS}, "chat_ids": [channels["tech"], second_chat]})
+    assert updated.status_code == 200, updated.text
+    calls = []
+    barrier = Barrier(2) if second_outcome == "simultaneous" else None
+
+    def telegram(url, payload, files, timeout):
+        chat_id = payload["chat_id"]
+        calls.append(chat_id)
+        if barrier is not None:
+            barrier.wait(timeout=10)
+        if chat_id == second_chat and second_outcome == "sent":
+            return {"ok": True, "result": {"message_id": 610}}
+        if chat_id == second_chat and second_outcome == "unknown":
+            raise UnknownDelivery("Разрыв соединения")
+        return {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
+
+    monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", telegram)
+    with open_shift() as rep:
+        item_id = _report_item_ids(employee_client, rep, "Вилла 4003")[TECH_IDX]["id"]
+        _answer(employee_client, item_id, "bad", "Проверка отложенной доставки")
+        url = f"/api/night/reports/{rep.id}/dispatch"
+        payload = {"mode": "selected", "item_ids": [item_id]}
+
+        with monkeypatch.context() as stub:
+            stub.setattr(night_notify, "run_outbox", lambda *args, **kwargs: [])
+            first = employee_client.post(url, json=payload)
+        assert first.status_code == 200 and first.json()["queued"] == 2, first.text
+        group = {int(r["target"]): r["id"] for r in first.json()["dispatches"]}
+
+        def deliver_background(row_id):
+            with app_stack["SessionLocal"]() as db:
+                run_outbox(db, ids=[row_id])
+
+        if barrier is not None:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                deliveries = [pool.submit(deliver_background, row_id) for row_id in group.values()]
+                for delivery in deliveries:
+                    delivery.result(timeout=20)
+            barrier = None
+        else:
+            deliver_background(group[channels["tech"]])
+            assert employee_client.post(url, json=payload).status_code == 422
+            deliver_background(group[second_chat])
+        assert sorted(calls) == sorted([channels["tech"], second_chat])
+        row = next(row for row in _defects(employee_client, rep)["items"] if row["id"] == item_id)
+        assert row["sendable"] is sendable and row["dispatched"] is not sendable
+        if sendable:
+            with monkeypatch.context() as stub:
+                stub.setattr(night_notify, "run_outbox", lambda *args, **kwargs: [])
+                again = employee_client.post(url, json=payload)
+            assert again.status_code == 200 and again.json()["queued"] == 2, again.text
+            assert admin_client.post(f"/api/notify/dispatches/{group[channels['tech']]}/resend").status_code == 409
+            with app_stack["SessionLocal"]() as db:
+                run_outbox(db, ids=[row["id"] for row in again.json()["dispatches"]])
+
+
+def test_partial_smtp_retries_only_refused_cc(employee_client, admin_client, open_shift, channels, monkeypatch):
+    refused = "night@resort.example"
+    calls = []
+
+    def mailer(config, msg):
+        calls.append((str(msg["To"] or ""), str(msg["Cc"] or "")))
+        if len(calls) == 1:
+            return {refused: (550, b"Recipient rejected")}
+        return {}
+
+    monkeypatch.setattr("app.modules.notify.adapters.transports.email.smtp_mailer", mailer)
+    with open_shift() as rep:
+        item_id = _report_item_ids(employee_client, rep, "Вилла 4003")[HOZ_IDX]["id"]
+        _answer(employee_client, item_id, "bad", "Проверка копии письма")
+        url = f"/api/night/reports/{rep.id}/dispatch"
+        payload = {"mode": "selected", "item_ids": [item_id]}
+        response = employee_client.post(url, json=payload)
+        assert response.status_code == 200, response.text
+        outcome = response.json()
+        failed = outcome["dispatches"][0]
+        assert outcome["failed"] == 1 and outcome["marked"] == 1, outcome
+        assert failed["status_title"] == "частично отправлено" and refused in failed["error"]
+        assert failed["external_id"]
+        assert employee_client.post(url, json=payload).status_code == 422
+        retry = admin_client.post(f"/api/notify/dispatches/{failed['id']}/resend")
+        assert retry.status_code == 200 and retry.json()["dispatch"]["status"] == "sent", retry.text
+        assert calls == [(channels["hoz"], refused), ("", refused)]
+
+
+def test_smtp_disconnect_with_uncertain_receipt_does_not_release_night_items(
+        employee_client, open_shift, channels, app_stack, monkeypatch):
+    from smtplib import SMTPServerDisconnected
+
+    from app.modules.notify.application.dispatch import run_outbox
+
+    calls = []
+
+    class DisconnectedSMTP:
+        def __init__(self, host, port, *, timeout):
+            pass
+
+        def send_message(self, message):
+            calls.append(str(message["To"]))
+            raise SMTPServerDisconnected("Connection lost waiting for DATA response")
+
+        def quit(self):
+            pass
+
+    monkeypatch.setattr("app.modules.notify.adapters.transports.email.smtplib.SMTP", DisconnectedSMTP)
+    with open_shift() as rep:
+        item_id = _report_item_ids(employee_client, rep, "Вилла 4003")[HOZ_IDX]["id"]
+        _answer(employee_client, item_id, "bad", "Неизвестный исход после передачи письма")
+        url = f"/api/night/reports/{rep.id}/dispatch"
+        payload = {"mode": "selected", "item_ids": [item_id]}
+        response = employee_client.post(url, json=payload)
+        assert response.status_code == 200, response.text
+        outcome = response.json()
+        failed = outcome["dispatches"][0]
+        assert outcome["failed"] == 1 and outcome["marked"] == 1
+        assert failed["status_title"] == "итог неизвестен" and "прежде чем повторять" in failed["error"]
+        with app_stack["SessionLocal"]() as db:
+            assert not run_outbox(db, ids=[failed["id"]])
+        assert employee_client.post(url, json=payload).status_code == 422
+        assert calls == [channels["hoz"]]

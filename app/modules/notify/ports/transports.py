@@ -26,3 +26,12 @@ class TransportError(Exception):
 
 class UnknownDelivery(TransportError):
     """Запрос мог дойти до получателя, но квитанция не получена."""
+
+
+class PartialMailDelivery(TransportError):
+    """Письмо принято для части адресатов, остальные отклонены."""
+
+    def __init__(self, message_id: str, refused: list[str]):
+        super().__init__("Почтовый сервер отклонил часть получателей: " + ", ".join(refused))
+        self.message_id = message_id
+        self.refused = refused

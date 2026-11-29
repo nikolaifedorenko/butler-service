@@ -143,6 +143,11 @@ class NotifyDispatch(Base):
     media: Mapped[list] = mapped_column(Json, default=list)            # id вложений — для повтора
     # Список вложений к отправке и message_id для подтверждённых частей Telegram.
     telegram_progress: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+    # Первая строка одной группы доставок. У исторических групп точной связи нет.
+    group_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("notify_dispatches.id", name="fk_notify_dispatches_group_id", ondelete="SET NULL"), index=True)
+    # Адреса, которые SMTP явно отклонил при частичном приёме письма.
+    smtp_pending: Mapped[list[str]] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
     media_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16), default="sent")  # queued | sending | sent | failed
     sending_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
