@@ -12,6 +12,7 @@ from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.media import UploadRef, max_upload_bytes, read_upload_streaming
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut, ValidationErrorOut
 from app.modules.cars.application.schemas import NightCarsStateOut
 from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE
 
@@ -90,13 +91,24 @@ def reopen_report(report_id: int, principal: Principal = Depends(CLOSE), db: Ses
     return {"report": shift.reopen_report(db, principal, report_id)}
 
 
-@router.get("/reports/{report_id}/export.docx", response_class=Response)
+@router.get("/reports/{report_id}/export.docx", response_class=Response, responses={
+    200: {"content": {DOCX_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}}},
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет доступа к отчётам"},
+    404: {"model": ErrorOut, "description": "Отчёт не найден"},
+})
 def export_docx(report_id: int, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     docx, name = shift.export_docx(db, report_id)
     return _attachment(docx, DOCX_MEDIA_TYPE, name)
 
 
-@router.get("/reports/{report_id}/export.pdf", response_class=Response)
+@router.get("/reports/{report_id}/export.pdf", response_class=Response, responses={
+    200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет доступа к отчётам"},
+    404: {"model": ErrorOut, "description": "Отчёт не найден"},
+    422: {"model": ValidationErrorOut, "description": "Неверный номер отчёта или PDF недоступен"},
+})
 def export_pdf(report_id: int, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     pdf, name = shift.export_pdf(db, report_id)
     return _attachment(pdf, "application/pdf", name)

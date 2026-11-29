@@ -9,7 +9,7 @@
 'use strict';
 
 import { $, $$, adoptAuthContext, api, authContextIsCurrent, authContextSnapshot, closeDrawer, closeModal, getCookie,
-  expireAuthContext, initials, loadMediaLimits, openDrawer, openModal, publishAuthContext, roleTitle, setLoginHandler, serverShiftMs, state,
+  expireAuthContext, initials, loadMediaLimits, openDrawer, openModal, publishAuthContext, roleTitle, setLoginHandler, state,
   subscribeAuthContext, subscribeSessionRejection, syncServerClock, toast, todayISO } from './core.js';
 import { html, mount, nothing, render } from './ui/html.js';
 import { MODULE_SCREENS, MODULE_VIEWS, registerModule } from './registry.js';
@@ -370,6 +370,16 @@ function startView() {
   return 'today';
 }
 
+function resetUserCalendar(localTime) {
+  syncServerClock(localTime);
+  const today = todayISO();
+  const [year, month] = today.split('-').map(Number);
+  state.year = year;
+  state.month = month;
+  state.attDate = today;
+  state.dpYear = year;
+}
+
 /* Сброс состояния при смене пользователя (вход, вход/выход из режима
    «посмотреть глазами сотрудника»): выход не перезагружает страницу, поэтому
    кэши и DOM разделов не должны доставаться следующему пользователю.
@@ -377,7 +387,7 @@ function startView() {
    вкладки «Графика» и состояния модулей (carsState/nightState/settingsUI) не переживают смену
    пользователя. loadDirectory и загрузчики
    разделов наполнят всё заново при входе. */
-export function resetUserViewState() {
+export function resetUserViewState(localTime) {
   sidebarCompact = null;
   hideNavTooltip();
   state.factMode = null; state.factMonth = null; state.factDay = null;
@@ -393,10 +403,7 @@ export function resetUserViewState() {
   state.access = null; state.accessTab = 'roles';
   state.auditQ = { q: '', action: '', actor: '', date_from: '', date_to: '', offset: 0 };
   state.filterDept = 'all'; state.filterText = ''; state.expanded = new Set();
-  /* Позиция UI — на «сегодня» по часам объекта (serverShiftMs из core). */
-  const nowObj = new Date(Date.now() + serverShiftMs);
-  state.year = nowObj.getFullYear(); state.month = nowObj.getMonth() + 1;
-  state.attDate = todayISO(); state.dpYear = nowObj.getFullYear();
+  resetUserCalendar(localTime);
   state.grafikLayer = null;
   /* шахматка: фильтры (в них поиск — фамилия, телефон гостя), разделы, вкладка — не
      переходят к следующему пользователю устройства; сохранённые наборы — у каждого свои */
@@ -433,7 +440,7 @@ async function refreshSchemaBanner(auth) {
 }
 
 async function enterApp(me, view = startView()) {
-  resetUserViewState();
+  resetUserViewState(me.server_time_local);
   applyMe(me);
   sidebarCompact = readSidebarPreference();
   $('#login-screen').classList.add('hidden');
@@ -624,6 +631,7 @@ export async function switchImpersonation(session, view) {
     const me = await api('/api/auth/me');
     if (!authContextIsCurrent(started)) return false;
     if (me.auth_context === session.auth_context) {
+      resetUserCalendar(me.server_time_local);
       state.user = me.user;
       applyMe(me);
       sidebarCompact = readSidebarPreference();
@@ -660,7 +668,10 @@ export async function bootApp() {
     sessionStorage.removeItem(loginSubmitted);
   } catch { /* хранилище может быть отключено */ }
   api('/api/health', { silent: true, allow401: true })
-    .then(h => { syncServerClock(h?.server_time_local); state.appTz = h?.tz || ''; }).catch(() => {});
+    .then(h => {
+      if (!state.user) syncServerClock(h?.server_time_local);
+      state.appTz = h?.tz || '';
+    }).catch(() => {});
   const loginErr = new URLSearchParams(location.search).get('login_error');
   if (loginErr) history.replaceState(null, '', location.pathname + location.hash);
   try {

@@ -19,10 +19,10 @@ def test_unit_label_follows_fund_version_by_date(manager_role_client, manager_cl
     assert opened.status_code == 200, opened.text
     renamed = cat["code"] + "-нов"
     put = manager_role_client.put(f"{API}/fund/draft/units/{unit['id']}", json={
-        "rev": opened.json()["rev"], "label": renamed, "category_id": cat["id"]})
+        "draft_id": opened.json()["id"], "rev": opened.json()["rev"], "label": renamed, "category_id": cat["id"]})
     assert put.status_code == 200, put.text
     assert manager_role_client.post(f"{API}/fund/draft/publish",
-                                    json={"rev": put.json()["rev"]}).status_code == 200
+                                    json={"draft_id": opened.json()["id"], "rev": put.json()["rev"]}).status_code == 200
 
     card = manager_client.get(f"{API}/reservations/{r['id']}/card").json()
     assert [(s["start"], s["unit_id"], s["unit"]) for s in card["segments"]] == [

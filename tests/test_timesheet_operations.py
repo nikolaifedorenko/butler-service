@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from app.core import errors
 from app.core.audit import AuditLog
 from app.core.identity import User
+from app.core.time import local_now
 from app.modules.people.application import Employee
 from app.modules.timesheet.adapters.orm import Punch, ScheduleAbsence, ScheduleShift, TabelDay
 from app.modules.timesheet.application import (
@@ -23,6 +24,8 @@ from app.modules.timesheet.application import (
 )
 from app.modules.timesheet.application.errors import TimesheetLockedError
 from app.modules.timesheet.application.period_params import ensure_period
+
+from .conftest import isolated_employee
 
 FAR = (dt.date.today().replace(day=1) + dt.timedelta(days=430)).replace(day=10)
 DATES_AT_RUN_TIME = ("FAR",)
@@ -260,30 +263,31 @@ def test_punch_refusals_write_nothing(app_stack, db, admin, staff):
     assert _count(app_stack, Punch, Punch.employee_id == emp) == before
 
 
-def test_backfilled_punch_is_all_or_nothing(app_stack, db, admin, staff, monkeypatch):
-    emp = staff[1]
-    ts = (dt.datetime.now() - dt.timedelta(days=3)).replace(hour=3, minute=7, second=0, microsecond=0)
-    same = (Punch.employee_id == emp, Punch.note == "проверка операций")
-
+def test_backfilled_punch_is_all_or_nothing(app_stack, db, admin, monkeypatch):
     def broken_audit(*args, **kwargs):
         raise RuntimeError("журнал недоступен")
 
-    payload = punches.PunchIn(employee_id=emp, ts=ts.isoformat(timespec="minutes"), note="проверка операций")
-    monkeypatch.setattr(punches, "audit", broken_audit)
-    with pytest.raises(RuntimeError):
-        punches.punch(db, admin, payload)
-    monkeypatch.undo()
-    assert _count(app_stack, Punch, *same) == 0
+    ts = (local_now() - dt.timedelta(days=3)).replace(hour=3, minute=7, second=0, microsecond=0, tzinfo=None)
+    with isolated_employee("Сотрудник для отката отметки") as emp:
+        db.get(Employee, emp).hired_at = ts.date()
+        db.commit()
+        same = (Punch.employee_id == emp, Punch.note == "проверка операций")
+        payload = punches.PunchIn(employee_id=emp, ts=ts.isoformat(timespec="minutes"), note="проверка операций")
+        monkeypatch.setattr(punches, "audit", broken_audit)
+        with pytest.raises(RuntimeError):
+            punches.punch(db, admin, payload)
+        monkeypatch.undo()
+        assert _count(app_stack, Punch, *same) == 0
 
-    done = punches.punch(db, admin, payload)
-    assert done["backfill"] is True and done["punch"]["source"] == "manual"
-    assert _count(app_stack, Punch, *same) == 1
-    assert punches.set_punch_note(db, admin, done["punch"]["id"], punches.NoteIn(note="  проверка операций  ")) \
-        == "проверка операций"
-    assert punches.delete_punch(db, admin, done["punch"]["id"]) is None
-    assert _count(app_stack, Punch, *same) == 0
-    with pytest.raises(errors.NotFound):
-        punches.delete_punch(db, admin, done["punch"]["id"])
+        done = punches.punch(db, admin, payload)
+        assert done["backfill"] is True and done["punch"]["source"] == "manual"
+        assert _count(app_stack, Punch, *same) == 1
+        assert punches.set_punch_note(db, admin, done["punch"]["id"], punches.NoteIn(note="  проверка операций  ")) \
+            == "проверка операций"
+        assert punches.delete_punch(db, admin, done["punch"]["id"]) is None
+        assert _count(app_stack, Punch, *same) == 0
+        with pytest.raises(errors.NotFound):
+            punches.delete_punch(db, admin, done["punch"]["id"])
 
 
 # ── банк часов ───────────────────────────────────────────────────────────────
