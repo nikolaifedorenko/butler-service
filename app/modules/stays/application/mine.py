@@ -11,7 +11,7 @@ domain/coverage.resolve_day), или кого он сам завёл через 
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from itertools import groupby
 
 from sqlalchemy import and_, exists, extract, func, or_, select, union
@@ -37,6 +37,7 @@ from app.modules.guests.application.vip_codes import code_texts
 from ..adapters.orm import CoverageGuest, CoverageLine, Logistics, Occupant, Reservation
 from ..domain.allocate import natural_key
 from ..domain.halfday import AM, PM, Piece, pos
+from ..domain.reservation_document import ReservationDocument
 from ..ports.duty import DutyPort
 from . import allocation
 from .context import load_context
@@ -138,12 +139,12 @@ def _iso(v):
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
-def check_reservation_change(db: Session, before: dict, doc: dict) -> None:
+def check_reservation_change(db: Session, before: dict, doc: ReservationDocument) -> None:
     """Сравнить документ батлера с текущим: запертые поля, переезды, закрепления, главный гость;
     новый проживающий — родственник кого-то из прежних проживающих по активному семейному дереву
     (в том числе вычисленный, domain/kinship) или его прямая действующая связь (§3) — иначе так
     можно было бы открыть себе профиль любого гостя."""
-    def locked(d: dict, k: str):
+    def locked(d: Mapping[str, object], k: str):
         # пустая «оплата за» — категория брони
         return _iso(d.get(k) or d.get("category_id")) if k == "paid_category_id" else _iso(d.get(k))
     if any(locked(doc, k) != locked(before, k) for k in LOCKED):

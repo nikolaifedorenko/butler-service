@@ -86,12 +86,17 @@ def test_stale_version_conflict(manager_role_client, manager_client):
     assert r.status_code == 409 and r.json()["detail"] == "Бронь изменилась — обновите"
 
 
-def test_occupant_ids_kept_on_update(manager_role_client, manager_client):
+def test_update_preserves_kept_occupant_id_and_removes_omitted_row(manager_role_client, manager_client):
     cat = make_category(manager_role_client)
-    a = make_guest(manager_client)
-    res = create_res(manager_client, cat, "2027-03-02", "2027-03-06", [(a["id"], "main", None, None)])
-    r = _put(manager_client, res, note="правка")
-    assert [o["id"] for o in r.json()["result"]["occupants"]] == [o["id"] for o in res["occupants"]]
+    a, b = make_guest(manager_client), make_guest(manager_client)
+    res = create_res(manager_client, cat, "2027-03-02", "2027-03-06", [
+        (a["id"], "main", None, None), (b["id"], "guest", None, None),
+    ])
+    main = next(o for o in res["occupants"] if o["role"] == "main")
+    response = _put(manager_client, res, occupants=[main])
+    assert response.status_code == 200, response.text
+    current = manager_client.get(f"{API}/reservations/{res['id']}").json()
+    assert [(o["id"], o["guest_id"]) for o in current["occupants"]] == [(main["id"], a["id"])]
 
 
 def test_cancel_frees_unit(manager_role_client, manager_client):

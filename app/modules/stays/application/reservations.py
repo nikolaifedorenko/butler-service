@@ -25,7 +25,16 @@ from app.modules.guests.application.guests import searchable_codes, short_name, 
 from app.modules.guests.application.vip_codes import check_selectable
 
 from ..adapters.orm import Assignment, Companion, Label, Logistics, Move, Occupant, Reservation, StayGroup
+from ..adapters.reservation_children import replace_children
 from ..domain.halfday import AM, PIECE_BASE, pieces, pos, segments, validate_dates
+from ..domain.reservation_document import (
+    GroupSchedule,
+    ReservationDocument,
+    StayOccupancy,
+    normalize_schedule,
+    occupancy_error,
+    valid_group_moves,
+)
 from . import allocation
 from .context import reservation_escort
 
@@ -66,29 +75,7 @@ def _d(v) -> str | None:
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
-def _nights(a: dt.date, b: dt.date):
-    d = a
-    while d < b:
-        yield d
-        d += dt.timedelta(days=1)
-
-
-def _check_occupants(ci: dt.date, co: dt.date, occ: list[dict]) -> None:
-    for o in occ:
-        if not (ci <= o["date_from"] < o["date_to"] <= co):
-            raise ReservationInvalid("Даты гостя вне дат брони")
-        if o["role"] not in ("main", "guest"):
-            raise ReservationInvalid("Роль гостя: главный или проживающий")
-    if not occ:
-        return                      # бронь без состава (например, из Fidelio без гостей) допустима
-    for night in _nights(ci, co):
-        mains = [o for o in occ if o["role"] == "main" and o["date_from"] <= night < o["date_to"]]
-        if len(mains) != 1:
-            word = "нет главного гостя" if not mains else "два главных гостя"
-            raise ReservationInvalid(f"На {night.strftime('%d.%m')} {word}")
-
-
-def _check_paid_category(db: Session, doc: dict) -> None:
+def _check_paid_category(db: Session, doc: ReservationDocument) -> None:
     """«Оплата за» — категория, существующая в фонде на дату заезда (категории постоянны по id,
     а состав фонда зависит от версии). Совпадающая с категорией брони проверяется как она сама."""
     paid = doc.get("paid_category_id")
@@ -102,7 +89,7 @@ def _check_paid_category(db: Session, doc: dict) -> None:
         raise ReservationInvalid("Категория «оплата за» отсутствует в фонде на дату заезда")
 
 
-def _check_refs(db: Session, doc: dict) -> None:
+def _check_refs(db: Session, doc: ReservationDocument) -> None:
     if not category_exists(db, doc["category_id"]):
         raise ReservationInvalid("Категория не найдена")
     _check_paid_category(db, doc)
@@ -142,15 +129,15 @@ def _group_others(db: Session, gid: int | None, rid: int | None) -> list[Reserva
                                                      Reservation.id != (rid or 0))))
 
 
-def _check_group(db: Session, doc: dict, rid: int | None) -> None:
+def _check_group(db: Session, doc: ReservationDocument, rid: int | None) -> None:
     """Переезды и категория группы общие (одна бронь объекта): правка одного члена
     переносится на остальных — даты переезда должны попадать в проживание каждого."""
     for other in _group_others(db, doc.get("group_id"), rid):
-        if any(not other.check_in < m["move_date"] < other.check_out for m in doc["moves"]):
+        if not valid_group_moves(other.check_in, other.check_out, doc["moves"]):
             raise ReservationInvalid(f"Переезд группы вне дат брони {other.number or other.id}")
 
 
-def _sync_group(db: Session, r: Reservation, doc: dict) -> set[int]:
+def _sync_group(db: Session, r: Reservation, doc: ReservationDocument) -> set[int]:
     versioned = {r.id}
     mine = sorted((m["move_date"], m["category_id"]) for m in doc["moves"])
     for other in _group_others(db, r.group_id, r.id):
@@ -196,7 +183,7 @@ def _guest_code(db: Session, guest_id: int | None) -> int | None:
     return g.vip_code_id if g is not None else None
 
 
-def _vip_code(db: Session, r: Reservation, doc: dict, rid: int | None) -> int | None:
+def _vip_code(db: Session, r: Reservation, doc: ReservationDocument, rid: int | None) -> int | None:
     """Код брони (§3.1): ручной выбор в этом сохранении побеждает; иначе при создании и смене
     главного — код из профиля главного гостя, поверх прежнего; иначе прежний. Архивный код
     выбрать вручную нельзя (422), а код профиля главного его принимает — он уже стоит у гостя
@@ -249,7 +236,7 @@ def set_main_code(db: Session, rs: list[Reservation], code_id: int | None) -> li
     return done
 
 
-def save_reservation(db: Session, doc: dict, rid: int | None,
+def save_reservation(db: Session, doc: ReservationDocument, rid: int | None,
                      expected_version: int | None) -> tuple[Reservation, dict]:
     """Создать или заменить документ брони. Возвращает бронь и снимок «до» (пустой для новой)."""
     if rid is None:
@@ -265,42 +252,41 @@ def save_reservation(db: Session, doc: dict, rid: int | None,
         if r.version != expected_version:
             raise ReservationConflict()
         before = reservation_snapshot(db, r)
-    if doc.get("paid_category_id") == doc["category_id"]:
-        doc = {**doc, "paid_category_id": None}      # форма шлёт оплату = своей категории: это «по умолчанию»
-    joining = doc.get("group_id") is not None and (rid is None or r.group_id != doc["group_id"])
-    others = _group_others(db, doc.get("group_id"), rid)
+    group_id = doc.get("group_id")
+    joining = group_id is not None and (rid is None or r.group_id != group_id)
+    others = _group_others(db, group_id, rid)
+    schedule = None
     if joining and others:
-        # новичок группы получает её переезды и категорию — а не переписывает их остальным
-        doc = {**doc, "category_id": others[0].category_id,
-               "moves": [{"move_date": d, "category_id": c} for d, c in _moves_of(db, others[0].id)]}
-    if doc.get("paid_category_id") == doc["category_id"]:
-        doc = {**doc, "paid_category_id": None}      # NULL — «оплата за категорию брони»: одно представление
+        first = others[0]
+        schedule = GroupSchedule(first.category_id, _moves_of(db, first.id))
+    doc = normalize_schedule(doc, schedule)
     errors = validate_dates(doc["check_in"], doc["check_out"], [m["move_date"] for m in doc["moves"]])
     if errors:
         raise ReservationInvalid(errors[0])
     _check_refs(db, doc)
-    _check_occupants(doc["check_in"], doc["check_out"], doc["occupants"])
+    if error := occupancy_error(doc["check_in"], doc["check_out"], doc["occupants"]):
+        raise ReservationInvalid(error)
     _check_group(db, doc, rid)
     fields = validate_fields(db, "reservation", doc.get("fields") or {})
     doc = {**doc, "vip_code_id": _vip_code(db, r, doc, rid)}
 
-    for k in SCALARS:
-        if k in doc:
-            setattr(r, k, doc[k])
+    for key, value in doc.items():
+        if key in SCALARS:
+            setattr(r, key, value)
     r.fields = fields
     r.search_text = reservation_search_text(r, searchable_codes(db, "reservation"))
     r.version += 1
     if rid is None:
         db.add(r)
     db.flush()
-    _replace_children(db, r, doc)
+    replace_children(db, r.id, doc)
     versioned = _sync_group(db, r, doc)
     _apply_pins(db, r, doc.get("pins"), versioned)
     allocation.run_allocation(db)
     return r, before
 
 
-def upsert_reservation(db: Session, ref: ExternalRef, doc: dict) -> tuple[Reservation, dict, bool]:
+def upsert_reservation(db: Session, ref: ExternalRef, doc: ReservationDocument) -> tuple[Reservation, dict, bool]:
     """Бронь из внешней системы: найдена по «система, экземпляр, id» — заменяется документом, иначе
     создаётся. Версия берётся у найденной брони: внешняя система — источник истины, спор о версии
     с ней не ведётся. Возвращает бронь, снимок «до» (пустой у новой) и признак «создана»."""
@@ -313,34 +299,6 @@ def upsert_reservation(db: Session, ref: ExternalRef, doc: dict) -> tuple[Reserv
         return r, before, True
     r, before = save_reservation(db, doc, found.id, found.version)
     return r, before, False
-
-
-def _replace_children(db: Session, r: Reservation, doc: dict) -> None:
-    db.execute(delete(Move).where(Move.reservation_id == r.id))
-    db.add_all(Move(reservation_id=r.id, move_date=m["move_date"], category_id=m["category_id"])
-               for m in doc["moves"])
-    db.execute(delete(Companion).where(Companion.reservation_id == r.id))
-    db.add_all(Companion(reservation_id=r.id, kind=c["kind"], description=c["description"])
-               for c in doc["companions"])
-    db.execute(delete(Logistics).where(Logistics.reservation_id == r.id))
-    db.add_all(Logistics(reservation_id=r.id, kind=lg["kind"], date=lg.get("date"), time=lg.get("time", ""),
-                         description=lg.get("description", "")) for lg in doc["logistics"])
-    # проживающие — по id: история проживания и журнал опираются на устойчивые записи
-    existing = {o.id: o for o in db.scalars(select(Occupant).where(Occupant.reservation_id == r.id))}
-    keep = set()
-    for o in doc["occupants"]:
-        row = existing.get(o.get("id")) if o.get("id") else None
-        if row is None:
-            row = Occupant(reservation_id=r.id)
-            db.add(row)
-        row.guest_id, row.date_from, row.date_to, row.role = (o["guest_id"], o["date_from"],
-                                                              o["date_to"], o["role"])
-        if o.get("id") in existing:
-            keep.add(o["id"])
-    gone = [oid for oid in existing if oid not in keep]
-    if gone:
-        db.execute(delete(Occupant).where(Occupant.id.in_(gone)))
-    db.flush()
 
 
 def _apply_pins(db: Session, r: Reservation, pins: dict | None, versioned: set[int]) -> None:
@@ -416,14 +374,15 @@ def set_status(db: Session, rid: int, status: str, expected_version: int,
         errors = validate_dates(new_check_in, r.check_out, [d for d, _ in _moves_of(db, r.id)])
         if errors:
             raise ReservationInvalid(errors[0])
-        kept = []
+        kept: list[StayOccupancy] = []
         for o in db.scalars(select(Occupant).where(Occupant.reservation_id == r.id)):
             if o.date_to <= new_check_in:
                 db.delete(o)                     # у гостя не осталось ночей
                 continue
             o.date_from = max(o.date_from, new_check_in)
             kept.append({"date_from": o.date_from, "date_to": o.date_to, "role": o.role})
-        _check_occupants(new_check_in, r.check_out, kept)
+        if error := occupancy_error(new_check_in, r.check_out, kept):
+            raise ReservationInvalid(error)
         r.check_in = new_check_in
     r.status = status
     r.version += 1
@@ -513,18 +472,20 @@ def diff_of(before: dict, db: Session, r: Reservation) -> dict:
     return changes(before, reservation_snapshot(db, r))
 
 
-def doc_of(db: Session, r: Reservation, **changes) -> dict:
+def doc_of(db: Session, r: Reservation) -> ReservationDocument:
     """Документ брони как его прислала бы форма — для операций поверх save_reservation."""
     d = reservation_dict(db, r, with_escort=False)
     day = dt.date.fromisoformat
-    return {**{k: d[k] for k in SCALARS}, "check_in": day(d["check_in"]), "check_out": day(d["check_out"]),
-            "fields": d["fields"], "pins": None,
+    return {"number": r.number, "check_in": r.check_in, "check_out": r.check_out, "early": r.early, "late": r.late,
+            "category_id": r.category_id, "paid_category_id": d["paid_category_id"], "label_id": r.label_id,
+            "customer": r.customer, "note": r.note, "escort_mode": r.escort_mode, "vip_code_id": r.vip_code_id,
+            "fields": r.fields, "group_id": r.group_id, "pins": None,
             "moves": [{"move_date": day(m["move_date"]), "category_id": m["category_id"]} for m in d["moves"]],
             "occupants": [{"id": o["id"], "guest_id": o["guest_id"], "role": o["role"],
                            "date_from": day(o["date_from"]), "date_to": day(o["date_to"])} for o in d["occupants"]],
             "companions": d["companions"],
-            "logistics": [{**lg, "date": day(lg["date"]) if lg["date"] else None} for lg in d["logistics"]],
-            **changes}
+            "logistics": [{"kind": lg["kind"], "date": day(lg["date"]) if lg["date"] else None,
+                           "time": lg["time"], "description": lg["description"]} for lg in d["logistics"]]}
 
 
 def cohabit_candidates(db: Session, rid: int) -> list[dict]:
@@ -567,7 +528,9 @@ def join_group(db: Session, rids: list[int]) -> tuple[int, list[tuple[Reservatio
     saved = []
     for r in res:
         if r.group_id != gid:
-            saved.append(save_reservation(db, doc_of(db, r, group_id=gid), r.id, r.version))
+            doc = doc_of(db, r)
+            doc["group_id"] = gid
+            saved.append(save_reservation(db, doc, r.id, r.version))
     return gid, saved
 
 
@@ -576,5 +539,7 @@ def leave_group(db: Session, rid: int) -> tuple[Reservation, dict, int | None]:
     if r is None or r.group_id is None:
         raise ReservationInvalid("Бронь не в группе совместного проживания")
     old = r.group_id
-    saved, before = save_reservation(db, doc_of(db, r, group_id=None), r.id, r.version)
+    doc = doc_of(db, r)
+    doc["group_id"] = None
+    saved, before = save_reservation(db, doc, r.id, r.version)
     return saved, before, old

@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..domain.reservation_document import ReservationDocument
+
 
 class MoveIn(BaseModel):
     move_date: dt.date
@@ -55,6 +57,21 @@ class ReservationIn(BaseModel):
     pins: dict[int, int | None] | None = None              # сегмент → объект; None — «авто»
     version: int | None = None                                 # обязательна при правке
     edit_token: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+
+    def to_document(self) -> ReservationDocument:
+        return {
+            "number": self.number, "status": self.status, "check_in": self.check_in, "check_out": self.check_out,
+            "early": self.early, "late": self.late, "category_id": self.category_id,
+            "paid_category_id": self.paid_category_id, "label_id": self.label_id, "customer": self.customer,
+            "note": self.note, "escort_mode": self.escort_mode, "vip_code_id": self.vip_code_id,
+            "fields": self.fields, "group_id": self.group_id, "pins": self.pins,
+            "moves": [{"move_date": m.move_date, "category_id": m.category_id} for m in self.moves],
+            "occupants": [{"id": o.id, "guest_id": o.guest_id, "date_from": o.date_from,
+                           "date_to": o.date_to, "role": o.role} for o in self.occupants],
+            "companions": [{"kind": c.kind, "description": c.description} for c in self.companions],
+            "logistics": [{"kind": item.kind, "date": item.date, "time": item.time,
+                           "description": item.description} for item in self.logistics],
+        }
 
 
 class EditLeaseIn(BaseModel):
