@@ -25,12 +25,14 @@ import shutil
 import struct
 import tempfile
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import ForeignKey, Index, Integer, String, select
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy import ForeignKey, Index, Integer, String, event, select
+from sqlalchemy.orm import Mapped, Session, SessionTransaction, mapped_column
 
 from .audit import audit
 from .db import Base, transactional
@@ -266,25 +268,91 @@ def _upload_dir() -> tuple[Path, Path]:
     return target_dir, rel_dir
 
 
+@dataclass
+class _PendingMediaFiles:
+    on_commit: list[Callable[[], object]] = field(default_factory=list)
+    on_rollback: set[Path] = field(default_factory=set)
+
+
+_MEDIA_FILES = "pending_media_files"
+
+
+def _pending_media(db: Session) -> _PendingMediaFiles:
+    transaction = db.get_nested_transaction() or db.get_transaction()
+    assert transaction is not None
+    pending = db.info.setdefault(_MEDIA_FILES, {})
+    return pending.setdefault(transaction, _PendingMediaFiles())
+
+
+def _unlink_file(path: Path) -> bool:
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        log.exception("Не удалось удалить файл медиа: %s", path)
+        return False
+    return True
+
+
+@event.listens_for(Session, "after_commit")
+def _commit_media_files(db: Session) -> None:
+    transactions = db.info.get(_MEDIA_FILES)
+    if not transactions:
+        return
+    transaction = db.get_nested_transaction() or db.get_transaction()
+    files = transactions.pop(transaction, None)
+    if files is None:
+        return
+    assert transaction is not None
+    if transaction.parent is not None:
+        # SAVEPOINT выпущен, но внешний rollback всё ещё может отменить изменения.
+        parent = transactions.setdefault(transaction.parent, _PendingMediaFiles())
+        parent.on_commit.extend(files.on_commit)
+        parent.on_rollback.update(files.on_rollback)
+    else:
+        for cleanup in files.on_commit:
+            cleanup()
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _rollback_media_files(db: Session, transaction: SessionTransaction) -> None:
+    transactions = db.info.get(_MEDIA_FILES)
+    if not transactions:
+        return
+    # after_commit уже вынул свой набор. Оставшийся набор — rollback или закрытие сессии.
+    files = transactions.pop(transaction, None)
+    if files is not None:
+        for path in files.on_rollback:
+            _unlink_file(path)
+
+
+def _write_photo(db: Session, photo: Photo, target: Path, write: Callable[[Path], object]) -> Photo:
+    try:
+        write(target)
+        db.add(photo)
+        db.flush()
+        _pending_media(db).on_rollback.add(target)
+    except BaseException:
+        _unlink_file(target)
+        raise
+    return photo
+
+
 def save_photo_ref(db: Session, *, kind: str, ref_id: int, ref: UploadRef,
                    user_id: Optional[int], user_name: str, media_type: str = "") -> Photo:
-    """Сохранить загруженный ПОТОКОМ файл (UploadRef): без копирования через память —
-    временный файл ПЕРЕНОСИТСЯ в data/uploads/ (shutil.move). При любом отказе
-    временный файл удаляется."""
+    """Перенести потоковую загрузку на диск и зарегистрировать в БД."""
     try:
         detected, ext = _sniff_and_limit(db, ref.head, ref.filename, ref.size, media_type)
         target_dir, rel_dir = _upload_dir()
         name = f"{uuid.uuid4().hex}.{ext}"
-        shutil.move(str(ref.tmp_path), str(target_dir / name))
+        photo = Photo(kind=kind, ref_id=ref_id, filename=Path(ref.filename or name).name[:200],
+                      path=str(rel_dir / name), size=ref.size, media_type=detected,
+                      uploaded_by=user_id, uploaded_by_name=user_name)
+        return _write_photo(db, photo, target_dir / name, lambda target: shutil.move(ref.tmp_path, target))
     except BaseException:
         ref.discard()
         raise
-    photo = Photo(kind=kind, ref_id=ref_id, filename=Path(ref.filename or name).name[:200],
-                  path=str(rel_dir / name), size=ref.size, media_type=detected,
-                  uploaded_by=user_id, uploaded_by_name=user_name)
-    db.add(photo)
-    db.flush()
-    return photo
 
 
 def save_photo(db: Session, *, kind: str, ref_id: int, filename: str, blob: bytes,
@@ -300,13 +368,10 @@ def save_photo(db: Session, *, kind: str, ref_id: int, filename: str, blob: byte
     detected, ext = _sniff_and_limit(db, blob, filename, len(blob), media_type)
     target_dir, rel_dir = _upload_dir()
     name = f"{uuid.uuid4().hex}.{ext}"
-    (target_dir / name).write_bytes(blob)
     photo = Photo(kind=kind, ref_id=ref_id, filename=Path(filename or name).name[:200],
                   path=str(rel_dir / name), size=len(blob), media_type=detected,
                   uploaded_by=user_id, uploaded_by_name=user_name)
-    db.add(photo)
-    db.flush()
-    return photo
+    return _write_photo(db, photo, target_dir / name, lambda target: target.write_bytes(blob))
 
 
 def photo_url(p: Photo) -> str:
@@ -338,23 +403,36 @@ def delete_photo_files(db: Session, kind: str, ref_ids: list[int]) -> None:
     if not ref_ids:
         return
     for p in db.scalars(select(Photo).where(Photo.kind == kind, Photo.ref_id.in_(ref_ids))):
-        unlink_photo(p)
-        db.delete(p)
+        _delete_photo_row(db, p)
+
+
+def _photo_target(p: Photo) -> Path | None:
+    try:
+        if p.path:
+            target = (BASE_DIR / p.path).resolve()
+            if target.is_relative_to(UPLOAD_ROOT.resolve()) and target.is_file():
+                return target
+    except OSError:
+        log.exception("Не удалось проверить путь файла медиа: %s", p.path)
+    return None
+
+
+def _delete_photo_row(db: Session, p: Photo) -> None:
+    db.delete(p)
+    target = _photo_target(p)
+    if target is not None:
+        _pending_media(db).on_commit.append(partial(_unlink_file, target))
 
 
 def unlink_photo(p: Photo) -> None:
     """Удалить файл фото с диска (запись в БД не трогает).
 
     Путь обязан остаться внутри UPLOAD_ROOT — иначе файл не удаляется (защита от
-    подмены path в записи). Публичное имя: используется api/photos_api.py и api/night_api.py.
+    подмены path в записи).
     """
-    try:
-        if p.path:
-            target = (BASE_DIR / p.path).resolve()
-            if target.is_file() and target.is_relative_to(UPLOAD_ROOT.resolve()):
-                target.unlink()
-    except OSError:
-        pass
+    target = _photo_target(p)
+    if target is not None:
+        _unlink_file(target)
 
 
 def get_photo_file(db: Session, photo_id: int) -> tuple[Optional[Photo], Optional[Path], str]:
@@ -401,19 +479,28 @@ def cleanup_photos(db: Session, days: Optional[int] = None) -> int:
     # кандидаты — старше САМОГО КОРОТКОГО срока; каждый файл ниже сверяется со своим
     # (было max(): при фото 30 / видео 180 дней фото жили 180, аудит BUG-01)
     oldest = local_now() - dt.timedelta(days=min(positive))
-    removed = 0
+    expired: set[Path] = set()
     for p in db.scalars(select(Photo).where(Photo.created_at < oldest)):
         keep = limits.get(p.media_type or "photo", 0)
         if keep <= 0:
             continue                            # этот тип храним всегда
         if p.created_at and p.created_at >= local_now() - dt.timedelta(days=keep):
             continue                            # ещё не дорос до своего срока
-        if p.path and (BASE_DIR / p.path).is_file():
-            unlink_photo(p)
-            removed += 1
-            p.path = ""      # запись остаётся: файл удалён по сроку хранения
-    if removed:
-        db.commit()
+        target = _photo_target(p)
+        if target is not None:
+            expired.add(target)
+            p.path = ""      # запись остаётся: срок хранения файла истёк
+    if not expired:
+        return 0
+
+    removed = 0
+
+    def unlink_expired() -> None:
+        nonlocal removed
+        removed = sum(_unlink_file(path) for path in expired)
+
+    _pending_media(db).on_commit.append(unlink_expired)
+    db.commit()
     return removed
 
 
@@ -457,7 +544,6 @@ def delete_photo(db: Session, principal, photo_id: int) -> None:
     reason = _DELETE_GUARD(db, photo) if _DELETE_GUARD is not None else None
     if reason:
         raise Forbidden(reason)
-    unlink_photo(photo)
-    db.delete(photo)
+    _delete_photo_row(db, photo)
     audit(db, principal, "photo_delete", f"photo:{photo_id}",
           {"kind": photo.kind, "ref_id": photo.ref_id})

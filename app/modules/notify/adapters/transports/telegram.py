@@ -16,13 +16,28 @@
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Callable, Optional
 
-from ...ports.transports import TransportError
+from ...ports.transports import TransportError, UnknownDelivery
 
 # (url, payload, files, timeout) → ответ Bot API как dict
 Sender = Callable[[str, Optional[dict], Optional[dict], float], dict]
+TELEGRAM_TEXT_LIMIT = 4096
+
+
+def text_chunks(text: str) -> Iterator[str]:
+    # Считаем UTF-16 единицы, чтобы эмодзи не вывели часть за предел Bot API.
+    start = units = 0
+    for index, char in enumerate(text):
+        width = 2 if ord(char) > 0xFFFF else 1
+        if units + width > TELEGRAM_TEXT_LIMIT:
+            yield text[start:index]
+            start = index
+            units = 0
+        units += width
+    yield text[start:]
 
 
 def http_sender(url: str, payload: Optional[dict], files: Optional[dict], timeout: float) -> dict:
@@ -48,12 +63,14 @@ def http_sender(url: str, payload: Optional[dict], files: Optional[dict], timeou
             r = httpx.post(url, data=payload or {}, files=files, timeout=timeout)
         else:
             r = httpx.post(url, json=payload or {}, timeout=timeout)
-    except httpx.HTTPError as e:
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol) as e:
         raise TransportError(f"Telegram недоступен: {type(e).__name__}") from e
+    except httpx.HTTPError as e:
+        raise UnknownDelivery(f"Telegram недоступен: {type(e).__name__}") from e
     try:
         return r.json()
     except ValueError as e:
-        raise TransportError(f"Telegram ответил не-JSON (HTTP {r.status_code})") from e
+        raise UnknownDelivery(f"Telegram ответил не-JSON (HTTP {r.status_code})") from e
 
 
 def _friendly(description: str, code) -> str:
@@ -89,10 +106,10 @@ class TelegramBot:
         """Вызвать метод Bot API и проверить ответ. Токен в ошибку не попадает."""
         url = f"{self.api_base}/bot{self.token}/{method}"
         data = self._sender(url, payload, files, self.timeout)
-        if not isinstance(data, dict) or not data.get("ok"):
-            desc = data.get("description") if isinstance(data, dict) else ""
-            code = data.get("error_code") if isinstance(data, dict) else "—"
-            raise TransportError(_friendly(desc or "", code))
+        if not isinstance(data, dict) or not isinstance(data.get("ok"), bool):
+            raise UnknownDelivery("Telegram вернул неполный ответ")
+        if not data["ok"]:
+            raise TransportError(_friendly(data.get("description") or "", data.get("error_code", "—")))
         return data
 
     # ── проверка и каталог ──
@@ -105,31 +122,28 @@ class TelegramBot:
 
     # ── доставка ──
     def send_message(self, chat_id: int, text: str) -> int:
-        res = self.call("sendMessage", {"chat_id": chat_id, "text": text[:4096],
-                                        "disable_web_page_preview": True}).get("result") or {}
-        return int(res.get("message_id") or 0)
+        result = self.call("sendMessage", {"chat_id": chat_id, "text": text,
+                                           "disable_web_page_preview": True})
+        return _message_id(result)
 
-    def send_media(self, chat_id: int, files: list[tuple[str, Path, str]],
-                   caption: str = "") -> list[int]:
-        """Отправить вложения: каждое своим сообщением (подпись — у первого).
+    def send_media_part(self, chat_id: int, name: str, path: Path, mime: str) -> Optional[int]:
+        """Отправить файл потоком с диска. None означает, что файл исчез до открытия."""
+        method, field = _media_method(mime)
+        try:
+            fh = path.open("rb")
+        except FileNotFoundError:
+            return None
+        with fh:
+            result = self.call(method, {"chat_id": chat_id}, files={field: (name, fh, mime)})
+        return _message_id(result)
 
-        sendMediaGroup требует multipart со вложенным JSON и ограничен 10 файлами;
-        поштучная отправка проще, надёжнее и работает с любым числом файлов
-        (Telegram сам сложит соседние фото/видео в альбом). Файл уходит потоком с диска
-        (httpx читает открытый дескриптор), в память целиком не загружается (PERF-04);
-        пропавший после выборки файл пропускается.
-        """
-        ids: list[int] = []
-        for i, (name, path, mime) in enumerate(files):
-            method, field = _media_method(mime)
-            payload = {"chat_id": chat_id, "caption": caption[:1024]} if i == 0 and caption \
-                else {"chat_id": chat_id}
-            if not Path(path).is_file():
-                continue
-            with open(path, "rb") as fh:
-                res = self.call(method, payload, files={field: (name, fh, mime)}).get("result") or {}
-            ids.append(int(res.get("message_id") or 0))
-        return ids
+
+def _message_id(response: dict) -> int:
+    result = response.get("result")
+    message_id = result.get("message_id") if isinstance(result, dict) else None
+    if type(message_id) is not int or message_id <= 0:
+        raise UnknownDelivery("Telegram не вернул идентификатор отправленного сообщения")
+    return message_id
 
 
 def _media_method(mime: str) -> tuple[str, str]:

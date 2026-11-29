@@ -769,7 +769,7 @@ function defectJournal(rows) {
       <td>${d.channel_title}</td><td><code>${d.target}</code></td>
       <td class="num">${d.items_count}</td><td class="num">${d.media_count}</td>
       <td>${d.status === 'sent' ? html`<span class="badge ok">отправлено${d.attempts > 1 ? ` (попыток: ${d.attempts})` : ''}</span>`
-        : d.status === 'failed' ? html`<span class="badge danger" title=${d.error}>ошибка</span>`
+        : d.status === 'failed' ? html`<span class="badge danger" title=${d.error}>${d.status_title}</span>`
         : html`<span class="badge warn">${d.status_title}</span>`}</td>
       <td class="num"><button class="btn btn-sm btn-ghost" data-msg=${d.id}>текст</button>
         ${d.can_retry ? html`<button class="btn btn-sm" data-retry=${d.id}>повторить</button>` : nothing}</td></tr>`)}

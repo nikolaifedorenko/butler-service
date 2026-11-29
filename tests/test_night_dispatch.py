@@ -35,7 +35,7 @@ def fake_telegram(monkeypatch):
         # файл приходит открытым дескриптором (поток с диска) — читаем, как httpx
         files = {k: (n, f.read(), m) for k, (n, f, m) in (files or {}).items()} or files
         calls.append({"method": method, "payload": payload, "files": files})
-        if state["fail"]:
+        if state["fail"] is True or state["fail"] == method:
             return {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
         if method == "getUpdates":
             return {"ok": True, "result": []}
@@ -461,3 +461,31 @@ def test_padenie_posle_ocheredi_ne_dubliruet(employee_client, admin_client, open
         assert len(sent()) == 1
         journal = employee_client.get(f"/api/night/reports/{rep.id}/dispatches").json()["dispatches"]
         assert journal[0]["status"] == "sent"
+
+
+def test_partial_telegram_failure_stays_in_dispatch_journal(employee_client, admin_client, open_shift,
+                                                            channels, fake_telegram):
+    png = b"\x89PNG\r\n\x1a\n" + b"\x01" * 64
+    with open_shift() as rep:
+        items = _report_item_ids(employee_client, rep, "Вилла 4003")
+        item_id = items[TECH_IDX]["id"]
+        _answer(employee_client, item_id, "bad", "трещина на витраже")
+        up = employee_client.post(f"/api/night/items/{item_id}/photo",
+                                  files={"file": ("tresh.png", png, "image/png")})
+        assert up.status_code == 200, up.text
+        send_url = f"/api/night/reports/{rep.id}/dispatch"
+        selected = {"mode": "selected", "item_ids": [item_id]}
+        fake_telegram["state"]["fail"] = "sendPhoto"
+
+        first = employee_client.post(send_url, json=selected)
+        assert first.status_code == 200, first.text
+        failed = first.json()["dispatches"][0]
+        assert failed["status"] == "failed" and failed["can_retry"]
+        assert first.json()["marked"] == 1
+        assert employee_client.post(send_url, json=selected).status_code == 422
+
+        fake_telegram["state"]["fail"] = False
+        retry = admin_client.post(f"/api/notify/dispatches/{failed['id']}/resend")
+        assert retry.status_code == 200, retry.text
+        assert retry.json()["dispatch"]["status"] == "sent"
+        assert [c["method"] for c in fake_telegram["calls"]] == ["sendMessage", "sendPhoto", "sendPhoto"]

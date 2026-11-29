@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 import time
 from pathlib import Path
 
@@ -57,7 +59,18 @@ def save_template(name: str, data: bytes) -> Path:
     """Сохранить шаблон. ValueError — имя недопустимо или файл не DOCX."""
     path = _template_file(name)
     docx.check_template(data)
-    path.write_bytes(data)
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.stem}-",
+                                         suffix=".tmp", delete=False) as output:
+            staged = Path(output.name)
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        staged.replace(path)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
     return path
 
 
