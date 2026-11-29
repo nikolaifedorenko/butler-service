@@ -25,17 +25,45 @@ mkdir -p certs backups certbot-www deploy/backup-ssh &&
 от пользователя `backup`, которому нужны права чтения, записи и прохода в `/backups`.
 Продолжайте развёртывание после успешной подготовки каталога.
 
-Для первого выпуска сертификата (когда HTTPS ещё нет) временно запускайте только
-nginx с :80 — `location /.well-known/acme-challenge/` уже настроен
-(`certbot certonly --webroot -w ./certbot-www -d ваш-домен`).
+### Первый HTTPS-сертификат
+
+Если сертификат уже выпущен, поместите его цепочку и закрытый ключ в каталог
+`certs/` под именами `fullchain.pem` и `privkey.pem`. Для нового публичного
+домена настройте DNS на этот сервер и обеспечьте входящий доступ к TCP 80.
+Для первого выпуска порт 80 должен быть свободен. Установите Certbot на хост
+и выполните из корня репозитория, подставив свой домен.
+
+```bash
+domain=butler.example.org
+sudo certbot certonly --standalone --cert-name "$domain" -d "$domain"
+sudo install -m 0644 "/etc/letsencrypt/live/$domain/fullchain.pem" certs/fullchain.pem
+sudo install -m 0600 "/etc/letsencrypt/live/$domain/privkey.pem" certs/privkey.pem
+```
+
+Certbot временно сам отвечает на порту 80. После запуска Compose этот порт
+занимает nginx. Настройте продление через HTTP с каталогом `certbot-www` из
+корня репозитория. Для Certbot 2.3 и новее используйте
+`sudo certbot reconfigure --cert-name "$domain" --webroot -w "$(pwd)/certbot-www"`.
+Настройте deploy-hook, который после продления обновит обе копии в `certs/`
+и перезагрузит nginx. Проверьте продление командой `sudo certbot renew --dry-run`.
+Если входящий порт 80 недоступен, используйте DNS-проверку в Certbot.
 
 ## 2. Запуск и проверка
 
+Из корня репозитория выполните:
+
 ```bash
+docker compose -f docker-compose.prod.yml config -q
 docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml ps        # все сервисы healthy
-curl -k https://localhost/api/health                # {"ok": true, "db": "ok", "version": …}
+docker compose -f docker-compose.prod.yml ps -a
+curl --fail --silent --show-error https://butler.example.org/api/health
 ```
+
+Замените `butler.example.org` своим доменом. Успешный результат — HTTP 200 и
+`"ok":true`. Сервис `migrate` должен закончиться с кодом 0, `nginx` должен
+работать, а `db`, `app`, `worker`, `gotenberg` и `backup` должны перейти в
+состояние `healthy`. Проверка `backup` зависит от наличия свежей копии.
+Если сайт не отвечает, проверьте `docker compose -f docker-compose.prod.yml logs migrate app nginx`.
 
 **Обязательно после первого входа:** если база создавалась до 21.10.2026 или с `DEMO_SEED=1`,
 в ней есть демо-учётки с паролем `demo1234` (`admin`, `smirnov` и другие). Проверьте вход под
@@ -96,6 +124,9 @@ PYTHON
 После отзыва или истечения сессии сервер прекращает отправку на это устройство.
 
 ## 4. Бэкапы и восстановление
+
+Автоматическая копия охватывает PostgreSQL. Для полного восстановления нужны также
+снимки томов с вложениями и бланками, сделанные в тот же момент.
 
 Сервис `backup` раз в сутки (`BACKUP_INTERVAL`, по умолчанию 86400 с) делает
 `pg_dumpall | gzip`, **шифрует** копию ключом age и кладёт в `./backups/` (последние
@@ -228,8 +259,10 @@ done
 ```bash
 git fetch && git checkout <тег-релиза>
 docker compose -f docker-compose.prod.yml up -d --build
-curl -k https://localhost/api/health   # version должен совпасть с тегом
+curl --fail --silent --show-error https://butler.example.org/api/health
 ```
+
+Подставьте рабочий домен. Сверьте поле `version` с версией развёрнутого приложения.
 
 Схему БД обновляет сервис `migrate`: он запускается первым (`python -m app.bootstrap.migrate`,
 ревизии Alembic `app/bootstrap/alembic/versions`), и только после его успешного завершения
@@ -243,18 +276,20 @@ curl -k https://localhost/api/health   # version должен совпасть �
 
 ## 6. Приложение в контейнере — не от root
 
-С 22.10.2026 приложение работает от пользователя `app` (uid 10001). Новые тома
-(`app_data` и `app_templates`, в `docker-compose.yml` — `tt_data` и `tt_templates`) получают
-этого владельца из образа сами. Тома, созданные раньше, принадлежат root: приложение не
-стартует и пишет в лог «Нет прав на запись в …». Передайте их один раз:
+Приложение работает от пользователя `app` (UID 10001). В обоих профилях Compose новые
+тома `app_data` и `app_templates` получают владельца из образа. Если старый том принадлежит
+root и в журнале появляется «Нет прав на запись в …», выполните команду из корня репозитория.
+Она меняет владельца файлов в этих двух томах:
 
 ```bash
 docker compose -f docker-compose.prod.yml run --rm --user root app \
   chown -R app:app /srv/timetrack/data /srv/timetrack/templates
 ```
 
-Для `docker-compose.yml` — та же команда без `-f docker-compose.prod.yml` и с сервисом
-`timetrack` вместо `app`. Если вместо томов смонтированы каталоги хоста:
+Для локального `docker-compose.yml` используйте ту же команду без
+`-f docker-compose.prod.yml`. Сервис тоже называется `app`.
+Если вместо томов вы подключили каталоги хоста, сверьте пути монтирования.
+Для каталогов `./data` и `./templates` команда будет
 `sudo chown -R 10001:10001 ./data ./templates`.
 
 ## 7. Без Docker: Ubuntu 22.04/24.04, systemd + nginx + HTTPS
@@ -376,9 +411,10 @@ docker compose up -d --build   # локальный профиль с демо-�
 
 ### 7.7. Эксплуатация
 * **Бэкапы:** `pg_dump timetrack > dump.sql` по cron. Храните также `.env` (NOTIFY_SECRET_KEY: без него шифрованные секреты уведомлений не прочитать).
-* **Обновление:** заменить файлы → `uv sync --frozen --no-dev` →
-  `systemctl restart timetrack`. Таблицы добавляются автоматически; при изменении схемы
-  колонок (редко) может понадобиться пересоздание БД из бэкапа — см. «Ограничения» в SPEC.md.
+* **Обновление:** сделайте копию базы и файловых каталогов, обновите файлы и зависимости
+  командой `uv sync --frozen --no-dev`, затем перезапустите `timetrack` и `timetrack-worker`.
+  Приложение применяет ревизии Alembic при старте. При ошибке изучите `journalctl -u timetrack`.
+  Порядок восстановления копии приведён в разделе 4.
 * **Логи:** `journalctl -u timetrack`; аудит действий пользователей — в разделе «Настройки»
   и таблице `audit_log`.
 * **Доступ с телефонов:** домен + HTTPS; интерфейс — PWA («Добавить на главный экран»).
