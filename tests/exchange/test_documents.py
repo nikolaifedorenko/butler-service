@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import pytest
 from docx import Document as DocxDocument
@@ -143,3 +144,23 @@ def test_template_must_be_docx(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="корректным .docx"):
         documents.save_template("vacation", b"not a zip")
     assert list(tmp_path.iterdir()) == []
+
+
+
+def test_template_replacement_failure_preserves_previous_file(tmp_path, monkeypatch):
+    old = _template(tmp_path, monkeypatch)
+    path = documents.save_template("vacation", old)
+    new = write_docx(Document([text("Замена")]))
+
+    def fail_replace(staged, target):
+        assert staged.parent == path.parent
+        assert staged.read_bytes() == new
+        assert target == path and path.read_bytes() == old
+        raise OSError("replace rejected")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="replace rejected"):
+        documents.save_template("vacation", new)
+
+    assert path.read_bytes() == old
+    assert list(tmp_path.iterdir()) == [path]
