@@ -510,3 +510,81 @@ test('холст завершает брак и удаляет связь с в�
   await expect(child).toHaveCount(0);
   await expect(spouse).toBeFocused();
 });
+
+test('закрепления остаются у своих переездов после удаления строки и смены порядка дат', async ({ page }) => {
+  await login(page, 'admin');
+  const data = await page.evaluate(async () => {
+    const { api, todayISO } = await import('/static/js/core.js');
+    const { staysFund } = await import('/static/js/modules/stays.js');
+    const fund = await staysFund();
+    const categories = fund.categories.map(cat => ({
+      id: cat.id, units: fund.units.filter(unit => unit.category_id === cat.id && unit.active),
+    }));
+    const category = categories.find(cat => cat.units.length >= 3);
+    const [check_in, first, second, check_out, earlier] = [65, 67, 69, 71, 66].map(offset => {
+      const day = new Date(todayISO() + 'T00:00:00Z');
+      day.setUTCDate(day.getUTCDate() + offset);
+      return day.toISOString().slice(0, 10);
+    });
+    const units = category.units.slice(0, 3).map(unit => unit.id);
+    const { result } = await api('/api/stays/reservations', { method: 'POST', body: {
+      category_id: category.id, check_in, check_out,
+      moves: [first, second].map(move_date => ({ move_date, category_id: category.id })),
+      pins: { 0: units[0], 1: units[1], 2: units[2] },
+    } });
+    return { id: result.id, units, first, second, earlier };
+  });
+  const path = '/api/stays/reservations/' + data.id;
+  const openEditor = () => page.evaluate(async id => {
+    const { openReservationForm } = await import('/static/js/modules/stays_forms.js');
+    await openReservationForm(id);
+  }, data.id);
+  const save = async () => {
+    const response = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname === path);
+    await page.locator('#modal [data-save]').click();
+    const saved = await response;
+    expect(saved.ok(), await saved.text()).toBe(true);
+    await expect(page.locator('#rf-number')).toBeHidden();
+    return page.evaluate(async url => (await import('/static/js/core.js')).api(url), path);
+  };
+
+  await openEditor();
+  await page.locator('[data-mv-date="1"]').fill(data.earlier);
+  await expect(page.locator('[data-mv-date="0"]')).toHaveValue(data.first);
+  const reordered = await save();
+  expect(reordered.segments.map(s => s.unit_id)).toEqual([data.units[0], data.units[2], data.units[1]]);
+
+  await openEditor();
+  await page.locator('[data-mv-del="1"]').click();
+  await page.locator('#rf-move-add').click();
+  const saved = await save();
+  expect(saved.moves.map(move => move.move_date)).toEqual([data.earlier]);
+  expect(saved.segments.map(s => s.unit_id)).toEqual([data.units[0], data.units[2]]);
+});
+
+test('после изменения поиска связь требует снова выбрать гостя', async ({ page }) => {
+  await login(page, 'admin');
+  const [root, first, second] = await page.evaluate(async () => {
+    const { api } = await import('/static/js/core.js');
+    const suffix = Date.now();
+    return Promise.all(['Источник', 'Первый', 'Второй'].map(name =>
+      api('/api/stays/guests', { method: 'POST', body: { last_name: name + suffix } })));
+  });
+  await open(page, 'guests');
+  await page.locator('#gl-q').fill(root.last_name);
+  await page.locator(`[data-gl-row="${root.id}"]`).click();
+  const query = page.locator('#gc-link-q');
+  const link = page.locator('#gc-link-add');
+  await page.locator('#gc-link-kind').selectOption('assistant');
+  await query.fill(first.last_name);
+  await page.locator(`[data-link-pick="${first.id}"]`).click();
+  await expect(link).toBeEnabled();
+  await query.fill(second.last_name);
+  await expect(link).toBeDisabled();
+  await page.locator(`[data-link-pick="${second.id}"]`).click();
+  const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/guests/' + root.id + '/links'));
+  await link.click();
+  expect((await saved).ok()).toBe(true);
+  const card = await page.evaluate(async id => (await import('/static/js/core.js')).api('/api/stays/guests/' + id + '/card'), root.id);
+  expect(card.links.map(item => item.guest_id)).toEqual([second.id]);
+});

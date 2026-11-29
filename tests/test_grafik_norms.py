@@ -541,6 +541,23 @@ class TestScheduleMonthReset(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
         _login(client, "admin")
 
+    def test_03_reset_rejects_empty_or_stale_selection_without_mutation(self):
+        day = self.day
+        assert client.put("/api/schedule/shift", json={
+            "employee_id": self.emp["id"], "date": day.isoformat(),
+            "shifts": [{"start": "10:00", "end": "19:00"}],
+        }).status_code == 200
+
+        for ids, status in [([], 422), ([2_000_000_000], 409), ([self.emp["id"], 2_000_000_000], 409)]:
+            response = client.post("/api/schedule/reset-month", json={
+                "year": day.year, "month": day.month, "employee_ids": ids,
+            })
+            assert response.status_code == status, response.text
+
+        grid = client.get("/api/schedule", params={"year": day.year, "month": day.month}).json()
+        row = next(x for x in grid["rows"] if x["employee"]["id"] == self.emp["id"])
+        assert [s["source"] for s in row["cells"][day.isoformat()]["shifts"]] == ["manual"]
+
 
 class TestFactMonthGantt(unittest.TestCase):
     """Вкладка «Месяц» слоя 2: гант фактических присутствий —

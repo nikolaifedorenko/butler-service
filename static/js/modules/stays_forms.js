@@ -9,7 +9,7 @@
 'use strict';
 
 import { can } from '../app.js';
-import { $, $$, api, closeDrawer, closeModal, dateRu, MONTHS_GEN, openDrawer, openModal, toast } from '../core.js';
+import { $, $$, api, closeDrawer, closeModal, dateRu, loadGenerationFor, MONTHS_GEN, openDrawer, openModal, toast } from '../core.js';
 import { html, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, optionView, textInput } from '../ui/form.js';
 import { guestPickContent, guestPickName } from '../ui/guest_picker.js';
@@ -147,12 +147,13 @@ export async function openReservationForm(id, opts = {}) {
   const rFields = fund.fields.filter(f => f.target === 'reservation');
   const r = id ? await api(`/api/stays/reservations/${id}`) : null;
   if (opts.isCurrent && !opts.isCurrent()) return;
+  const pins = new Map((r?.segments || []).filter(s => s.pinned).map(s => [s.index, s.unit_id]));
   const form = {
     occupants: (r?.occupants || []).map(o => ({ ...o })),
-    moves: (r?.moves || []).map(mv => ({ ...mv })),
+    moves: (r?.moves || []).map((mv, i) => ({ ...mv, pin: pins.get(i + 1) ?? null })),
     logistics: (r?.logistics || []).map(l => ({ ...l })),
     companions: (r?.companions || []).map(c => ({ ...c })),
-    pins: Object.fromEntries((r?.segments || []).filter(s => s.pinned).map(s => [s.index, s.unit_id])),
+    firstSegment: { pin: pins.get(0) ?? null },
   };
   const catCode = cid => fund.categories.find(c => c.id === Number(cid))?.code || '?';
   /* категории фонда на дату заезда (§5); текущее значение, которого в фонде нет, остаётся выбранным —
@@ -248,17 +249,27 @@ export async function openReservationForm(id, opts = {}) {
         if (o.role === 'main') takeCode(o);
         drawOcc();
       };
+      // Сервер нумерует сегменты по дате. Закрепление хранится в строке переезда.
+      const datedMoves = () => form.moves.filter(mv => mv.move_date)
+        .sort((a, b) => a.move_date.localeCompare(b.move_date));
       const drawMoves = () => {
         render(html`${form.moves.map((mv, i) => html`<div class="sb-line">
-          <input type="date" data-mv-date=${i} .value=${mv.move_date || ''} @change=${e => { mv.move_date = e.target.value; }}>
+          <input type="date" data-mv-date=${i} .value=${mv.move_date || ''} @change=${e => { mv.move_date = e.target.value; drawPins(); }}>
           <select data-mv-cat=${i} @change=${e => { mv.category_id = Number(e.target.value); drawPins(); }}>${fund.categories.map(c => optionView(c.id, c.code, mv.category_id))}</select>
           <button class="btn btn-sm btn-ghost" data-mv-del=${i} @click=${() => { form.moves.splice(i, 1); drawMoves(); drawPins(); }}>×</button></div>`)}`, $('#rf-moves', m));
       };
       const drawPins = () => {
-        const cats = [Number(val('#rf-category')), ...form.moves.map(mv => mv.category_id)];
-        render(html`${cats.map((cid, i) => html`<div class="sb-line">Сегмент ${i + 1} (${catCode(cid)}):
-          <select id=${'rf-unit-' + i} data-pin=${i} @change=${e => { form.pins[i] = e.target.value ? Number(e.target.value) : null; }}>${optionView('', 'Авто')}${fund.units.filter(u => u.category_id === cid && u.active)
-            .map(u => optionView(u.id, u.label, form.pins[i]))}</select></div>`)}`, $('#rf-pins', m));
+        const segments = [form.firstSegment, ...datedMoves()];
+        render(html`${segments.map((segment, i) => {
+          const cid = i === 0 ? Number(val('#rf-category')) : segment.category_id;
+          return html`<div class="sb-line">Сегмент ${i + 1} (${catCode(cid)})${segment.move_date ? html` · ${dateRu(segment.move_date)}` : nothing}:
+            <select id=${'rf-unit-' + i} data-pin=${i} @change=${e => { segment.pin = e.target.value ? Number(e.target.value) : null; }}>${optionView('', 'Авто')}${fund.units.filter(u => u.category_id === cid && u.active)
+              .map(u => optionView(u.id, u.label, segment.pin))}</select></div>`;
+        })}`, $('#rf-pins', m));
+        $$('[data-pin]', m).forEach((select, i) => {
+          const value = String(segments[i].pin ?? '');
+          select.value = [...select.options].some(option => option.value === value) ? value : '';
+        });
       };
       const drawLog = () => {
         render(html`${form.logistics.map((l, i) => html`<div class="sb-line">
@@ -305,7 +316,7 @@ export async function openReservationForm(id, opts = {}) {
       let paidTouched = !!r && (r.paid_category_id ?? r.category_id) !== r.category_id;
       $('#rf-paid', m).onchange = () => { paidTouched = true; };
       $('#rf-category', m).onchange = () => { if (!paidTouched) $('#rf-paid', m).value = val('#rf-category'); drawPins(); };
-      $('#rf-move-add', m).onclick = () => { form.moves.push({ move_date: '', category_id: Number(val('#rf-category')) }); drawMoves(); drawPins(); };
+      $('#rf-move-add', m).onclick = () => { form.moves.push({ move_date: '', category_id: Number(val('#rf-category')), pin: null }); drawMoves(); };
       $('#rf-log-add', m).onclick = () => { form.logistics.push({ kind: 'transfer', date: val('#rf-check-in'), time: '', description: '' }); drawLog(); };
       let timer = null;
       $('#rf-guest-q', m).oninput = e => {
@@ -327,19 +338,23 @@ export async function openReservationForm(id, opts = {}) {
           addGuest(g.id, g.last_name, null); $('#rf-new-last', m).value = '';
         } catch (e) { toast(e.message, 'err'); }
       };
-      const body = () => ({
-        number: val('#rf-number'), category_id: Number(val('#rf-category')),
-        check_in: val('#rf-check-in'), check_out: val('#rf-check-out'),
-        early: $('#rf-early', m).checked, late: $('#rf-late', m).checked, escort_mode: val('#rf-escort'),
-        vip_code_id: val('#rf-vip-code') ? Number(val('#rf-vip-code')) : null,
-        label_id: opts.mine ? (r?.label_id ?? null) : (val('#rf-label') ? Number(val('#rf-label')) : null),
-        customer: val('#rf-customer'), paid_category_id: Number(val('#rf-paid')), note: val('#rf-note'),
-        group_id: r?.group_id ?? null, fields: { ...(r?.fields || {}), ...staysFieldValues(m, 'data-rf-field') },
-        occupants: form.occupants.map(({ id: oid, guest_id, role, date_from, date_to }) => ({ id: oid, guest_id, role, date_from, date_to })),
-        moves: form.moves.filter(mv => mv.move_date), logistics: form.logistics, companions: form.companions,
-        pins: opts.mine ? null : Object.fromEntries([Number(val('#rf-category')), ...form.moves].map((_, i) => [i, form.pins[i] ?? null])),
-        version: r?.version,
-      });
+      const body = () => {
+        const moves = datedMoves();
+        return {
+          number: val('#rf-number'), category_id: Number(val('#rf-category')),
+          check_in: val('#rf-check-in'), check_out: val('#rf-check-out'),
+          early: $('#rf-early', m).checked, late: $('#rf-late', m).checked, escort_mode: val('#rf-escort'),
+          vip_code_id: val('#rf-vip-code') ? Number(val('#rf-vip-code')) : null,
+          label_id: opts.mine ? (r?.label_id ?? null) : (val('#rf-label') ? Number(val('#rf-label')) : null),
+          customer: val('#rf-customer'), paid_category_id: Number(val('#rf-paid')), note: val('#rf-note'),
+          group_id: r?.group_id ?? null, fields: { ...(r?.fields || {}), ...staysFieldValues(m, 'data-rf-field') },
+          occupants: form.occupants.map(({ id: oid, guest_id, role, date_from, date_to }) => ({ id: oid, guest_id, role, date_from, date_to })),
+          moves: moves.map(({ move_date, category_id }) => ({ move_date, category_id })),
+          logistics: form.logistics, companions: form.companions,
+          pins: opts.mine ? null : Object.fromEntries([form.firstSegment, ...moves].map(({ pin }, i) => [i, pin])),
+          version: r?.version,
+        };
+      };
       /* предпросмотр: подсказка правил на даты формы и смена кода («код 13 → 03» при смене главного) */
       const codeChange = res => {
         const now = res.result?.vip_code?.code || '—', was = r?.vip_code?.code || '—';
@@ -609,23 +624,50 @@ export async function openGuestCard(gid, onChanged, options = {}) {
       });
       const q = $('#gc-link-q', m);
       if (!q) return;
+      const add = $('#gc-link-add', m);
+      const kind = $('#gc-link-kind', m);
+      const results = $('#gc-link-res', m);
       let picked = null;
       let timer = null;
       q.oninput = () => {
         clearTimeout(timer);
+        const fresh = loadGenerationFor(results);
+        const current = () => q.isConnected && fresh();
+        picked = null;
+        add.disabled = true;
+        render(nothing, results);
+        const query = q.value.trim();
+        if (query.length < 2) return;
         timer = setTimeout(async () => {
-          /* батлер связывает только со своими гостями — поиск среди своих */
-          const found = q.value.trim().length < 2 ? [] : (await api(`/api/stays/guests?details=1&q=${encodeURIComponent(q.value.trim())}${full ? '' : '&mine=1'}`, { silent: true }))
-            .filter(x => x.id !== gid);
-          render(html`${found.map(x => html`<button class="btn btn-sm btn-ghost guest-pick-button" data-link-pick=${x.id}
-            @click=${() => { picked = x.id; q.value = guestPickName(x); $('#gc-link-add', m).disabled = false; }}>${guestPickContent(x)}</button>`)}`, $('#gc-link-res', m));
+          try {
+            /* батлер связывает только со своими гостями — поиск среди своих */
+            const found = await api(`/api/stays/guests?details=1&q=${encodeURIComponent(query)}${full ? '' : '&mine=1'}`, { silent: true });
+            if (!current()) return;
+            render(html`${found.filter(x => x.id !== gid).map(x => html`<button class="btn btn-sm btn-ghost guest-pick-button" data-link-pick=${x.id}
+              @click=${() => {
+                picked = x.id;
+                q.value = guestPickName(x);
+                add.disabled = false;
+                render(nothing, results);
+              }}>${guestPickContent(x)}</button>`)}`, results);
+          } catch (e) {
+            if (current()) toast(e.message, 'err');
+          }
         }, 300);
       };
-      $('#gc-link-add', m).onclick = async () => {
+      add.onclick = async () => {
+        if (picked === null) return;
+        add.disabled = q.disabled = kind.disabled = true;
         try {
-          await api(`/api/stays/guests/${gid}/links`, { method: 'POST', body: { guest_id: picked, kind: $('#gc-link-kind', m).value } });
-          toast('Связь добавлена'); reopen();
-        } catch (e) { toast(e.message, 'err'); }
+          await api(`/api/stays/guests/${gid}/links`, { method: 'POST', body: { guest_id: picked, kind: kind.value } });
+          picked = null;
+          if (q.isConnected) { toast('Связь добавлена'); reopen(); }
+        } catch (e) {
+          if (q.isConnected) toast(e.message, 'err');
+        } finally {
+          add.disabled = picked === null;
+          q.disabled = kind.disabled = false;
+        }
       };
     },
   });
