@@ -2,7 +2,18 @@
    Библиотека лежит в static/vendor/lit-html/ целиком, без сборки и внешних адресов.
    Экраны используют только этот вход; прямой innerHTML запрещён линтером. Разметку из строки
    (unsafeHTML) проект не вставляет нигде. */
+import { Directive, directive } from '/static/vendor/lit-html/directive.js';
+import { noChange } from '/static/vendor/lit-html/lit-html.js';
+
 export { html, svg, nothing, render } from '/static/vendor/lit-html/lit-html.js';
+
+/* При каждом render сверяем свойство элемента: обработчик может менять hidden до ответа сервера. */
+export const liveHidden = directive(class extends Directive {
+  update({ element }, [hidden]) {
+    element.hidden = Boolean(hidden);
+    return noChange;
+  }
+});
 
 /* Корень для render() внутри контейнера, которым распоряжается не только шаблон. Остальной код вправе
    стереть содержимое раздела (при смене пользователя, при ошибке загрузки): lit хранит метки вывода в
