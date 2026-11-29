@@ -39,6 +39,25 @@ def test_python_coverage_gate_exit_status(tmp_path, app, domain, branch_mode, st
 
 
 @pytest.mark.parametrize(("lines", "branches", "status"), [
+    (TOTAL, TOTAL, 0), (TOTAL - 1, TOTAL, 1), (TOTAL, TOTAL - 1, 1),
+])
+def test_gate_includes_new_module_domains_and_ignores_other_layers(tmp_path, lines, branches, status):
+    covered = {"covered_lines": TOTAL, "num_statements": TOTAL,
+               "covered_branches": TOTAL, "num_branches": TOTAL}
+    newer_domain = {**covered, "covered_lines": lines, "covered_branches": branches}
+    outside = {**covered, "covered_lines": 0, "covered_branches": 0}
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps({"meta": {"branch_coverage": True}, "totals": covered, "files": {
+        "app/modules/timesheet/domain/example.py": {"summary": covered},
+        "app/modules/another/domain/subpackage/example.py": {"summary": newer_domain},
+        "app/modules/another/application/example.py": {"summary": outside},
+    }}), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(TOOL), str(path)], capture_output=True, text=True)
+    assert result.returncode == status, result.stdout + result.stderr
+    assert f"Python module domains: lines {TOTAL + lines}/{2 * TOTAL}" in result.stdout
+
+
+@pytest.mark.parametrize(("lines", "branches", "status"), [
     (82_000, 66_000, 0),
     (81_999, 66_000, 1),
     (82_000, 65_999, 1),

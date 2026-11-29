@@ -37,8 +37,6 @@ _INDECLINABLE_ENDS = "оеёуэюи"
 
 def _looks_female(tokens: list[str]) -> bool:
     """Эвристика определения пола по фамилии и имени (нужна для склонения фамилии)."""
-    if not tokens:
-        return False
     if len(tokens) == 1:
         low = tokens[0].lower()
         return low.endswith(("ова", "ева", "ёва", "ина", "ына", "ая", "яя"))
@@ -54,8 +52,6 @@ def _looks_female(tokens: list[str]) -> bool:
 
 def _decline(word: str, kind: str, female: bool) -> str:
     """kind: 'last' — фамилия, 'first' — имя, 'middle' — отчество, 'other' — прочее."""
-    if not word:
-        return word
     low = word.lower()
     if kind in ("first", "middle") and low in _IRREGULAR:
         irr = _IRREGULAR[low]
