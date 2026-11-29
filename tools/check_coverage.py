@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict
 
@@ -14,10 +15,10 @@ class Counts(TypedDict):
     num_branches: int
 
 
-DOMAIN = "app/modules/timesheet/domain/"
+TIMESHEET_DOMAIN = "app/modules/timesheet/domain/"
 # Percentage points × 100. Compare counts so rounding the report cannot decide the gate.
 PYTHON_MINIMUM = (9450, 8400)
-TIMESHEET_MINIMUM = (10_000, 10_000)
+DOMAIN_MINIMUM = (10_000, 10_000)
 BROWSER_MINIMUM = (8200, 6600)
 
 
@@ -40,21 +41,31 @@ def report(label: str, counts: Counts, minimum: tuple[int, int]) -> bool:
     return passed
 
 
+def module_domain(name: str) -> bool:
+    parts = name.split("/", 4)
+    return len(parts) == 5 and parts[:2] == ["app", "modules"] and parts[3] == "domain"
+
+
+def scope_counts(files: dict, include: Callable[[str], bool]) -> Counts:
+    rows = [details["summary"] for name, details in files.items() if include(name)]
+    return {
+        "covered_lines": sum(row["covered_lines"] for row in rows),
+        "num_statements": sum(row["num_statements"] for row in rows),
+        "covered_branches": sum(row["covered_branches"] for row in rows),
+        "num_branches": sum(row["num_branches"] for row in rows),
+    }
+
+
 def python_report(data: dict) -> int:
     if not data["meta"]["branch_coverage"]:
         print("Python coverage was collected without branch measurement.", file=sys.stderr)
         return 1
-    domain = [details["summary"] for name, details in data["files"].items()
-              if name.startswith(DOMAIN)]
-    domain_counts: Counts = {  # keys are identical to a coverage.py file summary
-        "covered_lines": sum(row["covered_lines"] for row in domain),
-        "num_statements": sum(row["num_statements"] for row in domain),
-        "covered_branches": sum(row["covered_branches"] for row in domain),
-        "num_branches": sum(row["num_branches"] for row in domain),
-    }
+    files = data["files"]
     app_ok = report("Python application", data["totals"], PYTHON_MINIMUM)
-    domain_ok = report("Timesheet domain", domain_counts, TIMESHEET_MINIMUM)
-    return 0 if app_ok and domain_ok else 1
+    timesheet = scope_counts(files, lambda path: path.startswith(TIMESHEET_DOMAIN))
+    timesheet_ok = report("Timesheet domain", timesheet, DOMAIN_MINIMUM)
+    domains_ok = report("Python module domains", scope_counts(files, module_domain), DOMAIN_MINIMUM)
+    return 0 if app_ok and timesheet_ok and domains_ok else 1
 
 
 def browser_report(data: dict) -> int:

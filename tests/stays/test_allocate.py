@@ -269,10 +269,11 @@ def test_ooo_moves_in_house_once_until_end():
     """Заселённый: прошлое и сегодня не трогаются; с первой ночи OOO (8-я) — один переезд в
     объект, свободный до выезда (3: объект 2 занят 11-го), без возврата после конца OOO."""
     T, Dn = pos(D(5), PM), pos(D(8), PM)
-    guest = item(1, 2, 12, in_house=True, bounds=[T, Dn], fixed={0: 100})
+    fund_change = pos(D(10), PM)
+    guest = item(1, 2, 12, in_house=True, bounds=[T, Dn, fund_change], fixed={0: 100})
     ooo = [OooRef(100, pos(D(8), PM), pos(D(10), AM), "ремонт"), OooRef(101, *hold_span(D(11), D(11)), "покраска")]
     got, warns = run(units("1", "2", "3"), ooo, [guest])
-    assert [got[(("r", 1), i)] for i in (0, 1, 2)] == [100, 100, 102] and warns == []
+    assert [got[(("r", 1), i)] for i in range(4)] == [100, 100, 102, 102] and warns == []
 
 
 def test_ooo_in_house_without_unit_overbooked_from_D():
