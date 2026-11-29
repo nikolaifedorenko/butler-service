@@ -257,10 +257,10 @@ class TestDailyShiftExample(unittest.TestCase):
             "employee_id": emp, "date": d1,
             "shifts": [{"start": "08:00", "end": "08:00", "end_next_day": True, "note": "сутки"}]})
         self.assertEqual(r.status_code, 200, r.text)
-        for ts, kind in ((f"{d1}T08:00:00", "in"), (f"{d2}T08:00:00", "out")):
-            r = client.post("/api/punches", json={"employee_id": emp, "ts": ts, "kind": kind,
-                                                  "source": "manager", "note": "пример"})
-            self.assertIn(r.status_code, (200, 409), r.text)
+        r = client.post("/api/punches/backfill-session", json={
+            "employee_id": emp, "ts": f"{d1}T08:00:00", "end_ts": f"{d2}T08:00:00", "note": "пример",
+        })
+        self.assertEqual(r.status_code, 200, r.text)
         params = {"year": m.year, "month": m.month, "employee_id": emp, "detail": True}
         r = client.get("/api/mgmt", params=params)
         self.assertEqual(r.status_code, 200, r.text)
