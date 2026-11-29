@@ -15,11 +15,11 @@ from ..domain.types.entities import Period
 from ..domain.validation.check_close_allowed import check_close_allowed
 from ..ports.unit_of_work import StorageConflictError
 from ._pipeline import run_pipeline
+from .calendar_periods import next_period
 from .context import EnginePorts
 from .employment import require_effective
 from .errors import PeriodAlreadyClosedError, PreviousPeriodNotClosedError
 from .load_inputs import load_inputs
-from .months import next_period
 from .period_view import PeriodView
 
 

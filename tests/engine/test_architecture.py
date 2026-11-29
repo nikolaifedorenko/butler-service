@@ -77,6 +77,12 @@ def test_domain_imports_nothing_above():
     assert offenders == []
 
 
+def test_period_pipeline_does_not_import_month_command_wrappers():
+    app = ENGINE / "application"
+    for name in ("close_period.py", "recalculate.py", "load_inputs.py"):
+        assert "app.modules.timesheet.application.months" not in _imports(app / name)
+
+
 def test_application_does_not_import_adapters_or_interface():
     offenders = []
     for path in _py_files(ENGINE / "application"):

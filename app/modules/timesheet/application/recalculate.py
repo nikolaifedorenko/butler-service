@@ -12,11 +12,11 @@ import datetime as dt
 
 from ..domain.types.entities import Period
 from ._pipeline import run_pipeline
+from .calendar_periods import next_period
 from .context import EnginePorts
 from .employment import require_effective
 from .errors import PeriodNotClosedError, RecalculationForbiddenError
 from .load_inputs import load_inputs
-from .months import next_period
 from .period_view import PeriodView
 
 
