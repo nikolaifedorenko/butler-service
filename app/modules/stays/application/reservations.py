@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.external import ExternalRef, external_of, find_external, set_external
@@ -26,6 +26,7 @@ from app.modules.guests.application.vip_codes import check_selectable
 
 from ..adapters.orm import Assignment, Companion, Label, Logistics, Move, Occupant, Reservation, StayGroup
 from ..adapters.reservation_children import replace_children
+from ..adapters.reservation_placement import apply_pin_changes, load_pin_rows, other_group_bookings, sync_group_moves
 from ..domain import reservation_status
 from ..domain.halfday import AM, PIECE_BASE, pieces, pos, segments, validate_dates
 from ..domain.reservation_document import (
@@ -35,6 +36,7 @@ from ..domain.reservation_document import (
     occupancy_error,
     valid_group_moves,
 )
+from ..domain.reservation_placement import PinState, plan_pin
 from ..domain.reservation_status import STATUS_TITLES as STATUS_TITLES
 from ..ports.reservation_status import StatusRosterStore
 from . import allocation
@@ -114,34 +116,11 @@ def _moves_of(db: Session, rid: int) -> list[tuple[dt.date, int]]:
                   for m in db.scalars(select(Move).where(Move.reservation_id == rid)))
 
 
-def _group_others(db: Session, gid: int | None, rid: int | None) -> list[Reservation]:
-    if gid is None:
-        return []
-    return list(db.scalars(select(Reservation).where(Reservation.group_id == gid,
-                                                     Reservation.id != (rid or 0))))
-
-
-def _check_group(db: Session, doc: ReservationDocument, rid: int | None) -> None:
-    """Переезды и категория группы общие (одна бронь объекта): правка одного члена
-    переносится на остальных — даты переезда должны попадать в проживание каждого."""
-    for other in _group_others(db, doc.get("group_id"), rid):
-        if not valid_group_moves(other.check_in, other.check_out, doc["moves"]):
-            raise ReservationInvalid(f"Переезд группы вне дат брони {other.number or other.id}")
-
-
-def _sync_group(db: Session, r: Reservation, doc: ReservationDocument) -> set[int]:
-    versioned = {r.id}
-    mine = sorted((m["move_date"], m["category_id"]) for m in doc["moves"])
-    for other in _group_others(db, r.group_id, r.id):
-        if other.category_id == r.category_id and _moves_of(db, other.id) == mine:
-            continue
-        other.category_id = r.category_id
-        db.execute(delete(Move).where(Move.reservation_id == other.id))
-        db.add_all(Move(reservation_id=other.id, move_date=d, category_id=c) for d, c in mine)
-        other.version += 1
-        versioned.add(other.id)
-    db.flush()
-    return versioned
+def _check_group(doc: ReservationDocument, members: list[Reservation]) -> None:
+    """Переезды группы должны попадать в проживание каждого её члена."""
+    for member in members:
+        if not valid_group_moves(member.check_in, member.check_out, doc["moves"]):
+            raise ReservationInvalid(f"Переезд группы вне дат брони {member.number or member.id}")
 
 
 def reservation_snapshot(db: Session, r: Reservation) -> dict:
@@ -246,7 +225,7 @@ def save_reservation(db: Session, doc: ReservationDocument, rid: int | None,
         before = reservation_snapshot(db, r)
     group_id = doc.get("group_id")
     joining = group_id is not None and (rid is None or r.group_id != group_id)
-    others = _group_others(db, group_id, rid)
+    others = other_group_bookings(db, group_id, rid)
     schedule = None
     if joining and others:
         first = others[0]
@@ -258,7 +237,7 @@ def save_reservation(db: Session, doc: ReservationDocument, rid: int | None,
     _check_refs(db, doc)
     if error := occupancy_error(doc["check_in"], doc["check_out"], doc["occupants"]):
         raise ReservationInvalid(error)
-    _check_group(db, doc, rid)
+    _check_group(doc, others)
     fields = validate_fields(db, "reservation", doc.get("fields") or {})
     doc = {**doc, "vip_code_id": _vip_code(db, r, doc, rid)}
 
@@ -272,8 +251,12 @@ def save_reservation(db: Session, doc: ReservationDocument, rid: int | None,
         db.add(r)
     db.flush()
     replace_children(db, r.id, doc)
-    versioned = _sync_group(db, r, doc)
-    _apply_pins(db, r, doc.get("pins"), versioned)
+    # Внутренняя частичная команда может сохранить группу, не передав group_id.
+    members = others if r.group_id == group_id else other_group_bookings(db, r.group_id, r.id)
+    moves = sorted((m["move_date"], m["category_id"]) for m in doc["moves"])
+    versioned = sync_group_moves(db, members, r.category_id, moves)
+    versioned.add(r.id)
+    _apply_pins(db, [r, *members], moves, doc.get("pins"), versioned)
     allocation.run_allocation(db)
     return r, before
 
@@ -293,52 +276,35 @@ def upsert_reservation(db: Session, ref: ExternalRef, doc: ReservationDocument) 
     return r, before, False
 
 
-def _apply_pins(db: Session, r: Reservation, pins: dict | None, versioned: set[int]) -> None:
-    """pins — сегмент → объект (форма шлёт его на каждое сохранение). Пишутся только изменения:
-    сегмент, чей объект закрепления (allocation.effective_pin) не сменился, не трогается — и части, отпущенные с этого
-    закрепления (pin_invalid за границей версии), остаются в своём объекте. Новое закрепление
-    пишется во все не закончившиеся части сегмента (seg * PIECE_BASE + n); прошлые части
-    (закончившиеся до сегодняшнего утра) заморожены и не переписываются. Закрепление у брони группы —
-    закрепление всей группы: пишется всем её членам."""
-    if pins is None:
+def _apply_pins(db: Session, members: list[Reservation], moves: list[tuple[dt.date, int]],
+                pins: dict[int, int | None] | None, versioned: set[int]) -> None:
+    """Закрепление группы применяется к частям каждого её члена."""
+    if not pins:
         return
-    members = [r, *_group_others(db, r.group_id, r.id)]
     rows: dict[tuple[int, int], dict[int, Assignment]] = {}
     starts: dict[int, list[int]] = {}
-    for a in db.scalars(select(Assignment).where(Assignment.reservation_id.in_([m.id for m in members]))):
-        rows.setdefault((a.reservation_id, a.seg_index // PIECE_BASE), {})[a.seg_index] = a
-        if a.start_pos is not None:
-            starts.setdefault(a.reservation_id, []).append(a.start_pos)
+    for row in load_pin_rows(db, [member.id for member in members]):
+        rows.setdefault((row.reservation_id, row.seg_index // PIECE_BASE), {})[row.seg_index] = row
+        if row.start_pos is not None:
+            starts.setdefault(row.reservation_id, []).append(row.start_pos)
     cuts, morning = version_cuts(db), pos(local_date(), AM)
-    for m in members:
+    for member in members:
         changed = False
         live: dict[int, list[int]] = {}
-        for p in pieces(segments(m.check_in, m.check_out, m.early, m.late, m.category_id, _moves_of(db, m.id)),
-                        allocation.own_cuts(cuts, starts, m.id)):
-            if p.end_pos >= morning:
-                live.setdefault(p.seg_index, []).append(p.index)
-        for seg, uid in pins.items():
-            parts = rows.get((m.id, int(seg)), {})
-            pinned_to = allocation.effective_pin({i: t for i, a in parts.items()
-                                                  if (t := allocation.pin_target(a)) is not None},
-                                                 set(live.get(int(seg), [])))
-            if uid == pinned_to:
-                continue                     # закрепление сегмента не меняется
-            if uid is None:
-                # «Авто» снимает только закрепление: объект замороженной части остаётся
-                for a in parts.values():
-                    changed |= a.pinned
-                    a.pinned = False
-                continue
-            for i in live.get(int(seg), []):
+        stays = segments(member.check_in, member.check_out, member.early, member.late, member.category_id, moves)
+        for piece in pieces(stays, allocation.own_cuts(cuts, starts, member.id)):
+            if piece.end_pos >= morning:
+                live.setdefault(piece.seg_index, []).append(piece.index)
+        for seg, unit_id in pins.items():
+            index = int(seg)
+            parts = rows.get((member.id, index), {})
+            states = {i: PinState(part.unit_id, part.pinned, part.pin_unit_id) for i, part in parts.items()}
+            plan = plan_pin(states, live.get(index, []), unit_id)
+            if plan.assignments or plan.clear_ids:
+                apply_pin_changes(db, member.id, parts, plan)
                 changed = True
-                part = parts.get(i)
-                if part is None:
-                    part = Assignment(reservation_id=m.id, seg_index=i)
-                    db.add(part)
-                part.unit_id, part.pinned, part.pin_unit_id = uid, True, None
-        if changed and m.id not in versioned:
-            m.version += 1
+        if changed and member.id not in versioned:
+            member.version += 1
     db.flush()
 
 
