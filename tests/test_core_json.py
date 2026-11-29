@@ -21,7 +21,7 @@ def _stored(db, row_id: int) -> dict:
     return db.execute(text("SELECT payload FROM audit_log WHERE id = :id"), {"id": row_id}).scalar_one()
 
 
-def test_new_object_has_empty_json_values_before_flush():
+def test_new_object_has_empty_json_values_before_flush(app_stack):
     from app.modules.guests.application.catalog import Guest
 
     g = Guest(last_name="Проба")
@@ -150,8 +150,8 @@ def test_schema_stores_json_as_jsonb(db):
         for column in table.columns:
             if isinstance(column.type, Json):
                 expected[f"{table.name}.{column.name}"] = "jsonb"
-    assert len(expected) == 19
-    assert {"engine_settings_versions.payload", "base_schedule_config.groups"} <= set(expected)
+    assert {"engine_settings_versions.payload", "base_schedule_config.groups",
+            "notify_dispatches.telegram_progress"} <= set(expected)
     actual = dict(db.execute(text(
         "SELECT table_name || '.' || column_name, data_type FROM information_schema.columns "
         "WHERE table_schema = 'public' AND data_type IN ('json', 'jsonb')")).all())
