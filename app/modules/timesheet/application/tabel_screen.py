@@ -32,7 +32,15 @@ from ..domain.types.entities import Period
 from ..domain.types.errors import DomainError
 from . import timesheet_edit
 from .bulk import NothingWritten, all_or_nothing
-from .engine_common import day_code_colors, day_code_rows, emp_brief, engine_ports, now_utc, period_employees
+from .engine_common import (
+    day_code_colors,
+    day_code_rows,
+    emp_brief,
+    engine_ports,
+    lock_employee_inputs,
+    now_utc,
+    period_employees,
+)
 from .errors import ApplicationError
 from .months import half_month_period, month_period
 from .period_params import ensure_period
@@ -187,6 +195,8 @@ def _bulk(db: Session, principal: Principal, payload: BulkIn) -> dict:
     warns: set[str] = set()
     errors: list[dict] = []
     cells = len(payload.dates) * len(payload.employee_ids)
+    if payload.dates:
+        lock_employee_inputs(db, payload.employee_ids)
     # записанные дни по сотрудникам: График перегенерируется ОДИН раз на затронутый
     # месяц после всей массовки, а не на каждую ячейку (500×366 ячеек иначе делали сотни тысяч DELETE+INSERT generated-строк)
     touched: dict[int, list[dt.date]] = {}
@@ -227,7 +237,7 @@ def fill(db: Session, principal: Principal, payload: FillIn) -> dict:
     period = month_period(payload.year, payload.month)
     st = _settings(db, period)
     p = ports(db, principal)
-    found = period_employees(db, period.start, period.end, payload.employee_ids)
+    found = period_employees(db, period.start, period.end, payload.employee_ids, for_update=True)
     locks = timesheet_edit.lock_states([str(e.id) for e in found], period.start, p)
     emps = [e for e in found if locks[str(e.id)] != "locked"]
     res = fill_timesheet_from_cycles(db, emps, period.start, period.end, st,
@@ -305,7 +315,7 @@ def reset(db: Session, principal: Principal, payload: ResetIn) -> dict:
     p = ports(db, principal)
     emps: list[Employee] = []
     locked: list[int] = []
-    found = period_employees(db, period.start, period.end, payload.employee_ids)
+    found = period_employees(db, period.start, period.end, payload.employee_ids, for_update=True)
     locks = timesheet_edit.lock_states([str(e.id) for e in found], period.start, p)
     for e in found:
         if locks[str(e.id)] == "locked":

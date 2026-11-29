@@ -5,7 +5,7 @@
 PostgreSQL и ключ не нужны, проверяется логика разбора.
 
 Что проверяется:
-  * только ожидаемые ошибки pg_dumpall --clean (роль postgres) — «✓», код 0;
+  * корректная копия — «✓», код 0;
   * любая другая ошибка восстановления — провал;
   * битая копия (не gzip) — провал;
   * пустая таблица пользователей — провал.
@@ -22,22 +22,27 @@ import pytest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "restore_check.sh"
 
-EXPECTED = ('ERROR:  current user cannot be dropped\n'
-            'ERROR:  role "postgres" already exists\n')
-
 FAKE_DOCKER = textwrap.dedent("""\
     #!/usr/bin/env bash
     # заглушка docker: run/stop — ничего; exec … psql -i — «восстановление», -c — счётчики
     case "$1" in
-      run|stop) exit 0 ;;
+      run)
+        [ "${!#}" = postgres:18-alpine ] || exit 18
+        [[ " $* " == *" --network none "* ]] || exit 19
+        exit 0 ;;
+      stop) exit 0 ;;
     esac
     for a in "$@"; do
-      [ "$a" = pg_isready ] && exit 0
+      if [ "$a" = pg_isready ]; then
+        [[ " $* " == *" -h 127.0.0.1 "* ]] || exit 20
+        exit 0
+      fi
       [ "$a" = -c ] && { printf '%s\\n' "$FAKE_COUNTS"; exit 0; }
     done
+    [[ " $* " == *" ON_ERROR_STOP=1 "* ]] || exit 21
     cat >/dev/null
     printf '%b' "$FAKE_STDERR" >&2
-    exit 0
+    [ -z "$FAKE_STDERR" ]
 """)
 
 FAKE_AGE = '#!/usr/bin/env bash\n# заглушка age: -d -i <ключ> <файл> — «расшифровка» = cat\ncat "$4"\n'
@@ -56,7 +61,7 @@ def run(tmp_path):
     key = tmp_path / "key.txt"
     key.write_text("AGE-SECRET-KEY-TEST")
 
-    def _run(stderr: str = EXPECTED, counts: str = "3|35|1200|0009", backup=good):
+    def _run(stderr: str = "", counts: str = "3|35|1200|0009", backup=good):
         env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                "FAKE_STDERR": stderr, "FAKE_COUNTS": counts}
         return subprocess.run(["bash", str(SCRIPT), str(backup), str(key)], env=env,
@@ -64,14 +69,14 @@ def run(tmp_path):
     return _run, tmp_path
 
 
-def test_only_expected_errors_pass(run):
+def test_sound_backup_passes(run):
     r = run[0]()
     assert r.returncode == 0, r.stdout + r.stderr
     assert "✓" in r.stdout and "ревизия схемы:  0009" in r.stdout
 
 
 def test_unexpected_restore_error_fails(run):
-    r = run[0](stderr=EXPECTED + 'ERROR:  relation "punches" does not exist\n')
+    r = run[0](stderr='ERROR:  relation "punches" does not exist\n')
     assert r.returncode != 0 and "✓" not in r.stdout, r.stdout
     assert 'relation "punches"' in r.stdout
 
