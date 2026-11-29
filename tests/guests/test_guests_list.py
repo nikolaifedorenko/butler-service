@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.core.audit import AuditLog
 from app.core.time import local_date
@@ -118,6 +118,92 @@ def test_guests_list_phone_only_full_level(manager_client, names_client, mgmt_cl
     assert names_client.get(LIST, params={"q": u}).status_code == 403
     assert names_client.get(f"{API}/guests/{g['id']}/stays").status_code == 403
     assert mgmt_client.get(f"{API}/guests/{g['id']}/stays").status_code == 200
+
+
+def test_guests_list_reads_only_the_requested_page_from_database(db):
+    from app.core.db import engine
+    from app.modules.guests.application.catalog import Guest
+    from app.modules.stays.application.guests_list import GuestQuery, list_guests
+
+    marker = uniq()
+    twins = [Guest(last_name=f"Ёлкина{marker}", first_name="Анна", search_text=marker.lower()) for _ in range(32)]
+    db.add_all(twins)
+    db.flush()
+    transferred_rows = []
+
+    def count_rows(_conn, _cursor, _stmt, _params, _ctx, _many):
+        transferred_rows.append(_cursor.rowcount)
+
+    event.listen(engine, "after_cursor_execute", count_rows)
+    try:
+        result = list_guests(db, GuestQuery(q=marker, dir="desc", offset=5, limit=2))
+    finally:
+        event.remove(engine, "after_cursor_execute", count_rows)
+
+    assert result["total"] == 32
+    assert [row["id"] for row in result["rows"]] == [twins[5].id, twins[6].id]
+    assert sum(transferred_rows) <= 4, transferred_rows
+
+
+def test_guests_list_counts_distinct_stays_and_searches_cancelled_booking_numbers(db):
+    from app.modules.fund.application.catalog import Category
+    from app.modules.guests.application.catalog import Guest
+    from app.modules.stays.adapters.orm import Occupant, Reservation
+    from app.modules.stays.application.guests_list import GuestQuery, list_guests
+
+    marker = f"{uniq()}%_ΘΟΣ"
+    guest = Guest(last_name="След даты проживания")
+    decoy = Guest(last_name="Похожий номер", search_text=marker.replace("%_", "AA").lower())
+    category_id = db.scalar(select(Category.id).limit(1))
+    arrivals = [dt.date(2041, m, 1) for m in (1, 2, 3)]
+    reservations = [
+        Reservation(category_id=category_id, number=number, status=status,
+                    check_in=arrive, check_out=arrive + dt.timedelta(days=4))
+        for number, status, arrive in zip(("", "", marker), ("confirmed", "confirmed", "cancelled"),
+                                          arrivals, strict=True)
+    ]
+    db.add_all([guest, decoy, *reservations])
+    db.flush()
+    db.add_all([
+        Occupant(guest_id=guest.id, reservation_id=reservation.id,
+                 date_from=reservation.check_in + dt.timedelta(days=i),
+                 date_to=reservation.check_in + dt.timedelta(days=i + 1))
+        for reservation, i in zip((*reservations, reservations[1]), (0, 0, 0, 1), strict=True)
+    ])
+    db.flush()
+
+    result = list_guests(db, GuestQuery(q=marker, stayed_to=arrivals[0], sort="stays"))
+    assert result["total"] == 1
+    row, = result["rows"]
+    assert (row["id"], row["stays"], row["last_stay"]) == (guest.id, 2, "2041-02-02")
+    assert list_guests(db, GuestQuery(q=marker, stayed_from=arrivals[2])) == {"total": 0, "rows": []}
+    assert list_guests(db, GuestQuery(q=marker, offset=1)) == {"total": 1, "rows": []}
+    assert list_guests(db, GuestQuery(q=marker, offset=2**64)) == {"total": 1, "rows": []}
+    assert list_guests(db, GuestQuery(q=f"{marker}\x00")) == {"total": 0, "rows": []}
+
+
+def test_guests_list_birthday_filter_on_leap_day_and_year_boundary(db, monkeypatch):
+    from app.modules.guests.application.catalog import Guest
+    from app.modules.stays.application import guests_list
+
+    marker = uniq().lower()
+    leap, new_year, plain = (
+        Guest(last_name=f"{name} {marker}", search_text=marker, birth_date=birth)
+        for name, birth in (("А", dt.date(2000, 2, 29)), ("Б", dt.date(2000, 1, 1)), ("В", None))
+    )
+    db.add_all((leap, new_year, plain))
+    db.flush()
+
+    def ids(today, days):
+        monkeypatch.setattr(guests_list, "local_date", lambda: today)
+        result = guests_list.list_guests(db, guests_list.GuestQuery(q=marker, birthday_days=days))
+        return [row["id"] for row in result["rows"]]
+
+    assert ids(dt.date(2041, 2, 28), 0) == [leap.id]
+    assert ids(dt.date(2040, 2, 28), 0) == []
+    assert ids(dt.date(2040, 2, 28), 1) == [leap.id]
+    assert ids(dt.date(2040, 12, 31), 1) == [new_year.id]
+    assert ids(dt.date(2040, 12, 31), 366) == [leap.id, new_year.id]
 
 
 def test_guests_tab_occupancy_403(occupancy_client, mgmt_client, manager_client):

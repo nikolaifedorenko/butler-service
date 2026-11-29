@@ -44,16 +44,9 @@ from .months import month_period
 OFF_CODE = "В"
 
 
-def value_for_day(db: Session, emp: Employee, day: dt.date, st: Settings,
-                  periods: list, cfg=None, index=None, catalog=None) -> tuple[Optional[str], int, str]:
-    """(код, плановые минуты, предупреждение) для дня; код None — день не заполняется
-    (вне трудоустройства / ручной режим / значение непредставимо).
-
-    `periods` — уже загруженные периоды работы сотрудника (оставлены для совместимости
-    подписи: занятость проверяет цикл заполнения). `catalog` — исторический параметр
-    словаря смен: в модели значения сотрудника не используется.
-    """
-    cfg = cfg or load_base_config(db)
+def _value_for_day(db: Session, emp: Employee, day: dt.date, st: Settings,
+                   cfg: dict, index: BlockIndex) -> tuple[Optional[str], int, str]:
+    """Код, плановые минуты и предупреждение после проверки трудоустройства."""
     pat = pattern_for_date(db, emp, day, cfg, index=index)
     if pat.get("kind") == "manual":
         return None, 0, ""
@@ -100,8 +93,7 @@ def fill_timesheet_from_cycles(db: Session, employees: list[Employee], first: dt
             if not employed_on(periods.get(emp.id, []), day):
                 day += dt.timedelta(days=1)
                 continue
-            code, minutes, warn = value_for_day(db, emp, day, st, periods.get(emp.id, []),
-                                                cfg, index)
+            code, minutes, warn = _value_for_day(db, emp, day, st, cfg, index)
             if warn:
                 warnings.append(f"{emp.display_name} {warn}")
             row = existing.get((emp.id, day))

@@ -6,14 +6,20 @@
 
 ## Быстрый старт
 
+Установите Docker с Compose v2. Для первой сборки нужен интернет и около 4 ГБ
+свободного места. Самый большой образ используется для генерации PDF.
+
 ```bash
 cd butler-service
-docker compose up -d --build   # приложение, воркер и PostgreSQL
+docker compose up -d --build   # приложение, воркер, PostgreSQL и Gotenberg
+docker compose ps
+curl --fail --silent --show-error http://127.0.0.1:8000/api/health
 ```
 
-Откройте http://127.0.0.1:8000, вход `admin` / `demo1234`. При первом запуске база заполняется
-демо-данными. Сброс: `docker compose down -v`. Демо-базы прежних версий не обновляются —
-пересоздайте.
+Когда проверка вернёт HTTP 200 и `"ok":true`, откройте http://127.0.0.1:8000.
+Вход в локальную демо-базу — `admin` / `demo1234`. При первом запуске заполнение базы
+может занять несколько минут. При ошибке посмотрите `docker compose logs app` и
+[раздел о запуске](docs/03-ustanovka.md#31-локальная-машина).
 
 ## Документация
 
@@ -39,12 +45,12 @@ docker compose up -d --build   # приложение, воркер и PostgreSQ
 ## Проверки
 
 ```bash
-uv sync && source .venv/bin/activate
-docker compose up -d db
-python -m pytest tests/ -q       # весь набор
+uv sync --locked && source .venv/bin/activate   # Python 3.15
 python -m ruff check .
-npm install && npm run lint
-npx playwright test              # сценарии в браузере
+npm ci && npm run lint                          # Node.js 22 или новее
+npx playwright install chromium
 ```
 
-Остальные команды и правила — [документ 4](docs/04-razrabotka.md).
+Используйте отдельную тестовую базу для pytest и Playwright. Команды запуска
+PostgreSQL, браузерных сценариев и полной проверки с PDF приведены в
+[руководстве разработчика](docs/04-razrabotka.md).
