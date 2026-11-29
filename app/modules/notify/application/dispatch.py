@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import affected_rows, transaction
@@ -30,9 +30,9 @@ from app.core.media import ALLOWED_EXT, ALLOWED_VIDEO_EXT, BASE_DIR, Photo
 from app.core.time import local_iso, local_now
 
 from ..adapters.orm import NotifyDispatch
-from ..adapters.transports.email import send_mail
+from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
-from ..ports.transports import TransportError, UnknownDelivery
+from ..ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
 from .config import NotifyConfig
 
 # Telegram-альбом ограничен 10 файлами; шлём поштучно, но без фанатизма —
@@ -50,6 +50,21 @@ STALE_SENDING = dt.timedelta(minutes=30)
 UNKNOWN_PREFIX = "Статус доставки неизвестен"
 UNKNOWN_DELIVERY = (f"{UNKNOWN_PREFIX}: отправку прервал перезапуск сервера. "
                     "Проверьте у получателя, прежде чем повторять")
+_GROUP_LOCK_NAMESPACE = 0x4E4F5449
+
+
+@dataclass(frozen=True)
+class GroupHooks:
+    release: Callable[[Session, int], None]
+    retry: Callable[[Session, int, list[int]], None]
+
+
+_group_hooks: dict[str, GroupHooks] = {}
+
+
+def register_group_hooks(domain: str, hooks: GroupHooks) -> None:
+    """Обновления предметных пометок, атомарные со сменой статуса доставки."""
+    _group_hooks[domain] = hooks
 
 
 @dataclass
@@ -136,7 +151,8 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
             subject: str = "", attachments: Sequence[Attachment] = (),
             cc: Sequence[str] = (), bot: Optional[TelegramBot] = None,
             mailer=None, telegram_progress: Optional[dict] = None,
-            confirm_telegram: Optional[Callable[[dict], None]] = None) -> str:
+            confirm_telegram: Optional[Callable[[dict], None]] = None,
+            smtp_pending: Sequence[str] = ()) -> str:
     """Доставить одно сообщение одним каналом. Возвращает external_id.
 
     Транспорт можно подменить (bot/mailer) — так делают тесты: прогон не выходит
@@ -146,10 +162,14 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
         client = bot or TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
         return _deliver_telegram(client, int(target), message, attachments, telegram_progress, confirm_telegram)
     if channel == "email":
-        return send_mail(cfg, to=[target], cc=list(cc or ()), subject=subject or "Уведомление",
-                         body=message,
-                         attachments=_email_parts(attachments),
-                         mailer=mailer)
+        recipients = list(dict.fromkeys(split_addresses(target)))
+        cc = [address for address in dict.fromkeys(cc) if address not in recipients]
+        if smtp_pending:
+            pending = set(smtp_pending)
+            recipients = [address for address in recipients if address in pending]
+            cc = [address for address in cc if address in pending]
+        return send_mail(cfg, to=recipients, cc=cc, subject=subject or "Уведомление", body=message,
+                         attachments=_email_parts(attachments), mailer=mailer)
     raise TransportError(f"Неизвестный канал доставки: {channel}")
 
 
@@ -159,12 +179,18 @@ def _delivery_unknown(d: NotifyDispatch) -> bool:
 
 def is_definite_failure(d: NotifyDispatch) -> bool:
     """Можно ли создать новую отправку, не рискуя повторить уже доставленные части."""
-    return d.status == "failed" and not _delivery_unknown(d) and not d.telegram_progress.get("receipts")
+    return (d.status == "failed" and not _delivery_unknown(d)
+            and not d.telegram_progress.get("receipts") and not d.smtp_pending)
 
 
 def dispatch_dict(d: NotifyDispatch) -> dict:
     """Строка общего журнала для интерфейса."""
     items = d.items
+    status_title = STATUS_TITLES.get(d.status, d.status)
+    if _delivery_unknown(d):
+        status_title = "итог неизвестен"
+    elif d.status == "failed" and d.smtp_pending:
+        status_title = "частично отправлено"
     return {
         "id": d.id, "domain": d.domain, "ref_id": d.ref_id,
         "ts": local_iso(d.ts, "seconds"),
@@ -173,8 +199,7 @@ def dispatch_dict(d: NotifyDispatch) -> dict:
         "channel": d.channel, "channel_title": CHANNEL_TITLES.get(d.channel, d.channel),
         "target": d.target, "subject": d.subject or "", "message": d.message or "",
         "items": items, "items_count": len(items), "media_count": d.media_count,
-        "status": d.status,
-        "status_title": "итог неизвестен" if _delivery_unknown(d) else STATUS_TITLES.get(d.status, d.status),
+        "status": d.status, "status_title": status_title,
         "error": d.error or "", "external_id": d.external_id or "",
         "attempts": d.attempts or 1,
         "can_retry": d.status == "failed",
@@ -225,26 +250,43 @@ def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: Optional[int
         db.add(row)
         rows.append(row)
     db.flush()
+    if rows:
+        for row in rows:
+            row.group_id = rows[0].id
     return rows
+
+
+def _lock_group(db: Session, group_id: int) -> None:
+    # Конечные результаты группы читаются в том же порядке, в котором коммитятся.
+    db.execute(select(func.pg_advisory_xact_lock(_GROUP_LOCK_NAMESPACE, group_id)))
 
 
 def claim(db: Session, row_id: int, from_status: str) -> bool:
     """Взять строку журнала в отправку: from_status → sending одним UPDATE и commit ДО сети.
     Второй отправитель (двойной повтор, фоновая доотправка, другой воркер) получит False."""
-    stmt = (update(NotifyDispatch)
-            .where(NotifyDispatch.id == row_id, NotifyDispatch.status == from_status)
-            .values(status=SENDING, sending_at=local_now())
-            .returning(NotifyDispatch))
-    taken = db.scalars(stmt, execution_options={"populate_existing": True}).one_or_none()
-    db.commit()
-    return taken is not None
+    with transaction(db):
+        if from_status == "failed":
+            group_id = db.scalar(select(NotifyDispatch.group_id).where(NotifyDispatch.id == row_id))
+            if group_id is not None:
+                _lock_group(db, group_id)
+        stmt = (update(NotifyDispatch)
+                .where(NotifyDispatch.id == row_id, NotifyDispatch.status == from_status)
+                .values(status=SENDING, sending_at=local_now())
+                .returning(NotifyDispatch))
+        taken = db.scalars(stmt, execution_options={"populate_existing": True}).one_or_none()
+        if taken is None:
+            return False
+        hooks = _group_hooks.get(taken.domain)
+        if from_status == "failed" and hooks is not None and taken.group_id is not None:
+            hooks.retry(db, taken.group_id, [item["id"] for item in taken.items])
+        return True
 
 
 class _ClaimLost(Exception):
     """Попытка истекла, пока ожидали ответ Telegram."""
 
 
-def _update_telegram_claim(db: Session, row: NotifyDispatch, **values) -> bool:
+def _update_delivery_claim(db: Session, row: NotifyDispatch, **values) -> bool:
     updated = affected_rows(db.execute(
         update(NotifyDispatch)
         .where(NotifyDispatch.id == row.id, NotifyDispatch.status == SENDING,
@@ -260,6 +302,16 @@ def _telegram_media_count(progress: dict) -> int:
     return sum(key.startswith("media:") for key in progress.get("receipts", {}))
 
 
+def _release_failed_group(db: Session, row: NotifyDispatch) -> None:
+    hooks = _group_hooks.get(row.domain)
+    if hooks is None or row.group_id is None or not is_definite_failure(row):
+        return
+    group = db.scalars(select(NotifyDispatch).where(NotifyDispatch.group_id == row.group_id)
+                       .execution_options(populate_existing=True)).all()
+    if group and all(is_definite_failure(delivery) for delivery in group):
+        hooks.release(db, row.group_id)
+
+
 def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig] = None,
                 bot=None, mailer=None) -> NotifyDispatch:
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
@@ -270,11 +322,12 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig]
     telegram = row.channel == "telegram"
     attachments = attachments_of(db, row.telegram_progress.get("media_ids", row.media))
     external_id = None
+    smtp_pending = row.smtp_pending
 
     def confirm(progress: dict) -> None:
         # До следующего запроса сохраняем квитанцию и продлеваем активную попытку.
         with transaction(db):
-            if not _update_telegram_claim(db, row, telegram_progress=progress, sending_at=local_now(),
+            if not _update_delivery_claim(db, row, telegram_progress=progress, sending_at=local_now(),
                                           external_id=str(progress["receipts"]["text:0"]),
                                           media_count=_telegram_media_count(progress)):
                 raise _ClaimLost
@@ -283,29 +336,34 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig]
         external_id = deliver(cfg=conf, channel=row.channel, target=row.target,
                               message=row.message, subject=row.subject, attachments=attachments,
                               cc=tuple(row.cc), bot=bot, mailer=mailer, telegram_progress=row.telegram_progress,
-                              confirm_telegram=confirm if telegram else None)
+                              confirm_telegram=confirm if telegram else None, smtp_pending=smtp_pending)
         status, error = "sent", ""
+        smtp_pending = []
     except _ClaimLost:
         db.refresh(row)
         return row
     except UnknownDelivery as e:
         status = "failed"
         error = f"{UNKNOWN_PREFIX}: {e}. Проверьте у получателя, прежде чем повторять"
+    except PartialMailDelivery as e:
+        status, error = "failed", str(e)
+        smtp_pending = e.refused
+        external_id = e.message_id
     except (TransportError, ValueError) as e:
         status, error = "failed", str(e)
 
-    # При отказе после частичной доставки первый message_id уже сохранён.
-    external_id = external_id or row.external_id
+    # Идентификатор первой принятой части остаётся доступен при повторе.
+    external_id = row.external_id or external_id or ""
     attempts = (row.attempts or 0) + 1
-    if telegram:
-        _update_telegram_claim(db, row, external_id=external_id, attempts=attempts,
-                               status=status, error=error[:2000], media_count=_telegram_media_count(row.telegram_progress))
-    else:
-        row.external_id = external_id
-        row.attempts = attempts
-        row.status = status
-        row.error = error[:2000]
-        row.media_count = len(attachments)
+    if row.group_id is not None:
+        _lock_group(db, row.group_id)
+    applied = _update_delivery_claim(
+        db, row, external_id=external_id, attempts=attempts, status=status, error=error[:2000],
+        smtp_pending=smtp_pending,
+        media_count=_telegram_media_count(row.telegram_progress) if telegram else len(attachments),
+    )
+    if applied:
+        _release_failed_group(db, row)
     db.flush()
     return row
 

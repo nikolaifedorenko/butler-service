@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.audit import audit
@@ -33,10 +33,12 @@ from app.modules.notify.application.config import load_config
 from app.modules.notify.application.dispatch import (
     QUEUED,
     SENDING,
+    GroupHooks,
     dispatch_dict,
     is_definite_failure,
     journal_of,
     queue_group,
+    register_group_hooks,
     run_outbox,
 )
 from app.modules.notify.application.recipients import group_by_service, message_context
@@ -47,6 +49,34 @@ from .night import defects_of, duty_of
 from .shift import get_report
 
 DOMAIN = "night"
+
+
+def _lock_items(db: Session, ids: list[int]) -> dict[int, NightCheckItem]:
+    items = db.scalars(select(NightCheckItem).where(NightCheckItem.id.in_(ids))
+                       .order_by(NightCheckItem.id).with_for_update()
+                       .execution_options(populate_existing=True))
+    return {item.id: item for item in items}
+
+
+def _release_group(db: Session, group_id: int) -> None:
+    db.execute(update(NightCheckItem).where(NightCheckItem.dispatch_id == group_id)
+               .values(dispatch_id=None, dispatched_at=None))
+
+
+def _retry_group(db: Session, group_id: int, ids: list[int]) -> None:
+    items = _lock_items(db, ids)
+    if any(item.dispatch_id != group_id and (item.dispatch_id is not None or item.dispatched_at is not None)
+           for item in items.values()):
+        raise Conflict("Эти замечания вошли в более новую отправку. Обновите журнал")
+    marked_at = local_now()
+    for item in items.values():
+        if item.dispatch_id is None:
+            item.dispatch_id = group_id
+            item.dispatched_at = marked_at
+
+
+def register_dispatch_hooks() -> None:
+    register_group_hooks(DOMAIN, GroupHooks(_release_group, _retry_group))
 
 
 def _report_brief(rep: NightReport) -> dict:
@@ -132,6 +162,7 @@ def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
                                             service_ids=service_ids)
     # сеть — вне замка: очередь закоммичена, позиции помечены
     run_outbox(db, ids=[r.id for _, rows in plan for r in rows], cfg=cfg, bot=bot, mailer=mailer)
+    db.expire_all()
     sent = failed = queued = marked = 0
     dispatches: list[dict] = []
     for ids, rows in plan:
@@ -139,15 +170,8 @@ def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
         sent += sum(r.status == "sent" for r in rows)
         failed += sum(r.status == "failed" for r in rows)
         queued += sum(r.status in (QUEUED, SENDING) for r in rows)
-        if all(is_definite_failure(r) for r in rows):
-            # Ни один канал не доставил ни одной части: позиции снова к отправке.
-            for ni in db.scalars(select(NightCheckItem).where(NightCheckItem.id.in_(ids),
-                                                              NightCheckItem.dispatch_id == rows[0].id)):
-                ni.dispatch_id = None
-                ni.dispatched_at = None
-        else:
+        if not all(is_definite_failure(r) for r in rows):
             marked += len(ids)
-    db.commit()
     return {"sent": sent, "failed": failed, "queued": queued, "marked": marked,
             "dispatches": dispatches, "skipped": skipped}
 
@@ -165,6 +189,10 @@ def _queue_defects(db: Session, rep: NightReport, principal: Principal, *, mode:
         raise Validation("Режим отправки: all или selected")
 
     rows = _selected(defects_of(db, rep), mode, item_ids, service_ids)
+    locked = _lock_items(db, [row["id"] for row in rows])
+    # Пока ждали блокировки, повтор из журнала мог зарезервировать те же позиции.
+    rows = [row for row in rows if row["id"] in locked and locked[row["id"]].dispatched_at is None
+            and locked[row["id"]].answer != "ok"]
     if not rows:
         raise Validation("Не выбрано ни одного недостатка для отправки "
                          "(возможно, всё уже отправлено или исправлено после отправки)")
@@ -191,7 +219,8 @@ def _queue_defects(db: Session, rep: NightReport, principal: Principal, *, mode:
         if not journal:
             continue
         ids = [d["id"] for d in sendable]
-        for ni in db.scalars(select(NightCheckItem).where(NightCheckItem.id.in_(ids))):
+        for item_id in ids:
+            ni = locked[item_id]
             ni.dispatch_id = journal[0].id
             ni.dispatched_at = ts
         plan.append((ids, journal))

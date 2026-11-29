@@ -23,7 +23,7 @@ from email.message import EmailMessage
 from email.utils import formatdate
 from typing import Callable, Optional, Sequence
 
-from ...ports.transports import TransportError
+from ...ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
 
 # SMTP может принять письмо для части адресов и вернуть отклонённых получателей.
 Mailer = Callable[[object, EmailMessage], Optional[dict[str, tuple[int, bytes]]]]
@@ -40,20 +40,27 @@ def smtp_mailer(cfg, msg: EmailMessage) -> dict[str, tuple[int, bytes]]:
     except (OSError, smtplib.SMTPException) as e:
         raise TransportError(f"Почтовый сервер недоступен: {type(e).__name__}") from e
     try:
-        if cfg.smtp_security == "starttls":
-            server.starttls()
-        if cfg.smtp_user:
-            server.login(cfg.smtp_user, cfg.smtp_password)
-        return server.send_message(msg)
-    except smtplib.SMTPAuthenticationError as e:
-        raise TransportError("Почтовый сервер отклонил авторизацию (SMTP AUTH)") from e
-    except smtplib.SMTPRecipientsRefused as e:
-        raise TransportError(f"Сервер не принял получателя: {e.recipients}") from e
-    except smtplib.SMTPSenderRefused as e:
-        raise TransportError("Сервер отклонил адрес отправителя (проверьте разрешённый "
-                             "адрес в коннекторе Exchange)") from e
-    except (OSError, smtplib.SMTPException) as e:
-        raise TransportError(f"Ошибка отправки письма: {type(e).__name__}") from e
+        try:
+            if cfg.smtp_security == "starttls":
+                server.starttls()
+            if cfg.smtp_user:
+                server.login(cfg.smtp_user, cfg.smtp_password)
+        except smtplib.SMTPAuthenticationError as e:
+            raise TransportError("Почтовый сервер отклонил авторизацию (SMTP AUTH)") from e
+        except (OSError, smtplib.SMTPException) as e:
+            raise TransportError(f"Не удалось подключиться к почте: {type(e).__name__}") from e
+        try:
+            return server.send_message(msg)
+        except smtplib.SMTPRecipientsRefused as e:
+            raise TransportError("Сервер не принял получателей письма") from e
+        except smtplib.SMTPSenderRefused as e:
+            raise TransportError("Сервер отклонил адрес отправителя (проверьте разрешённый "
+                                 "адрес в коннекторе Exchange)") from e
+        except (smtplib.SMTPDataError, smtplib.SMTPHeloError, smtplib.SMTPNotSupportedError) as e:
+            raise TransportError(f"Почтовый сервер отклонил письмо: {type(e).__name__}") from e
+        except (OSError, smtplib.SMTPException) as e:
+            # При разрыве во время send_message сервер уже мог принять DATA.
+            raise UnknownDelivery(f"Нет подтверждения приёма письма: {type(e).__name__}") from e
     finally:
         with contextlib.suppress(OSError, smtplib.SMTPException):
             server.quit()
@@ -62,13 +69,14 @@ def smtp_mailer(cfg, msg: EmailMessage) -> dict[str, tuple[int, bytes]]:
 def build_message(cfg, *, to: Sequence[str], cc: Sequence[str] = (), subject: str,
                   body: str, attachments: Sequence[tuple[str, bytes, str]] = ()) -> EmailMessage:
     """Собрать письмо: получатели, тема, текст, вложения, Message-ID."""
-    if not to:
+    if not to and not cc:
         raise TransportError("Не указан получатель письма")
     if "@" not in (cfg.email_from or ""):
         raise TransportError("Не задан адрес отправителя (Настройки → Чаты и Почта)")
     msg = EmailMessage()
     msg["From"] = cfg.email_from
-    msg["To"] = ", ".join(to)
+    if to:
+        msg["To"] = ", ".join(to)
     if cc:
         msg["Cc"] = ", ".join(cc)
     msg["Subject"] = subject or "Уведомление butler-service"
@@ -96,15 +104,22 @@ def _mime_parts(mime: str, name: str) -> tuple[str, str]:
 
 def send_mail(cfg, *, to: Sequence[str], cc: Sequence[str] = (), subject: str, body: str,
               attachments: Sequence[tuple[str, bytes, str]] = (),
-              mailer: Optional[Mailer] = None, require_all_recipients: bool = False) -> str:
+              mailer: Optional[Mailer] = None) -> str:
     """Отправить письмо. Возвращает Message-ID (пишется в журнал как external_id)."""
     if not (cfg.smtp_host or "").strip():
         raise TransportError("Почтовый сервер не задан (Настройки → Чаты и Почта)")
     msg = build_message(cfg, to=to, cc=cc, subject=subject, body=body, attachments=attachments)
     refused = (mailer or smtp_mailer)(cfg, msg)
-    if require_all_recipients and refused:
-        raise TransportError("Почтовый сервер отклонил часть получателей. Проверьте адреса.")
-    return str(msg["Message-ID"] or "")
+    message_id = str(msg["Message-ID"] or "")
+    if refused:
+        recipients = list(dict.fromkeys([*to, *cc]))
+        pending = [address for address in recipients if address in refused]
+        if set(refused) - set(pending):
+            raise UnknownDelivery("Не удалось сопоставить отклонённых получателей письма")
+        if len(pending) == len(recipients):
+            raise TransportError("Сервер не принял получателей письма: " + ", ".join(pending))
+        raise PartialMailDelivery(message_id, pending)
+    return message_id
 
 
 def split_addresses(raw: str) -> list[str]:
