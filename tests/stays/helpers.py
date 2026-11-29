@@ -86,7 +86,7 @@ def make_category(setup_client, n_units: int = 2, kind: str = "villa", escorted:
     """Категория с объектами через черновик фонда (FundDraft) с публикацией.
     Возвращает {id, code, units: [{id, label}]}."""
     d = FundDraft(setup_client)
-    code = "T" + uniq()
+    code = "T" + uuid.uuid4().hex[:15].upper()
     cat = {"id": d.call("POST", "categories", code=code, title=code, kind_id=kind_id(kind), escorted=escorted,
                         weight=weight)["id"], "code": code}
     cat["units"] = []
