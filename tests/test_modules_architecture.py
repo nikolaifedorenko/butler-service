@@ -24,7 +24,7 @@ LAYERS = ("domain", "application", "ports", "adapters", "interface")
 
 # stdlib-корни, разрешённые домену/портам (sqlalchemy/fastapi/httpx/smtplib —
 # только в адаптерах и выше)
-STDLIB_OK = {"__future__", "dataclasses", "datetime", "json", "re", "types",
+STDLIB_OK = {"__future__", "dataclasses", "datetime", "itertools", "json", "re", "types",
              "typing", "unicodedata", "collections", "zoneinfo"}
 
 # R6: кросс-модульных relationship() больше нет.
