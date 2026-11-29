@@ -19,7 +19,7 @@ from app.modules.fund.application.fund import changes
 from ..adapters.orm import Ooo
 from ..ports.duty import DutyPort
 from . import ooo
-from .preview import change_window
+from .preview import Window, change_window
 from .previewed import run_previewed
 
 
@@ -44,7 +44,7 @@ class OooPut(OooIn):
 
 
 def _found(db: Session, oid: int) -> Ooo:
-    o = db.get(Ooo, oid)
+    o = db.get(Ooo, oid, populate_existing=True)
     if o is None:
         raise NotFound("OOO не найден")
     return o
@@ -57,11 +57,11 @@ def _may_overbook(principal: Principal) -> bool:
 def save(db: Session, principal: Principal, payload: OooIn, oid: int | None, *, preview_only: bool,
          duty: DutyPort | None = None) -> dict:
     """Создать OOO (``oid`` пуст) или заменить; предпросмотр — тот же код с откатом."""
-    if oid is None:
-        window = change_window((payload.start, payload.end))
-    else:
+    def window() -> Window:
+        if oid is None:
+            return change_window((payload.start, payload.end))
         o = _found(db, oid)
-        window = change_window((payload.start, payload.end), (o.start, o.end))
+        return change_window((payload.start, payload.end), (o.start, o.end))
 
     def operation():
         o, before = ooo.save_ooo(db, payload.model_dump(), oid, principal.user.id)
@@ -74,11 +74,13 @@ def save(db: Session, principal: Principal, payload: OooIn, oid: int | None, *, 
 
 def remove(db: Session, principal: Principal, oid: int, version: int, *, preview_only: bool,
            duty: DutyPort | None = None) -> dict:
-    o = _found(db, oid)
+    def window() -> Window:
+        o = _found(db, oid)
+        return change_window((o.start, o.end))
 
     def operation():
         before = ooo.delete_ooo(db, oid, version)
         audit(db, principal, "stays_ooo", f"ooo:{oid}", {"diff": changes(before, {k: None for k in before})})
         return {"id": oid, "deleted": True}
     return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
-                         window=change_window((o.start, o.end)), duty=duty)
+                         window=window, duty=duty)

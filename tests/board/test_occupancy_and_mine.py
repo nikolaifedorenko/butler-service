@@ -111,11 +111,12 @@ def test_occupancy_by_tree_totals_per_day(manager_role_client, manager_client, t
     create_res(manager_client, moved, "2037-11-10", "2037-11-20", pins={0: m["id"]})
     r = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": "2037-11-15"})
     assert r.status_code == 200, r.text
+    draft_id = r.json()["id"]
     rev = r.json()["rev"]
     r = manager_role_client.put(f"{API}/fund/draft/units/{m['id']}", json={
-        "rev": rev, "label": m["label"], "category_id": moved["id"], "group_id": block})
+        "draft_id": draft_id, "rev": rev, "label": m["label"], "category_id": moved["id"], "group_id": block})
     assert r.status_code == 200, r.text
-    assert manager_role_client.post(f"{API}/fund/draft/publish", json={"rev": r.json()["rev"]}).status_code == 200
+    assert manager_role_client.post(f"{API}/fund/draft/publish", json={"draft_id": draft_id, "rev": r.json()["rev"]}).status_code == 200
     body = _occ(manager_client, "2037-11-01", "2037-11-30", group_ids=[root, other])
     assert [n["group_id"] for n in body["nodes"]] == [root, other]
     rows = {n["group_id"]: _by_day(n, body["days"]) for n in body["nodes"]}

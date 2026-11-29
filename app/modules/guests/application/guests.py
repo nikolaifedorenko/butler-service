@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from contextlib import suppress
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 
 from sqlalchemy import delete, or_, select, update
@@ -145,13 +147,18 @@ def reindex_search(db: Session) -> int:
     return n
 
 
-def guest_dict(g: Guest) -> dict:
-    return {**as_dict(g, PROFILE_FIELDS), "external": external_of(g),
-            "birth_date": g.birth_date.isoformat() if g.birth_date else None,
-            "phone_display": format_phone(g.phone),
-            "preferences": ordered_preferences(g.preferences),
-            "special_dates": g.special_dates,
-            "fields": g.fields}
+def guest_dict(g: Guest, *, with_revision: bool = False) -> dict:
+    profile = {**as_dict(g, PROFILE_FIELDS), "external": external_of(g),
+               "birth_date": g.birth_date.isoformat() if g.birth_date else None,
+               "phone_display": format_phone(g.phone),
+               "preferences": ordered_preferences(g.preferences),
+               "special_dates": g.special_dates,
+               "fields": g.fields}
+    if with_revision:
+        # Одна и та же редакция профиля во всех сеансах, независимо от порядка ключей JSON.
+        data = json.dumps(profile, sort_keys=True, separators=(",", ":"))
+        profile["revision"] = sha256(data.encode("utf-8")).hexdigest()
+    return profile
 
 
 def save_guest(db: Session, data: dict, gid: int | None) -> tuple[Guest, dict]:

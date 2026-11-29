@@ -341,7 +341,7 @@ def test_flag_recolour_via_file(manager_role_client, db):
     assert r.json()["flags"]["recoloured"] == [{"id": s["flag"], "from": "#112233", "to": "#abcdef"}]
     db.expire_all()
     assert db.get(UnitFlag, s["flag"]).color == "#abcdef"
-    assert c.delete(f"{API}/fund/versions/{r.json()['id']}").status_code == 200
+    assert c.delete(f"{API}/fund/versions/{r.json()['id']}", params={"rev": r.json()["rev"]}).status_code == 200
     data = _export(c)
     row = _row(load_workbook(io.BytesIO(data))["Флаги"], s["flag"])
     bad = _upload(c, _edit(data, lambda wb: wb["Флаги"].cell(row, 3, "red")))
