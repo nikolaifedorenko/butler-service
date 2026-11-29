@@ -3,7 +3,7 @@
    Вынесено из app.js без изменения логики.
    Модуль на lit-html (ADR-0013, раздел 7). */
 
-import { can, loadDirectory } from '../app.js';
+import { can } from '../app.js';
 import {
   $, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loading, openModal, plural, requireAuthOwnership, state, todayISO, toast,
 } from '../core.js';
@@ -421,7 +421,6 @@ export async function shiftModal(st) {
           if (isNew) await api('/api/shift-types', { method: 'POST', body });
           else await api(`/api/shift-types/${st.id}`, { method: 'PUT', body });
           closeModal();
-          await loadDirectory();
           toast('Словарь смен обновлён', 'ok');
           loadSettings();
         } catch (e) { toast(e.message, 'err'); }

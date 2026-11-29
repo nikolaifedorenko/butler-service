@@ -22,3 +22,7 @@ class TransportError(Exception):
 
     def __str__(self) -> str:
         return self.message
+
+
+class UnknownDelivery(TransportError):
+    """Запрос мог дойти до получателя, но квитанция не получена."""
