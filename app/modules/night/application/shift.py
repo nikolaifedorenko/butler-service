@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.audit import audit
@@ -24,7 +23,7 @@ from app.modules.cars.application.catalog import Car
 from app.modules.exchange.application.documents import docx_to_pdf
 
 from ..adapters.orm import NightAreaSection, NightCheckItem, NightInterception, NightReport
-from .night import current_shift_date, finalize_report, report_dict, section_dict, shift_start
+from .night import current_shift_date, finalize_report, lock_report, report_dict, section_dict, shift_start
 from .night_export import render_night_report_docx
 
 # ─────────────────────────── общие проверки ───────────────────────────
@@ -35,51 +34,58 @@ def actor_name(principal: Principal) -> str:
     return f"{principal.user.username} → как {name}" if principal.impersonated else name
 
 
-def get_report(db: Session, report_id: int) -> NightReport:
-    rep = db.get(NightReport, report_id)
+def get_report(db: Session, report_id: int, *, for_write: bool = False,
+               with_areas: bool = False) -> NightReport:
+    rep = lock_report(db, report_id, with_areas=with_areas) if for_write else db.get(NightReport, report_id)
     if rep is None:
         raise NotFound("Отчёт не найден")
     return rep
 
 
-def _section(db: Session, section_id: int) -> NightAreaSection:
-    sec = db.get(NightAreaSection, section_id)
-    if sec is None:
-        raise NotFound("Область не найдена")
-    return sec
-
-
 def _open_report(db: Session, report_id: int) -> NightReport:
-    rep = get_report(db, report_id)
+    rep = get_report(db, report_id, for_write=True)
     if rep.status == "closed":
         raise Conflict(f"Смена {rep.date.strftime('%d.%m.%Y')} закрыта — правки недоступны")
     return rep
 
 
 def _open_section(db: Session, section_id: int) -> NightAreaSection:
-    """Объект открытой смены."""
-    sec = _section(db, section_id)
-    _open_report(db, sec.report_id)
+    """Проверить состояние объекта только после взятия замка смены."""
+    report_id = db.scalar(select(NightAreaSection.report_id).where(NightAreaSection.id == section_id))
+    if report_id is None:
+        raise NotFound("Область не найдена")
+    _open_report(db, report_id)
+    sec = db.get(NightAreaSection, section_id, populate_existing=True,
+                 options=(selectinload(NightAreaSection.items),))
+    if sec is None:
+        raise NotFound("Область не найдена")
     return sec
 
 
 def _item_for_marks(db: Session, item_id: int) -> tuple[NightCheckItem, NightAreaSection]:
     """Пункт, который можно менять: смена открыта и объект не закрыт."""
-    item = db.get(NightCheckItem, item_id)
+    section_id = db.scalar(select(NightCheckItem.section_id).where(NightCheckItem.id == item_id))
+    if section_id is None:
+        raise NotFound("Пункт не найден")
+    sec = _open_section(db, section_id)
+    item = next((row for row in sec.items if row.id == item_id), None)
     if item is None:
         raise NotFound("Пункт не найден")
-    sec = _open_section(db, item.section_id)
     if sec.status == "done":
         when = f" в {to_local(sec.closed_at):%H:%M}" if sec.closed_at else ""
         raise Conflict(f"Область «{sec.name}» закрыта{when} — чтобы изменить отметки, переоткройте её")
     return item, sec
 
 
-def _cars_section(rep: NightReport) -> NightAreaSection:
-    for sec in rep.areas:
-        if sec.area_id is None and sec.category == "cars":
-            return sec
-    raise NotFound("Шаг «Проверка электрокаров» не найден в отчёте")
+def _cars_section(db: Session, report_id: int) -> NightAreaSection:
+    sec = db.scalar(select(NightAreaSection)
+                    .where(NightAreaSection.report_id == report_id, NightAreaSection.area_id.is_(None),
+                           NightAreaSection.category == "cars")
+                    .order_by(NightAreaSection.sort_order, NightAreaSection.id)
+                    .limit(1).execution_options(populate_existing=True))
+    if sec is None:
+        raise NotFound("Шаг «Проверка электрокаров» не найден в отчёте")
+    return sec
 
 
 def _take(sec: NightAreaSection, principal: Principal) -> None:
@@ -236,10 +242,10 @@ def check_car(db: Session, principal: Principal, report_id: int, car_id: int, *,
     ``location`` — куда переставлен (``moved``). Отметка обновляет карточку кара; «не ОК» и
     «не найден» идут в замечания. Первая отметка берёт шаг обхода каров в работу."""
     rep = _open_report(db, report_id)
-    car = db.get(Car, car_id)
+    car = db.get(Car, car_id, populate_existing=True, with_for_update={"key_share": True})
     if car is None:
         raise NotFound("Кар не найден")
-    sec = _cars_section(rep)
+    sec = _cars_section(db, rep.id)
     try:
         result = check_car_night(db, rep, car, principal, found=found, found_location=found_location,
                                  moved=moved, location=location, canopy=canopy, charge=charge,
@@ -247,8 +253,6 @@ def check_car(db: Session, principal: Principal, report_id: int, car_id: int, *,
                                  comment=comment, photo_refs=photo_refs)
     except CarOpError as exc:
         raise Conflict(str(exc)) from exc
-    except IntegrityError as exc:                # тот же кар отметили одновременно
-        raise Conflict("Повторная отметка — обновите список") from exc
     except ValueError as exc:                    # файл — не изображение и не видео
         raise Rejected(str(exc)) from exc
     if sec.status == "free":
@@ -269,7 +273,7 @@ def finish_cars(db: Session, principal: Principal, report_id: int, *, ack: bool 
         result = finish_cars_step(db, rep, principal)
     except CarOpError as exc:
         raise Conflict(str(exc)) from exc
-    sec = _cars_section(rep)
+    sec = _cars_section(db, rep.id)
     if sec.status != "done":
         sec.status = "done"
         sec.closed_at = local_now()
@@ -285,7 +289,7 @@ def finish_cars(db: Session, principal: Principal, report_id: int, *, ack: bool 
 def close_report(db: Session, principal: Principal, report_id: int, *, force: bool = False) -> dict:
     """Закрыть смену вручную. Незакрытые объекты или незавершённый обход каров — только
     после подтверждения (``force``): итог смены будет «неполный»."""
-    rep = get_report(db, report_id)
+    rep = get_report(db, report_id, for_write=True, with_areas=True)
     if rep.status == "closed":
         raise Conflict("Отчёт уже закрыт")
     unfinished = len([s for s in rep.areas if s.status != "done"])
@@ -306,7 +310,7 @@ def close_report(db: Session, principal: Principal, report_id: int, *, force: bo
 def reopen_report(db: Session, principal: Principal, report_id: int) -> dict:
     """Переоткрыть закрытую смену для правок. Автозакрытие для неё выключается: повторно её
     закрывают вручную."""
-    rep = get_report(db, report_id)
+    rep = get_report(db, report_id, for_write=True, with_areas=True)
     if rep.status != "closed":
         raise Conflict("Отчёт не закрыт — переоткрывать нечего")
     rep.status = "open"
