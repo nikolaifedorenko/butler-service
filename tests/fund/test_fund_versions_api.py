@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from sqlalchemy import delete, func, select, update
@@ -92,29 +94,92 @@ def test_old_crud_endpoints_gone(manager_role_client):
     assert manager_role_client.delete(f"{API}/units/1").status_code in (404, 405)
 
 
+@pytest.mark.parametrize("action", ["move", "publish", "preview", "retire"])
+def test_stale_command_cannot_change_a_replacement_draft(manager_role_client, admin_client, action):
+    old = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": "2094-03-01"}).json()
+    removed = admin_client.delete(f"{API}/fund/versions/{old['id']}", params={"rev": old["rev"]})
+    assert removed.status_code == 200, removed.text
+    replacement = admin_client.post(f"{API}/fund/draft", json={"valid_from": "2094-04-01"}).json()
+    assert replacement["id"] != old["id"] and replacement["rev"] == old["rev"]
+    target = {"draft_id": old["id"], "rev": old["rev"]}
+    before = manager_role_client.get(f"{API}/fund/snapshot", params={"version_id": replacement["id"]}).json()
+    if action == "move":
+        stale = manager_role_client.patch(f"{API}/fund/draft", json={**target, "valid_from": "2094-05-01"})
+    elif action == "retire":
+        unit_id = before["units"][0]["id"]
+        stale = manager_role_client.delete(f"{API}/fund/draft/units/{unit_id}", params=target)
+    else:
+        stale = manager_role_client.post(f"{API}/fund/draft/publish", params={"preview": action == "preview"},
+                                         json=target)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "stale_fund_draft"
+    after = manager_role_client.get(f"{API}/fund/snapshot", params={"version_id": replacement["id"]}).json()
+    assert after == before
+
+
+def test_draft_delete_rejects_stale_revision_and_published_version(manager_role_client, admin_client):
+    draft = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": "2094-03-01"}).json()
+    path = f"{API}/fund/versions/{draft['id']}"
+    target = {"draft_id": draft["id"], "rev": draft["rev"]}
+    assert manager_role_client.delete(path, params={"published": 1}).status_code == 422
+    changed = admin_client.patch(f"{API}/fund/draft", json={**target, "valid_from": "2094-04-01"})
+    assert changed.status_code == 200, changed.text
+    assert manager_role_client.delete(path, params={"rev": draft["rev"]}).status_code == 409
+    rev = changed.json()["rev"]
+    published = admin_client.post(f"{API}/fund/draft/publish", json={**target, "rev": rev})
+    assert published.status_code == 200, published.text
+    assert published.json()["result"]["version"]["id"] == draft["id"]
+    assert manager_role_client.delete(path, params={"rev": rev}).status_code == 409
+    # A browser with a pre-update form sends a bare DELETE for a draft.
+    assert manager_role_client.delete(path).status_code == 422
+    assert manager_role_client.get(f"{API}/fund/snapshot", params={"version_id": draft["id"]}).json()[
+        "version"]["status"] == "published"
+
+
+def test_racing_draft_changes_do_not_both_save(manager_role_client, admin_client):
+    draft = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": "2094-03-01"}).json()
+    start = Barrier(2)
+
+    def change(client, date):
+        start.wait(timeout=10)
+        return client.patch(f"{API}/fund/draft",
+                            json={"draft_id": draft["id"], "rev": draft["rev"], "valid_from": date})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        left = pool.submit(change, manager_role_client, "2094-04-01")
+        right = pool.submit(change, admin_client, "2094-05-01")
+    responses = [left.result(), right.result()]
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    rejected = next(r.json() for r in responses if r.status_code == 409)
+    assert rejected["detail"]["code"] == "stale_fund_draft"
+    accepted = next(r.json() for r in responses if r.status_code == 200)
+    snap = admin_client.get(f"{API}/fund/snapshot", params={"version_id": draft["id"]}).json()["version"]
+    assert (snap["valid_from"], snap["rev"]) == (accepted["valid_from"], draft["rev"] + 1)
+
+
 def test_publish_flow_via_api(manager_role_client, db):
     c = manager_role_client
     opened = c.post(f"{API}/fund/draft", json={"valid_from": _today(db), "note": "тест"})
     assert opened.status_code == 200, opened.text
-    rev = opened.json()["rev"]
+    draft_id, rev = opened.json()["id"], opened.json()["rev"]
     assert c.post(f"{API}/fund/draft", json={"valid_from": _today(db)}).status_code == 409   # черновик один
     code = "T" + uniq()
-    cat = c.post(f"{API}/fund/draft/categories", json={"rev": rev, "code": code, "title": code,
+    cat = c.post(f"{API}/fund/draft/categories", json={"draft_id": draft_id, "rev": rev, "code": code, "title": code,
                                                        "kind_id": kind_id("villa"), "weight": 3})
     assert cat.status_code == 200, cat.text
     rev = cat.json()["rev"]
     assert rev == opened.json()["rev"] + 1
-    unit = c.post(f"{API}/fund/draft/units", json={"rev": rev, "label": code + "-1",
+    unit = c.post(f"{API}/fund/draft/units", json={"draft_id": draft_id, "rev": rev, "label": code + "-1",
                                                    "category_id": cat.json()["id"]})
     assert unit.status_code == 200, unit.text
     rev = unit.json()["rev"]
     stale = c.put(f"{API}/fund/draft/units/{unit.json()['id']}", json={
-        "rev": rev - 1, "label": code + "-2", "category_id": cat.json()["id"]})
+        "draft_id": draft_id, "rev": rev - 1, "label": code + "-2", "category_id": cat.json()["id"]})
     assert stale.status_code == 409
     diff = c.get(f"{API}/fund/draft/diff").json()
     assert [e["id"] for e in diff["units"]] == [unit.json()["id"]] and diff["units"][0]["kind"] == "added"
-    assert c.post(f"{API}/fund/draft/publish", json={"rev": rev - 1}).status_code == 409
-    pub = c.post(f"{API}/fund/draft/publish", json={"rev": rev})
+    assert c.post(f"{API}/fund/draft/publish", json={"draft_id": draft_id, "rev": rev - 1}).status_code == 409
+    pub = c.post(f"{API}/fund/draft/publish", json={"draft_id": draft_id, "rev": rev})
     assert pub.status_code == 200, pub.text
     snap = c.get(f"{API}/fund/snapshot", params={"date": _today(db)}).json()
     assert unit.json()["id"] in [u["id"] for u in snap["units"]]
@@ -125,11 +190,12 @@ def test_publish_flow_via_api(manager_role_client, db):
 
 def test_group_split_merge_and_flags_via_api(manager_role_client, db):
     c = manager_role_client
-    rev = c.post(f"{API}/fund/draft", json={"valid_from": _today(db)}).json()["rev"]
+    opened = c.post(f"{API}/fund/draft", json={"valid_from": _today(db)}).json()
+    draft_id, rev = opened["id"], opened["rev"]
 
     def call(method, path, **body):
         nonlocal rev
-        r = c.request(method, f"{API}/fund/draft/{path}", json={"rev": rev, **body})
+        r = c.request(method, f"{API}/fund/draft/{path}", json={"draft_id": draft_id, "rev": rev, **body})
         assert r.status_code == 200, r.text
         rev = r.json()["rev"]
         return r.json()
@@ -143,28 +209,27 @@ def test_group_split_merge_and_flags_via_api(manager_role_client, db):
     merged = call("POST", "units/merge", unit_ids=parts, label=code + "-D")["id"]
     flag = c.post(f"{API}/fund/flags", json={"title": "апи-флаг-" + uniq()}).json()["id"]
     call("PUT", "flags", flag_id=flag, unit_ids=[merged], value=True)
-    draft_id = next(v["id"] for v in c.get(f"{API}/fund/versions").json() if v["status"] == "draft")
     snap = c.get(f"{API}/fund/snapshot", params={"version_id": draft_id}).json()
     unit = next(x for x in snap["units"] if x["id"] == merged)
     assert unit["flags"] == [flag] and unit["path"] == [grp] and unit["floor"] == "2"
     assert next(g for g in snap["groups"] if g["id"] == grp)["path"] == [grp]
     # устаревший rev в DELETE (query) — 409; актуальный — выводит объект
-    assert c.delete(f"{API}/fund/draft/units/{merged}", params={"rev": rev - 1}).status_code == 409
-    r = c.delete(f"{API}/fund/draft/units/{merged}", params={"rev": rev})
+    assert c.delete(f"{API}/fund/draft/units/{merged}", params={"draft_id": draft_id, "rev": rev - 1}).status_code == 409
+    r = c.delete(f"{API}/fund/draft/units/{merged}", params={"draft_id": draft_id, "rev": rev})
     assert r.status_code == 200 and r.json()["rev"] == rev + 1
-    assert c.patch(f"{API}/fund/draft", json={"rev": rev + 1, "valid_from": "2000-01-01"}).status_code == 422
+    assert c.patch(f"{API}/fund/draft", json={"draft_id": draft_id, "rev": rev + 1, "valid_from": "2000-01-01"}).status_code == 422
     nxt = (dt.date.fromisoformat(_today(db)) + dt.timedelta(days=1)).isoformat()   # в интервале той же базы
-    assert c.patch(f"{API}/fund/draft", json={"rev": rev + 1, "valid_from": nxt}).status_code == 200
+    assert c.patch(f"{API}/fund/draft", json={"draft_id": draft_id, "rev": rev + 1, "valid_from": nxt}).status_code == 200
 
 
 def test_validation_errors(manager_role_client, db):
     c = manager_role_client
-    assert c.post(f"{API}/fund/draft/categories", json={"rev": 1, "code": "X", "title": "x", "kind_id": kind_id("room"),
+    assert c.post(f"{API}/fund/draft/categories", json={"draft_id": 999999, "rev": 1, "code": "X", "title": "x", "kind_id": kind_id("room"),
                                                         "weight": 1, "sort_order": 3_000_000_000}).status_code == 422
-    assert c.post(f"{API}/fund/draft/categories", json={"rev": 1, "code": "X", "title": "x", "kind_id": "castle",
+    assert c.post(f"{API}/fund/draft/categories", json={"draft_id": 999999, "rev": 1, "code": "X", "title": "x", "kind_id": "castle",
                                                         "weight": 1}).status_code == 422
-    assert c.post(f"{API}/fund/draft/units", json={"rev": 1, "label": "U", "category_id": 1}).status_code == 409  # черновика нет
-    assert c.post(f"{API}/fund/draft/units/1/split", json={"rev": 1, "parts": [{"label": "a"}]}).status_code == 422  # одна часть
+    assert c.post(f"{API}/fund/draft/units", json={"draft_id": 999999, "rev": 1, "label": "U", "category_id": 1}).status_code == 409  # черновика нет
+    assert c.post(f"{API}/fund/draft/units/1/split", json={"draft_id": 999999, "rev": 1, "parts": [{"label": "a"}]}).status_code == 422  # одна часть
     for url in (f"{API}/fund/snapshot", f"{API}/fund/export"):              # раньше первой версии фонда
         r = c.get(url, params={"date": "1999-12-31"})
         assert r.status_code == 422 and r.json()["detail"] == "дата раньше начала фонда"
@@ -172,11 +237,12 @@ def test_validation_errors(manager_role_client, db):
 
 def test_repeated_ids_in_merge_and_flags_via_api(manager_role_client, db):
     c = manager_role_client
-    rev = c.post(f"{API}/fund/draft", json={"valid_from": _today(db)}).json()["rev"]
+    opened = c.post(f"{API}/fund/draft", json={"valid_from": _today(db)}).json()
+    draft_id, rev = opened["id"], opened["rev"]
 
     def call(method, path, **body):
         nonlocal rev
-        r = c.request(method, f"{API}/fund/draft/{path}", json={"rev": rev, **body})
+        r = c.request(method, f"{API}/fund/draft/{path}", json={"draft_id": draft_id, "rev": rev, **body})
         assert r.status_code == 200, r.text
         rev = r.json()["rev"]
         return r.json()
@@ -194,8 +260,8 @@ def test_delete_version_rules(manager_role_client, db):
     first = min(v["valid_from"] for v in manager_role_client.get(f"{API}/fund/versions").json())
     vid = next(v["id"] for v in manager_role_client.get(f"{API}/fund/versions").json()
                if v["valid_from"] == first)
-    assert manager_role_client.delete(f"{API}/fund/versions/{vid}").status_code == 409     # исходная
-    assert manager_role_client.delete(f"{API}/fund/versions/999999").status_code == 422
+    assert manager_role_client.delete(f"{API}/fund/versions/{vid}", params={"published": 1}).status_code == 409
+    assert manager_role_client.delete(f"{API}/fund/versions/999999", params={"published": 1}).status_code == 422
 
 
 def test_flag_dictionary_crud(manager_role_client, db):
@@ -227,14 +293,16 @@ def test_draft_diff_lists_lineage_of_split_units(manager_role_client, db):
     src = cat["units"][0]
     opened = c.post(f"{API}/fund/draft", json={"valid_from": _today(db)})
     assert opened.status_code == 200, opened.text
+    draft_id, rev = opened.json()["id"], opened.json()["rev"]
     try:
         split = c.post(f"{API}/fund/draft/units/{src['id']}/split", json={
-            "rev": opened.json()["rev"], "parts": [{"label": src["label"] + "a"}, {"label": src["label"] + "b"}]})
+            "draft_id": draft_id, "rev": rev, "parts": [{"label": src["label"] + "a"}, {"label": src["label"] + "b"}]})
         assert split.status_code == 200, split.text
+        rev = split.json()["rev"]
         diff = c.get(f"{API}/fund/draft/diff").json()
         added = {e["id"]: e for e in diff["units"] if e["kind"] == "added"}
         assert set(added) == set(split.json()["ids"])
         assert all(e["from"] == [src["label"]] for e in added.values())
         assert all(e["from"] is None for e in diff["units"] if e["kind"] != "added")
     finally:
-        c.delete(f"{API}/fund/versions/{opened.json()['id']}")
+        c.delete(f"{API}/fund/versions/{draft_id}", params={"rev": rev})

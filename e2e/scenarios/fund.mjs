@@ -161,11 +161,11 @@ const $ = s => window.document.querySelector(s);
     /* экран уже загрузил rev — коллега меняет черновик после этого */
     const drafts = (await apiJson('GET', '/api/stays/fund/versions')).body.find(v => v.status === 'draft');
     const ds = (await apiJson('GET', '/api/stays/fund/snapshot?version_id=' + drafts.id)).body;
-    const bump = await apiJson('PATCH', '/api/stays/fund/draft', { rev: ds.version.rev, valid_from: tomorrow });
+    const bump = await apiJson('PATCH', '/api/stays/fund/draft', { draft_id: ds.version.id, rev: ds.version.rev, valid_from: tomorrow });
     check('коллега изменил черновик (rev вырос)', bump.status === 200, JSON.stringify(bump.body));
     const all = $(`[data-fund-flag-all="${flag.id}"]`);
     all.checked = true; change(all);
-    check('409: тост «Черновик изменил другой пользователь»', await waitFor(() => toastHas('Черновик изменил другой пользователь')),
+    check('409: тост «Черновик изменился или закрыт»', await waitFor(() => toastHas('Черновик изменился или закрыт')),
       text('#toast-host'));
     await sleep(800);
     check('после 409 снимок перезагружен (вкладка и узел на месте)',
@@ -200,14 +200,16 @@ const $ = s => window.document.querySelector(s);
     await drag(second.id, water.id);
     check('перенос на узел: «Вторая линия» — подузел «У воды»',
       await poll(async () => (await draftGroups()).find(g => g.id === second.id)?.parent_id === water.id));
-    await waitFor(() => !!$(`#st-body [data-fund-gap="${villas.id}"][data-fund-before="${water.id}"]`));
+    await waitFor(() => !!$(`#st-body [data-fund-gap="${water.id}"][data-fund-before="${second.id}"]`));
     await drag(view.id, `#st-body [data-fund-gap="${villas.id}"][data-fund-before="${water.id}"]`);
     check('перенос между соседями: «С видом» перед «У воды»', await poll(async () => {
       const gs = (await draftGroups()).filter(g => g.parent_id === villas.id);
       return gs.findIndex(g => g.id === view.id) < gs.findIndex(g => g.id === water.id);
     }));
-    await waitFor(() => !!$(`#st-body [data-fund-node="${first.id}"]`));
-    await sleep(500);
+    await waitFor(() => {
+      const nodes = $$('#st-body [data-fund-node]').map(n => n.dataset.fundNode);
+      return nodes.indexOf(String(view.id)) >= 0 && nodes.indexOf(String(view.id)) < nodes.indexOf(String(water.id));
+    });
     await drag(villas.id, first.id);
     check('цикл отклонён сервером — тост', await waitFor(() => toastHas('нельзя вложить')), text('#toast-host'));
     check('цикл: дерево не изменилось', (await draftGroups()).find(g => g.id === villas.id)?.parent_id == null);
@@ -288,7 +290,10 @@ const $ = s => window.document.querySelector(s);
       await waitFor(() => $('#fund-view')?.value === 'draft' && text('#fund-draft-bar').includes('изменений: 0')), text('#fund-draft-bar'));
     const draft = (await apiJson('GET', '/api/stays/fund/versions')).body.find(v => v.status === 'draft');
     check('черновик с сегодня', draft?.valid_from === today, JSON.stringify(draft));
-    if (draft) await apiJson('DELETE', '/api/stays/fund/versions/' + draft.id);
+    if (draft) {
+      const snapshot = (await apiJson('GET', '/api/stays/fund/snapshot?version_id=' + draft.id)).body;
+      await apiJson('DELETE', `/api/stays/fund/versions/${draft.id}?rev=${snapshot.version.rev}`);
+    }
     window.navigate('settings');
     await waitFor(() => !!$('#st-nav'));
     await go('stays_fund');
@@ -374,7 +379,7 @@ const $ = s => window.document.querySelector(s);
       }
     } finally {
       click($('[data-close]'));
-      const deleted = await apiJson('DELETE', '/api/stays/fund/versions/' + opened.body.id);
+      const deleted = await apiJson('DELETE', `/api/stays/fund/versions/${opened.body.id}?rev=${opened.body.rev}`);
       check('черновик сценария удалён', deleted.status === 200, JSON.stringify(deleted.body));
     }
   

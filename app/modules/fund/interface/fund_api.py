@@ -2,7 +2,7 @@
 справочники флагов и видов категорий.
 
 Чтение — тем, кто видит шахматку (READ), запись — правом stays.setup. Каждая запись черновика
-несёт rev (оптимистичная блокировка: 409 при расхождении) и возвращает новый rev. Публикация и
+несёт draft_id и rev (оптимистичная блокировка: 409 при расхождении) и возвращает новый rev. Публикация и
 удаление версии, начальная загрузка — в модуле stays: они знают о бронях.
 
 Правила — в прикладном слое: ``fund_screen`` (чтение), ``fund_draft_edit`` (черновик, загрузка
@@ -108,9 +108,10 @@ def update_category(cid: int, payload: DraftCategoryIn, principal: Principal = D
 
 
 @router.delete("/fund/draft/categories/{cid}", response_model=DraftRevOut)
-def remove_category(cid: int, rev: int = Query(), principal: Principal = Depends(SETUP),
+def remove_category(cid: int, draft_id: int = Query(gt=0), rev: int = Query(gt=0),
+                    principal: Principal = Depends(SETUP),
                     db: Session = Depends(get_db)):
-    return fund_draft_edit.retire_category(db, principal, rev, cid)
+    return fund_draft_edit.retire_category(db, principal, draft_id, rev, cid)
 
 
 @router.post("/fund/draft/groups", response_model=DraftEntityOut)
@@ -125,9 +126,10 @@ def update_group(gid: int, payload: DraftGroupIn, principal: Principal = Depends
 
 
 @router.delete("/fund/draft/groups/{gid}", response_model=DraftRevOut)
-def remove_group(gid: int, rev: int = Query(), principal: Principal = Depends(SETUP),
+def remove_group(gid: int, draft_id: int = Query(gt=0), rev: int = Query(gt=0),
+                    principal: Principal = Depends(SETUP),
                  db: Session = Depends(get_db)):
-    return fund_draft_edit.retire_group(db, principal, rev, gid)
+    return fund_draft_edit.retire_group(db, principal, draft_id, rev, gid)
 
 
 @router.post("/fund/draft/units", response_model=DraftEntityOut)
@@ -142,9 +144,10 @@ def update_unit(uid: int, payload: DraftUnitIn, principal: Principal = Depends(S
 
 
 @router.delete("/fund/draft/units/{uid}", response_model=DraftRevOut)
-def remove_unit(uid: int, rev: int = Query(), principal: Principal = Depends(SETUP),
+def remove_unit(uid: int, draft_id: int = Query(gt=0), rev: int = Query(gt=0),
+                    principal: Principal = Depends(SETUP),
                 db: Session = Depends(get_db)):
-    return fund_draft_edit.retire_unit(db, principal, rev, uid)
+    return fund_draft_edit.retire_unit(db, principal, draft_id, rev, uid)
 
 
 @router.post("/fund/draft/units/merge", response_model=DraftEntityOut)
