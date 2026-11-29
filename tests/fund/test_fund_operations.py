@@ -93,11 +93,11 @@ def test_import_with_bad_file_leaves_no_draft_and_no_audit(admin_client, db):
 
 def test_preview_delete_keeps_draft_and_real_delete_removes_it(admin_client, db):
     opened = admin_client.post(f"{API}/fund/draft", json={"valid_from": "2092-01-01"}).json()
-    r = admin_client.delete(f"{API}/fund/versions/{opened['id']}", params={"preview": 1})
+    r = admin_client.delete(f"{API}/fund/versions/{opened['id']}", params={"preview": 1, "rev": opened["rev"]})
     assert r.status_code == 200 and r.json()["preview"] is True and r.json()["overbook_refused"] is None
     db.rollback()
     assert db.get(FundVersion, opened["id"]) is not None
-    r = admin_client.delete(f"{API}/fund/versions/{opened['id']}")
+    r = admin_client.delete(f"{API}/fund/versions/{opened['id']}", params={"rev": opened["rev"]})
     assert r.status_code == 200 and r.json()["preview"] is False
     db.rollback()
     assert db.get(FundVersion, opened["id"]) is None
@@ -105,8 +105,8 @@ def test_preview_delete_keeps_draft_and_real_delete_removes_it(admin_client, db)
 
 def test_draft_write_returns_new_rev_and_stale_rev_is_409(admin_client):
     d = admin_client.post(f"{API}/fund/draft", json={"valid_from": "2093-01-01"}).json()
-    moved = admin_client.patch(f"{API}/fund/draft", json={"rev": d["rev"], "valid_from": "2093-02-01"}).json()
+    moved = admin_client.patch(f"{API}/fund/draft", json={"draft_id": d["id"], "rev": d["rev"], "valid_from": "2093-02-01"}).json()
     assert moved["rev"] == d["rev"] + 1
-    stale = admin_client.patch(f"{API}/fund/draft", json={"rev": d["rev"], "valid_from": "2093-03-01"})
+    stale = admin_client.patch(f"{API}/fund/draft", json={"draft_id": d["id"], "rev": d["rev"], "valid_from": "2093-03-01"})
     assert stale.status_code == 409
-    admin_client.delete(f"{API}/fund/versions/{d['id']}")
+    admin_client.delete(f"{API}/fund/versions/{d['id']}", params={"rev": moved["rev"]})

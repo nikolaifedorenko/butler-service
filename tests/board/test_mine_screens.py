@@ -90,9 +90,9 @@ def test_today_unit_by_fund_of_day(manager_role_client, manager_client, butlers,
     assert opened.status_code == 200, opened.text
     renamed = cat["code"] + "-нов"
     put = manager_role_client.put(f"{API}/fund/draft/units/{unit['id']}", json={
-        "rev": opened.json()["rev"], "label": renamed, "category_id": cat["id"]})
+        "draft_id": opened.json()["id"], "rev": opened.json()["rev"], "label": renamed, "category_id": cat["id"]})
     assert put.status_code == 200, put.text
-    assert manager_role_client.post(f"{API}/fund/draft/publish", json={"rev": put.json()["rev"]}).status_code == 200
+    assert manager_role_client.post(f"{API}/fund/draft/publish", json={"draft_id": opened.json()["id"], "rev": put.json()["rev"]}).status_code == 200
     for d in ("2041-06-09", "2041-06-12"):
         _line(butlers["a"], D(d), r["id"])
 

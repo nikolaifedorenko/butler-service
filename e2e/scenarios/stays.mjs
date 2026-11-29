@@ -167,7 +167,7 @@ const $ = s => window.document.querySelector(s);
     if (d.status !== 200) throw new Error(`черновик фонда (create): ${d.status} ${JSON.stringify(d.body)}`);
     let rev = d.body.rev;
     const step = async (path, body) => {
-      const r = await apiJson('POST', '/api/stays/fund/draft/' + path, { rev, ...body });
+      const r = await apiJson('POST', '/api/stays/fund/draft/' + path, { draft_id: d.body.id, rev, ...body });
       if (r.status !== 200) throw new Error(`черновик фонда ${path}: ${r.status} ${JSON.stringify(r.body)}`);
       rev = r.body.rev;
       return r.body;
@@ -621,9 +621,9 @@ const $ = s => window.document.querySelector(s);
     const flag = (await apiJson('POST', '/api/stays/fund/flags', { title: 'Флаг ' + uniq })).body;
     const d = await apiJson('POST', '/api/stays/fund/draft', { valid_from: '2035-03-15' });
     let rev = d.body.rev;
-    rev = (await apiJson('PUT', '/api/stays/fund/draft/flags', { rev, flag_id: flag.id, unit_ids: [u1.id], value: true })).body.rev;
-    rev = (await apiJson('DELETE', `/api/stays/fund/draft/units/${u2.id}?rev=${rev}`)).body.rev;
-    const pub = await apiJson('POST', '/api/stays/fund/draft/publish', { rev });
+    rev = (await apiJson('PUT', '/api/stays/fund/draft/flags', { draft_id: d.body.id, rev, flag_id: flag.id, unit_ids: [u1.id], value: true })).body.rev;
+    rev = (await apiJson('DELETE', `/api/stays/fund/draft/units/${u2.id}?draft_id=${d.body.id}&rev=${rev}`)).body.rev;
+    const pub = await apiJson('POST', '/api/stays/fund/draft/publish', { draft_id: d.body.id, rev });
     check('версия фонда с 15.03.2035 опубликована', pub.status === 200, JSON.stringify(pub.body));
     const res = (await apiJson('POST', '/api/stays/reservations', { number: 'FL' + uniq, check_in: '2035-03-10',
       check_out: '2035-03-20', category_id: cat.id })).body.result;
@@ -1617,7 +1617,7 @@ const $ = s => window.document.querySelector(s);
     const d = await apiJson('POST', '/api/stays/fund/draft', { valid_from: serverToday() });
     let rev = d.body.rev;
     const step = async (path, body) => {
-      const r = await apiJson('POST', '/api/stays/fund/draft/' + path, { rev, ...body });
+      const r = await apiJson('POST', '/api/stays/fund/draft/' + path, { draft_id: d.body.id, rev, ...body });
       if (r.status !== 200) throw new Error(`черновик фонда ${path}: ${r.status} ${JSON.stringify(r.body)}`);
       rev = r.body.rev;
       return r.body;

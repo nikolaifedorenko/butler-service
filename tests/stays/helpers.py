@@ -41,17 +41,21 @@ class FundDraft:
         if r.status_code == 409:                  # черновик уже есть — работаем в нём
             versions = setup_client.get(f"{API}/fund/versions").json()
             draft = next(v for v in versions if v["status"] == "draft")
+            self.id = draft["id"]
             self.rev = setup_client.get(f"{API}/fund/snapshot",
                                         params={"version_id": draft["id"]}).json()["version"]["rev"]
         else:
             assert r.status_code == 200, r.text
-            self.rev = r.json()["rev"]
+            self.id, self.rev = r.json()["id"], r.json()["rev"]
+
+    def _target(self) -> dict:
+        return {"draft_id": self.id, "rev": self.rev}
 
     def call(self, method: str, path: str, **body) -> dict:
         if method == "DELETE":
-            resp = self.c.delete(f"{API}/fund/draft/{path}", params={"rev": self.rev})
+            resp = self.c.delete(f"{API}/fund/draft/{path}", params=self._target())
         else:
-            resp = self.c.request(method, f"{API}/fund/draft/{path}", json={"rev": self.rev, **body})
+            resp = self.c.request(method, f"{API}/fund/draft/{path}", json={**self._target(), **body})
         assert resp.status_code == 200, resp.text
         self.rev = resp.json()["rev"]
         return resp.json()
@@ -60,22 +64,20 @@ class FundDraft:
         from app.modules.fund.application import fund_drafts
 
         try:
-            resp = self.c.post(f"{API}/fund/draft/publish", json={"rev": self.rev})
+            resp = self.c.post(f"{API}/fund/draft/publish", json=self._target())
             if resp.status_code == 409 and resp.json().get("detail") == (
                 "дата черновика прошла — сдвиньте на сегодня или позже"
             ):
                 # В длинном прогоне дата объекта может смениться между созданием и публикацией.
                 move = self.c.patch(f"{API}/fund/draft", json={
-                    "rev": self.rev, "valid_from": fund_drafts.local_date().isoformat(),
+                    **self._target(), "valid_from": fund_drafts.local_date().isoformat(),
                 })
                 assert move.status_code == 200, move.text
                 self.rev = move.json()["rev"]
-                resp = self.c.post(f"{API}/fund/draft/publish", json={"rev": self.rev})
+                resp = self.c.post(f"{API}/fund/draft/publish", json=self._target())
             assert resp.status_code == 200, resp.text
         except BaseException:
-            draft = next((v for v in self.c.get(f"{API}/fund/versions").json() if v["status"] == "draft"), None)
-            if draft:
-                self.c.delete(f"{API}/fund/versions/{draft['id']}")
+            self.c.delete(f"{API}/fund/versions/{self.id}", params={"rev": self.rev})
             raise
 
 
