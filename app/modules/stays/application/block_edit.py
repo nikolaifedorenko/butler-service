@@ -19,7 +19,7 @@ from app.modules.fund.application.fund import changes
 from ..adapters.orm import Block
 from ..ports.duty import DutyPort
 from . import blocks
-from .preview import change_window
+from .preview import Window, change_window
 from .previewed import run_previewed
 
 
@@ -54,7 +54,7 @@ class NightsIn(BaseModel):
 
 
 def _found(db: Session, bid: int) -> Block:
-    b = db.get(Block, bid)
+    b = db.get(Block, bid, populate_existing=True)
     if b is None:
         raise NotFound("Блок не найден")
     return b
@@ -77,11 +77,12 @@ def save(db: Session, principal: Principal, payload: BlockIn, bid: int | None, *
          duty: DutyPort | None = None) -> dict:
     """Создать блок (``bid`` пуст) или заменить; предпросмотр — тот же код с откатом."""
     new_range = (payload.start, max(payload.end - dt.timedelta(days=1), payload.start))
-    if bid is None:
-        window = change_window(new_range)
-    else:
+
+    def window() -> Window:
+        if bid is None:
+            return change_window(new_range)
         b = _found(db, bid)
-        window = change_window(new_range, (b.start, b.end - dt.timedelta(days=1)))
+        return change_window(new_range, (b.start, b.end - dt.timedelta(days=1)))
 
     def operation():
         b, before, dropped = blocks.save_block(db, payload.model_dump(), bid, principal.user.id)
@@ -94,7 +95,9 @@ def save(db: Session, principal: Principal, payload: BlockIn, bid: int | None, *
 
 def set_nights(db: Session, principal: Principal, bid: int, payload: NightsIn, *, preview_only: bool,
                duty: DutyPort | None = None) -> dict:
-    _found(db, bid)
+    def window() -> Window:
+        _found(db, bid)
+        return change_window((payload.first, max(payload.last, payload.first)))
 
     def operation():
         b, before = blocks.set_nights(db, bid, payload.version, payload.category_id, payload.first,
@@ -103,16 +106,18 @@ def set_nights(db: Session, principal: Principal, bid: int, payload: NightsIn, *
         _audit(db, principal, bid, before, after)
         return {**after, "dropped": None}
     return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
-                         window=change_window((payload.first, max(payload.last, payload.first))), duty=duty)
+                         window=window, duty=duty)
 
 
 def remove(db: Session, principal: Principal, bid: int, version: int, *, preview_only: bool,
            duty: DutyPort | None = None) -> dict:
-    b = _found(db, bid)
+    def window() -> Window:
+        b = _found(db, bid)
+        return change_window((b.start, b.end - dt.timedelta(days=1)))
 
     def operation():
         before = blocks.delete_block(db, bid, version)
         _audit(db, principal, bid, before, {k: None for k in before})
         return {"id": bid, "deleted": True}
     return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
-                         window=change_window((b.start, b.end - dt.timedelta(days=1))), duty=duty)
+                         window=window, duty=duty)
