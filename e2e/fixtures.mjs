@@ -7,8 +7,8 @@ export { expect } from '@playwright/test';
 
 const samples = process.env.BUTLER_COVERAGE_SAMPLES;
 
-function readHits() {
-  return Object.fromEntries(Object.entries(globalThis.__butlerCoverage || {}).map(([path, data]) => [
+function readHits(rememberOutgoing = false) {
+  const hits = Object.fromEntries(Object.entries(globalThis.__butlerCoverage || {}).map(([path, data]) => [
     path, {
       s: Object.keys(data.s).filter(id => data.s[id] > 0),
       f: Object.keys(data.f).filter(id => data.f[id] > 0),
@@ -16,6 +16,18 @@ function readHits() {
         arms.flatMap((hits, index) => hits > 0 ? [[id, index]] : [])),
     },
   ]));
+  // A binding call may be dropped when a document is destroyed. The next document in
+  // the same tab and origin can still read the previous hits synchronously saved here.
+  try {
+    const key = '__butlerCoveragePending';
+    const pending = JSON.parse(sessionStorage.getItem(key) ?? '[]');
+    if (rememberOutgoing) sessionStorage.setItem(key, JSON.stringify([...pending, hits]));
+    else {
+      sessionStorage.removeItem(key);
+      return [...pending, hits];
+    }
+  } catch { /* Workers and opaque-origin frames have no sessionStorage. */ }
+  return [hits];
 }
 
 function mergeHits(coverage, sample) {
@@ -30,7 +42,7 @@ function mergeHits(coverage, sample) {
 
 async function capture(target, coverage) {
   try {
-    mergeHits(coverage, await target.evaluate(readHits));
+    for (const sample of await target.evaluate(readHits)) mergeHits(coverage, sample);
   } catch (error) {
     // A frame can navigate or a worker can stop while a snapshot is requested.
     if (!/detached|destroyed|closed|navigation/i.test(error.message)) throw error;
@@ -41,7 +53,8 @@ async function watchContext(context, coverage) {
   await context.exposeBinding('__recordButlerCoverage', (_source, hits) => mergeHits(coverage, hits));
   // Capture the outgoing document even when a test reloads or changes origin.
   await context.addInitScript(`addEventListener('pagehide', () => {
-    void globalThis.__recordButlerCoverage((${readHits})()).catch(() => {});
+    const [sample] = (${readHits})(true);
+    void globalThis.__recordButlerCoverage(sample).catch(() => {});
   });`);
   const snapshotPage = page => Promise.all(page.frames().map(frame => capture(frame, coverage)));
   const instrumentPage = page => {
