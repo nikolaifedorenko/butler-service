@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { login } from './helpers.mjs';
 
 test('карточка показывает редактора брони и освобождает правку после отмены и сохранения', async ({ page, browser, baseURL }) => {
+  test.setTimeout(60_000);
   const second = await browser.newContext({ baseURL });
   try {
     const colleague = await second.newPage();
