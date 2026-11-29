@@ -22,6 +22,7 @@ from app.modules.fund.application.fund_versions import fund_for
 from app.modules.fund.application.locking import lock_module
 
 from ..adapters.orm import CustomField, Guest, GuestLink, GuestPref
+from ..domain import profile
 from ..domain.contacts import format_phone as format_phone
 from ..domain.kinship import (
     check_parent,
@@ -50,7 +51,6 @@ LINK_KINDS = {
     "colleague": ("коллега", "коллега"),
     "other": ("другое", "другое"),
 }
-PHONE_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 PROFILE_FIELDS = ("id", "last_name", "first_name", "middle_name", "phone", "email", "birth_date",
                   "gender", "special", "vip_code_id", "note")
 
@@ -60,22 +60,11 @@ class GuestError(FundError):
 
 
 def normalize_phone(raw: str) -> str:
-    """Телефон в E.164 (PoC): «8 (916) 123-45-67» → «+79161234567»; пусто — пусто."""
-    s = (raw or "").strip()
-    if not s:
-        return ""
-    digits = re.sub(r"\D", "", s)
-    if digits.startswith("00"):
-        digits = digits[2:]
-    if not s.startswith("+"):
-        if len(digits) == 11 and digits.startswith("8"):
-            digits = "7" + digits[1:]
-        elif len(digits) == 10:
-            digits = "7" + digits
-    val = "+" + digits
-    if not PHONE_RE.match(val):
-        raise GuestError("Телефон должен быть в формате +7 999 123-45-67")
-    return val
+    """Перевод доменной ошибки телефона в ошибку профиля."""
+    try:
+        return profile.normalize_phone(raw or "")
+    except profile.InvalidPhone as exc:
+        raise GuestError(str(exc)) from exc
 
 
 def short_name(g: Guest) -> str:

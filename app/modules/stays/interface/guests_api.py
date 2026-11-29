@@ -59,7 +59,10 @@ def create_guest(payload: GuestIn, principal: Principal = Depends(require_perm("
 def update_guest(gid: int, payload: GuestUpdateIn, preview_flag: bool = PREVIEW,
                  principal: Principal = Depends(require_perm("stays.edit", "stays.mine_guest_edit")),
                  db: Session = Depends(get_db)):
-    """Обновляет переданные поля профиля. Пустые коллекции очищают соответствующие поля.
+    """Обновляет только переданные поля. Неизвестное поле возвращает 422.
+
+    null очищает дату рождения или VIP-код. Для строк и коллекций передавайте
+    пустую строку или пустую коллекцию. Фамилия остаётся непустой.
 
     Передавайте revision из карточки. Если профиль изменился, сервер вернёт 409.
     Смена VIP-кода переходит в текущие и будущие брони, где гость главный.
