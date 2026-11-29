@@ -15,8 +15,8 @@ from app.core.db import get_db
 from app.core.permissions import require_perm
 
 from ..application import punches
-from ..application.punches import NoteIn, PunchIn
-from .schemas import PunchDeletedOut, PunchDoneOut, PunchNoteOut, PunchRowOut, PunchStatusOut
+from ..application.punches import BackfillSessionIn, NoteIn, PunchIn
+from .schemas import PunchDeletedOut, PunchDoneOut, PunchNoteOut, PunchRowOut, PunchSessionDoneOut, PunchStatusOut
 
 router = APIRouter(prefix="/api/punches", tags=["punches"])
 
@@ -34,6 +34,13 @@ def punch(payload: PunchIn, principal: Principal = Depends(current_principal), d
     Права: отметка за себя — me.punch; чужая отметка или отметка задним числом — punches.manage.
     """
     return punches.punch(db, principal, payload)
+
+
+@router.post("/backfill-session", response_model=PunchSessionDoneOut)
+def backfill_session(payload: BackfillSessionIn, principal: Principal = Depends(current_principal),
+                     db: Session = Depends(get_db)):
+    """Добавить приход и уход задним числом в одной транзакции."""
+    return punches.backfill_session(db, principal, payload)
 
 
 @router.get("", response_model=list[PunchRowOut])
