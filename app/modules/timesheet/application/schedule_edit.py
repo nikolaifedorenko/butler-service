@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import lock_employee, transactional
-from app.core.errors import NotFound, Validation
+from app.core.errors import Conflict, NotFound, Validation
 from app.core.time import TZ
 from app.modules.people.application import Employee, employed_on, periods_of
 
@@ -368,10 +368,15 @@ def reset_month(db: Session, principal: Principal, payload: ClearMonthIn) -> dic
     журнала. Закрытые периоды не трогаются (RUL-CLOSED-PERIOD-IMMUTABLE)."""
     ensure_period(payload.year, payload.month)
     first, last = month_bounds(payload.year, payload.month)
+    emps, _ = visible_employees(db, first, last)
+    if payload.employee_ids is not None:
+        selected = set(payload.employee_ids)
+        if not selected:
+            raise Validation("Выберите сотрудников для сброса месяца")
+        emps = [emp for emp in emps if emp.id in selected]
+        if len(emps) != len(selected):
+            raise Conflict("Некоторые выбранные сотрудники недоступны. Обновите график и повторите выбор")
     ports = engine_ports(db, principal, now_utc())
-    picked = [db.get(Employee, i) for i in (payload.employee_ids or [])]
-    emps = [e for e in picked if e is not None and e.deleted_at is None] or \
-        visible_employees(db, first, last)[0]
     lo_utc, hi_utc = month_bounds_utc(first, last)
     cleared, absences_cleared, skipped = 0, 0, 0
     locks = timesheet_edit.lock_states([str(e.id) for e in emps], first, ports)
