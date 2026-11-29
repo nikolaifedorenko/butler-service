@@ -93,6 +93,7 @@ function lockBadge(l) {
 
 function dayCell(d, r, day) {
   const c = r.cells[day];
+  const label = cellLabel(c);
   const color = c ? v4CodeColor(c.code, d.colors) : 'transparent';
   const edit = d.can_edit && r.lock !== 'locked';
   const src = c ? (c.source === 'cycle' ? ' · из циклов' : ' · вручную') : '';
@@ -101,7 +102,10 @@ function dayCell(d, r, day) {
   return html`<td class="v4-cell${edit ? ' edit' : ''}${c ? '' : ' empty'}" data-e=${edit ? r.employee.id : nothing}
     data-d=${edit ? day : nothing} title=${title}
     style=${c ? `background:${withAlpha(color, .22)};border-left:3px solid ${color}` : ''}
-    @click=${edit ? () => tabelCellModal(r.employee.id, day) : nothing}>${cellLabel(c)}</td>`;
+    @click=${edit ? () => tabelCellModal(r.employee.id, day) : nothing}>${edit
+      ? html`<button type="button" class="v4-grid-button"
+          aria-label=${`Изменить код дня: ${r.employee.short_name}, ${dateRu(day)} · ${label || 'не заполнено'}`}>${label}</button>`
+      : label}</td>`;
 }
 
 function tabelTable(d) {

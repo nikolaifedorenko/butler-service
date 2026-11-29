@@ -246,7 +246,7 @@ export async function loadSettings() {
   await settingsRenderScreen({ tab: screen === fromHash ? route?.[2] : undefined });
 }
 
-function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
+export function settingsRenderNav(health = navCache.health, errors = navCache.errors) {
   const nav = $('#st-nav');
   if (!nav) return;
   Object.assign(navCache, { health, errors });

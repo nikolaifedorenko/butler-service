@@ -719,9 +719,12 @@ table.sched thead th.today.double-day .dow { color: var(--gold); }
 .v4-day small { display: block; font-weight: 400; color: var(--muted-2); font-size: 10px; }
 .v4-day.we { color: var(--danger-fg); }
 .v4-day.today { background: var(--surface-3) !important; }
+.v4-grid-button { border: 0; padding: 0; background: none; cursor: inherit; line-height: inherit; }
 .v4-cell { min-width: 34px; font-weight: 600; border-bottom: 1px solid var(--line-soft); }
+.v4-cell .v4-grid-button { display: block; width: 100%; min-height: 1em; }
 .v4-cell.edit { cursor: pointer; }
-.v4-cell.edit:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
+.v4-cell.edit:hover, .v4-cell.edit:has(.v4-grid-button:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.v4-cell .v4-grid-button:focus-visible { outline: none; }
 .v4-cell.empty { background: repeating-linear-gradient(45deg, transparent 0 4px, var(--surface-3) 4px 8px); }
 
 /* ── Слой 2 «Факт», вкладка «Месяц»: гант фактических присутствий ──
