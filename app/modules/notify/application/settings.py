@@ -22,7 +22,7 @@ from app.modules.exchange.application.tables import raw, write_csv
 
 from ..adapters.orm import NotifyDispatch
 from ..adapters.transports.email import send_mail, split_addresses
-from ..adapters.transports.telegram import TelegramBot
+from ..adapters.transports.telegram import TelegramBot, text_chunks
 from ..ports.transports import TransportError
 from .chats import list_chats, refresh_chats
 from .config import load_config, public_config, save_config
@@ -101,7 +101,11 @@ def send_test_message(db: Session, principal: Principal, chat_id: int, text: str
     text = text.strip() or (f"Тестовое сообщение butler-service · {local_now():%d.%m.%Y %H:%M}\n"
                             "Если вы видите это сообщение, бот настроен и добавлен в чат.")
     try:
-        message_id = TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout).send_message(chat_id, text)
+        bot = TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
+        chunks = text_chunks(text)
+        message_id = bot.send_message(chat_id, next(chunks))
+        for chunk in chunks:
+            bot.send_message(chat_id, chunk)
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
     with transaction(db):
@@ -199,11 +203,12 @@ def resend(db: Session, principal: Principal, dispatch_id: int) -> dict:
         raise NotFound("Запись журнала не найдена")
     if row.status != "failed" or not claim(db, row.id, "failed"):
         raise Conflict("Эта доставка уже отправлена или отправляется")
+    # Квитанции Telegram фиксируются по ходу доставки; внешний блок транзакции отложил бы commit.
+    try:
+        deliver_row(db, row, cfg=load_config(db))
+    except TransportError as exc:
+        raise UpstreamError(str(exc)) from exc
     with transaction(db):
-        try:
-            deliver_row(db, row, cfg=load_config(db))
-        except TransportError as exc:
-            raise UpstreamError(str(exc)) from exc
         audit(db, principal, "notify_dispatch_resend", f"dispatch:{row.id}",
               {"domain": row.domain, "channel": row.channel, "attempts": row.attempts, "status": row.status})
     return dispatch_dict(row)
