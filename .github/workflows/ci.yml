@@ -73,7 +73,7 @@ jobs:
       - name: Покрытие строк и ветвей Python
         run: |
           python -m pytest tests/ -q --cov=app --cov-branch --cov-report=json:test-results/python-coverage.json
-          python tools/check_python_coverage.py test-results/python-coverage.json
+          python tools/check_coverage.py test-results/python-coverage.json
 
       - name: Отчёт покрытия Python
         if: always()
@@ -187,6 +187,9 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run e2e:coverage
+
+      - name: Пороги покрытия JavaScript
+        run: python tools/check_coverage.py test-results/browser-coverage.json --browser
 
       - name: Отчёт покрытия JavaScript
         if: always()

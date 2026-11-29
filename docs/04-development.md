@@ -72,13 +72,20 @@ PostgreSQL из предыдущего блока должен работать 
 
 ```bash
 python -m pytest tests/ -q --cov=app --cov-branch --cov-report=json:test-results/python-coverage.json
-python tools/check_python_coverage.py test-results/python-coverage.json
+python tools/check_coverage.py test-results/python-coverage.json
 CI=1 npm run e2e:coverage
+python tools/check_coverage.py test-results/browser-coverage.json --browser
 ```
 
 CI сохраняет отчёты `python-coverage` и `browser-coverage` в артефактах сборки.
-Порог покрытия строк Python — 90 % для приложения и 95 % для домена Табеля.
-Покрытие ветвей Python и оба показателя JavaScript пока служат исходным замером.
+Каждый порог проходит проверку по числу покрытых строк или ветвей.
+Исходный замер сделан в полном [прогоне CI](https://github.com/nikolaifedorenko/butler-service/actions/runs/46269464043).
+
+| Код | Исходный замер строк / ветвей | Минимум строк / ветвей |
+|---|---:|---:|
+| Python приложения | 94,86% / 84,57% | 94,5% / 84% |
+| Домен Табеля | 97,83% / 87,06% | 97,5% / 86,5% |
+| JavaScript приложения | 82,80% / 66,97% | 82% / 66% |
 
 Playwright использует временную копию статики с счётчиками Istanbul. В отчёт входят
 все файлы JavaScript из `static/js/` и `static/sw.js`, включая файлы без выполненных строк.
