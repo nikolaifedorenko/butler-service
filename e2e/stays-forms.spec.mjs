@@ -552,14 +552,16 @@ test('закрепления остаются у своих переездов �
   await page.locator('[data-mv-date="1"]').fill(data.earlier);
   await expect(page.locator('[data-mv-date="0"]')).toHaveValue(data.first);
   const reordered = await save();
-  expect(reordered.segments.map(s => s.unit_id)).toEqual([data.units[0], data.units[2], data.units[1]]);
+  expect(reordered.segments.map(s => [s.unit_id, s.pinned])).toEqual([
+    [data.units[0], true], [data.units[2], true], [data.units[1], true],
+  ]);
 
   await openEditor();
-  await page.locator('[data-mv-del="1"]').click();
+  await page.locator('[data-mv-del="0"]').click();
   await page.locator('#rf-move-add').click();
   const saved = await save();
-  expect(saved.moves.map(move => move.move_date)).toEqual([data.earlier]);
-  expect(saved.segments.map(s => s.unit_id)).toEqual([data.units[0], data.units[2]]);
+  expect(saved.moves.map(move => move.move_date)).toEqual([data.first]);
+  expect(saved.segments.map(s => [s.unit_id, s.pinned])).toEqual([[data.units[0], true], [data.units[1], true]]);
 });
 
 test('после изменения поиска связь требует снова выбрать гостя', async ({ page }) => {
@@ -579,9 +581,32 @@ test('после изменения поиска связь требует сн�
   await query.fill(first.last_name);
   await page.locator(`[data-link-pick="${first.id}"]`).click();
   await expect(link).toBeEnabled();
-  await query.fill(second.last_name);
-  await expect(link).toBeDisabled();
-  await page.locator(`[data-link-pick="${second.id}"]`).click();
+
+  // Старый запрос возвращается после того, как новый уже показал другого гостя.
+  const staleQuery = first.last_name.slice(0, -1);
+  const queryOf = url => new URL(url).searchParams.get('q');
+  let releaseOld, markOldStarted;
+  const oldMayFinish = new Promise(resolve => { releaseOld = resolve; });
+  const oldStarted = new Promise(resolve => { markOldStarted = resolve; });
+  await page.route('**/api/stays/guests?**', async route => {
+    if (queryOf(route.request().url()) !== staleQuery) return route.continue();
+    markOldStarted();
+    await oldMayFinish;
+    await route.fulfill({ json: [{ id: first.id, last_name: first.last_name }] });
+  });
+  const oldResponse = page.waitForResponse(response => queryOf(response.url()) === staleQuery);
+  const secondResult = page.locator(`[data-link-pick="${second.id}"]`);
+  try {
+    await query.fill(staleQuery);
+    await expect(link).toBeDisabled();
+    await oldStarted;
+    await query.fill(second.last_name);
+    await expect(secondResult).toBeVisible();
+  } finally {
+    releaseOld();
+  }
+  await (await oldResponse).finished();
+  await secondResult.click();
   const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/guests/' + root.id + '/links'));
   await link.click();
   expect((await saved).ok()).toBe(true);
