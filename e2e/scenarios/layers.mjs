@@ -215,9 +215,9 @@ const $ = s => window.document.querySelector(s);
     check('подтверждение закрытия «у всех»',
       await waitFor(() => /у всех/.test(text('#modal h3')) && $('#modal [data-yes]')), text('#modal h3'));
     click($('#modal [data-yes]'));
-    const opened = await waitFor(() => /не закрыт ни у кого/.test(text('#modal h3')), 20000);
+    const opened = await waitFor(() => text('#modal h3') === 'Проверка выявила ошибки', 20000);
     const [, bad, total] = (text('#modal').match(/у (\d+) из (\d+)/) || []).map(Number);
-    check('ошибки — модалкой «не закрыт ни у кого» с полным списком',
+    check('предпроверка показывает полный список ошибок',
       opened && bad > 0 && bad === total && $$('#modal tr[data-emp]').length === bad,
       `${text('#modal h3')} · строк ${$$('#modal tr[data-emp]').length}, в подзаголовке ${bad} из ${total}`);
     click($('#modal [data-cancel]'));

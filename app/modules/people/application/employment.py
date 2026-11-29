@@ -17,16 +17,20 @@ from app.core.time import now
 from ..adapters.orm import Employee, EmploymentPeriod
 
 
+def legacy_period(emp: Employee) -> EmploymentPeriod:
+    """Исторический интервал по датам карточки. Возвращает незаписанную строку."""
+    return EmploymentPeriod(employee_id=emp.id, start_date=emp.hired_at or dt.date(2020, 1, 1),
+                            end_date=emp.dismissed_at if not emp.active else None,
+                            note="восстановлено по дате приёма/увольнения")
+
+
 def ensure_periods(db: Session, emp: Employee) -> list[EmploymentPeriod]:
     """Если периодов ещё нет (старая база) — создать один по hired_at/dismissed_at."""
     recs = list(db.scalars(select(EmploymentPeriod).where(
         EmploymentPeriod.employee_id == emp.id).order_by(EmploymentPeriod.start_date)))
     if recs:
         return recs
-    start = emp.hired_at or dt.date(2020, 1, 1)
-    period = EmploymentPeriod(employee_id=emp.id, start_date=start,
-                              end_date=emp.dismissed_at if not emp.active else None,
-                              note="восстановлено по дате приёма/увольнения")
+    period = legacy_period(emp)
     db.add(period)
     db.flush()
     return [period]

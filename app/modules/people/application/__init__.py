@@ -29,6 +29,7 @@ from .employment import (  # noqa: F401
     close_period,
     employed_on,
     ensure_periods,
+    legacy_period,
     open_period,
     periods_of,
     ranges_from_periods,

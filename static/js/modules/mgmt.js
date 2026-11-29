@@ -215,11 +215,10 @@ async function mgmtAction(kind) {
 
 /* Полный список тех, из-за кого период не закрыт (не пересчитан), — чтобы исправить. */
 function mgmtProblems(kind, r) {
-  const what = kind === 'close' ? 'закрыт' : 'пересчитан';
-  const title = r.stage === 'check' ? `Период не ${what} ни у кого` : `Период ${what} не у всех`;
+  const title = r.stage === 'check' ? 'Проверка выявила ошибки' : 'Сохранение результатов отменено';
   const sub = r.stage === 'check'
-    ? `Исправьте ошибки у ${r.errors.length} из ${r.total} и повторите — период ${what === 'закрыт' ? 'закроется' : 'пересчитается'} у всех сразу`
-    : `Готово у ${r.done.length}; у остальных данные изменились во время операции — повторите её`;
+    ? `Исправьте ошибки у ${r.errors.length} из ${r.total} и повторите — период ${kind === 'close' ? 'закроется' : 'пересчитается'} у всех сразу`
+    : 'Изменения этого запуска отменены у всех сотрудников. Исправьте ошибки и повторите операцию.';
   openModal({
     title, subtitle: sub, wide: true,
     body: html`<div class="table-wrap" tabindex="0"><table class="data"><thead><tr><th>Сотрудник</th><th>Что не так</th></tr></thead>
