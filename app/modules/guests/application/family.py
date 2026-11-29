@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session, aliased
 from app.core.errors import NotFound
 
 from ..adapters.orm import Guest, GuestLink
+from ..domain.contacts import format_phone
 from ..domain.kinship import FamilyGraph, Person, children_of, kin_of
-from .guests import format_phone
 from .vip_codes import code_texts
 
 FAMILY_KINDS = ("parent", "spouse", "partner")

@@ -22,6 +22,7 @@ from app.modules.fund.application.fund_versions import fund_for
 from app.modules.fund.application.locking import lock_module
 
 from ..adapters.orm import CustomField, Guest, GuestLink, GuestPref
+from ..domain.contacts import format_phone as format_phone
 from ..domain.kinship import (
     check_parent,
     check_partner,
@@ -75,12 +76,6 @@ def normalize_phone(raw: str) -> str:
     if not PHONE_RE.match(val):
         raise GuestError("Телефон должен быть в формате +7 999 123-45-67")
     return val
-
-
-def format_phone(p: str) -> str:
-    if p.startswith("+7") and len(p) == 12:
-        return f"+7 {p[2:5]} {p[5:8]}-{p[8:10]}-{p[10:12]}"
-    return p
 
 
 def short_name(g: Guest) -> str:
