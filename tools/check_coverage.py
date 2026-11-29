@@ -17,7 +17,7 @@ class Counts(TypedDict):
 DOMAIN = "app/modules/timesheet/domain/"
 # Percentage points × 100. Compare counts so rounding the report cannot decide the gate.
 PYTHON_MINIMUM = (9450, 8400)
-TIMESHEET_MINIMUM = (9750, 8650)
+TIMESHEET_MINIMUM = (10_000, 10_000)
 BROWSER_MINIMUM = (8200, 6600)
 
 

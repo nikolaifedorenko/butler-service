@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
+from itertools import batched, chain
 
 from ..types.entities import CalcMark, Mark, Session
 from ._marks import is_in, moment_of
@@ -31,14 +32,9 @@ def pair_marks(marks: Sequence[Mark | CalcMark], opening_mark: Mark | CalcMark |
                closing_mark: Mark | CalcMark | None = None,
                horizon: dt.datetime | None = None) -> tuple[Session, ...]:
     check_punch_sequence(marks, opening_mark)
+    ordered = chain((opening_mark,), marks) if opening_mark is not None and is_in(opening_mark) else iter(marks)
     sessions: list[Session] = []
-    start = moment_of(opening_mark) if opening_mark is not None and is_in(opening_mark) else None
-    for mark in marks:
-        if is_in(mark):
-            start = moment_of(mark)
-        elif start is not None:
-            sessions.append(Session(start, moment_of(mark)))
-            start = None
-    if start is not None:
-        sessions.append(_closed(start, closing_mark))
+    for pair in batched(ordered, 2, strict=False):
+        start = moment_of(pair[0])
+        sessions.append(Session(start, moment_of(pair[1])) if len(pair) == 2 else _closed(start, closing_mark))
     return tuple(s for s in (_clipped(sess, horizon) for sess in sessions) if s is not None)

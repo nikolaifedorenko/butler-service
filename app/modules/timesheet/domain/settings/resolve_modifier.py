@@ -18,7 +18,7 @@ from .checks.modifier_scope import scope_level
 from .types import MOD_COUNTS_IN_UT, ModifierEntry, Settings
 
 
-def _matches(entry, day: Day) -> bool:
+def _matches(entry: ModifierEntry, day: Day) -> bool:
     """Запись матчает день D (область уже каноническая — уровень 1–6)."""
     if entry.employee_id is not None and entry.employee_id != day.employee_id:
         return False
@@ -29,7 +29,7 @@ def _matches(entry, day: Day) -> bool:
     return entry.period is None or entry.period.start <= day.day <= entry.period.end
 
 
-def _default_of(name: str, day: Day, st: Settings):
+def _default_of(name: str, day: Day, st: Settings) -> bool | str:
     """Уровень 7: глобальный дефолт; для counts_in_ut — колонка CFG-DAY-CODES."""
     if name == MOD_COUNTS_IN_UT:
         return st.day_code_policy[day.code].counts_in_ut
@@ -53,13 +53,13 @@ class ModifierResolution:
 
 
 def resolve_modifier_trace(name: str, day: Day, st: Settings) -> ModifierResolution:
-    levels = sorted(((scope_level(e), i, e) for i, e in enumerate(st.modifiers)
-                     if e.name == name and scope_level(e) is not None))
+    levels = sorted((level, i, entry) for i, entry in enumerate(st.modifiers)
+                    if entry.name == name and (level := scope_level(entry)) is not None)
     for level, _, entry in levels:
-        if level is not None and _matches(entry, day):     # None отфильтрован выше — для mypy
+        if _matches(entry, day):
             return ModifierResolution(entry.value, level, entry)
     return ModifierResolution(_default_of(name, day, st), 7, None)
 
 
-def resolve_modifier(name: str, day: Day, st: Settings):
+def resolve_modifier(name: str, day: Day, st: Settings) -> bool | str:
     return resolve_modifier_trace(name, day, st).value
