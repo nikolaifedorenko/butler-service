@@ -18,6 +18,7 @@ from ..domain.types.errors import DomainError
 from .context import EnginePorts
 from .errors import ScheduleDayNotEditableError, ScheduleInputError
 from .months import month_period, period_containing
+from .timesheet_edit import ensure_unlocked
 
 
 def _settings_for(day: dt.date, ports: EnginePorts) -> Settings:
@@ -36,6 +37,8 @@ def day_editable(employee_id: str, day: dt.date, ports: EnginePorts) -> bool:
 
 def save_schedule_day(employee_id: str, day: dt.date, shifts: Sequence[Shift],
                       ports: EnginePorts) -> None:
+    ports.store.lock_employee(employee_id)
+    ensure_unlocked(employee_id, day, ports)
     if not day_editable(employee_id, day, ports):
         raise ScheduleDayNotEditableError(employee_id, day)
     # ручная смена ЗАМЕЩАЕТ генерацию дня целиком (16.3): generated-строки дня
@@ -69,6 +72,8 @@ def add_preset_shift(employee_id: str, day: dt.date, shift_type, ports: EnginePo
 
 
 def drop_manual_day(employee_id: str, day: dt.date, ports: EnginePorts) -> None:
+    ports.store.lock_employee(employee_id)
+    ensure_unlocked(employee_id, day, ports)
     ports.schedule_store.drop_manual(employee_id, day)
 
 
@@ -76,6 +81,10 @@ def save_absence(employee_id: str, day: dt.date, start_hhmm: str, end_hhmm: str,
                  end_next_day: bool, ports: EnginePorts) -> int:
     """Кнопка «пропуск/отлучка» (16.3): запись согласованного отсутствия, в том числе
     через полночь; хранимая смена физически не делится (v7/R17)."""
+    ports.store.lock_employee(employee_id)
+    ensure_unlocked(employee_id, day, ports)
+    if end_next_day and end_hhmm != "00:00":
+        ensure_unlocked(employee_id, day + dt.timedelta(days=1), ports)
     return ports.schedule_store.save_absence(employee_id, day, start_hhmm, end_hhmm,
                                              end_next_day)
 

@@ -15,7 +15,6 @@ from ..domain.validation.check_plan_minutes import check_plan_minutes
 from .context import EnginePorts
 from .errors import TimesheetLockedError, TimesheetOutsideEmploymentError
 from .months import period_containing
-from .schedule_view import rebuild_generated_schedule
 
 
 @dataclass(frozen=True)
@@ -39,7 +38,7 @@ def lock_state(employee_id: str, day: dt.date, ports: EnginePorts) -> str:
 
 def ensure_unlocked(employee_id: str, day: dt.date, ports: EnginePorts) -> bool:
     """Исходные данные «замороженного» периода (закрыт он и следующий) не меняются: его
-    итог пересчитать уже нельзя. Одно правило для Табеля и отметок.
+    итог пересчитать уже нельзя. Одно правило для Табеля, Графика и отметок.
 
     True — период последний закрытый: правка войдёт в результат только через пересчёт,
     об этом надо предупредить (как needs_recalculate у ячейки Табеля)."""
@@ -60,10 +59,11 @@ def save_timesheet_day(employee_id: str, day: dt.date, code: str, plan_minutes: 
     без этого График останется stale. `manual_shifts_dropped` в таком режиме пуст —
     удалённые ручные смены возвращает пакетная перегенерация.
     """
+    ports.store.lock_employee(employee_id)
     employment = ports.employment.employment(employee_id, Period(day, day))
     if day < employment.start or (employment.end is not None and day > employment.end):
         raise TimesheetOutsideEmploymentError(f"{employee_id}:{day}")
-    ensure_unlocked(employee_id, day, ports)
+    needs_recalculate = ensure_unlocked(employee_id, day, ports)
     st = ports.settings.load(period_containing(day, "month"))
     if code != "":
         row = Day(day, code, plan_minutes or 0, employee_id, "")
@@ -73,8 +73,10 @@ def save_timesheet_day(employee_id: str, day: dt.date, code: str, plan_minutes: 
     ports.timesheet_store.save_day(employee_id, day, code, plan_minutes)
     dropped: tuple[dt.date, ...] = ()
     if rebuild:
+        from .schedule_view import rebuild_generated_schedule
+
         # перегенерация дня D и соседей: смена через полночь даёт отрезки двум дням (16.3)
         outcome = rebuild_generated_schedule(
             employee_id, Period(day - dt.timedelta(days=1), day + dt.timedelta(days=1)), ports)
         dropped = outcome.manual_dropped
-    return TimesheetEditOutcome(lock_state(employee_id, day, ports) == "last_closed", dropped)
+    return TimesheetEditOutcome(needs_recalculate, dropped)
