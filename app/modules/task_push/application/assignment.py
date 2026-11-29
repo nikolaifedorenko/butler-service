@@ -53,7 +53,7 @@ def enqueue_assignment(db: Session, task_id: int, assignee_id: int, *, assignmen
         enqueue(db, ASSIGNMENT_JOB, {
             "task_id": task_id, "assignee_id": assignee_id, "assignment_id": assignment_id,
             "subscription_id": device.id, "session_id": device.session_id,
-        }, commit=False)
+        }, commit=False, subject_id=task_id)
     return len(devices)
 
 

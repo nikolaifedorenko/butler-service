@@ -99,10 +99,10 @@ def test_misc2_resend_uses_saved_cc(db, monkeypatch):
     db.add(row)
     try:
         db.flush()
-        out = deliver_row(db, row, cfg=object())     # cfg-заглушка: deliver перехвачен
+        outcome = deliver_row(db, row, cfg=object())  # cfg-заглушка: deliver перехвачен
         assert captured["cc"] == ("copy1@example.com", "copy2@example.com")
-        assert out.status == "sent" and out.external_id == "ext-guard-1"
-        assert out.attempts == 2
+        assert outcome is not None and outcome["status"] == "sent" and outcome["attempt"] == 2
+        assert row.external_id == "ext-guard-1"
     finally:
         db.rollback()
 

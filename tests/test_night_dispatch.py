@@ -17,6 +17,53 @@ from __future__ import annotations
 
 import pytest
 
+
+def test_background_delivery_retains_originating_request(
+        employee_client, app_stack, open_shift, channels, fake_telegram, monkeypatch, caplog):
+    import json
+
+    from sqlalchemy import select
+
+    from app.core.audit import AuditLog
+    from app.modules.jobs.application import queue, runner
+    from app.modules.night.application import night_notify
+    from app.modules.notify.adapters.orm import NotifyDispatch
+    from app.modules.notify.application.dispatch import run_outbox
+
+    with open_shift() as rep:
+        item_id = _report_item_ids(employee_client, rep, "Вилла 4003")[TECH_IDX]["id"]
+        _answer(employee_client, item_id, "bad", "чувствительная заметка")
+        request_id = "night-correlation-background"
+        with monkeypatch.context() as deferred:
+            deferred.setattr(night_notify, "run_outbox", lambda *args, **kwargs: [])
+            response = employee_client.post(
+                f"/api/night/reports/{rep.id}/dispatch",
+                headers={"X-Request-ID": request_id},
+                json={"mode": "selected", "item_ids": [item_id]},
+            )
+        assert response.status_code == 200, response.text
+        queued, = response.json()["dispatches"]
+        caplog.set_level("INFO", logger="uvicorn.error")
+        sessions = app_stack["SessionLocal"]
+        with sessions() as session:
+            job_id = queue.enqueue(session, "notify_outbox")
+        runner.run_pending(sessions, {"notify_outbox": lambda db, _: run_outbox(db, ids=[queued["id"]])})
+        with sessions() as session:
+            row = session.get(NotifyDispatch, queued["id"])
+            audit = session.scalars(select(AuditLog).where(
+                AuditLog.action == "night_dispatch", AuditLog.target == f"report:{rep.id}",
+            ).order_by(AuditLog.id.desc())).first()
+            assert audit is not None and getattr(audit, "request_id", None) == request_id
+            assert row.status == "sent" and getattr(row, "request_id", None) == request_id
+        events = [json.loads(entry.message) for entry in caplog.records if entry.message.startswith("{")]
+        event, = [e for e in events if e.get("dispatch_id") == queued["id"]]
+        assert event["event"] == "notification_finished"
+        assert (event["request_id"], event["ref_id"], event["attempt"], event["status"]) == (
+            request_id, rep.id, 1, "sent",
+        )
+        assert (event["job_id"], event["job_attempt"]) == (job_id, 1)
+        assert "чувствительная заметка" not in caplog.text
+
 TOKEN = "999:TEST-token-for-dispatch-tests"
 CHAT_TECH = -100111222333
 CHAT_SEC = -100444555666

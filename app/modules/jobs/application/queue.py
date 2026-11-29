@@ -13,6 +13,7 @@ from typing import Any, Optional
 from sqlalchemy import Update, select, update
 from sqlalchemy.orm import Session
 
+from app.core.request_trace import request_id, trace_event
 from app.core.time import now as _now
 
 from ..adapters.orm import DONE, FAILED, QUEUED, RUNNING, Job
@@ -32,15 +33,23 @@ class Claimed:
     payload: dict
     attempts: int
     max_attempts: int
+    request_id: str | None
+    subject_id: int | None
+
+
+def _trace_fields(job: Job | Claimed) -> dict[str, int | str | None]:
+    return {"job_id": job.id, "job_name": job.name, "attempt": job.attempts,
+            "request_id": job.request_id, "subject_id": job.subject_id}
 
 
 def enqueue(db: Session, name: str, payload: Optional[dict[str, Any]] = None, *, run_at: Optional[dt.datetime] = None,
-            max_attempts: int = 3, schedule_name: Optional[str] = None, commit: bool = True) -> int:
+            max_attempts: int = 3, schedule_name: Optional[str] = None, commit: bool = True,
+            subject_id: int | None = None) -> int:
     """Положить задачу в очередь; возвращает её номер. Фиксирует транзакцию вызывающего: так
     задача не пропадёт, если после постановки процесс упадёт. commit=False оставляет
     запись в транзакции прикладной операции."""
     job = Job(name=name, payload=dict(payload or {}), run_at=run_at or _now(), max_attempts=max_attempts,
-              schedule_name=schedule_name)
+              schedule_name=schedule_name, request_id=request_id.get(), subject_id=subject_id)
     db.add(job)
     if commit:
         db.commit()
@@ -63,9 +72,11 @@ def claim_next(db: Session, *, now: Optional[dt.datetime] = None, lease_seconds:
     job.attempts += 1
     job.started_at = moment
     job.locked_until = moment + dt.timedelta(seconds=lease_seconds)
-    taken = Claimed(job.id, job.name, dict(job.payload or {}), job.attempts, job.max_attempts)
+    taken = Claimed(job.id, job.name, dict(job.payload or {}), job.attempts, job.max_attempts,
+                    job.request_id, job.subject_id)
     if commit:
         db.commit()
+        trace_event("job_claimed", status=RUNNING, **_trace_fields(taken))
     else:
         db.flush()
     return taken
@@ -82,6 +93,8 @@ def finish(db: Session, job: Claimed, *, now: Optional[dt.datetime] = None) -> b
     completed = db.scalar(_update_active_attempt(job, moment).values(
         status=DONE, finished_at=moment, locked_until=None).returning(Job.id))
     db.commit()
+    trace_event("job_finished" if completed is not None else "job_result_ignored",
+                status=DONE if completed is not None else None, **_trace_fields(job))
     return completed is not None
 
 
@@ -97,6 +110,7 @@ def fail(db: Session, job: Claimed, error: str, *, now: Optional[dt.datetime] = 
         change = change.values(status=FAILED, finished_at=moment)
     status = db.scalar(change.returning(Job.status))
     db.commit()
+    trace_event("job_finished" if status else "job_result_ignored", status=status, **_trace_fields(job))
     return status
 
 
@@ -106,6 +120,7 @@ def requeue_stale(db: Session, *, now: Optional[dt.datetime] = None) -> int:
     moment = now or _now()
     stale = list(db.scalars(select(Job).where(Job.status == RUNNING, Job.locked_until < moment)
                             .with_for_update(skip_locked=True)))
+    events = []
     for job in stale:
         job.last_error = STALE_ERROR
         job.locked_until = None
@@ -115,5 +130,8 @@ def requeue_stale(db: Session, *, now: Optional[dt.datetime] = None) -> int:
         else:
             job.status = FAILED
             job.finished_at = moment
+        events.append({**_trace_fields(job), "status": job.status})
     db.commit()
+    for fields in events:
+        trace_event("job_lease_expired", **fields)
     return len(stale)

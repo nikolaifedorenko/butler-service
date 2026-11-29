@@ -17,6 +17,7 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction, transactional
 from app.core.errors import Conflict, NotFound, Rejected, UpstreamError
+from app.core.request_trace import trace_event
 from app.core.time import local_now
 from app.modules.exchange.application.tables import raw, write_csv
 
@@ -205,10 +206,12 @@ def resend(db: Session, principal: Principal, dispatch_id: int) -> dict:
         raise Conflict("Эта доставка уже отправлена или отправляется")
     # Квитанции Telegram фиксируются по ходу доставки; внешний блок транзакции отложил бы commit.
     try:
-        deliver_row(db, row, cfg=load_config(db))
+        outcome = deliver_row(db, row, cfg=load_config(db))
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
     with transaction(db):
         audit(db, principal, "notify_dispatch_resend", f"dispatch:{row.id}",
               {"domain": row.domain, "channel": row.channel, "attempts": row.attempts, "status": row.status})
+    if outcome is not None:
+        trace_event("notification_finished", **outcome)
     return dispatch_dict(row)
