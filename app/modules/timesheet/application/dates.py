@@ -12,5 +12,5 @@ def parse_date(value: str | None) -> dt.date | None:
         return None
     try:
         return dt.date.fromisoformat(value)
-    except ValueError:
-        raise Validation("Дата должна быть в формате ГГГГ-ММ-ДД")
+    except ValueError as exc:
+        raise Validation("Дата должна быть в формате ГГГГ-ММ-ДД") from exc

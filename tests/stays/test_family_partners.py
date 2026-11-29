@@ -9,8 +9,7 @@ from .helpers import API, make_guest
 
 
 def _link(client, gid, kind, **body):
-    r = client.post(f"{API}/guests/{gid}/links", json={"kind": kind, **body})
-    return r
+    return client.post(f"{API}/guests/{gid}/links", json={"kind": kind, **body})
 
 
 def test_partners_multiple_current_allowed(manager_client):

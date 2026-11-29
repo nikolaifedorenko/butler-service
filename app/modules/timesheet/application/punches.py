@@ -280,8 +280,8 @@ def backfill_session(db: Session, principal: Principal, payload: BackfillSession
 def _backfill_timestamp(value: str, now: dt.datetime) -> dt.datetime:
     try:
         ts = dt.datetime.fromisoformat(value.replace("Z", ""))
-    except ValueError:
-        raise Validation("Некорректный формат времени (ожидается ISO, например 2026-09-20T08:00)")
+    except ValueError as exc:
+        raise Validation("Некорректный формат времени (ожидается ISO, например 2026-09-20T08:00)") from exc
     if ts.tzinfo is not None:
         raise Validation("Время должно быть локальным, без часового пояса")
     ts = from_local(ts)

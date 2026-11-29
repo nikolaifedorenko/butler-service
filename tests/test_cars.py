@@ -93,8 +93,7 @@ def _free_car(client) -> dict:
 
 def _return_car(client, car_id: int, **overrides) -> dict:
     form = {**RETURN_FORM, **overrides}
-    r = client.post(f"/api/cars/{car_id}/return", data=form)
-    return r
+    return client.post(f"/api/cars/{car_id}/return", data=form)
 
 
 # ───────────────────────────── видимость и справочники ─────────────────────────────

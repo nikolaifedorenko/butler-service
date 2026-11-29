@@ -303,9 +303,8 @@ class TestIntervalStatements(unittest.TestCase):
             assert r.status_code == 200, r.text
 
     def _period(self, **extra) -> dict:
-        r = client.get("/api/schedule/absence-period", params={
+        return client.get("/api/schedule/absence-period", params={
             "employee_id": self.emp["id"], "date": self.day.isoformat(), **extra})
-        return r
 
     def test_01_combined_period_lists_intervals(self):
         r = self._period()

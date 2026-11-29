@@ -56,8 +56,8 @@ def parse_date(value: str | None) -> dt.date | None:
         return None
     try:
         return dt.date.fromisoformat(value)
-    except ValueError:
-        raise Validation("Дата должна быть в формате ГГГГ-ММ-ДД")
+    except ValueError as exc:
+        raise Validation("Дата должна быть в формате ГГГГ-ММ-ДД") from exc
 
 
 def touch_position(db: Session, emp: Employee, new_position: str, since: dt.date) -> None:
@@ -176,7 +176,7 @@ def build_pattern(data: BlockChange) -> dict:
     try:
         label = validate_pattern_label(pattern)
     except ValueError as exc:
-        raise Validation(str(exc))
+        raise Validation(str(exc)) from exc
     if not pattern.get("label"):
         pattern["label"] = label
     return clean_pattern(pattern)
