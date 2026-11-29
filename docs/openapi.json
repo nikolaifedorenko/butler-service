@@ -17017,6 +17017,10 @@
             "title": "Deleted",
             "type": "object"
           },
+          "detached_tasks": {
+            "title": "Detached Tasks",
+            "type": "integer"
+          },
           "loaded": {
             "additionalProperties": {
               "type": "integer"
@@ -17029,7 +17033,8 @@
           "backup",
           "backup_url",
           "deleted",
-          "loaded"
+          "loaded",
+          "detached_tasks"
         ],
         "title": "ResetOut",
         "type": "object"
@@ -17043,6 +17048,10 @@
             },
             "title": "Counts",
             "type": "object"
+          },
+          "detached_tasks": {
+            "title": "Detached Tasks",
+            "type": "integer"
           },
           "fingerprint": {
             "title": "Fingerprint",
@@ -17066,6 +17075,7 @@
         "required": [
           "counts",
           "will_load",
+          "detached_tasks",
           "warnings",
           "fingerprint"
         ],
