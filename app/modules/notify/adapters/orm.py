@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Json
@@ -141,6 +141,8 @@ class NotifyDispatch(Base):
     message: Mapped[str] = mapped_column(Text, default="")           # текст как ушёл
     items: Mapped[list] = mapped_column(Json, default=list)            # состав отправки
     media: Mapped[list] = mapped_column(Json, default=list)            # id вложений — для повтора
+    # Список вложений к отправке и message_id для подтверждённых частей Telegram.
+    telegram_progress: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
     media_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16), default="sent")  # queued | sending | sent | failed
     sending_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)

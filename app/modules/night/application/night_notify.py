@@ -34,6 +34,7 @@ from app.modules.notify.application.dispatch import (
     QUEUED,
     SENDING,
     dispatch_dict,
+    is_definite_failure,
     journal_of,
     queue_group,
     run_outbox,
@@ -138,8 +139,8 @@ def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
         sent += sum(r.status == "sent" for r in rows)
         failed += sum(r.status == "failed" for r in rows)
         queued += sum(r.status in (QUEUED, SENDING) for r in rows)
-        if all(r.status == "failed" for r in rows):
-            # ни один канал службы не доставил — позиции снова к отправке (как до outbox)
+        if all(is_definite_failure(r) for r in rows):
+            # Ни один канал не доставил ни одной части: позиции снова к отправке.
             for ni in db.scalars(select(NightCheckItem).where(NightCheckItem.id.in_(ids),
                                                               NightCheckItem.dispatch_id == rows[0].id)):
                 ni.dispatch_id = None

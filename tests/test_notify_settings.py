@@ -212,6 +212,16 @@ def test_testovoe_soobshchenie_v_chat(admin_client, fake_telegram):
     assert r.status_code == 502 and "не добавлен" in r.json()["detail"], r.text
 
 
+def test_testovoe_soobshchenie_s_dlinnym_tekstom(admin_client, fake_telegram):
+    _put(admin_client, notify_telegram_token=TOKEN)
+    fake_telegram["queue"]["sendMessage"] = {"ok": True, "result": {"message_id": 42}}
+    message = "а" * 4096 + "Последняя строка"
+    response = admin_client.post("/api/notify/telegram/test", json={"chat_id": 1, "text": message})
+    assert response.status_code == 200, response.text
+    assert response.json()["message_id"] == 42
+    assert [call["payload"]["text"] for call in fake_telegram["calls"]] == ["а" * 4096, "Последняя строка"]
+
+
 def test_bez_tokena_dostavka_ne_vyzyvaet_set(admin_client, fake_telegram):
     _put(admin_client, notify_telegram_token="clear")
     r = admin_client.post("/api/notify/telegram/test", json={"chat_id": 1})

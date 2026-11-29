@@ -70,6 +70,7 @@ class TodayPlanOut(ApiModel):
 
 class MeOut(AuthContextOut):
     user: UserOut
+    server_time_local: str             # местное время объекта в ISO без смещения
     today: Optional[TodayPlanOut]       # нет у учётной записи без сотрудника
     permissions: list[str]
     roles: list[RoleTitleOut]

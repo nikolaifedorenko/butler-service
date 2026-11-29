@@ -3,12 +3,14 @@
    Модуль на lit-html (ADR-0013, раздел 7). */
 'use strict';
 
-import { can, loadDirectory, registerModule } from '../app.js';
-import { api, confirmDialog, cssColor, dateRu, hours, state, textOn, toast } from '../core.js';
+import { can, registerModule } from '../app.js';
+import {
+  api, authContextIsCurrent, authContextSnapshot, confirmDialog, cssColor, dateRu, hours, state, textOn, toast,
+} from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { shiftModal } from './dicts.js';
 import {
-  settingsEngine, settingsGo, settingsHeadView, settingsPanelView, settingsRefresh, settingsRenderScreen, settingsUI,
+  settingsGo, settingsHeadView, settingsPanelView, settingsRefresh, settingsRenderNav, settingsRenderScreen, settingsUI,
 } from './settings.js';
 
 registerModule({ screens: { shifts: { render: settingsScreenShifts, icon: 'shift' } } });
@@ -18,16 +20,31 @@ registerModule({ screens: { shifts: { render: settingsScreenShifts, icon: 'shift
    Это инструмент ввода, НЕ расчёт: норм расчёта здесь нет (план, ред. 3, §3.4б).
    ══════════════════════════════════════════════════════════════════════ */
 async function settingsScreenShifts(host) {
-  await settingsEngine();
-  const edit = can('settings.edit');
-  let shiftList = state.shiftTypes || [];
-  if (settingsUI.showArchived) {
-    try { shiftList = await api('/api/shift-types?include_archived=true', { silent: true }); }
-    catch { shiftList = state.shiftTypes || []; }
+  const auth = authContextSnapshot();
+  let shiftList = [];
+  let loadError = null;
+  try {
+    shiftList = await api('/api/shift-types?include_archived=true', { silent: true });
+  } catch (e) {
+    loadError = e;
   }
+  if (!host.isConnected || !authContextIsCurrent(auth)) return;
+  if (!loadError) {
+    state.shiftTypes = shiftList.filter(s => !s.archived);
+    settingsRenderNav();
+  }
+  renderShiftList(host, shiftList, loadError);
+}
+
+function renderShiftList(host, shiftList, loadError) {
+  const edit = can('settings.edit');
   const tab = settingsUI.shiftTab || 'work';
-  const shown = shiftList.filter(s => (tab === 'archived' ? !!s.archived
-    : !s.archived && (tab === 'work' ? s.kind === 'work' : s.kind !== 'work')));
+  const lists = {
+    work: shiftList.filter(s => !s.archived && s.kind === 'work'),
+    absence: shiftList.filter(s => !s.archived && s.kind !== 'work'),
+    archived: shiftList.filter(s => s.archived),
+  };
+  const shown = lists[tab];
 
   const archive = sh => confirmDialog('Архивировать смену?',
     `«${sh?.name || ''}» исчезнет из словаря для НОВЫХ назначений, но все прошлые графики и табели продолжат считаться по этой смене — история не сломается. Смену можно вернуть из архива.`,
@@ -35,22 +52,21 @@ async function settingsScreenShifts(host) {
       try {
         await api(`/api/shift-types/${sh.id}`, { method: 'DELETE' });
         toast('Смена перенесена в архив', 'ok');
-        await loadDirectory(); await settingsRefresh();
+        await settingsRefresh();
       } catch (e) { toast(e.message, 'err'); }
     }, 'В архив');
   const restore = async s => {
     try {
       await api(`/api/shift-types/${s.id}/restore`, { method: 'POST' });
       toast('Смена возвращена в словарь', 'ok');
-      await loadDirectory(); await settingsRefresh();
+      await settingsRefresh();
     } catch (e) { toast(e.message, 'err'); }
   };
-  const toggleArchive = async () => {
-    settingsUI.showArchived = !settingsUI.showArchived;
-    if (settingsUI.showArchived) { await loadDirectory(); }
-    settingsRenderScreen();
-  };
-  const setTab = t => () => { settingsUI.shiftTab = t; settingsRenderScreen(); };
+  const setTab = t => () => { settingsUI.shiftTab = t; renderShiftList(host, shiftList, loadError); };
+  const tabButton = (id, label) => html`
+    <button data-stab=${id} class=${tab === id ? 'active' : ''} aria-pressed=${tab === id} @click=${setTab(id)}>
+      ${label}${loadError ? '' : ` · ${lists[id].length}`}
+    </button>`;
   const row = s => {
     const color = cssColor(s.color, '#6b7280');
     return html`<tr style=${s.archived ? 'opacity:.62' : nothing}>
@@ -77,20 +93,20 @@ async function settingsScreenShifts(host) {
       html`<button class="btn btn-sm btn-ghost" data-go="codes" @click=${() => settingsGo('codes')}>Коды Табеля ↗</button>
        ${edit ? html`<button class="btn btn-sm btn-primary" id="sh-add" @click=${() => shiftModal(null)}>+ Новая смена / отсутствие</button>` : nothing}`)}
     <div class="tabs">
-      <button data-stab="work" class=${tab === 'work' ? 'active' : ''} @click=${setTab('work')}>Смены · ${shiftList.filter(s => !s.archived && s.kind === 'work').length}</button>
-      <button data-stab="absence" class=${tab === 'absence' ? 'active' : ''} @click=${setTab('absence')}>Отсутствия · ${shiftList.filter(s => !s.archived && s.kind !== 'work').length}</button>
-      <button data-stab="archived" class=${tab === 'archived' ? 'active' : ''} @click=${setTab('archived')}>Архив · ${shiftList.filter(s => s.archived).length}</button>
+      ${tabButton('work', 'Смены')}${tabButton('absence', 'Отсутствия')}${tabButton('archived', 'Архив')}
     </div>
     ${settingsPanelView('', html`
       <div class="table-wrap" tabindex="0" style="max-height:none"><table class="data responsive"><thead><tr>
         <th>Код</th><th>Название</th><th>Время</th><th class="num">Часов</th><th>Признаки</th><th></th>
       </tr></thead><tbody>
-      ${shown.length ? shown.map(row) : html`<tr><td colspan="7" class="empty">Пусто</td></tr>`}
+      ${loadError ? html`<tr><td colspan="6" class="empty">
+        <p role="alert">Не удалось загрузить словарь смен. <span>${loadError.message}</span></p>
+        <button class="btn btn-sm" @click=${() => settingsRenderScreen()}>Повторить</button>
+      </td></tr>` : shown.length ? shown.map(row) : html`<tr><td colspan="6" class="empty">Пусто</td></tr>`}
       </tbody></table></div>
-      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-        ${edit ? html`<button class="btn btn-sm" id="sh-new" @click=${() => shiftModal(null)}>+ Новая смена / часы (например 08:00–17:00)</button>` : nothing}
-        <button class="btn btn-sm btn-ghost" id="sh-arch" @click=${toggleArchive}>${settingsUI.showArchived ? 'Скрыть архив' : 'Показать архив'}</button>
-      </div>
+      ${edit ? html`<div style="margin-top:12px">
+        <button class="btn btn-sm" id="sh-new" @click=${() => shiftModal(null)}>+ Новая смена / часы (например 08:00–17:00)</button>
+      </div>` : nothing}
       <p class="hint">«Удаление» смены = архив: она исчезает из новых назначений, но прошлые графики и табели
         продолжают считаться по ней. Изменение времени создаёт новую ревизию словаря: отработанные дни остаются
         посчитанными по ПРЕЖНИМ часам, дата вступления указывается в редакторе смены.</p>`)}
