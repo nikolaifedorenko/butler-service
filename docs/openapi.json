@@ -11331,6 +11331,10 @@
             "title": "Roles",
             "type": "array"
           },
+          "server_time_local": {
+            "title": "Server Time Local",
+            "type": "string"
+          },
           "settings_screens": {
             "items": {
               "additionalProperties": true,
@@ -11356,6 +11360,7 @@
         "required": [
           "auth_context",
           "user",
+          "server_time_local",
           "today",
           "permissions",
           "roles",
