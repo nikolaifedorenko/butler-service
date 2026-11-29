@@ -325,6 +325,10 @@ class PunchDoneOut(ApiModel):
     status: PunchStatusOut
 
 
+class PunchSessionDoneOut(PunchDoneOut):
+    end_punch: PunchOut
+
+
 class PunchRowOut(ApiModel):
     id: int
     employee_id: int
