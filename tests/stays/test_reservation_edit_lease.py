@@ -3,6 +3,22 @@ import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
+
+
+def test_opening_an_editor_requires_a_login_session():
+    from sqlalchemy.orm import Session
+
+    from app.core.auth import Principal
+    from app.core.errors import Unauthorized
+    from app.core.identity import User
+    from app.modules.stays.adapters.edit_lease import SqlEditLeaseStore
+    from app.modules.stays.application import edit_lease
+
+    principal = Principal(User(username="editor"), None)
+    with Session() as db, pytest.raises(Unauthorized, match="Войдите"):
+        edit_lease.reserve(SqlEditLeaseStore(db), principal, reservation_id=15, group_id=None)
+
 
 def test_one_editor_with_parallel_readers_and_atomic_save(demo_small, admin_client, manager_role_client):
     rid = demo_small.res[0]["id"]
@@ -34,7 +50,33 @@ def test_one_editor_with_parallel_readers_and_atomic_save(demo_small, admin_clie
     assert second_token != token
     assert admin_client.put(path, json={**change, "edit_token": token}).status_code == 409
     assert manager_role_client.request("DELETE", lease, json={"token": second_token}).status_code == 200
+    assert manager_role_client.request("DELETE", lease, json={"token": second_token}).status_code == 200
     assert admin_client.get(lease).json()["editor"] is None
+
+
+def test_failed_save_rolls_back_the_reservation_and_retains_the_lease(
+        demo_small, admin_client, manager_role_client, monkeypatch):
+    from app.core.errors import Validation
+    from app.modules.stays.application import reservation_edit
+
+    rid = demo_small.res[0]["id"]
+    path = f"/api/stays/reservations/{rid}"
+    lease = path + "/edit-lease"
+    token = admin_client.post(lease).json()["token"]
+    before = admin_client.get(path).json()
+    changed = {**before, "note": "Правка должна откатиться", "edit_token": token}
+
+    def fail_after_removing_the_lease(*_args):
+        raise Validation("Сбой при подготовке результата")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reservation_edit, "_result", fail_after_removing_the_lease)
+        failed = admin_client.put(path, json=changed)
+    assert failed.status_code == 422, failed.text
+    assert manager_role_client.get(path).json() == before
+    assert manager_role_client.post(lease).status_code == 409
+    assert admin_client.put(path, json=changed).status_code == 200
+    assert manager_role_client.get(lease).json()["editor"] is None
 
 
 def test_expired_editor_cannot_save_and_late_release_cannot_remove_successor(
@@ -51,7 +93,7 @@ def test_expired_editor_cannot_save_and_late_release_cannot_remove_successor(
     assert admin_client.put(lease, json={"token": token}).status_code == 200
     instant += dt.timedelta(seconds=100)
     assert manager_role_client.post(lease).status_code == 409  # новое время действует
-    instant += dt.timedelta(minutes=2)
+    instant += dt.timedelta(seconds=20)  # точная граница после продления
     assert admin_client.put(lease, json={"token": token}).status_code == 409
     old = admin_client.get(path).json()
     assert admin_client.put(path, json={**old, "edit_token": token}).status_code == 409
@@ -59,6 +101,37 @@ def test_expired_editor_cannot_save_and_late_release_cannot_remove_successor(
     assert replacement.status_code == 200, replacement.text
     assert admin_client.request("DELETE", lease, json={"token": token}).status_code == 200
     assert admin_client.post(lease).status_code == 409
+
+
+def test_replacement_lease_gets_full_term_after_waiting_for_the_row_lock(
+        demo_small, admin_client, manager_role_client, monkeypatch):
+    from sqlalchemy import event
+
+    from app.core.db import engine
+    from app.modules.stays.application import edit_lease
+
+    rid = demo_small.res[0]["id"]
+    path = f"/api/stays/reservations/{rid}/edit-lease"
+    instant = dt.datetime(2026, 11, 29, 9, tzinfo=dt.UTC)
+    monkeypatch.setattr(edit_lease, "now", lambda: instant)
+    assert admin_client.post(path).status_code == 200
+    instant += dt.timedelta(minutes=2)
+
+    def advance_time_after_lock(_connection, _cursor, sql, _params, _context, _many):
+        nonlocal instant
+        if "stays_reservation_edit_leases" in sql and "FOR UPDATE" in sql:
+            instant += dt.timedelta(seconds=30)
+
+    event.listen(engine, "after_cursor_execute", advance_time_after_lock)
+    try:
+        response = manager_role_client.post(path)
+    finally:
+        event.remove(engine, "after_cursor_execute", advance_time_after_lock)
+    assert response.status_code == 200, response.text
+    instant = dt.datetime(2026, 11, 29, 9, 4, 29, tzinfo=dt.UTC)
+    assert admin_client.get(path).json()["editor"]
+    instant += dt.timedelta(seconds=1)
+    assert admin_client.get(path).json()["editor"] is None
 
 
 def test_simultaneous_claims_and_shared_stay(demo_small, admin_client, manager_role_client):

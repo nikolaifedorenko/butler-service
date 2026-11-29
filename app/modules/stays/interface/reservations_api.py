@@ -16,6 +16,7 @@ from app.core.permissions import require_perm
 from app.core.schemas import Ok
 
 from ..adapters.duty_timesheet import TimesheetDuty
+from ..adapters.edit_lease import SqlEditLeaseStore
 from ..application import reservation_edit
 from ..application.reservation_forms import EditLeaseIn, GroupIn, JoinIn, LeaveIn, ReservationIn, StatusIn
 from ._ops import PREVIEW
@@ -38,7 +39,8 @@ EDIT_OR_MINE = require_perm("stays.edit", "stays.mine_res_edit")
 @router.post("/reservations", response_model=PreviewedOut[ReservationDocOut])
 def create_reservation(payload: ReservationIn, preview_flag: bool = PREVIEW,
                        principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
-    return reservation_edit.create(db, principal, payload, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return reservation_edit.create(db, principal, payload, leases=SqlEditLeaseStore(db),
+                                   preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.get("/reservations/{rid}", response_model=ReservationDocOut)
@@ -48,40 +50,40 @@ def get_reservation(rid: int, principal: Principal = Depends(READ_OR_MINE), db: 
 
 @router.get("/reservations/{rid}/edit-lease", response_model=EditLeaseStatusOut)
 def reservation_editor(rid: int, principal: Principal = Depends(EDIT_OR_MINE), db: Session = Depends(get_db)):
-    return reservation_edit.editor(db, principal, rid)
+    return reservation_edit.editor(db, principal, rid, leases=SqlEditLeaseStore(db))
 
 
 @router.post("/reservations/{rid}/edit-lease", response_model=EditLeaseGrantedOut)
 def start_edit(rid: int, principal: Principal = Depends(EDIT_OR_MINE), db: Session = Depends(get_db)):
-    return reservation_edit.start_edit(db, principal, rid)
+    return reservation_edit.start_edit(db, principal, rid, leases=SqlEditLeaseStore(db))
 
 
 @router.put("/reservations/{rid}/edit-lease", response_model=Ok)
 def renew_edit(rid: int, payload: EditLeaseIn, principal: Principal = Depends(EDIT_OR_MINE),
                db: Session = Depends(get_db)):
-    reservation_edit.renew_edit(db, principal, rid, payload.token)
+    reservation_edit.renew_edit(db, principal, rid, payload.token, leases=SqlEditLeaseStore(db))
     return Ok()
 
 
 @router.delete("/reservations/{rid}/edit-lease", response_model=Ok)
 def finish_edit(rid: int, payload: EditLeaseIn, principal: Principal = Depends(EDIT_OR_MINE),
                 db: Session = Depends(get_db)):
-    reservation_edit.finish_edit(db, principal, rid, payload.token)
+    reservation_edit.finish_edit(db, principal, rid, payload.token, leases=SqlEditLeaseStore(db))
     return Ok()
 
 
 @router.put("/reservations/{rid}", response_model=PreviewedOut[ReservationDocOut])
 def update_reservation(rid: int, payload: ReservationIn, preview_flag: bool = PREVIEW,
                        principal: Principal = Depends(EDIT_OR_MINE), db: Session = Depends(get_db)):
-    return reservation_edit.update(db, principal, rid, payload, preview_only=preview_flag,
-                                   duty=TimesheetDuty(db))
+    return reservation_edit.update(db, principal, rid, payload, leases=SqlEditLeaseStore(db),
+                                   preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.post("/reservations/{rid}/status", response_model=PreviewedOut[ReservationDocOut])
 def change_status(rid: int, payload: StatusIn, preview_flag: bool = PREVIEW,
                   principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
-    return reservation_edit.change_status(db, principal, rid, payload, preview_only=preview_flag,
-                                          duty=TimesheetDuty(db))
+    return reservation_edit.change_status(db, principal, rid, payload, leases=SqlEditLeaseStore(db),
+                                          preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.get("/reservations/{rid}/cohabit", response_model=list[CohabitCandidateOut])
@@ -93,15 +95,15 @@ def cohabit(rid: int, principal: Principal = Depends(EDIT), db: Session = Depend
 def join_group(payload: JoinIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                db: Session = Depends(get_db)):
     """Совместное проживание (§3.3): брони — в одну группу, с предпросмотром размещения."""
-    return reservation_edit.join_group(db, principal, payload, preview_only=preview_flag,
-                                       duty=TimesheetDuty(db))
+    return reservation_edit.join_group(db, principal, payload, leases=SqlEditLeaseStore(db),
+                                       preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.post("/groups/leave", response_model=PreviewedOut[ReservationDocOut])
 def leave_group(payload: LeaveIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                 db: Session = Depends(get_db)):
-    return reservation_edit.leave_group(db, principal, payload, preview_only=preview_flag,
-                                        duty=TimesheetDuty(db))
+    return reservation_edit.leave_group(db, principal, payload, leases=SqlEditLeaseStore(db),
+                                        preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.post("/groups", response_model=StayGroupOut)
