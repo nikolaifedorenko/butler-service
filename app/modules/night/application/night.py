@@ -481,18 +481,16 @@ def defects_of(db: Session, rep: NightReport) -> dict:
     }
 
 
-def car_checks_of(db, rep: NightReport) -> tuple[list[dict], list[dict]]:
+def car_checks_of(db: Session, rep: NightReport) -> tuple[list[dict], list[dict]]:
     """Снимок обхода электрокаров за смену + перехваты (нужны и API, и выгрузке DOCX)."""
     out = []
-    checks = list(db.scalars(select(CarNightCheck).where(CarNightCheck.report_id == rep.id)
-                             .order_by(CarNightCheck.checked_at, CarNightCheck.id)))
-    pmap = photos_of(db, "car_check", [c.id for c in checks])
-    for c in checks:
-        taken_after = False
-        if c.car_id:
-            car = db.get(Car, c.car_id)
-            if car is not None and car.last_taken_at and c.checked_at and car.last_taken_at > c.checked_at:
-                taken_after = True
+    checks = db.execute(select(CarNightCheck, Car.last_taken_at)
+                        .outerjoin(Car, Car.id == CarNightCheck.car_id)
+                        .where(CarNightCheck.report_id == rep.id)
+                        .order_by(CarNightCheck.checked_at, CarNightCheck.id)).all()
+    pmap = photos_of(db, "car_check", [check.id for check, _ in checks])
+    for c, last_taken_at in checks:
+        taken_after = bool(c.car_id and last_taken_at and c.checked_at and last_taken_at > c.checked_at)
         out.append({
             "id": c.id, "car_id": c.car_id, "car_number": c.car_number,
             "checker_name": c.checker_name or "",

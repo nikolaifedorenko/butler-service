@@ -8,18 +8,22 @@ from __future__ import annotations
 import io
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from queue import SimpleQueue
+from time import monotonic, sleep
 
 import pytest
 from openpyxl import load_workbook
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, text, update
 
 from app.core.audit import AuditLog
 from app.core.db import Base
+from app.core.identity import User
 from app.modules.fund.application import fund_xlsx as fx
 from app.modules.fund.application.catalog import FundVersion, GroupState, UnitState
 from app.modules.fund.application.fund_drafts import FundFileError
 from app.modules.fund.application.fund_versions import INITIAL_DATE
-from app.modules.guests.application.catalog import CustomField
+from app.modules.guests.application.catalog import CustomField, Guest
 from app.modules.stays.adapters.orm import (
     CoverageLine,
     Escort,
@@ -30,6 +34,7 @@ from app.modules.stays.adapters.orm import (
     StaysSettings,
 )
 from app.modules.stays.application import fund_reset as fr
+from app.modules.tasks.adapters.orm import Task
 
 from .helpers import API
 
@@ -118,6 +123,29 @@ def _counts(db) -> dict:
 def _backups() -> list[str]:
     d = fr.BACKUP_DIR
     return sorted(os.listdir(d)) if d.exists() else []
+
+
+@pytest.fixture
+def create_linked_task(admin_client, db):
+    ids = []
+    employee_id = db.scalar(select(User.employee_id).where(User.username == "ivanov"))
+    assert employee_id is not None
+
+    def create(source):
+        response = admin_client.post("/api/tasks", json={
+            "title": "Проверка связи перед заменой фонда",
+            "assignee_id": employee_id,
+            "due_at": "2099-12-30T12:30",
+            "source": source,
+        })
+        assert response.status_code == 200, response.text
+        task_id = response.json()["id"]
+        ids.append(task_id)
+        return task_id
+
+    yield create
+    db.execute(delete(Task).where(Task.id.in_(ids)))
+    db.commit()
 
 
 # ── права и состояние модуля ───────────────────────────────────────────────
@@ -281,7 +309,7 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
         names = _backups()
         assert len(names) == 1 and fr.BACKUP_NAME.fullmatch(names[0]), names   # без «.part»
         wb = load_workbook(fr.BACKUP_DIR / names[0])
-        assert wb.sheetnames == ["Категории", "Дерево", "Флаги", "Объекты", "Списки", "Брони", "Гости",
+        assert wb.sheetnames == ["Категории", "Дерево", "Флаги", "Объекты", "Списки", "Брони", "Гости", "Связи задач",
                                  *[sheet_of[m.__tablename__] for m in fr.WIPE]]
         seen["raw"] = {t: wb[sheet_of[t]].max_row - 1 for t in tables}
         rows = {t: [[x.value for x in r] for r in wb[sheet_of[t]].iter_rows()] for t in
@@ -317,6 +345,90 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
     log = db.scalars(select(AuditLog).where(AuditLog.action == "stays_reset", AuditLog.target == "stays")
                      .order_by(AuditLog.id.desc())).first()
     assert body["backup"] in json.dumps(log.payload, ensure_ascii=False) and "real-fund.xlsx" in json.dumps(log.payload, ensure_ascii=False)
+
+
+def test_reset_preserves_task_links_in_backup(admin_client, create_linked_task, db, monkeypatch):
+    data = _export(admin_client)
+    guest_id = db.scalar(select(Guest.id).order_by(Guest.id).limit(1))
+    reservation_id = db.scalar(select(Reservation.id).order_by(Reservation.id).limit(1))
+    guest_task = create_linked_task({"kind": "guest", "guest_id": guest_id})
+    reservation_task = create_linked_task({"kind": "reservation", "reservation_id": reservation_id})
+    unlinked_task = create_linked_task(None)
+    preview = _preview(admin_client, data).json()
+    wipe = fr.wipe
+
+    def check_backup_before_wipe(session):
+        filename, = _backups()
+        workbook = load_workbook(fr.BACKUP_DIR / filename)
+        try:
+            assert list(workbook["Связи задач"].values) == [
+                ("ID задачи", "ID гостя", "ID брони"),
+                (guest_task, guest_id, None),
+                (reservation_task, None, reservation_id),
+            ]
+        finally:
+            workbook.close()
+        wipe(session)
+
+    monkeypatch.setattr(fr, "wipe", check_backup_before_wipe)
+    try:
+        response = _reset(admin_client, data, preview["fingerprint"])
+    finally:
+        monkeypatch.setattr(fr, "wipe", wipe)
+    assert response.status_code == 200, response.text
+    assert preview["detached_tasks"] == response.json()["detached_tasks"] == 2
+    tasks = db.scalars(select(Task).where(Task.id.in_([guest_task, reservation_task, unlinked_task]))).all()
+    assert len(tasks) == 3
+    assert all(task.source_guest_id is None and task.source_reservation_id is None for task in tasks)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_reset_rejects_task_link_change_after_preview(admin_client, create_linked_task, db, existing):
+    data = _export(admin_client)
+    guest_id, other_guest = db.scalars(select(Guest.id).order_by(Guest.id).limit(2))
+    if existing:
+        task = create_linked_task({"kind": "guest", "guest_id": guest_id})
+    preview = _preview(admin_client, data).json()
+    if existing:
+        db.execute(update(Task).where(Task.id == task).values(source_guest_id=other_guest))
+        db.commit()
+        guest_id = other_guest
+    else:
+        task = create_linked_task({"kind": "guest", "guest_id": guest_id})
+
+    response = _reset(admin_client, data, preview["fingerprint"])
+    assert response.status_code == 409, response.text
+    assert db.get(Task, task).source_guest_id == guest_id
+    assert _backups() == []
+
+
+def test_new_task_link_waits_for_fund_writer(create_linked_task, db, monkeypatch):
+    from app.modules.tasks.application import sources
+
+    guest_id = db.scalar(select(Guest.id).order_by(Guest.id).limit(1))
+    pid_queue = SimpleQueue()
+    validate = sources.validate_source
+
+    def capture_pid(session, principal, source):
+        pid_queue.put(session.scalar(select(func.pg_backend_pid())))
+        return validate(session, principal, source)
+
+    monkeypatch.setattr(sources, "validate_source", capture_pid)
+    fr.lock_module(db)
+    with ThreadPoolExecutor() as pool:
+        request = pool.submit(create_linked_task, {"kind": "guest", "guest_id": guest_id})
+        try:
+            pid = pid_queue.get(timeout=10)
+            waiting = text("SELECT EXISTS (SELECT FROM pg_locks WHERE pid = :pid "
+                           "AND locktype = 'advisory' AND NOT granted)")
+            deadline = monotonic() + 5
+            while not db.scalar(waiting, {"pid": pid}):
+                assert not request.done() and monotonic() < deadline, "Запись связи обошла замок фонда"
+                sleep(0.02)
+        finally:
+            db.rollback()
+        task_id = request.result(timeout=10)
+    assert db.get(Task, task_id).source_guest_id == guest_id
 
 
 def test_reset_keeps_vip_codes(admin_client, db):

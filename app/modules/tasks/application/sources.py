@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound
+from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application.catalog import Guest
 from app.modules.stays.application import mine
 from app.modules.stays.application.catalog import Reservation
@@ -61,6 +62,8 @@ def for_tasks(db: Session, principal: Principal, tasks: Iterable[Task]) -> Sourc
 
 
 def validate_source(db: Session, principal: Principal, source: TaskSourceIn) -> None:
+    # Замена фонда должна увидеть новую связь в предпросмотре или удалить источник до проверки.
+    lock_module(db)
     if source.reservation_id is not None:
         rid = source.reservation_id
         if rid not in source_access(db, principal, set(), {rid}).reservations:
@@ -75,3 +78,12 @@ def validate_source(db: Session, principal: Principal, source: TaskSourceIn) -> 
             raise Forbidden("Нет доступа к гостю")
         if db.scalar(select(Guest.id).where(Guest.id == gid).with_for_update(read=True, key_share=True)) is None:
             raise NotFound("Гость не найден")
+
+
+def stay_links(db: Session) -> Iterable[tuple[int, int | None, int | None]]:
+    """ID задач и связанных записей для копии перед заменой фонда."""
+    query = (select(Task.id, Task.source_guest_id, Task.source_reservation_id)
+             .where(Task.source_guest_id.is_not(None) | Task.source_reservation_id.is_not(None))
+             .order_by(Task.id))
+    for row in db.execute(query.execution_options(yield_per=1000)):
+        yield row.id, row.source_guest_id, row.source_reservation_id

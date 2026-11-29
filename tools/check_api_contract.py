@@ -1,123 +1,297 @@
 #!/usr/bin/env python3
-"""Сверка контракта фронтенд ↔ бэкенд.
+"""Сверка литеральных вызовов интерфейса с OpenAPI.
 
-Зачем: 120+ маршрутов API и несколько тысяч строк JS без общей типизации легко
-расходятся. Скрипт находит
-  * вызовы в static/js/*.js, для которых НЕТ маршрута в OpenAPI (→ 404 в интерфейсе),
-  * маршруты, которые интерфейс не вызывает (кандидаты на удаление; см. docs/AUDIT).
+Поддерживаются обычные вызовы, шаблонные строки и простые тернарные выражения.
+Для прочих литеральных путей проверяется наличие маршрута без проверки метода.
 
-Использование:
-    python3 tools/check_api_contract.py            # проверка, код возврата 1 при битых вызовах
-    python3 tools/check_api_contract.py --verbose  # + список неиспользуемых маршрутов
+    python tools/check_api_contract.py             # ненулевой код при расхождении
+    python tools/check_api_contract.py --verbose   # также маршруты без найденного вызова
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 JS_DIR = BASE / "static" / "js"
-if str(BASE) not in sys.path:      # запуск из tools/ без установки пакета
+if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-# строковые и шаблонные литералы с путями API
-CALL_RE = re.compile(r"""['"`](/api/[^'"`\s]*)['"`]""")
+CALL_METHOD = {"api": "GET", "fetch": "GET", "multipartApi": "POST", "downloadBlob": "GET", "open": "GET"}
+HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+DYNAMIC = "{}"
+TEMPLATE = "`"
+LEXEME = re.compile(
+    r"""(?P<skip>\s+|//[^\n]*|/\*[\s\S]*?\*/)|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[\w$]+|.""",
+    re.DOTALL,
+)
+REGEX_LITERAL = re.compile(r"/(?:\\.|(?:\[(?:\\.|[^\]\\\n])*\])|[^/\[\\\n])+/[a-z]*")
+REGEX_STARTS = {"(", "[", "{", "=", ",", ":", ";", "!", "?", "return"}
+OPENS = {"(": ")", "[": "]", "{": "}"}
+CLOSES = set(OPENS.values())
 
 
-def route_patterns() -> list[tuple[str, str, str]]:
-    """[(метод, путь-шаблон, путь-пример)] из OpenAPI текущего кода.
+def _scopes(source: str) -> list[list[str]]:
+    """Лексемы JS с отдельной областью для каждого выражения внутри шаблона."""
+    scopes: list[list[str]] = []
 
-    Пример получается подстановкой «1» вместо параметров: с ним сверяются вызовы
-    интерфейса, где плейсхолдер может стоять в любом месте сегмента
-    (например, `/api/night/reports/${id}/export.${fmt}`).
-    """
-    import os
+    def template(start: int) -> tuple[str, int]:
+        start += 1
+        parts = [TEMPLATE]
+        while start < len(source):
+            char = source[start]
+            if char == TEMPLATE:
+                return "".join([*parts, TEMPLATE]), start + 1
+            if char == "\\":
+                parts.append(source[start:start + 2])
+                start += 2
+            elif source.startswith("${", start):
+                start = code(start + 2, interpolation=True)
+                parts.append(DYNAMIC)
+            else:
+                parts.append(char)
+                start += 1
+        return "".join(parts), start
 
-    # маршруты читаются из кода, к базе скрипт не подключается; Settings требует адрес PostgreSQL
+    def code(start: int, *, interpolation: bool = False) -> int:
+        tokens: list[str] = []
+        scopes.append(tokens)
+        braces = 0
+        while match := LEXEME.match(source, start):
+            start = match.end()
+            if match["skip"] is not None:
+                continue
+            token = match[0]
+            if token == TEMPLATE:
+                token, start = template(match.start())
+            elif token == "/" and (not tokens or tokens[-1] in REGEX_STARTS):
+                if regex := REGEX_LITERAL.match(source, match.start()):
+                    start = regex.end()
+                    continue
+            elif token == "{":
+                braces += 1
+            elif token == "}":
+                if interpolation and braces == 0:
+                    return start
+                braces -= 1
+            tokens.append(token)
+        return start
+
+    code(0)
+    return scopes
+
+
+def _split(tokens: list[str], separator: str, *, closing: str | None = None) -> Iterator[list[str]]:
+    """Части аргументов, свойств объекта или тернарного выражения на текущем уровне."""
+    expected = []
+    start = 0
+    for index, token in enumerate(tokens):
+        if not expected and token in (separator, closing):
+            yield tokens[start:index]
+            if token == closing:
+                return
+            start = index + 1
+        elif token in OPENS:
+            expected.append(OPENS[token])
+        elif token in CLOSES:
+            if not expected or token != expected.pop():
+                return
+    if closing is None:
+        yield tokens[start:]
+
+
+def _ternary(tokens: list[str]) -> tuple[list[str], list[str], list[str]] | None:
+    question = list(_split(tokens, "?"))
+    if len(question) != 2 or not question[0]:
+        return None
+    alternatives = list(_split(question[1], ":"))
+    if len(alternatives) == 2:
+        return question[0], alternatives[0], alternatives[1]
+    return None
+
+
+def _literal(tokens: list[str]) -> str | None:
+    if len(tokens) == 1 and tokens[0][0] in ("'", '"', TEMPLATE):
+        return tokens[0][1:-1]
+    return None
+
+
+def _url(tokens: list[str]) -> str | None:
+    literal = _literal(tokens)
+    if literal is None and len(tokens) > 2 and tokens[1] == "+":
+        # Конкатенация после '?' меняет запрос, но оставляет путь известным.
+        prefix = _literal(tokens[:1])
+        if prefix is not None and "?" in prefix:
+            literal = prefix
+    return literal if literal is not None and literal.startswith("/api/") else None
+
+
+def _method_expression(name: str, args: list[list[str]]) -> list[str]:
+    if name not in {"api", "fetch"} or len(args) == 1:
+        return [repr(CALL_METHOD[name])]
+    opts = args[1]
+    if len(opts) < 2 or opts[0] != "{" or opts[-1] != "}":
+        return []
+    method = [repr(CALL_METHOD[name])]
+    for prop in _split(opts[1:-1], ","):
+        if not prop:
+            continue
+        if prop[0] in {".", "[", "method", "'method'", '"method"'}:
+            # Раскрытие другого объекта или динамический ключ может изменить метод.
+            method = prop[2:] if len(prop) > 2 and prop[1] == ":" and prop[0] not in {".", "["} else []
+    return method
+
+
+def _request_choices(name: str, args: list[list[str]]) -> list[tuple[str, str]]:
+    if not args:
+        return []
+    urls = args[0]
+    methods = _method_expression(name, args)
+    path_split, method_split = _ternary(urls), _ternary(methods)
+    if path_split and method_split:
+        if path_split[0] != method_split[0]:
+            return []
+        choices = zip(path_split[1:], method_split[1:], strict=True)
+    elif path_split:
+        choices = ((url, methods) for url in path_split[1:])
+    elif method_split:
+        choices = ((urls, method) for method in method_split[1:])
+    else:
+        choices = iter([(urls, methods)])
+    found = []
+    for url, method in choices:
+        path, verb = _url(url), _literal(method)
+        if path is not None and verb is not None:
+            found.append((verb.upper(), path))
+    return found
+
+
+def _calls_in(tokens: list[str]) -> Iterator[list[tuple[str, str]]]:
+    for index, name in enumerate(tokens[:-1]):
+        if name not in CALL_METHOD or tokens[index + 1] != "(":
+            continue
+        if name == "open" and tokens[max(0, index - 2):index] != ["window", "."]:
+            continue
+        if index and (tokens[index - 1] == "function" or (name != "open" and tokens[index - 1] == ".")):
+            continue
+        args = list(_split(tokens[index + 2:], ",", closing=")"))
+        if args:
+            yield _request_choices(name, args)
+
+
+@dataclass(frozen=True, order=True)
+class Call:
+    verb: str
+    path: str
+    query: tuple[str, ...]
+
+    @classmethod
+    def parse(cls, verb: str, url: str) -> Call:
+        path, _, query = url.split("#", 1)[0].partition("?")
+        keys = {pair.split("=", 1)[0] for pair in query.split("&")}
+        return cls(verb, path.rstrip("/"), tuple(sorted(key for key in keys if re.fullmatch(r"[\w-]+", key))))
+
+
+def frontend_calls() -> tuple[set[Call], set[str], int]:
+    calls = set()
+    referenced = set()
+    unresolved = 0
+    for js in sorted(JS_DIR.rglob("*.js")):
+        for tokens in _scopes(js.read_text(encoding="utf-8")):
+            referenced.update(Call.parse("", url).path for token in tokens if (url := _url([token])))
+            for choices in _calls_in(tokens):
+                unresolved += not choices
+                calls.update(Call.parse(verb, path) for verb, path in choices)
+    return calls, referenced - {call.path for call in calls}, unresolved
+
+
+def route_patterns() -> dict[str, dict[str, set[str]]]:
+    """Путь → метод → имена параметров запроса."""
+    # Settings требует адрес PostgreSQL при импорте. Схема читается без подключения.
     os.environ.setdefault("DATABASE_URL", "postgresql+psycopg2://contract:check@127.0.0.1:1/none")
     from app.main import app
 
-    out = []
-    for path, ops in app.openapi()["paths"].items():
-        for method in ops:
-            if method.lower() not in ("get", "post", "put", "patch", "delete", "head"):
-                continue
-            sample = re.sub(r"\{[^}]+\}", "1", path)
-            out.append((method.upper(), path, sample))
-    return out
+    def query_keys(parameters: list[dict]) -> set[str]:
+        return {param["name"] for param in parameters if param["in"] == "query"}
+
+    return {
+        path: {
+            method.upper(): query_keys(operations.get("parameters", []))
+            | query_keys(operation.get("parameters", []))
+            for method, operation in operations.items()
+            if method in HTTP_METHODS
+        }
+        for path, operations in app.openapi()["paths"].items()
+    }
 
 
-def frontend_calls() -> dict[str, set[str]]:
-    """{метод-или-'ANY': {путь,…}} — что реально зовёт интерфейс.
-
-    Метод берём из соседнего `method: 'POST'` в том же вызове api(), если он есть;
-    иначе считаем вызов «ANY» и сопоставляем с любым методом маршрута.
-    """
-    calls: dict[str, set[str]] = {}
-    for js in sorted(JS_DIR.rglob("*.js")):
-        text = js.read_text(encoding="utf-8")
-        for m in CALL_RE.finditer(text):
-            raw = m.group(1)
-            # ${...} в шаблонных строках → сегмент-заполнитель
-            norm = re.sub(r"\$\{[^}]*\}", "{}", raw)
-            norm = norm.split("?")[0].rstrip("/") or "/"
-            # метод ищем только внутри этого вызова: до следующего api( / downloadBlob(
-            # или 120 символов — иначе «чужой» method: 'POST' приписывается соседнему коду
-            tail = text[m.end():m.end() + 120]
-            tail = re.split(r"api\(|downloadBlob\(|multipartApi\(", tail)[0]
-            mm = re.search(r"method:\s*['\"](\w+)['\"]", tail)
-            method = mm.group(1).upper() if mm else "ANY"
-            calls.setdefault(method, set()).add(norm)
-    return calls
+def _match_segment(call: str, route: str) -> bool:
+    route = re.sub(r"\{[^}]+\}", DYNAMIC, route)
+    if call == route:
+        return True
+    if call == DYNAMIC:
+        return False  # ID не покрывается фиксированным алиасом, например 'assignees'.
+    if DYNAMIC in call and DYNAMIC in route:
+        return False  # Разные шаблоны с динамическими частями не доказывают совпадение.
+    pattern, value = (call, route) if DYNAMIC in call else (route, call)
+    # Шаблон с фиксированной частью может выбирать конкретные суффиксы export.docx и export.pdf.
+    return bool(re.fullmatch(re.escape(pattern).replace(re.escape(DYNAMIC), r"[^/]+"), value))
 
 
-def matches(call_path: str, route_sample: str) -> bool:
-    """Вызов совпадает с маршрутом, если regex вызова (плейсхолдеры → [^/]+)
-    подходит к пути-примеру маршрута."""
-    pattern = "^" + re.escape(call_path).replace(re.escape("{}"), "[^/]+") + "$"
-    return bool(re.match(pattern, route_sample))
+def _candidate_paths(path: str, routes: dict[str, dict[str, set[str]]]) -> Iterator[str]:
+    if path in routes:
+        yield path
+        return
+    parts = path.split("/")
+    for route in routes:
+        route_parts = route.split("/")
+        if len(parts) == len(route_parts) and all(map(_match_segment, parts, route_parts, strict=True)):
+            yield route
 
 
 def main() -> int:
     verbose = "--verbose" in sys.argv
     routes = route_patterns()
-    calls = frontend_calls()
-
-    broken: list[tuple[str, str]] = []
+    calls, references, unresolved = frontend_calls()
+    broken: list[tuple[Call, str]] = []
     used: set[tuple[str, str]] = set()
-    for method, paths in sorted(calls.items()):
-        for path in sorted(paths):
-            hit = None
-            for r_method, r_path, r_sample in routes:
-                if method not in ("ANY", r_method):
-                    continue
-                if matches(path, r_sample):
-                    hit = (r_method, r_path)
-                    break
-            if hit is None:
-                broken.append((method, path))
-            else:
-                used.add(hit)
+    for call in sorted(calls):
+        candidates = [path for path in _candidate_paths(call.path, routes) if call.verb in routes[path]]
+        if not candidates:
+            broken.append((call, "маршрут или метод отсутствует"))
+            continue
+        for path in candidates:
+            used.add((call.verb, path))
+            unknown = set(call.query) - routes[path][call.verb]
+            if unknown:
+                broken.append((call, "неизвестные параметры: " + ", ".join(sorted(unknown))))
 
-    unused = sorted({(m, p) for m, p, _ in routes} - used)
+    for path in sorted(references):
+        if not any(_candidate_paths(path, routes)):
+            broken.append((Call("—", path, ()), "маршрут отсутствует, метод не определён"))
 
-    print(f"маршрутов в OpenAPI: {len(routes)}; вызовов в static/js: "
-          f"{sum(len(v) for v in calls.values())}")
+    all_routes = {(verb, path) for path, verbs in routes.items() for verb in verbs}
+    print(f"Операций в OpenAPI: {len(all_routes)}\nПроверяемых вызовов: {len(calls)}\n"
+          f"Путей без определённого метода: {len(references)}\n"
+          f"Вызовов без определённого пути или метода: {unresolved}")
     if broken:
-        print("\n✗ Вызовы интерфейса без маршрута на бэкенде (будет 404):")
-        for method, path in broken:
-            print(f"   {method:6} {path}")
+        print("\n✗ Расхождения между интерфейсом и OpenAPI:")
+        for call, reason in broken:
+            print(f"   {call.verb:6} {call.path}: {reason}")
     else:
-        print("✓ Все вызовы интерфейса имеют маршрут на бэкенде")
+        print("✓ Проверяемые вызовы соответствуют OpenAPI")
 
     if verbose:
-        print(f"\nМаршруты, которые интерфейс не вызывает ({len(unused)}) — кандидаты на удаление"
-              " или на появление в UI:")
-        for method, path in unused:
-            print(f"   {method:6} {path}")
+        unused = sorted(all_routes - used)
+        print(f"\nОперации без обнаруженного вызова с известным методом ({len(unused)}):")
+        for verb, path in unused:
+            print(f"   {verb:6} {path}")
 
-    return 1 if broken else 0
+    return int(bool(broken))
 
 
 if __name__ == "__main__":
