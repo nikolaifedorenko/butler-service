@@ -76,6 +76,54 @@ def test_group_move_applies_to_all_members(manager_role_client, manager_client):
     assert units_of(b2) == units_of(_get(manager_client, a["id"]))
 
 
+def test_group_move_and_pin_share_one_version_increment_per_booking(manager_role_client, manager_client):
+    cat = make_category(manager_role_client, n_units=3)
+    gid = manager_client.post(f"{API}/groups", json={"title": "Группа с переездом"}).json()["id"]
+    a, b = [create_res(manager_client, cat, "2031-05-12", "2031-05-19", group_id=gid) for _ in range(2)]
+    before = [_get(manager_client, entry["id"]) for entry in (a, b)]
+    path = f"{API}/reservations/{a['id']}"
+    move = {"move_date": "2031-05-15", "category_id": cat["id"]}
+    unit = cat["units"][2]["id"]
+    body = _body(before[0], moves=[move], pins={"1": unit})
+    preview = manager_client.put(path, params={"preview": 1}, json=body)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["result"]["segments"][1]["pinned"]
+    assert [_get(manager_client, entry["id"]) for entry in (a, b)] == before
+
+    saved = manager_client.put(path, json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["diff"] == preview.json()["diff"]
+    current = [_get(manager_client, entry["id"]) for entry in (a, b)]
+    for was, doc in zip(before, current, strict=True):
+        assert doc["version"] == was["version"] + 1
+        assert doc["moves"] == [move]
+        assert doc["segments"][1]["pinned"] and doc["segments"][1]["unit_id"] == unit
+    repeat = manager_client.put(path, json=_body(current[0], pins={"1": unit}))
+    assert repeat.status_code == 200, repeat.text
+    assert _get(manager_client, b["id"])["version"] == current[1]["version"]
+
+
+def test_internal_save_without_group_id_keeps_and_synchronizes_existing_group(demo_small, db):
+    import datetime as dt
+
+    from app.modules.fund.application.locking import lock_module
+    from app.modules.stays.adapters.orm import Reservation
+    from app.modules.stays.application import reservations
+
+    lock_module(db)
+    a, b = [db.get(Reservation, item["id"]) for item in demo_small.res[1:3]]
+    old_group, other_version = a.group_id, b.version
+    doc = reservations.doc_of(db, a)
+    del doc["group_id"]
+    day = dt.date(2029, 2, 5)
+    doc["moves"] = [{"move_date": day, "category_id": a.category_id}]
+    reservations.save_reservation(db, doc, a.id, a.version)
+
+    assert a.group_id == b.group_id == old_group
+    assert b.version == other_version + 1
+    assert reservations.doc_of(db, b)["moves"] == [{"move_date": day, "category_id": a.category_id}]
+
+
 def test_group_move_outside_member_dates_refused(manager_role_client, manager_client):
     cat = make_category(manager_role_client, n_units=2)
     gid = manager_client.post(f"{API}/groups", json={"title": "Г"}).json()["id"]

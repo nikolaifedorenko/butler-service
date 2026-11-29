@@ -36,6 +36,8 @@ from ..domain.allocate import AllocItem, AllocWarning, Key, OooRef, SlotKey, Uni
 from ..domain.blocks import slots
 from ..domain.halfday import AM, PIECE_BASE, PM, Piece, Segment, ooo_span, overlaps, pieces, pos, segments
 from ..domain.prefs import Pref, scorer, successors
+from ..domain.reservation_placement import effective_pin as effective_pin
+from ..domain.reservation_placement import pin_target as placement_pin_target
 from ..domain.reservation_status import OCCUPYING as OCCUPYING
 
 FROZEN_STATUSES = ("in_house", "checked_out")
@@ -151,18 +153,7 @@ def day_label(p: int) -> str:
 def pin_target(a: Assignment) -> int | None:
     """Объект закрепления строки: её объект, а у закреплённой части без объекта (овербукинг под
     OOO, §4.4) — сохранённый pin_unit_id; не закреплена — None."""
-    if not a.pinned:
-        return None
-    return a.unit_id if a.unit_id is not None else a.pin_unit_id
-
-
-def effective_pin(pinned: dict[int, int], live: set[int]) -> int | None:
-    """Объект закрепления сегмента по его закреплённым строкам (индекс части → объект): последней
-    живой части (end_pos >= сегодня AM), иначе — последней прошлой. Прошлые строки не
-    переписываются, поэтому новое закрепление видно по живым частям; закрепление, перенесённое
-    при переезде заселённого (OOO с ночи D), — по частям с D."""
-    order = sorted(pinned, reverse=True)
-    return next((pinned[i] for i in order if i in live), next((pinned[i] for i in order), None))
+    return placement_pin_target(a.unit_id, a.pinned, a.pin_unit_id)
 
 
 def _envelope(rs: list[Reservation], moves: dict[int, list[tuple]]) -> list[Segment]:
@@ -202,7 +193,7 @@ class _Row:
 
     @property
     def pin_target(self) -> int | None:
-        return (self.unit_id if self.unit_id is not None else self.pin_unit_id) if self.pinned else None
+        return placement_pin_target(self.unit_id, self.pinned, self.pin_unit_id)
 
 
 @dataclass
