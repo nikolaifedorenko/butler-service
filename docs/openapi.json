@@ -7884,9 +7884,16 @@
           },
           "parents": {
             "items": {
-              "items": {
-                "type": "integer"
-              },
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
               "type": "array"
             },
             "title": "Parents",
@@ -7895,7 +7902,19 @@
           "partners": {
             "default": [],
             "items": {
-              "items": {},
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
               "type": "array"
             },
             "title": "Partners",
@@ -7910,7 +7929,19 @@
           },
           "spouses": {
             "items": {
-              "items": {},
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
               "type": "array"
             },
             "title": "Spouses",

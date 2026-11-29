@@ -479,8 +479,8 @@ class FamilyKinOut(ApiModel):
 
 class FamilyOut(ApiModel):
     people: list[FamilyPersonOut]
-    parents: list[list[int]]
-    spouses: list[list[Any]]                 # [a, b, бывшие]
-    partners: list[list[Any]] = []           # [a, b, бывшие] — действующих может быть несколько
+    parents: list[tuple[int, int]]              # [ребёнок, родитель]
+    spouses: list[tuple[int, int, bool]]        # [a, b, бывшие]
+    partners: list[tuple[int, int, bool]] = []  # [a, b, бывшие]
     links: list[FamilyLinkOut]
     kin: list[FamilyKinOut]
