@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 
 from .config import settings
 from .net import client_ip
+from .request_trace import trace_request
 from .security import new_csrf_token
 
 # ── CSRF: double-submit cookie (ADR-0004) ────────────────────────────────────
@@ -166,7 +167,8 @@ async def request_context(request: Request, call_next):
     request_id = _REQUEST_ID_RE.sub("", incoming)[:64] or uuid.uuid4().hex[:16]
     started = time.perf_counter()
     try:
-        response = await call_next(request)
+        with trace_request(request_id):
+            response = await call_next(request)
     except Exception:
         _observe(request, 500, started, request_id)
         raise

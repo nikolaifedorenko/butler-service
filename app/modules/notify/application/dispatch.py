@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import affected_rows, transaction
 from app.core.media import ALLOWED_EXT, ALLOWED_VIDEO_EXT, BASE_DIR, Photo
+from app.core.request_trace import job_attempt, request_id, trace_event
 from app.core.time import local_iso, local_now
 
 from ..adapters.orm import NotifyDispatch
@@ -241,7 +242,7 @@ def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: Optional[int
 
     for channel, target, subj, cc in targets:
         row = NotifyDispatch(
-            domain=domain, ref_id=ref_id, ts=local_now(),
+            domain=domain, ref_id=ref_id, ts=local_now(), request_id=request_id.get(),
             actor_user_id=actor_id, actor_name=actor_name,
             recipient_id=group.get("service_id"), recipient_name=group.get("service_name") or "",
             channel=channel, target=target, subject=subj, message=message,
@@ -312,10 +313,30 @@ def _release_failed_group(db: Session, row: NotifyDispatch) -> None:
         hooks.release(db, row.group_id)
 
 
+def _delivery_context(origin: str | None) -> dict[str, str | int | None]:
+    fields: dict[str, str | int | None] = {"origin_request_id": origin, "request_id": request_id.get() or origin}
+    if worker := job_attempt.get():
+        fields.update(job_id=worker[0], job_attempt=worker[1])
+    return fields
+
+
+def _delivery_trace(row: NotifyDispatch) -> dict[str, str | int | None]:
+    outcome = row.status
+    if _delivery_unknown(row):
+        outcome = "unknown"
+    elif row.status == "failed" and not is_definite_failure(row):
+        outcome = "partial"
+    return {
+        "dispatch_id": row.id, "domain": row.domain, "ref_id": row.ref_id, "channel": row.channel,
+        "attempt": row.attempts, "status": row.status, "outcome": outcome, **_delivery_context(row.request_id),
+    }
+
+
 def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig] = None,
-                bot=None, mailer=None) -> NotifyDispatch:
+                bot=None, mailer=None) -> dict[str, str | int | None] | None:
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
-    Первая отправка и ручной повтор идут одним путём (журнал не переписываем)."""
+    Первая отправка и ручной повтор идут одним путём. Возвращает поля для лога после коммита,
+    если результат относится к действующей попытке."""
     from .config import load_config
 
     conf = cfg or load_config(db)
@@ -341,7 +362,7 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig]
         smtp_pending = []
     except _ClaimLost:
         db.refresh(row)
-        return row
+        return None
     except UnknownDelivery as e:
         status = "failed"
         error = f"{UNKNOWN_PREFIX}: {e}. Проверьте у получателя, прежде чем повторять"
@@ -365,7 +386,7 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig]
     if applied:
         _release_failed_group(db, row)
     db.flush()
-    return row
+    return _delivery_trace(row) if applied else None
 
 
 def run_outbox(db: Session, *, ids: Optional[Sequence[int]] = None,
@@ -383,8 +404,10 @@ def run_outbox(db: Session, *, ids: Optional[Sequence[int]] = None,
     done: list[NotifyDispatch] = []
     for row in rows:
         if claim(db, row.id, QUEUED):
-            deliver_row(db, row, cfg=conf, bot=bot, mailer=mailer)
+            outcome = deliver_row(db, row, cfg=conf, bot=bot, mailer=mailer)
             db.commit()
+            if outcome is not None:
+                trace_event("notification_finished", **outcome)
             done.append(row)
     return done
 
@@ -393,11 +416,15 @@ def fail_stale_sending(db: Session) -> int:
     """Строки, застрявшие в sending (процесс упал посреди доставки): дошло ли сообщение —
     неизвестно. Автоматически не повторяем — дубль службе хуже; помечаем ошибкой, чтобы
     повторить вручную после проверки."""
-    n = affected_rows(db.execute(update(NotifyDispatch)
-                      .where(NotifyDispatch.status == SENDING,
-                             NotifyDispatch.sending_at < local_now() - STALE_SENDING)
-                      .values(status="failed", error=UNKNOWN_DELIVERY,
-                              attempts=NotifyDispatch.attempts + 1)
-                      .execution_options(synchronize_session=False)))
+    stmt = (update(NotifyDispatch)
+            .where(NotifyDispatch.status == SENDING, NotifyDispatch.sending_at < local_now() - STALE_SENDING)
+            .values(status="failed", error=UNKNOWN_DELIVERY, attempts=NotifyDispatch.attempts + 1)
+            .returning(NotifyDispatch.id, NotifyDispatch.domain, NotifyDispatch.ref_id, NotifyDispatch.channel,
+                       NotifyDispatch.attempts, NotifyDispatch.request_id)
+            .execution_options(synchronize_session=False))
+    expired = db.execute(stmt).all()
     db.commit()
-    return n
+    for dispatch_id, domain, ref_id, channel, attempt, origin in expired:
+        trace_event("notification_lease_expired", dispatch_id=dispatch_id, domain=domain, ref_id=ref_id,
+                    channel=channel, attempt=attempt, status="failed", outcome="unknown", **_delivery_context(origin))
+    return len(expired)

@@ -128,6 +128,7 @@ class NotifyDispatch(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     domain: Mapped[str] = mapped_column(String(32), index=True)      # night | cars | …
     ref_id: Mapped[int] = mapped_column(Integer, index=True)         # id записи раздела
+    request_id: Mapped[str | None] = mapped_column(String(64))
     ts: Mapped[dt.datetime] = mapped_column(Moment, default=now, index=True)
     actor_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     actor_name: Mapped[str] = mapped_column(String(120), default="")

@@ -339,14 +339,17 @@ def test_task_permission_controls_registration_but_not_revocation(employee_clien
 
 
 def test_real_tasks_enqueue_only_current_assignment_delivery(
-    db, admin_client, manager_client, push_device, monkeypatch,
+    db, admin_client, manager_client, push_device, monkeypatch, caplog,
 ):
     from importlib import import_module
+    from json import loads
 
     from sqlalchemy import select
 
+    from app.core.db import SessionLocal
     from app.core.manifest import registered
     from app.modules.jobs.adapters.orm import Job
+    from app.modules.jobs.application.runner import run_pending
     from app.modules.task_push.application import assignment
 
     first_employee, _ = push_device
@@ -355,7 +358,7 @@ def test_real_tasks_enqueue_only_current_assignment_delivery(
     assert manager_client.put(SUBSCRIPTION, json=second_device).status_code == 204
 
     tasks = "/api/tasks"
-    created = admin_client.post(tasks, json={
+    created = admin_client.post(tasks, headers={"X-Request-ID": "trace-created-task"}, json={
         "title": "Проверить готовность",
         "assignee_id": first_employee,
         "due_at": "2099-01-01T12:00:00",
@@ -380,16 +383,26 @@ def test_real_tasks_enqueue_only_current_assignment_delivery(
     assert [entry["id"] for entry in reassigned_back["history"] if entry["kind"] in ("created", "assigned")] == [
         job.payload["assignment_id"] for job in jobs
     ]
+    assert getattr(jobs[0], "request_id", None) == created.headers["X-Request-ID"]
 
     sent = []
     monkeypatch.setattr(assignment, "send_push", lambda endpoint, *args: sent.append(endpoint) or 201)
     spec = next(spec for module in registered() for spec in module.jobs if spec.name == assignment.ASSIGNMENT_JOB)
     path, name = spec.handler.split(":")
     handler = getattr(import_module(path), name)
-    for job in jobs:
-        handler(db, job.payload)
-
+    caplog.set_level("INFO", logger="uvicorn.error")
+    run_pending(SessionLocal, {assignment.ASSIGNMENT_JOB: handler}, limit=len(jobs))
     assert sent == [push_device[1]["endpoint"]]
+    events = [loads(entry.message) for entry in caplog.records if entry.message.startswith("{")]
+    tracked = [event for event in events if event.get("job_id") == jobs[0].id]
+    expected = [
+        ("job_claimed", 1, "running"),
+        ("job_finished", 1, "done"),
+    ]
+    assert [(event["event"], event["attempt"], event["status"]) for event in tracked] == expected
+    assert {event["request_id"] for event in tracked} == {"trace-created-task"}
+    assert {event["subject_id"] for event in tracked} == {task["id"]}
+    assert all("payload" not in event for event in tracked)
 
 
 def test_push_tries_other_vetted_addresses_before_sending(monkeypatch):

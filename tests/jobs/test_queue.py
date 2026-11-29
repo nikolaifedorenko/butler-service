@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 
 from app.core.db import SessionLocal
 from app.core.manifest import JobSpec
@@ -234,6 +235,51 @@ def test_failed_handler_rolls_back_its_own_writes(db):
     runner.run_pending(SessionLocal, {"writer": writer}, now=lambda: at(0))
     assert _job(db, marker).status == FAILED
     assert db.scalars(select(Job).where(Job.name == "side-effect")).first() is None
+
+
+def test_worker_log_distinguishes_timed_out_attempt_from_persisted_result(db, caplog):
+    job_id = queue.enqueue(db, "slow", {"secret": "excluded-from-log"}, run_at=at(-1))
+    moment = at(0)
+
+    def before_retry(_db, _payload):
+        nonlocal moment
+        moment = at(2)
+        with SessionLocal() as control:
+            assert queue.requeue_stale(control, now=moment) == 1
+        assert runner.run_pending(SessionLocal, {"slow": lambda *_: None}, now=lambda: moment).done == 1
+
+    caplog.set_level("INFO", logger="uvicorn.error")
+    assert runner.run_pending(
+        SessionLocal, {"slow": before_retry}, now=lambda: moment, lease_seconds=1, limit=1,
+    ).ran == 0
+    assert _job(db, job_id).status == DONE
+    events = [json.loads(entry.message) for entry in caplog.records if entry.message.startswith("{")]
+    tracked = [event for event in events if event.get("job_id") == job_id]
+    assert [(e["event"], e["attempt"], e.get("status")) for e in tracked] == [
+        ("job_claimed", 1, RUNNING),
+        ("job_lease_expired", 1, QUEUED),
+        ("job_claimed", 2, RUNNING),
+        ("job_finished", 2, DONE),
+        ("job_result_ignored", 1, None),
+    ]
+    assert "excluded-from-log" not in caplog.text
+
+
+def test_job_result_is_logged_only_after_commit(db, caplog):
+    job_id = queue.enqueue(db, "a", run_at=at(-1))
+    claim = queue.claim_next(db, now=at(0))
+    assert claim is not None
+
+    def fail_commit(_session):
+        raise RuntimeError("искусственная ошибка коммита")
+
+    event.listen(db, "before_commit", fail_commit, once=True)
+    caplog.set_level("INFO", logger="uvicorn.error")
+    with pytest.raises(RuntimeError, match="ошибка коммита"):
+        queue.finish(db, claim, now=at(1))
+    db.rollback()
+    assert _job(db, job_id).status == RUNNING
+    assert "job_finished" not in caplog.text
 
 
 def test_scheduled_job_runs_through_worker_cycle(db):
