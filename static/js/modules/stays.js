@@ -23,6 +23,7 @@ import { renderMine } from './stays_mine.js';
 import { guestPickContent } from '../ui/guest_picker.js';
 import { openBoardFamily } from './stays_family_canvas.js';
 import { renderFamilyTree } from './stays_family.js';
+import { reservationEditLeasePath } from './stays_edit_lease.js';
 import {
   STAYS_COMPANION, openCoverageForm, openGroupForm, openGuestCard, openReservationForm, openStatusForm, openTransferForm,
   relativesView,
@@ -731,21 +732,76 @@ function staysEscortTitle(card) {
 }
 
 /* ─────────────── Карточка брони ─────────────── */
+function bindReservationEditor(dialog, rid, openEditor, openTransfer) {
+  const edit = $('#rc-edit', dialog);
+  if (!edit) return;
+  const transfers = $$('[data-move-seg]', dialog);
+  const actions = [edit, ...transfers, ...$$('#rc-group, #rc-status', dialog)];
+  const status = $('#rc-editor', dialog);
+  const source = dialog.firstElementChild;
+  const current = () => source.isConnected && !source.closest('[inert]');
+  let editor, timer;
+  let opening = false, revision = 0;
+  const update = () => {
+    const focusedAction = actions.includes(document.activeElement);
+    actions.forEach(button => { button.disabled = !!editor; });
+    status.textContent = editor ? `Бронь редактирует ${editor}. Карточка доступна для просмотра.` : '';
+    if (editor && focusedAction) status.focus({ preventScroll: true });
+  };
+  const refresh = async () => {
+    const started = ++revision;
+    try {
+      const { editor: owner } = await api(reservationEditLeasePath(rid), { silent: true });
+      if (started === revision) editor = owner;
+    } catch { /* При сбое сохраняем последнее известное состояние; вход в правку проверит сервер. */ }
+    if (started !== revision || !source.isConnected) return;
+    update();
+    if (editor) timer = setTimeout(refresh, 3_000);
+  };
+  const open = async action => {
+    if (editor || opening) return;
+    opening = true;
+    revision++;
+    try {
+      await action(current);
+    } catch (error) {
+      if (!current()) return;
+      if (error.payload?.edit_lease) {
+        editor = error.payload.editor;
+      } else toast(error.message, 'err');
+    } finally {
+      opening = false;
+      if (source.isConnected) {
+        update();
+        void refresh();
+      }
+    }
+  };
+  edit.onclick = () => open(openEditor);
+  transfers.forEach(button => {
+    button.onclick = () => open(isCurrent => openTransfer(Number(button.dataset.moveSeg), isCurrent));
+  });
+  void refresh();
+  return () => clearTimeout(timer);
+}
+
+const reservationEditorStatus = () => html`<div id="rc-editor" class="muted" role="status" tabindex="-1"></div>`;
+
 export function openOwnReservationCard(r, { returnFocusTo, detail, onChanged } = {}) {
   const edit = !!onChanged && (can('stays.edit') || can('stays.mine_res_edit'));
+  let stopWatching;
   openModal({
     title: `Бронь ${r.number || '#' + r.reservation_id}`,
     subtitle: `${r.unit || 'Без объекта'} · ${dateRu(r.check_in)}–${dateRu(r.check_out)}`,
     returnFocusTo,
-    body: html`<p>${r.guests.map(guest => guest.name).join(', ') || 'Состав гостей пока не указан'}</p>
+    onClose: () => stopWatching?.(),
+    body: html`${edit ? reservationEditorStatus() : nothing}<p>${r.guests.map(guest => guest.name).join(', ') || 'Состав гостей пока не указан'}</p>
       ${detail ? html`<p>${detail}</p>` : nothing}`,
     footer: edit ? html`<button type="button" id="rc-edit" class="btn btn-primary">Изменить</button>` : nothing,
     onMount(dialog) {
-      const source = dialog.firstElementChild;
-      const current = () => source.isConnected && !source.closest('[inert]');
-      if (edit) $('#rc-edit', dialog).onclick = () => openReservationForm(r.reservation_id, {
-        mine: !can('stays.edit'), onSaved: onChanged, isCurrent: current,
-      }).catch(err => { if (current()) toast(err.message, 'err'); });
+      stopWatching = bindReservationEditor(dialog, r.reservation_id, isCurrent => openReservationForm(r.reservation_id, {
+        mine: !can('stays.edit'), onSaved: onChanged, isCurrent,
+      }));
     },
   });
 }
@@ -758,17 +814,21 @@ export async function openReservationCard(rid, onChanged, { isCurrent = () => tr
   /* батлер в своей брони (card.mine): карточки гостей (stays.mine) и «Изменить» (stays.mine_res_edit) —
      как в «Моих гостях»; назначения, статус и совместное проживание — только stays.edit / stays.assign */
   const guestCard = can('stays.guests') || (card.mine && can('stays.mine'));
-  const mineEdit = !can('stays.edit') && card.mine && can('stays.mine_res_edit');
+  const fullEdit = can('stays.edit');
+  const mineEdit = !fullEdit && card.mine && can('stays.mine_res_edit');
   const diffText = diff => Object.entries(diff || {}).map(([k, [a, b]], i) =>
     html`${i ? html`<br>` : nothing}${k}: ${JSON.stringify(a)} → ${JSON.stringify(b)}`);
   const relatives = relativesView;
+  let stopWatching;
   openModal({
     title: `Бронь ${card.number || '#' + card.id}`, wide: true, returnFocusTo,
     subtitle: `${card.status_title} · ${dateRu(card.check_in)}–${dateRu(card.check_out)}`,
-    body: html`${card.upgrade ? html`<p><span class="badge muted">${card.upgrade}</span></p>` : nothing}
+    onClose: () => stopWatching?.(),
+    body: html`${fullEdit || mineEdit ? reservationEditorStatus() : nothing}
+      ${card.upgrade ? html`<p><span class="badge muted">${card.upgrade}</span></p>` : nothing}
       <div class="grid-2">
         <div><h4>Объекты</h4>${card.segments.map(s => html`<div>${dateRu(s.start)}–${dateRu(s.end)}: <b>${s.unit || 'без объекта'}</b>
-          ${can('stays.edit') ? html`<button class="btn btn-sm btn-ghost" data-move-seg=${s.index}>Перенести</button>` : nothing}</div>`)}
+          ${fullEdit ? html`<button class="btn btn-sm btn-ghost" data-move-seg=${s.index}>Перенести</button>` : nothing}</div>`)}
           ${card.pref ? html`<div class="muted" data-pref-status=${card.pref.met ? 'met' : card.pref.partial ? 'partial' : card.pref.met === null ? 'none' : 'unmet'}>${card.pref.title}</div>` : nothing}</div>
         <div><h4>Гости</h4>${card.occupants.length ? card.occupants.map(o => html`<div>${staysGuestMarkView(o.special)}${o.guest}${o.role === 'main' ? staysCodeTagView(card.vip_code?.code) : nothing}
           <span class="muted">${role[o.role]} · ${dateRu(o.date_from)}–${dateRu(o.date_to)}</span>${relatives(o.relatives)}
@@ -787,18 +847,14 @@ export async function openReservationCard(rid, onChanged, { isCurrent = () => tr
         <div class="muted">${diffText(h.diff)}</div></div>`) : html`<span class="muted">записей нет</span>`}</div>`,
     footer: html`<button class="btn btn-ghost" data-close>Закрыть</button>
       ${can('stays.assign') && card.status !== 'cancelled' && card.status !== 'no_show' ? html`<button class="btn" id="rc-assign">Назначить батлеров</button>` : nothing}
-      ${can('stays.edit') ? html`<button class="btn" id="rc-group">Совместное проживание…</button>
+      ${fullEdit ? html`<button class="btn" id="rc-group">Совместное проживание…</button>
         <button class="btn" id="rc-status">Статус…</button><button class="btn btn-primary" id="rc-edit">Изменить</button>` : nothing}
       ${mineEdit ? html`<button class="btn btn-primary" id="rc-edit">Изменить</button>` : nothing}`,
     onMount(m) {
       $('[data-close]', m).onclick = closeModal;
-      const edit = $('#rc-edit', m);
-      if (edit) {
-        const source = m.firstElementChild;
-        const current = () => source.isConnected && !source.closest('[inert]');
-        edit.onclick = () => openReservationForm(rid, { mine: mineEdit, onSaved: onChanged, isCurrent: current })
-          .catch(err => { if (current()) toast(err.message, 'err'); });
-      }
+      stopWatching = bindReservationEditor(m, rid,
+        isCurrent => openReservationForm(rid, { mine: mineEdit, onSaved: onChanged, isCurrent }),
+        (segment, isCurrent) => openTransferForm(rid, segment, onChanged, isCurrent));
       const assign = $('#rc-assign', m);
       if (assign) assign.onclick = () => openCoverageForm(card, onChanged);
       const st = $('#rc-status', m);
@@ -826,7 +882,6 @@ export async function openReservationCard(rid, onChanged, { isCurrent = () => tr
       });
       const grp = $('#rc-group', m);
       if (grp) grp.onclick = () => openGroupForm(card, onChanged);
-      $$('[data-move-seg]', m).forEach(b => { b.onclick = () => openTransferForm(rid, Number(b.dataset.moveSeg), onChanged); });
     },
   });
 }
