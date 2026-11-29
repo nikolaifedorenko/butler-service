@@ -8799,6 +8799,10 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "special": {
             "title": "Special",
             "type": "boolean"
@@ -8834,6 +8838,7 @@
         },
         "required": [
           "id",
+          "revision",
           "last_name",
           "first_name",
           "middle_name",
@@ -9141,6 +9146,10 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "special": {
             "title": "Special",
             "type": "boolean"
@@ -9183,6 +9192,7 @@
         },
         "required": [
           "id",
+          "revision",
           "last_name",
           "first_name",
           "middle_name",
@@ -9797,7 +9807,7 @@
         "type": "object"
       },
       "GuestUpdateIn": {
-        "description": "Правка профиля: сменился код — update_reservations переносит его в текущие и будущие\nброни, где гость главный (§3.1); по умолчанию — да.",
+        "description": "Правка переданных полей профиля. Редакция защищает изменения из открытой формы.",
         "properties": {
           "birth_date": {
             "anyOf": [
@@ -9871,6 +9881,18 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
           "special": {
             "default": false,
             "title": "Special",
@@ -9901,9 +9923,6 @@
             "title": "Vip Code Id"
           }
         },
-        "required": [
-          "last_name"
-        ],
         "title": "GuestUpdateIn",
         "type": "object"
       },
@@ -12396,6 +12415,10 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "special": {
             "title": "Special",
             "type": "boolean"
@@ -12431,6 +12454,7 @@
         },
         "required": [
           "id",
+          "revision",
           "last_name",
           "first_name",
           "middle_name",
@@ -16993,6 +17017,10 @@
             "title": "Deleted",
             "type": "object"
           },
+          "detached_tasks": {
+            "title": "Detached Tasks",
+            "type": "integer"
+          },
           "loaded": {
             "additionalProperties": {
               "type": "integer"
@@ -17005,7 +17033,8 @@
           "backup",
           "backup_url",
           "deleted",
-          "loaded"
+          "loaded",
+          "detached_tasks"
         ],
         "title": "ResetOut",
         "type": "object"
@@ -17019,6 +17048,10 @@
             },
             "title": "Counts",
             "type": "object"
+          },
+          "detached_tasks": {
+            "title": "Detached Tasks",
+            "type": "integer"
           },
           "fingerprint": {
             "title": "Fingerprint",
@@ -17042,6 +17075,7 @@
         "required": [
           "counts",
           "will_load",
+          "detached_tasks",
           "warnings",
           "fingerprint"
         ],
@@ -34801,7 +34835,7 @@
         ]
       },
       "put": {
-        "description": "Правка профиля; смена кода переходит в текущие и будущие брони, где гость главный.",
+        "description": "Обновляет переданные поля профиля. Пустые коллекции очищают соответствующие поля.\n\nПередавайте revision из карточки. Если профиль изменился, сервер вернёт 409.\nСмена VIP-кода переходит в текущие и будущие брони, где гость главный.",
         "operationId": "update_guest_api_stays_guests__gid__put",
         "parameters": [
           {
@@ -34846,6 +34880,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "Профиль гостя изменился или правка требует права на овербукинг"
           },
           "422": {
             "content": {

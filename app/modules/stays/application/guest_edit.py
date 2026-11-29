@@ -13,9 +13,10 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transactional
-from app.core.errors import Forbidden, NotFound
+from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.permissions import has_perm
 from app.core.time import local_date
+from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application import guests
 from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.guest_forms import FormerIn, GuestIn, GuestUpdateIn, LinkIn, MergeIn, PrefsIn
@@ -28,7 +29,21 @@ from .previewed import run_previewed
 
 
 def _data(data: dict) -> dict:
-    return {**data, "special_dates": [{"date": d["date"].isoformat(), "what": d["what"]} for d in data["special_dates"]]}
+    if "special_dates" in data:
+        return {**data, "special_dates": [
+            {"date": d["date"].isoformat(), "what": d["what"]} for d in data["special_dates"]
+        ]}
+    return data
+
+
+class GuestRevisionConflict(Conflict):
+    def __init__(self) -> None:
+        super().__init__("Профиль гостя уже изменился. Ваши правки остались в форме. "
+                         "Скопируйте их и откройте профиль заново.")
+
+    @property
+    def detail(self) -> dict:
+        return {"message": self.message, "guest_revision": True}
 
 
 @transactional
@@ -54,17 +69,25 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
     """Правка профиля. Код сменился и ``update_reservations`` — той же операцией код переходит в
     текущие и будущие брони, где гость главный; предпросмотр показывает, что изменится (окно — от
     сегодня до самого позднего выезда этих броней). ``diff`` — только если код менялся."""
-    data = payload.model_dump(exclude={"update_reservations"})
-    g = db.get(Guest, gid)
+    data = payload.model_dump(exclude={"update_reservations", "revision"}, exclude_unset=True)
+    lock_module(db)
+    g = db.get(Guest, gid, populate_existing=True)
+    if g is None:
+        raise guests.GuestError("Гость не найден")
+    mine_mode = own_guest(db, principal, gid, "stays.edit")
+    current = guests.guest_dict(g, with_revision=True)
+    revision = current["revision"]
+    if payload.revision is not None and payload.revision != revision:
+        raise GuestRevisionConflict()
+    if mine_mode:
+        mine.check_guest_change(current, data)
+
     window = None
-    if g is not None:
-        if own_guest(db, principal, gid, "stays.edit"):
-            mine.check_guest_change(guests.guest_dict(g), data)
-        if payload.update_reservations and payload.vip_code_id != g.vip_code_id:
-            today = local_date()
-            ahead = reservations.main_reservations(db, gid, today)
-            if ahead:
-                window = (today, max(r.check_out for r in ahead) - dt.timedelta(days=1))
+    if payload.update_reservations and "vip_code_id" in data and data["vip_code_id"] != g.vip_code_id:
+        today = local_date()
+        ahead = reservations.main_reservations(db, gid, today)
+        if ahead:
+            window = (today, max(r.check_out for r in ahead) - dt.timedelta(days=1))
 
     def operation() -> dict:
         saved, before = guests.save_guest(db, _data(data), gid)
@@ -77,7 +100,10 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
                 audit(db, principal, "stays_reservation", f"reservation:{r.id}",
                       {"diff": {"vip_code_id": [was, r.vip_code_id]}})
                 done += 1
-        return {"guest": card(db, saved), "updated_reservations": done}
+        profile = card(db, saved)
+        if preview_only:
+            profile["revision"] = revision
+        return {"guest": profile, "updated_reservations": done}
 
     out = run_previewed(db, operation, preview_only=preview_only,
                         may_overbook="stays.overbook" in principal.gate_permissions,

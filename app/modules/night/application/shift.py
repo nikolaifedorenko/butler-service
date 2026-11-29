@@ -26,6 +26,8 @@ from ..adapters.orm import NightAreaSection, NightCheckItem, NightInterception, 
 from .night import current_shift_date, finalize_report, lock_report, report_dict, section_dict, shift_start
 from .night_export import render_night_report_docx
 
+_REPORT_SECTIONS = selectinload(NightReport.areas).selectinload(NightAreaSection.items)
+
 # ─────────────────────────── общие проверки ───────────────────────────
 
 def actor_name(principal: Principal) -> str:
@@ -36,7 +38,11 @@ def actor_name(principal: Principal) -> str:
 
 def get_report(db: Session, report_id: int, *, for_write: bool = False,
                with_areas: bool = False) -> NightReport:
-    rep = lock_report(db, report_id, with_areas=with_areas) if for_write else db.get(NightReport, report_id)
+    if for_write:
+        rep = lock_report(db, report_id, with_areas=with_areas)
+    else:
+        options = (_REPORT_SECTIONS,) if with_areas else ()
+        rep = db.get(NightReport, report_id, options=options)
     if rep is None:
         raise NotFound("Отчёт не найден")
     return rep
@@ -112,7 +118,7 @@ def current_report(db: Session) -> dict:
     """Отчёт текущей ночной смены. Чтение без записи: отчёт создаёт и закрывает фоновая
     синхронизация. Пока отчёта нет — пояснение, почему."""
     shift_d = current_shift_date()
-    rep = db.scalar(select(NightReport).where(NightReport.date == shift_d))
+    rep = db.scalar(select(NightReport).where(NightReport.date == shift_d).options(_REPORT_SECTIONS))
     if rep is not None:
         return {"available": True, "report": report_payload(db, rep)}
     if local_now() < shift_start(shift_d):
@@ -127,13 +133,13 @@ def current_report(db: Session) -> dict:
 def list_reports(db: Session, limit: int = 60) -> list[dict]:
     """Архив отчётов с итогами, новые первыми; пункты объектов в список не входят."""
     query = (select(NightReport)
-             .options(selectinload(NightReport.areas).selectinload(NightAreaSection.items))
+             .options(_REPORT_SECTIONS)
              .order_by(NightReport.date.desc()).limit(max(1, min(limit, 365))))
     return [report_dict(rep, with_items=False) for rep in db.scalars(query)]
 
 
 def report(db: Session, report_id: int) -> dict:
-    return report_payload(db, get_report(db, report_id))
+    return report_payload(db, get_report(db, report_id, with_areas=True))
 
 
 def cars_state(db: Session, report_id: int) -> dict:

@@ -17,9 +17,9 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import Result, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session, load_only, object_session
 
 from app.core.audit import audit
 from app.core.auth import Principal
@@ -154,9 +154,7 @@ def history_dict(h: CarHistory, photos: dict[int, list[dict]]) -> dict:
 
 
 def _assigned_name(car: Car) -> str:
-    """Имя закреплённого сотрудника (R6: вместо кросс-модульной
-    связи Car.assigned_employee — db.get по assigned_to из сессии объекта;
-    identity map делает повторные чтения в списке бесплатными)."""
+    """Имя закреплённого сотрудника для ответа с одним каром."""
     if not car.assigned_to:
         return ""
     sess = object_session(car)
@@ -164,7 +162,7 @@ def _assigned_name(car: Car) -> str:
     return _emp_label(emp) if emp else ""
 
 
-def car_dict(car: Car, *, extra: Optional[dict] = None) -> dict:
+def car_dict(car: Car, *, extra: Optional[dict] = None, assigned_name: Optional[str] = None) -> dict:
     data = {
         "id": car.id, "number": car.number, "status": car.status,
         "status_title": STATUS_TITLES.get(car.status, car.status),
@@ -175,7 +173,7 @@ def car_dict(car: Car, *, extra: Optional[dict] = None) -> dict:
         "has_key": bool(car.has_key),
         "holder_user_id": car.holder_user_id, "holder_name": car.holder_name or "",
         "assigned_to": car.assigned_to,
-        "assigned_name": _assigned_name(car),
+        "assigned_name": _assigned_name(car) if assigned_name is None else assigned_name,
         "note": car.note or "",
         "last_checked_at": local_iso(car.last_checked_at, "seconds"),
         "last_taken_at": local_iso(car.last_taken_at, "seconds"),
@@ -561,11 +559,19 @@ def meta(db: Session, principal: Principal) -> dict:
     }
 
 
+def _listed_cars(db: Session, *, include_inactive: bool = False) -> Result[Car, Employee | None]:
+    query = (select(Car, Employee).outerjoin(Employee, Employee.id == Car.assigned_to)
+             .options(load_only(Employee.short_name, Employee.full_name)).order_by(Car.number))
+    if not include_inactive:
+        query = query.where(Car.active.is_(True))
+    return db.execute(query)
+
+
 def park(db: Session, principal: Principal) -> dict:
     """Парк целиком. Отключённые кары видит только управление парком; me — кары пользователя."""
     can_manage = "cars.manage" in principal_permissions(db, principal)
-    cars = [car_dict(car) for car in db.scalars(select(Car).order_by(Car.number))
-            if car.active or can_manage]
+    cars = [car_dict(car, assigned_name=_emp_label(emp))
+            for car, emp in _listed_cars(db, include_inactive=can_manage)]
     mine = None
     if principal.employee is not None:
         free = find_free_car(db, principal.employee.id)
@@ -604,9 +610,10 @@ def night_cars_state(db: Session, report) -> dict:
         checked.setdefault(check.car_id, check)
     pmap = photos_of(db, "car_check", [c.id for c in checked.values()])
     out = []
-    for car in db.scalars(select(Car).where(Car.active.is_(True)).order_by(Car.number)):
+    for car, emp in _listed_cars(db):
         ch = checked.get(car.id)
-        entry: dict[str, Any] = {"car": car_dict(car), "checked": ch is not None, "check": None}
+        entry: dict[str, Any] = {"car": car_dict(car, assigned_name=_emp_label(emp)),
+                                 "checked": ch is not None, "check": None}
         if ch is not None:
             entry["check"] = {
                 "id": ch.id, "found": bool(ch.found), "location": ch.location or "",

@@ -823,6 +823,8 @@ function openFundUpload(data, onDone) {
         const list = (pairs, counts) => pairs.map(([k, t]) => `${counts[k] ?? 0} ${t}`).join(', ');
         render(html`<div class="sp-head">Будет удалено</div><div>${list(FUND_RESET_COUNTS, p.counts)}</div>
           <div class="sp-head">Будет загружено</div><div>${list(FUND_LOAD_COUNTS, p.will_load)}</div>
+          ${p.detached_tasks > 0 ? html`<div class="sp-warn">Задачи останутся. Количество задач,
+            которые потеряют связь с гостем или бронью — ${p.detached_tasks}. Прежние связи будут в листе «Связи задач».</div>` : nothing}
           ${p.warnings.map(w => html`<div class="sp-warn">${w}</div>`)}
           ${fieldRow('Для замены введите слово ЗАМЕНИТЬ', textInput('fu-word'))}`, out());
         $('#fu-word', m).oninput = sync;
