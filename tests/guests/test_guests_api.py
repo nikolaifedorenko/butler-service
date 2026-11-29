@@ -550,8 +550,10 @@ def test_profile_code_updates_current_and_future_only(manager_role_client, manag
     # в журнале брони — «было → стало»
     card = manager_client.get(f"{API}/reservations/{future['id']}/history").json()
     assert any(h["diff"].get("vip_code_id") == [None, code["id"]] for h in card)
+    unchanged = _put(manager_client, g, note="Правка без изменения кода").json()
+    assert unchanged["updated_reservations"] == 0 and _code_of(manager_client, now) == code["id"]
     # снятие кода — тоже смена: брони возвращаются к «без кода»
-    again = _put(manager_client, g, special=True).json()
+    again = _put(manager_client, g, special=True, vip_code_id=None).json()
     assert again["updated_reservations"] == 2 and _code_of(manager_client, now) is None
     # тот же код повторно — ничего не меняется
     assert _put(manager_client, g, special=True).json()["updated_reservations"] == 0

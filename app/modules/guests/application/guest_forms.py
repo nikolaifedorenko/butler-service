@@ -31,8 +31,9 @@ class GuestIn(BaseModel):
 
 
 class GuestUpdateIn(GuestIn):
-    """Правка профиля: сменился код — update_reservations переносит его в текущие и будущие
-    брони, где гость главный (§3.1); по умолчанию — да."""
+    """Правка переданных полей профиля. Редакция защищает изменения из открытой формы."""
+    last_name: str = Field(default_factory=str, min_length=1, max_length=80)
+    revision: Optional[str] = Field(None, pattern=r"^[0-9a-f]{64}$")
     update_reservations: bool = True
 
 

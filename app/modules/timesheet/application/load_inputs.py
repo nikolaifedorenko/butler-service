@@ -17,9 +17,9 @@ from ..domain.types.entities import (
     Period,
     Shift,
 )
+from .calendar_periods import is_first_period, previous_period
 from .context import EnginePorts
 from .employment import require_effective
-from .months import is_first_period, previous_period
 
 
 @dataclass(frozen=True)

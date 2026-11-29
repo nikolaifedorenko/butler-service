@@ -29,6 +29,28 @@ test('журнал отметок: таблица месяца, фильтр п�
   expect(errors).toEqual([]);
 });
 
+test('журнал отметок: забытые приход и уход отправляются одним запросом', async ({ page }) => {
+  await login(page, 'admin');
+  await page.evaluate(() => window.navigate('marks'));
+  await page.locator('#mk-journal #pj-add').click();
+  const modal = page.locator('#modal');
+  await expect(modal.locator('#pf-end')).toBeHidden();
+  await modal.locator('#pf-kind').selectOption({ label: 'Пришёл и ушёл' });
+  await expect(modal.locator('#pf-end')).toBeVisible();
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const ts = `${yesterday}T08:00`;
+  const endTs = `${yesterday}T19:00`;
+  await modal.locator('#pf-ts').fill(ts);
+  await modal.locator('#pf-end').fill(endTs);
+  await page.route('**/api/punches/backfill-session', route => route.fulfill({
+    json: { message: 'Отмечены приход и уход', warnings: [] },
+  }));
+  const submitted = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/punches/backfill-session'));
+  await modal.locator('[data-save]').click();
+  expect((await submitted).postDataJSON()).toMatchObject({ ts, end_ts: endTs });
+  await expect(page.locator('#modal-backdrop')).toBeHidden();
+});
+
 test('Управленческий Табель: таблица, период, закрытие «всё или ничего» с перечнем проблем', async ({ page }) => {
   const errors = watchErrors(page);
   await login(page, 'admin');

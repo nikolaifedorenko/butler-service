@@ -79,10 +79,10 @@ def world(db, today):
 
 
 def _later(db, edit) -> int:
-    """Опубликовать позднюю версию с L: edit(rev) правит её черновик."""
+    """Опубликовать позднюю версию с L: edit(draft_id, rev) правит её черновик."""
     d = fd.open_draft(db, L, None)
-    edit(d.rev)
-    return fp.publish(db, None).version.id
+    edit(d.id, d.rev)
+    return fp.publish(db, None, d.id, d.rev).version.id
 
 
 def _unit(db, day, uid):
@@ -90,10 +90,10 @@ def _unit(db, day, uid):
 
 
 def test_propagate_untouched_field(db, world):
-    _later(db, lambda rev: fd.save_unit(db, rev, {"floor": "5"}, world["u2"]))
+    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
     d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.rev, {"floor": "7"}, world["u1"])
-    res = fp.publish(db, None)
+    fd.save_unit(db, d.id, d.rev, {"floor": "7"}, world["u1"])
+    res = fp.publish(db, None, d.id, d.rev)
     assert _unit(db, L, world["u1"]).floor == "7"               # поздняя версия поле не меняла
     assert _unit(db, L, world["u2"]).floor == "5"               # её собственная правка на месте
     assert [(p["entity"], p["id"], p["field"], p["valid_from"]) for p in res.propagated] == [
@@ -102,10 +102,10 @@ def test_propagate_untouched_field(db, world):
 
 
 def test_propagate_keeps_later_own_change(db, world):
-    _later(db, lambda rev: fd.save_unit(db, rev, {"floor": "9", "label": "4103"}, world["u1"]))
+    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "9", "label": "4103"}, world["u1"]))
     d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.rev, {"floor": "7", "category_id": world["b"]}, world["u1"])
-    res = fp.publish(db, None)
+    fd.save_unit(db, d.id, d.rev, {"floor": "7", "category_id": world["b"]}, world["u1"])
+    res = fp.publish(db, None, d.id, d.rev)
     later = _unit(db, L, world["u1"])
     assert (later.floor, later.label, later.category_id) == ("9", "4103", world["b"])
     assert _unit(db, D, world["u1"]).floor == "7"
@@ -114,11 +114,11 @@ def test_propagate_keeps_later_own_change(db, world):
 
 
 def test_propagate_label_conflict_skipped(db, world):
-    _later(db, lambda rev: fd.save_unit(db, rev, {"label": "5001", "category_id": world["a"]}, None))
+    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"label": "5001", "category_id": world["a"]}, None))
     d = fd.open_draft(db, D, None)
-    taken = fd.save_unit(db, d.rev, {"label": "5001", "category_id": world["a"]}, None)
-    free = fd.save_unit(db, d.rev, {"label": "5002", "category_id": world["a"], "flags": [world["flag"]]}, None)
-    res = fp.publish(db, None)
+    taken = fd.save_unit(db, d.id, d.rev, {"label": "5001", "category_id": world["a"]}, None)
+    free = fd.save_unit(db, d.id, d.rev, {"label": "5002", "category_id": world["a"], "flags": [world["flag"]]}, None)
+    res = fp.publish(db, None, d.id, d.rev)
     later = fund_on(db, L)
     assert taken not in later.units and free in later.units
     assert later.units[free].flags == {world["flag"]}
@@ -131,26 +131,26 @@ def test_propagate_label_conflict_skipped(db, world):
 def test_propagate_retire_and_flag(db, world):
     """Выведенный в черновике объект выводится из поздней версии, если она его не меняла;
     снятый флаг снимается и там."""
-    _later(db, lambda rev: fd.save_unit(db, rev, {"floor": "5"}, world["u2"]))
+    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
     d = fd.open_draft(db, D, None)
-    fd.set_flag(db, d.rev, world["flag"], [world["u1"]], False)
-    fd.retire_unit(db, d.rev, world["u2"])
-    res = fp.publish(db, None)
+    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u1"]], False)
+    fd.retire_unit(db, d.id, d.rev, world["u2"])
+    res = fp.publish(db, None, d.id, d.rev)
     assert _unit(db, L, world["u1"]).flags == set()
     assert _unit(db, L, world["u2"]) is not None                # поздняя версия меняла объект — оставлен
     assert [(k["id"], k["field"]) for k in res.kept] == [(world["u2"], None)]
 
     d = fd.open_draft(db, D, None)                              # объект, который поздняя версия не меняла
-    fd.retire_unit(db, d.rev, world["u1"])
-    fp.publish(db, None)
+    fd.retire_unit(db, d.id, d.rev, world["u1"])
+    fp.publish(db, None, d.id, d.rev)
     assert _unit(db, L, world["u1"]) is None
 
 
 def test_propagate_false_leaves_later_versions(db, world):
-    _later(db, lambda rev: fd.save_unit(db, rev, {"floor": "5"}, world["u2"]))
+    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
     d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.rev, {"floor": "7"}, world["u1"])
-    res = fp.publish(db, None, propagate=False)
+    fd.save_unit(db, d.id, d.rev, {"floor": "7"}, world["u1"])
+    res = fp.publish(db, None, d.id, d.rev, propagate=False)
     assert _unit(db, L, world["u1"]).floor == "4"
     assert _unit(db, D, world["u1"]).floor == "7"
     assert res.propagated == res.kept == res.skipped == []
@@ -158,23 +158,23 @@ def test_propagate_false_leaves_later_versions(db, world):
 
 def test_move_draft_across_later_version_409(db, world):
     """Сдвиг даты черновика за другую версию сменил бы базу — 409; внутри интервала базы — можно."""
-    _later(db, lambda rev: fd.save_unit(db, rev, {"floor": "5"}, world["u2"]))
+    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
     d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.rev, {"floor": "7"}, world["u1"])
+    fd.save_unit(db, d.id, d.rev, {"floor": "7"}, world["u1"])
     with pytest.raises(FundConflict, match="между датами есть другая версия"):
-        fd.move_draft_date(db, d.rev, L + dt.timedelta(days=1))
-    fd.move_draft_date(db, d.rev, D + dt.timedelta(days=10))      # та же база V0
+        fd.move_draft_date(db, d.id, d.rev, L + dt.timedelta(days=1))
+    fd.move_draft_date(db, d.id, d.rev, D + dt.timedelta(days=10))      # та же база V0
     assert fd.current_draft(db).valid_from == D + dt.timedelta(days=10)
 
 
 def test_move_same_date_draft_before_its_version_409(db, world):
     """Черновик на дату поздней версии (её замена) нельзя увести раньше неё: база стала бы другой."""
-    _later(db, lambda rev: None)
+    _later(db, lambda draft_id, rev: None)
     d = fd.open_draft(db, L, None)
     with pytest.raises(FundConflict, match="между датами"):
-        fd.move_draft_date(db, d.rev, D)
-    fd.move_draft_date(db, d.rev, L + dt.timedelta(days=3))
-    fp.publish(db, None)
+        fd.move_draft_date(db, d.id, d.rev, D)
+    fd.move_draft_date(db, d.id, d.rev, L + dt.timedelta(days=3))
+    fp.publish(db, None, d.id, d.rev)
 
 
 # ── предпросмотр и перевод броней (через API) ──────────────────────────────
@@ -206,10 +206,10 @@ def _connect_split(setup, mgr):
     assert opened.status_code == 200, opened.text
     k1 = conn["units"][0]["id"]
     split = setup.post(f"{API}/fund/draft/units/{k1}/split", json={
-        "rev": opened.json()["rev"], "parts": [{"label": conn["code"] + "-a", "category_id": dlx["id"]},
+        "draft_id": opened.json()["id"], "rev": opened.json()["rev"], "parts": [{"label": conn["code"] + "-a", "category_id": dlx["id"]},
                                                {"label": conn["code"] + "-b", "category_id": dlx["id"]}]})
     assert split.status_code == 200, split.text
-    return conn, dlx, (r1, r2, live), split.json()["rev"]
+    return conn, dlx, (r1, r2, live), opened.json()["id"], split.json()["rev"]
 
 
 def _publish(c, body, preview: bool):
@@ -220,8 +220,8 @@ def _publish(c, body, preview: bool):
 
 def test_preview_lists_unassigned_after_connect_split(manager_role_client, manager_client, today, db):
     today(TODAY)
-    conn, dlx, (r1, r2, _), rev = _connect_split(manager_role_client, manager_client)
-    out = _publish(manager_role_client, {"rev": rev}, preview=True)
+    conn, dlx, (r1, r2, _), draft_id, rev = _connect_split(manager_role_client, manager_client)
+    out = _publish(manager_role_client, {"draft_id": draft_id, "rev": rev}, preview=True)
     assert out["preview"] is True
     res = out["result"]
     unassigned = res["affected"]["unassigned"]
@@ -235,8 +235,8 @@ def test_preview_lists_unassigned_after_connect_split(manager_role_client, manag
 
 def test_preview_equals_publish(manager_role_client, manager_client, today, db):
     today(TODAY)
-    conn, dlx, (r1, r2, _), rev = _connect_split(manager_role_client, manager_client)
-    body = {"rev": rev, "propagate": True, "transfers": [{"reservation_id": r2["id"], "category_id": dlx["id"]}]}
+    conn, dlx, (r1, r2, _), draft_id, rev = _connect_split(manager_role_client, manager_client)
+    body = {"draft_id": draft_id, "rev": rev, "propagate": True, "transfers": [{"reservation_id": r2["id"], "category_id": dlx["id"]}]}
     pv = _publish(manager_role_client, body, preview=True)
     sv = _publish(manager_role_client, body, preview=False)
     assert pv["preview"] is True and sv["preview"] is False
@@ -246,17 +246,17 @@ def test_preview_equals_publish(manager_role_client, manager_client, today, db):
 
 def test_preview_leaves_db_clean(manager_role_client, manager_client, today, db):
     today(TODAY)
-    conn, dlx, (r1, r2, _), rev = _connect_split(manager_role_client, manager_client)
+    conn, dlx, (r1, r2, _), draft_id, rev = _connect_split(manager_role_client, manager_client)
     before = dump(db)
-    _publish(manager_role_client, {"rev": rev, "transfers": [{"reservation_id": r1["id"],
+    _publish(manager_role_client, {"draft_id": draft_id, "rev": rev, "transfers": [{"reservation_id": r1["id"],
                                                               "category_id": dlx["id"]}]}, preview=True)
     assert dump(db) == before                                    # ни фонда, ни броней, ни журнала
 
 
 def test_publish_preview_stale_rev_409(manager_role_client, manager_client, today):
     today(TODAY)
-    *_, rev = _connect_split(manager_role_client, manager_client)
-    resp = manager_role_client.post(f"{API}/fund/draft/publish", params={"preview": 1}, json={"rev": rev - 1})
+    *_, draft_id, rev = _connect_split(manager_role_client, manager_client)
+    resp = manager_role_client.post(f"{API}/fund/draft/publish", params={"preview": 1}, json={"draft_id": draft_id, "rev": rev - 1})
     assert resp.status_code == 409
 
 
@@ -282,13 +282,13 @@ def test_publish_new_overbooking_without_perm(manager_role_client, manager_clien
     """Публикация, после которой бронь остаётся без объекта, без права «Овербукинг»: предпросмотр —
     200 с overbook_refused и списком affected; сохранение — 409, черновик не опубликован."""
     today(TODAY)
-    conn, dlx, (r1, r2, _), rev = _connect_split(manager_role_client, manager_client)
-    pv = setup_no_overbook_client.post(f"{API}/fund/draft/publish", params={"preview": 1}, json={"rev": rev})
+    conn, dlx, (r1, r2, _), draft_id, rev = _connect_split(manager_role_client, manager_client)
+    pv = setup_no_overbook_client.post(f"{API}/fund/draft/publish", params={"preview": 1}, json={"draft_id": draft_id, "rev": rev})
     assert pv.status_code == 200, pv.text
     out = pv.json()
     assert out["overbook_refused"].startswith("Нет объекта: Бронь ")
     assert [w["reservation_id"] for w in out["result"]["affected"]["unassigned"]] in ([r1["id"]], [r2["id"]])
-    sv = setup_no_overbook_client.post(f"{API}/fund/draft/publish", json={"rev": rev})
+    sv = setup_no_overbook_client.post(f"{API}/fund/draft/publish", json={"draft_id": draft_id, "rev": rev})
     assert sv.status_code == 409 and sv.json()["detail"]["message"] == out["overbook_refused"]
     db.expire_all()
     assert fd.current_draft(db) is not None
@@ -302,8 +302,8 @@ def _journal(db, rid: int) -> list[dict]:
 
 def test_transfer_whole_reservation(manager_role_client, manager_client, today, db):
     today(TODAY)
-    conn, dlx, (r1, r2, _), rev = _connect_split(manager_role_client, manager_client)
-    out = _publish(manager_role_client, {"rev": rev, "transfers": [{"reservation_id": r1["id"],
+    conn, dlx, (r1, r2, _), draft_id, rev = _connect_split(manager_role_client, manager_client)
+    out = _publish(manager_role_client, {"draft_id": draft_id, "rev": rev, "transfers": [{"reservation_id": r1["id"],
                                                                     "category_id": dlx["id"]}]}, preview=False)
     db.expire_all()
     r = db.get(Reservation, r1["id"])
@@ -320,7 +320,7 @@ def test_transfer_live_reservation_adds_move(manager_role_client, manager_client
     live = create_res(manager_client, conn, "2036-01-29", "2036-02-06")
     opened = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": DAY})
     assert opened.status_code == 200, opened.text
-    out = _publish(manager_role_client, {"rev": opened.json()["rev"], "transfers": [
+    out = _publish(manager_role_client, {"draft_id": opened.json()["id"], "rev": opened.json()["rev"], "transfers": [
         {"reservation_id": live["id"], "category_id": dlx["id"]}]}, preview=False)
     assert out["preview"] is False
     db.expire_all()
@@ -333,9 +333,9 @@ def test_transfer_live_reservation_adds_move(manager_role_client, manager_client
 
 def test_transfer_reservation_ended_before_day_422(manager_role_client, manager_client, today):
     today(TODAY)
-    conn, dlx, (_, _, live), rev = _connect_split(manager_role_client, manager_client)
+    conn, dlx, (_, _, live), draft_id, rev = _connect_split(manager_role_client, manager_client)
     resp = manager_role_client.post(f"{API}/fund/draft/publish", json={
-        "rev": rev, "transfers": [{"reservation_id": live["id"], "category_id": dlx["id"]}]})
+        "draft_id": draft_id, "rev": rev, "transfers": [{"reservation_id": live["id"], "category_id": dlx["id"]}]})
     assert resp.status_code == 422
 
 
@@ -348,7 +348,7 @@ def test_transfer_group_journals_every_member(manager_role_client, manager_clien
     b = create_res(manager_client, conn, "2036-02-05", "2036-02-08", group_id=gid)
     opened = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": DAY})
     assert opened.status_code == 200, opened.text
-    _publish(manager_role_client, {"rev": opened.json()["rev"], "transfers": [
+    _publish(manager_role_client, {"draft_id": opened.json()["id"], "rev": opened.json()["rev"], "transfers": [
         {"reservation_id": a["id"], "category_id": dlx["id"]}]}, preview=False)
     db.expire_all()
     for rid in (a["id"], b["id"]):
@@ -359,14 +359,14 @@ def test_transfer_group_journals_every_member(manager_role_client, manager_clien
 # ── предпросмотр: части «до/после» сравниваются по покрытию, а не по индексу ──
 
 
-def _draft_floor(setup, unit_id: int, cat: dict, label: str, valid_from: str = DAY) -> int:
+def _draft_floor(setup, unit_id: int, cat: dict, label: str, valid_from: str = DAY) -> tuple[int, int]:
     """Черновик с valid_from, где у объекта меняется только этаж (на размещение не влияет)."""
     opened = setup.post(f"{API}/fund/draft", json={"valid_from": valid_from})
     assert opened.status_code == 200, opened.text
     r = setup.put(f"{API}/fund/draft/units/{unit_id}", json={
-        "rev": opened.json()["rev"], "label": label, "category_id": cat["id"], "floor": "9"})
+        "draft_id": opened.json()["id"], "rev": opened.json()["rev"], "label": label, "category_id": cat["id"], "floor": "9"})
     assert r.status_code == 200, r.text
-    return r.json()["rev"]
+    return opened.json()["id"], r.json()["rev"]
 
 
 def _moved_of(out: dict, rid: int) -> list[dict]:
@@ -379,8 +379,8 @@ def test_preview_pinned_booking_across_new_boundary_not_moved(manager_role_clien
     pin = cat["units"][1]
     r = create_res(manager_client, cat, "2036-01-28", "2036-02-06", pins={"0": pin["id"]})
     assert r["segments"][0]["unit_id"] == pin["id"]
-    rev = _draft_floor(manager_role_client, cat["units"][0]["id"], cat, cat["units"][0]["label"])
-    out = _publish(manager_role_client, {"rev": rev}, preview=True)
+    draft_id, rev = _draft_floor(manager_role_client, cat["units"][0]["id"], cat, cat["units"][0]["label"])
+    out = _publish(manager_role_client, {"draft_id": draft_id, "rev": rev}, preview=True)
     assert _moved_of(out, r["id"]) == []
 
 
@@ -389,11 +389,11 @@ def test_preview_booking_across_new_and_later_boundary_not_moved(manager_role_cl
     cat = make_category(manager_role_client, n_units=2)
     u0, u1 = cat["units"]
     # поздняя версия с 15.02 уже есть: части после неё сдвинули бы индекс при новой границе 01.02
-    rev = _draft_floor(manager_role_client, u1["id"], cat, u1["label"], valid_from="2036-02-15")
-    _publish(manager_role_client, {"rev": rev}, preview=False)
+    draft_id, rev = _draft_floor(manager_role_client, u1["id"], cat, u1["label"], valid_from="2036-02-15")
+    _publish(manager_role_client, {"draft_id": draft_id, "rev": rev}, preview=False)
     r = create_res(manager_client, cat, "2036-01-28", "2036-02-20")
-    rev = _draft_floor(manager_role_client, u1["id"], cat, u1["label"] + "x")
-    out = _publish(manager_role_client, {"rev": rev}, preview=True)
+    draft_id, rev = _draft_floor(manager_role_client, u1["id"], cat, u1["label"] + "x")
+    out = _publish(manager_role_client, {"draft_id": draft_id, "rev": rev}, preview=True)
     assert _moved_of(out, r["id"]) == [], _moved_of(out, r["id"])
 
 
@@ -406,9 +406,9 @@ def test_preview_real_unit_change_at_boundary_one_row(manager_role_client, manag
     other = u1["id"] if was == u0["id"] else u0["id"]
     opened = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": DAY})
     assert opened.status_code == 200, opened.text
-    gone = manager_role_client.delete(f"{API}/fund/draft/units/{was}", params={"rev": opened.json()["rev"]})
+    gone = manager_role_client.delete(f"{API}/fund/draft/units/{was}", params={"draft_id": opened.json()["id"], "rev": opened.json()["rev"]})
     assert gone.status_code == 200, gone.text
-    out = _publish(manager_role_client, {"rev": gone.json()["rev"]}, preview=True)
+    out = _publish(manager_role_client, {"draft_id": opened.json()["id"], "rev": gone.json()["rev"]}, preview=True)
     rows = _moved_of(out, r["id"])
     assert len(rows) == 1, rows
     assert rows[0]["from_unit"] == was and rows[0]["to_unit"] == other and rows[0]["since"] == DAY
@@ -426,18 +426,18 @@ def test_delete_future_version_overbook_check(manager_role_client, manager_clien
                    ("POST", "units", {"label": cat["code"] + "-2052", "category_id": cat["id"]}))["result"]["version"]["id"]
     create_res(manager_client, cat, "2052-01-05", "2052-01-07")
     create_res(manager_client, cat, "2052-01-05", "2052-01-07")
-    pv = setup_no_overbook_client.delete(f"{API}/fund/versions/{vid}", params={"preview": 1})
+    pv = setup_no_overbook_client.delete(f"{API}/fund/versions/{vid}", params={"published": 1, "preview": 1})
     assert pv.status_code == 200, pv.text
     assert pv.json()["preview"] is True and pv.json()["overbook_refused"].startswith("Нет объекта: Бронь ")
     assert "overbooked" in {w["kind"] for w in pv.json()["diff"]["warnings_added"]}
     db.expire_all()
     assert db.get(FundVersion, vid) is not None
-    sv = setup_no_overbook_client.delete(f"{API}/fund/versions/{vid}")
+    sv = setup_no_overbook_client.delete(f"{API}/fund/versions/{vid}", params={"published": 1})
     assert sv.status_code == 409 and sv.json()["detail"]["overbook"] is True
     assert sv.json()["detail"]["message"] == pv.json()["overbook_refused"]
     db.expire_all()
     assert db.get(FundVersion, vid) is not None
-    ok = manager_role_client.delete(f"{API}/fund/versions/{vid}")
+    ok = manager_role_client.delete(f"{API}/fund/versions/{vid}", params={"published": 1})
     assert ok.status_code == 200 and ok.json()["diff"] == pv.json()["diff"]
     db.expire_all()
     assert db.get(FundVersion, vid) is None

@@ -181,9 +181,9 @@ def seed_connect_split(db: Session) -> None:
     connect = next(u.id for u in snap.units.values() if u.label == "12134")
     dlx_id = next(c.id for c in snap.categories.values() if c.code == "DLX")
     draft = fund_drafts.open_draft(db, local_date() + dt.timedelta(days=14), None, "Деление коннекта 12134")
-    fund_drafts.split_unit(db, draft.rev, connect, [{"label": "1213", "category_id": dlx_id},
+    fund_drafts.split_unit(db, draft.id, draft.rev, connect, [{"label": "1213", "category_id": dlx_id},
                                                      {"label": "1214", "category_id": dlx_id}])
-    fund_publish.publish(db, None, draft.rev)
+    fund_publish.publish(db, None, draft.id, draft.rev)
 
 
 # VIP-коды демо: код, название, сопровождается, коэффициент
