@@ -102,7 +102,7 @@ export function previewThenSave({ url, method, body, out, extra }) {
 /* подвал форм с кнопкой «Проверить» */
 export const formFootView = () => html`<button class="btn btn-ghost" data-close>Отмена</button>
     <button class="btn" id="rf-preview">Проверить</button><button class="btn btn-primary" data-save>Сохранить</button>`;
-function staysBindFoot(m, flow, onSaved, okText, lease) {
+function staysBindFoot(m, flow, onSaved, okText, { lease, onError } = {}) {
   $('[data-close]', m).onclick = closeModal;
   const check = $('#rf-preview', m);        // у форм без предпросмотра (новый гость) кнопки «Проверить» нет
   const save = $('[data-save]', m);
@@ -118,7 +118,7 @@ function staysBindFoot(m, flow, onSaved, okText, lease) {
     try { await action(); } catch (error) {
       if (save.isConnected) {
         lease?.reportConflict(error);
-        toast(error.message, 'err');
+        if (!onError?.(error)) toast(error.message, 'err');
       }
     } finally { pending = false; }
   };
@@ -440,7 +440,7 @@ export async function openReservationForm(id, opts = {}) {
         if (escortOut.isConnected) escortOut.textContent = escortHint(res.result?.escort);
         return res;
       };
-      staysBindFoot(m, flow, opts.onSaved, 'Бронь сохранена', lease);
+      staysBindFoot(m, flow, opts.onSaved, 'Бронь сохранена', { lease });
       /* связанных гостей батлера догружаем после привязки кнопок — иначе ранний клик «Сохранить» терялся */
       if (opts.mine) (async () => {
         /* батлер: вместо поиска по всем гостям — прямые связи проживающих брони и их родня по семейному
@@ -502,7 +502,7 @@ export async function openTransferForm(rid, segIndex, onSaved, isCurrent) {
       };
       const flow = previewThenSave({ url: `/api/stays/reservations/${rid}`, method: 'PUT', body,
         out: () => $('#rf-preview-out', m) });
-      staysBindFoot(m, flow, onSaved, 'Бронь перенесена', lease);
+      staysBindFoot(m, flow, onSaved, 'Бронь перенесена', { lease });
     },
   });
 }
@@ -861,6 +861,7 @@ export async function openGuestForm(id, onSaved, opts = {}) {
       ${fieldRow('Примечание', html`<textarea id="gf-note" rows="2" .value=${g?.note || ''}></textarea>`)}
       <h4>Особые даты</h4><div id="gf-dates"></div><button class="btn btn-sm btn-ghost" id="gf-sd-add" type="button">+ Дата</button>
       ${gFields.length ? html`<h4>Дополнительно</h4>${fieldInputs(gFields, g?.fields, 'data-gf-field')}` : nothing}
+      <div id="gf-conflict" class="sp-out" role="alert" hidden></div>
       <div id="rf-preview-out" class="sp-out"></div>`,
     footer: canPreview ? formFootView()
       : html`<button class="btn btn-ghost" data-close>Отмена</button><button class="btn btn-primary" data-save>Сохранить</button>`,
@@ -871,7 +872,7 @@ export async function openGuestForm(id, onSaved, opts = {}) {
         phone: v('#gf-phone'), email: v('#gf-email'), birth_date: v('#gf-birth') || null, gender: v('#gf-gender'),
         special: butlerCreate ? false : $('#gf-special', m).checked,
         vip_code_id: butlerCreate ? null : codeId(),
-        ...(g ? { update_reservations: $('#gf-upd', m).checked } : {}),
+        ...(g ? { revision: g.revision, update_reservations: $('#gf-upd', m).checked } : {}),
         preferences: { ...(g?.preferences || {}), allergy: v('#gf-allergy'), food: v('#gf-food'), habits: v('#gf-habits') },
         special_dates: dates.filter(d => d.date && d.what),
         fields: { ...(g?.fields || {}), ...staysFieldValues(m, 'data-gf-field') }, note: v('#gf-note') });
@@ -883,7 +884,19 @@ export async function openGuestForm(id, onSaved, opts = {}) {
       const codeUpdate = res => (res.updated_reservations ? html`<div data-code-update>VIP-код обновится в бронях: ${res.updated_reservations}</div>` : nothing);
       const flow = previewThenSave({ url: g ? `/api/stays/guests/${g.id}` : '/api/stays/guests', method: g ? 'PUT' : 'POST',
         body, out: () => $('#rf-preview-out', m), extra: codeUpdate });
-      staysBindFoot(m, flow, onSaved, 'Гость сохранён');
+      staysBindFoot(m, flow, onSaved, 'Гость сохранён', {
+        onError(error) {
+          if (!error.payload?.guest_revision) return false;
+          const alert = $('#gf-conflict', m);
+          alert.hidden = false;
+          alert.textContent = error.message;
+          $('[data-save]', m).disabled = true;
+          const check = $('#rf-preview', m);
+          if (check) check.disabled = true;
+          alert.scrollIntoView({ block: 'nearest' });
+          return true;
+        },
+      });
       const draw = () => {
         render(html`${dates.map((d, i) => html`<div class="sb-line">
           <input type="date" data-sd-date=${i} .value=${d.date || ''} @change=${e => { d.date = e.target.value; }}>
