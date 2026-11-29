@@ -809,6 +809,34 @@
         "title": "AuthContextOut",
         "type": "object"
       },
+      "BackfillSessionIn": {
+        "properties": {
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "integer"
+          },
+          "end_ts": {
+            "title": "End Ts",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "employee_id",
+          "ts",
+          "end_ts"
+        ],
+        "title": "BackfillSessionIn",
+        "type": "object"
+      },
       "BankAdjustIn": {
         "properties": {
           "date": {
@@ -15042,6 +15070,55 @@
         "title": "PunchRowOut",
         "type": "object"
       },
+      "PunchSessionDoneOut": {
+        "additionalProperties": false,
+        "properties": {
+          "backfill": {
+            "title": "Backfill",
+            "type": "boolean"
+          },
+          "end_punch": {
+            "$ref": "#/components/schemas/PunchOut"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "plan_date": {
+            "title": "Plan Date",
+            "type": "string"
+          },
+          "punch": {
+            "$ref": "#/components/schemas/PunchOut"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PunchStatusOut"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "backfill",
+          "plan_date",
+          "punch",
+          "warnings",
+          "status",
+          "end_punch"
+        ],
+        "title": "PunchSessionDoneOut",
+        "type": "object"
+      },
       "PunchStatusOut": {
         "additionalProperties": false,
         "properties": {
@@ -28725,6 +28802,48 @@
           }
         },
         "summary": "Punch",
+        "tags": [
+          "punches"
+        ]
+      }
+    },
+    "/api/punches/backfill-session": {
+      "post": {
+        "description": "Добавить приход и уход задним числом в одной транзакции.",
+        "operationId": "backfill_session_api_punches_backfill_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackfillSessionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PunchSessionDoneOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill Session",
         "tags": [
           "punches"
         ]
