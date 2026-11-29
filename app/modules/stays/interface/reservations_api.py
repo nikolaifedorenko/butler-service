@@ -17,6 +17,7 @@ from app.core.schemas import Ok
 
 from ..adapters.duty_timesheet import TimesheetDuty
 from ..adapters.edit_lease import SqlEditLeaseStore
+from ..adapters.reservation_groups import SqlGroupStore
 from ..adapters.reservation_status import SqlStatusRosterStore
 from ..application import reservation_edit
 from ..application.reservation_forms import EditLeaseIn, GroupIn, JoinIn, LeaveIn, ReservationIn, StatusIn
@@ -98,16 +99,16 @@ def join_group(payload: JoinIn, preview_flag: bool = PREVIEW, principal: Princip
                db: Session = Depends(get_db)):
     """Совместное проживание (§3.3): брони — в одну группу, с предпросмотром размещения."""
     return reservation_edit.join_group(db, principal, payload, leases=SqlEditLeaseStore(db),
-                                       preview_only=preview_flag, duty=TimesheetDuty(db))
+                                       groups=SqlGroupStore(db), preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.post("/groups/leave", response_model=PreviewedOut[ReservationDocOut])
 def leave_group(payload: LeaveIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                 db: Session = Depends(get_db)):
     return reservation_edit.leave_group(db, principal, payload, leases=SqlEditLeaseStore(db),
-                                        preview_only=preview_flag, duty=TimesheetDuty(db))
+                                        groups=SqlGroupStore(db), preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.post("/groups", response_model=StayGroupOut)
 def create_group(payload: GroupIn, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
-    return reservation_edit.create_group(db, principal, payload)
+    return reservation_edit.create_group(db, principal, payload, groups=SqlGroupStore(db))

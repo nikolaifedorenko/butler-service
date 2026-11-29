@@ -2,6 +2,12 @@
 с предпросмотром, подходящие брони, справочник фонда для батлера."""
 from __future__ import annotations
 
+import pytest
+from sqlalchemy import func, select
+
+from app.modules.stays.adapters.orm import Reservation, StayGroup
+from app.modules.stays.application import reservation_edit
+
 from .helpers import API, create_res, make_category, make_guest, units_of
 
 
@@ -40,6 +46,53 @@ def test_join_group_requires_same_category(manager_role_client, manager_client):
     b = create_res(manager_client, c2, "2039-03-02", "2039-03-06")
     r = manager_client.post(f"{API}/groups/join", json={"reservation_ids": [a["id"], b["id"]]})
     assert r.status_code == 422 and r.json()["detail"] == "Совместное проживание — брони одной категории"
+
+
+def test_join_prefers_first_requested_group_and_inherits_its_moves(manager_role_client, manager_client):
+    cat = make_category(manager_role_client, n_units=3)
+    first, second = [manager_client.post(f"{API}/groups", json={"title": title}).json()["id"]
+                     for title in ("Первая", "Вторая")]
+    a = create_res(manager_client, cat, "2039-03-12", "2039-03-17", group_id=first)
+    move = {"move_date": "2039-03-15", "category_id": cat["id"]}
+    unit_id = cat["units"][0]["id"]
+    b = create_res(manager_client, cat, "2039-03-12", "2039-03-17", group_id=second, moves=[move],
+                   pins={"0": unit_id})
+    before = _get(manager_client, b["id"])
+    path = f"{API}/groups/join"
+    single = manager_client.post(path, json={"reservation_ids": [b["id"], b["id"]]})
+    assert single.status_code == 422
+    missing = manager_client.post(path, json={"reservation_ids": [b["id"], 99999999]})
+    assert missing.status_code == 422
+    joined = manager_client.post(path, json={"reservation_ids": [b["id"], a["id"], b["id"]]})
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["result"]["group_id"] == second
+    assert _get(manager_client, a["id"])["moves"] == [move]
+    assert _get(manager_client, a["id"])["group_id"] == second
+    current = _get(manager_client, b["id"])
+    assert current["version"] == before["version"]
+    assert current["segments"][0]["pinned"] and current["segments"][0]["unit_id"] == unit_id
+
+
+def test_join_rolls_back_new_group_and_both_bookings_when_audit_fails(
+        manager_role_client, manager_client, db, monkeypatch):
+    cat = make_category(manager_role_client)
+    a, b = [create_res(manager_client, cat, "2039-05-12", "2039-05-15") for _ in range(2)]
+    ids = [a["id"], b["id"]]
+    before = [_get(manager_client, rid) for rid in ids]
+    group_count = db.scalar(select(func.count()).select_from(StayGroup))
+
+    def fail_audit(session, *_args, **_kwargs):
+        group_ids = set(session.scalars(select(Reservation.group_id).where(Reservation.id.in_(ids))))
+        assert len(group_ids) == 1 and None not in group_ids
+        raise RuntimeError("журнал недоступен")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reservation_edit, "audit", fail_audit)
+        with pytest.raises(RuntimeError, match="журнал недоступен"):
+            manager_client.post(f"{API}/groups/join", json={"reservation_ids": ids})
+    assert [_get(manager_client, rid) for rid in ids] == before
+    db.rollback()
+    assert db.scalar(select(func.count()).select_from(StayGroup)) == group_count
 
 
 def test_fund_readable_by_butler(butler_client):
