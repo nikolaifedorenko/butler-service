@@ -22,11 +22,3 @@ def plain(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [plain(v) for v in value]
     return value
-
-
-def result_to_dict(result) -> dict:
-    return plain(result)
-
-
-def flags_to_dict(flags) -> dict:
-    return plain(flags)

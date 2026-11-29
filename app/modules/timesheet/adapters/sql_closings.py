@@ -13,15 +13,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.db import lock_employee
+from app.core.serialization import plain
 from app.core.time import now, utc_iso
 
-from ..application.deserialize import flags_from_dict, result_from_dict
-from ..application.serialize import flags_to_dict, result_to_dict
 from ..domain.types.entities import ClosingInputs, DeferredBlock, Period, PeriodState
 from ..domain.types.results import FlagsResult, SettleResult
+from ..ports.settlement_store import SnapshotDecodeError
 from ..ports.unit_of_work import StorageConflictError
 from ._db import emp_pk
 from .orm import DeferredCarry, PeriodClosing
+from .settlement_codec import flags_from_dict, result_from_dict
 from .sql_bank import opening_seed_set, previous_closing
 
 
@@ -96,8 +97,8 @@ class SqlSettlementStore:
         row.bank_open_minutes = inputs_snapshot.bank_open
         row.deferred_in = [_block_dict(b) for b in inputs_snapshot.deferred_in]
         row.settings_versions = ",".join(settings_versions)
-        row.result = result_to_dict(result)
-        row.flags = flags_to_dict(flags)
+        row.result = plain(result)
+        row.flags = plain(flags)
         row.closing_bank_minutes = result.bank_closed_minutes
         row.revision = (row.revision or 0) + 1
         row.closed_by_name, row.closed_at = self.actor, now()
@@ -113,8 +114,11 @@ class SqlSettlementStore:
         row = self._row(employee_id, period)
         if row is None:
             return None
-        flags = flags_from_dict(row.flags) if row.flags else FlagsResult(())
-        return result_from_dict(row.result), flags
+        try:
+            flags = flags_from_dict(row.flags) if row.flags else FlagsResult(())
+            return result_from_dict(row.result), flags
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise SnapshotDecodeError("повреждён: данные расчёта имеют неверный формат") from exc
 
     def saved_meta(self, employee_id: str, period: Period) -> dict | None:
         row = self._row(employee_id, period)

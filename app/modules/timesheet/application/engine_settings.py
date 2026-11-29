@@ -23,6 +23,7 @@ from app.core.manifest import audit_titles, overview_checks
 from app.core.time import local_date, local_iso, local_midnight, utc_iso
 from app.modules.people.application import Employee, normalize_group
 
+from ..adapters.block_assignments import BlockIndex
 from ..adapters.orm import (
     DayModifier,
     DeferredCarry,
@@ -45,7 +46,7 @@ from ..domain.settings.types import (
 from ..domain.settings.validate import validate_settings
 from ..domain.types.entities import Day, Period
 from ..domain.types.errors import ConfigError
-from .base_schedule import BlockIndex, load_base_config, pattern_for_date
+from .base_schedule import load_base_config, pattern_for_date
 from .engine_common import period_employees
 from .months import next_period, period_containing
 from .period_params import ensure_period

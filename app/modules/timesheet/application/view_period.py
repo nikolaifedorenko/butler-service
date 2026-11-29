@@ -7,8 +7,9 @@ from __future__ import annotations
 import datetime as dt
 
 from ..domain.types.entities import Period
+from ..ports.engine import EnginePorts
+from ..ports.settlement_store import SnapshotDecodeError
 from ._pipeline import run_pipeline
-from .context import EnginePorts
 from .employment import require_effective
 from .errors import PreviousPeriodNotClosedError, PreviousPeriodReason, StoredResultCorruptError
 from .load_inputs import load_inputs
@@ -22,7 +23,10 @@ def view_period(employee_id: str, period: Period, now: dt.datetime,
     state = ports.store.period_state(employee_id, period)
     days = tuple(ports.timesheet.days(employee_id, period))
     if state.closed:
-        saved = ports.store.load_result(employee_id, period)
+        try:
+            saved = ports.store.load_result(employee_id, period)
+        except SnapshotDecodeError as exc:
+            raise StoredResultCorruptError(str(exc)) from exc
         if saved is None:
             # Контракт порта — tuple | None: closed=True без сохранённой строки
             # (гонка с удалением, рассинхрон хранилища). Типизированный отказ (409)

@@ -2,22 +2,22 @@
 не вводится — now передаётся параметром, v7.1/F-15)."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
-from ..ports.absence import AbsencePort
-from ..ports.bank import BankPort
-from ..ports.bank_write import BankWritePort
-from ..ports.carry_over import CarryOverPort
-from ..ports.employment import EmploymentPort
-from ..ports.punch import PunchPort
-from ..ports.schedule_store import ScheduleStorePort
-from ..ports.settings import SettingsPort
-from ..ports.settlement_store import SettlementStorePort
-from ..ports.shift import ShiftPort
-from ..ports.timesheet import TimesheetPort
-from ..ports.timesheet_store import TimesheetStorePort
-from ..ports.unit_of_work import UnitOfWork
+from .absence import AbsencePort
+from .bank import BankPort
+from .bank_write import BankWritePort
+from .carry_over import CarryOverPort
+from .employment import EmploymentPort
+from .punch import PunchPort
+from .schedule_store import ScheduleStorePort
+from .settings import SettingsPort
+from .settlement_store import SettlementStorePort
+from .shift import ShiftPort
+from .timesheet import TimesheetPort
+from .timesheet_store import TimesheetStorePort
+from .unit_of_work import UnitOfWork
 
 
 @dataclass(frozen=True)

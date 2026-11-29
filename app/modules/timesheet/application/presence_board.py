@@ -7,7 +7,7 @@ import datetime as dt
 
 from ..domain.board.assemble_board import assemble_board
 from ..domain.types.results import PresenceBoard
-from .context import EnginePorts
+from ..ports.engine import EnginePorts
 from .months import settings_for_now
 
 

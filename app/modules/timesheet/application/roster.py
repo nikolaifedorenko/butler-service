@@ -10,7 +10,7 @@ from typing import Sequence
 from app.core.time import TZ
 
 from ..domain.types.entities import Period
-from .context import EnginePorts
+from ..ports.engine import EnginePorts
 
 
 @dataclass(frozen=True)

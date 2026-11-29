@@ -17,8 +17,8 @@ from ..domain.types.entities import (
     Period,
     Shift,
 )
+from ..ports.engine import EnginePorts
 from .calendar_periods import is_first_period, previous_period
-from .context import EnginePorts
 from .employment import require_effective
 
 
