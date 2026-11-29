@@ -43,11 +43,29 @@ def test_lag_is_zero_until_due_and_grows_after(db):
     assert lags == {"night_sync": 0.0, "media_cleanup": 500.0}, "отключённые расписания не считаются"
 
 
-def test_overdue_needs_more_than_three_periods(db):
+def test_overdue_needs_more_than_three_periods(db, sql_counter):
     _schedule(db, "fast", 60, at(-170))        # предел max(120, 180) = 180 с: ещё в срок
     _schedule(db, "stuck", 60, at(-200))       # просрочено больше предела
     _schedule(db, "daily", 86400, at(-86400))  # сутки просрочки при пределе трое суток — не авария
-    assert stats.overdue(db, now=T0) == ["stuck"]
+    with sql_counter() as queries:
+        assert stats.overdue(db, now=T0) == ["stuck"]
+    assert queries["total"] == 1
+
+
+def test_overdue_checks_one_snapshot_when_schedule_is_enabled_concurrently(db, app_stack, monkeypatch):
+    _schedule(db, "original", 60, at(-200))
+    execute = db.execute
+
+    def execute_and_add_schedule(*args, **kwargs):
+        result = execute(*args, **kwargs)
+        monkeypatch.setattr(db, "execute", execute)
+        with app_stack["SessionLocal"]() as other:
+            _schedule(other, "new", 60, at(-200))
+        return result
+
+    monkeypatch.setattr(db, "execute", execute_and_add_schedule)
+    assert stats.overdue(db, now=T0) == ["original"]
+    assert stats.overdue(db, now=T0) == ["new", "original"]
 
 
 def test_queue_counts_and_recent_failures(db):
@@ -69,11 +87,13 @@ def test_worker_check_reports_state(db, capsys):
     assert jobs_worker.check() == 1 and "night_sync" in capsys.readouterr().out
 
 
-def test_state_collector_exposes_queue_and_pdf(db):
+def test_state_collector_exposes_queue_and_pdf(db, sql_counter):
     from app.core.time import now
 
     _schedule(db, "night_sync", 60, now() - dt.timedelta(hours=1))
-    names = {m.name: m for m in StateCollector().collect()}
+    with sql_counter() as queries:
+        names = {m.name: m for m in StateCollector().collect()}
+    assert queries["total"] == 3
     assert {"tt_jobs_schedule_lag_seconds", "tt_jobs_queue", "tt_jobs_failed_24h", "tt_jobs_overdue",
             "tt_pdf_available"} <= set(names)
     assert names["tt_jobs_overdue"].samples[0].value == 1

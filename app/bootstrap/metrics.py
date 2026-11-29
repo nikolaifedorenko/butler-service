@@ -24,12 +24,13 @@ class StateCollector:
         overdue = GaugeMetricFamily("tt_jobs_overdue", "Расписаний, просроченных настолько, что воркер, вероятно, стоит")
         try:
             with SessionLocal() as db:
-                for name, seconds in stats.schedule_lags(db).items():
+                health = stats.schedule_health(db)
+                for name, seconds in health.lags.items():
                     lag.add_metric([name], seconds)
                 for status, count in stats.queue_counts(db).items():
                     depth.add_metric([status], count)
                 failed.add_metric([], stats.failed_since(db))
-                overdue.add_metric([], len(stats.overdue(db)))
+                overdue.add_metric([], len(health.overdue))
         except Exception:                                # метрики не должны ронять скрейп
             log.exception("metrics: не удалось прочитать состояние очереди")
         yield from (lag, depth, failed, overdue)
