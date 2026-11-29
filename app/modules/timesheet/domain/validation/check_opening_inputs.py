@@ -8,7 +8,7 @@ previous_step_minutes, source_day < period.start, тариф есть в CFG-WEI
 KeyError'ом — ловим на стадии 1."""
 from __future__ import annotations
 
-from typing import Collection, Sequence
+from collections.abc import Collection, Sequence
 
 from ..types.entities import Adjustment, DeferredBlock, Period
 from ..types.errors import InvalidInputDataError

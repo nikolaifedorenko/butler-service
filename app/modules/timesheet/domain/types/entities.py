@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal, Mapping
+from typing import Literal
 
 Minutes = int                     # целые минуты — длительности (3.1)
 MinuteOfDay = int                 # позиция в локальном дне 0..1440 — границы интервалов/окон/категорий

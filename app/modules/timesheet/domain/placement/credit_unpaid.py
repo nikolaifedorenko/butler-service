@@ -4,8 +4,8 @@
 внутри дня — порядок тарифов CFG-PLACEMENT (v7/R3)."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 from ..codes_registry.reason_codes import STEP_CREDIT_UNPAID, UNPAID_CREDITED
 from ..settings.types import Settings

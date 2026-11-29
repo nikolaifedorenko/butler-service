@@ -19,14 +19,14 @@ import contextlib
 import mimetypes
 import smtplib
 import uuid
+from collections.abc import Callable, Sequence
 from email.message import EmailMessage
 from email.utils import formatdate
-from typing import Callable, Optional, Sequence
 
 from ...ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
 
 # SMTP может принять письмо для части адресов и вернуть отклонённых получателей.
-Mailer = Callable[[object, EmailMessage], Optional[dict[str, tuple[int, bytes]]]]
+Mailer = Callable[[object, EmailMessage], dict[str, tuple[int, bytes]] | None]
 
 
 def smtp_mailer(cfg, msg: EmailMessage) -> dict[str, tuple[int, bytes]]:
@@ -104,7 +104,7 @@ def _mime_parts(mime: str, name: str) -> tuple[str, str]:
 
 def send_mail(cfg, *, to: Sequence[str], cc: Sequence[str] = (), subject: str, body: str,
               attachments: Sequence[tuple[str, bytes, str]] = (),
-              mailer: Optional[Mailer] = None) -> str:
+              mailer: Mailer | None = None) -> str:
     """Отправить письмо. Возвращает Message-ID (пишется в журнал как external_id)."""
     if not (cfg.smtp_host or "").strip():
         raise TransportError("Почтовый сервер не задан (Настройки → Чаты и Почта)")

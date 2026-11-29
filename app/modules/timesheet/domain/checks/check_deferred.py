@@ -1,7 +1,7 @@
 """INV-DEFERRED-POSITIVE (10.1: после стадии 13): каждый исходящий блок > 0 и кратен шагу."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..codes_registry.invariant_codes import INV_DEFERRED_POSITIVE
 from ..types.entities import DeferredBlock

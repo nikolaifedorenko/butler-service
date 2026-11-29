@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -59,7 +59,7 @@ def ranges_from_periods(periods: Iterable[EmploymentPeriod], first: dt.date,
 
 
 def open_period(db: Session, emp: Employee, since: dt.date, note: str = "",
-                user_id: Optional[int] = None) -> EmploymentPeriod:
+                user_id: int | None = None) -> EmploymentPeriod:
     """Новый период работы (приём или повторный приём после увольнения)."""
     cur = db.scalar(select(EmploymentPeriod).where(
         EmploymentPeriod.employee_id == emp.id,

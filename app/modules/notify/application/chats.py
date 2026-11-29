@@ -11,8 +11,6 @@
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -56,7 +54,7 @@ def chats_from_updates(updates: list[dict]) -> list[dict]:
     return list(out.values())
 
 
-def chat_dict(c: NotifyChat, *, used_by: Optional[list[str]] = None) -> dict:
+def chat_dict(c: NotifyChat, *, used_by: list[str] | None = None) -> dict:
     return {
         "id": c.id, "chat_id": c.chat_id, "title": c.title or f"чат {c.chat_id}",
         "username": c.username or "", "kind": c.kind or "group",
@@ -79,7 +77,7 @@ def list_chats(db: Session) -> list[dict]:
     return [chat_dict(c, used_by=usage.get(c.chat_id, [])) for c in rows]
 
 
-def refresh_chats(db: Session, cfg: NotifyConfig, *, bot: Optional[TelegramBot] = None) -> dict:
+def refresh_chats(db: Session, cfg: NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
     """Обновить каталог: getUpdates → новые чаты добавить, у известных обновить название.
 
     Обновления НЕ подтверждаются offset'ом: приложение не обрабатывает команды бота,

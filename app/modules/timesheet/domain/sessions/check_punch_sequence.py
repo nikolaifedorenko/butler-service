@@ -3,7 +3,7 @@
 pair_marks, а не стадией 1. Починка последовательности запрещена (12.22)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..types.entities import CalcMark, Mark
 from ..types.errors import InvalidInputDataError

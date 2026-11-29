@@ -13,7 +13,7 @@ close_period; «Пересчитать» → recalculate (только посл�
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
@@ -41,7 +41,7 @@ from .view_period import view_period
 from .views import period_view_dict
 
 
-def _period(payload_year: int, payload_month: int, half: Optional[int], granularity: str) -> Period:
+def _period(payload_year: int, payload_month: int, half: int | None, granularity: str) -> Period:
     if granularity == GRANULARITY_HALF_MONTH:
         return half_month_period(payload_year, payload_month, 2 if half == 2 else 1)
     return month_period(payload_year, payload_month)
@@ -104,8 +104,8 @@ def _blocking_predecessor(period: Period, settings) -> dict | None:
             "start": previous.start.isoformat(), "end": previous.end.isoformat()}
 
 
-def _context(db: Session, principal: Optional[Principal], year: int, month: int,
-             half: Optional[int], ids: Optional[list[int]]):
+def _context(db: Session, principal: Principal | None, year: int, month: int,
+             half: int | None, ids: list[int] | None):
     """Контекст вкладки: порты, гранулярность, период, сотрудники.
 
     Повреждённые настройки — отказ 409 с человеческим текстом: вкладка должна показать,
@@ -123,8 +123,8 @@ def _context(db: Session, principal: Optional[Principal], year: int, month: int,
     return now, ports, granularity, period, emps
 
 
-def table(db: Session, principal: Principal, year: int, month: int, half: Optional[int] = None,
-          employee_id: Optional[int] = None, detail: bool = False) -> dict:
+def table(db: Session, principal: Principal, year: int, month: int, half: int | None = None,
+          employee_id: int | None = None, detail: bool = False) -> dict:
     """Управленческий табель периода: по строке на сотрудника."""
     now, ports, granularity, period, emps = _context(db, principal, year, month, half,
                                                      [employee_id] if employee_id else None)
@@ -159,7 +159,7 @@ class PeriodAction(BaseModel):
 
     year: int
     month: int
-    half: Optional[int] = None
+    half: int | None = None
 
 
 def _error_row(emp, exc: Exception) -> dict:
@@ -229,7 +229,7 @@ def recalc(db: Session, principal: Principal, payload: PeriodAction) -> dict:
 
 
 def export_xlsx(db: Session, principal: Principal, year: int, month: int,
-                half: Optional[int] = None) -> tuple[bytes, str]:
+                half: int | None = None) -> tuple[bytes, str]:
     """УТ в Excel — форма ``exports.mgmt_sheet``. Возвращает (файл, имя файла)."""
     data = table(db, principal, year, month, half)
     name = f"upr_tabel_{year}_{month:02d}{'_h' + str(half) if half else ''}.xlsx"

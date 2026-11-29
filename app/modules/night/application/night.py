@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import Exists, select
 from sqlalchemy.orm import Session, selectinload
@@ -58,7 +58,7 @@ def shift_date_at(moment: dt.datetime) -> dt.date:
     return (to_local(moment) - dt.timedelta(hours=12)).date()
 
 
-def current_shift_date(now: Optional[dt.datetime] = None) -> dt.date:
+def current_shift_date(now: dt.datetime | None = None) -> dt.date:
     return shift_date_at(now or local_now())
 
 
@@ -142,7 +142,7 @@ def effective_items(db: Session, area: NightArea) -> list[dict]:
     return out
 
 
-def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> Optional[NightReport]:
+def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> NightReport | None:
     """Создать отчёт за смену, если его ещё нет (идемпотентно).
 
     Снимок областей: активные области справочника + их активные пункты.
@@ -192,7 +192,7 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> O
     return report
 
 
-def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> Optional[NightReport]:
+def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> NightReport | None:
     """Взять общий замок операций смены до commit и перечитать состояние отчёта."""
     options = (selectinload(NightReport.areas).selectinload(NightAreaSection.items),) if with_areas else ()
     # FOR NO KEY UPDATE сериализует правки, оставляя доступными проверки внешних ключей.
@@ -539,7 +539,7 @@ def report_dict(rep: NightReport, *, with_items: bool = True, db=None) -> dict:
     return data
 
 
-def photo_delete_blocker(db: Session, photo) -> Optional[str]:
+def photo_delete_blocker(db: Session, photo) -> str | None:
     """Фото закрытого ночного отчёта не удаляется: ошибочное —
     сначала переоткрыть отчёт; фото закрытой области — сначала взять её в работу.
     None — удалять можно (core/media.delete_photo)."""

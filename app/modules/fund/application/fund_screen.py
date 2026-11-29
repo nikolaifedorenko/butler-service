@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import asdict
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -53,7 +52,7 @@ def _snapshot_dict(db: Session, version: FundVersion, snap: FundSnapshot) -> dic
     }
 
 
-def snapshot(db: Session, date: Optional[dt.date], version_id: Optional[int]) -> dict:
+def snapshot(db: Session, date: dt.date | None, version_id: int | None) -> dict:
     """Фонд на дату или версия по номеру — ровно одно из двух."""
     if (date is None) == (version_id is None):
         raise Validation("Укажите ровно один параметр: date или version_id")

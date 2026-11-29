@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -22,7 +21,7 @@ from app.core.time import now as _now
 from ..adapters.orm import QUEUED, Job, Schedule
 
 
-def sync(db: Session, specs: Sequence[JobSpec], *, now: Optional[dt.datetime] = None) -> None:
+def sync(db: Session, specs: Sequence[JobSpec], *, now: dt.datetime | None = None) -> None:
     """Привести расписание к списку задач с периодом: новые — запускаются сразу, изменённый период
     обновляется, исчезнувшие — отключаются (история остаётся)."""
     moment = now or _now()
@@ -41,7 +40,7 @@ def sync(db: Session, specs: Sequence[JobSpec], *, now: Optional[dt.datetime] = 
     db.commit()
 
 
-def tick(db: Session, specs: Sequence[JobSpec], *, now: Optional[dt.datetime] = None) -> int:
+def tick(db: Session, specs: Sequence[JobSpec], *, now: dt.datetime | None = None) -> int:
     """Положить в очередь задачи расписаний, чей срок наступил. Возвращает, сколько поставлено."""
     moment = now or _now()
     by_name = {s.name: s for s in specs}

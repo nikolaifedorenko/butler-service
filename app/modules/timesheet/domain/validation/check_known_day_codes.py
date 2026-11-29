@@ -1,7 +1,7 @@
 """CHK-DAY-CODE-KNOWN: каждый код дня есть в CFG-DAY-CODES (5.3) → UnknownDayCodeError."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..settings.types import Settings
 from ..types.entities import Day

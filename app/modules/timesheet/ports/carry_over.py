@@ -2,7 +2,8 @@
 ЗАМЕНЯЕТ вход следующего периода (7.2: исчезнувшие переносы удаляются)."""
 from __future__ import annotations
 
-from typing import Protocol, Sequence
+from collections.abc import Sequence
+from typing import Protocol
 
 from ..domain.types.entities import DeferredBlock, Period
 

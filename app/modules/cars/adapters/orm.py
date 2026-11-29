@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -65,12 +64,12 @@ class Car(Base):
     trash: Mapped[bool] = mapped_column(Boolean, default=False)
     clean: Mapped[bool] = mapped_column(Boolean, default=True)
     has_key: Mapped[bool] = mapped_column(Boolean, default=True)     # ключ у держателя / на месте
-    holder_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    holder_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     holder_name: Mapped[str] = mapped_column(String(120), default="")  # если держатель внешний — имя текстом
-    assigned_to: Mapped[Optional[int]] = mapped_column(ForeignKey("employees.id"), nullable=True)
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     note: Mapped[str] = mapped_column(String(255), default="")
-    last_checked_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
-    last_taken_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    last_checked_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
+    last_taken_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
@@ -89,10 +88,10 @@ class CarHistory(Base):
     car_id: Mapped[int] = mapped_column(ForeignKey("cars.id"), index=True)
     ts: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     action: Mapped[str] = mapped_column(String(24))
-    actor_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     actor_name: Mapped[str] = mapped_column(String(120), default="")
     person: Mapped[str] = mapped_column(String(120), default="")   # кому отдали / кто вернул
-    with_key: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    with_key: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     location: Mapped[str] = mapped_column(String(160), default="")
     details: Mapped[dict] = mapped_column(Json, default=dict)
 
@@ -117,7 +116,7 @@ class CarNightCheck(Base):
     report_id: Mapped[int] = mapped_column(ForeignKey("night_reports.id"), index=True)
     car_id: Mapped[int] = mapped_column(ForeignKey("cars.id"), index=True)
     car_number: Mapped[str] = mapped_column(String(40), default="")
-    checker_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    checker_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     checker_name: Mapped[str] = mapped_column(String(120), default="")
     checked_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     found: Mapped[bool] = mapped_column(Boolean, default=True)

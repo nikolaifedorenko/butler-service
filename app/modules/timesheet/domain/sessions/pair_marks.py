@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..types.entities import CalcMark, Mark, Session
 from ._marks import is_in, moment_of

@@ -5,8 +5,8 @@ accepts_ut = Да), удаление ручной смены, перегенер
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Sequence
 
 from app.core.time import TZ
 

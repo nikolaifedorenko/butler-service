@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from ..checks.check_cards import check_pef_coverage
 from ..checks.check_raw_intervals import check_raw_intervals

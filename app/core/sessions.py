@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-from typing import Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -25,7 +24,7 @@ def session_context(token: str) -> str:
     return hashlib.sha256(f"butler:auth-context:v1:{token}".encode()).hexdigest()
 
 
-def open_session(db: Session, user: User, employee_id: Optional[int], impersonated: bool = False) -> str:
+def open_session(db: Session, user: User, employee_id: int | None, impersonated: bool = False) -> str:
     """Новая сессия пользователя; возвращает токен для cookie. Коммитит вызывающий."""
     moment = now()
     db.execute(delete(UserSession).where(UserSession.expires_at < moment))
@@ -36,7 +35,7 @@ def open_session(db: Session, user: User, employee_id: Optional[int], impersonat
     return token
 
 
-def find_session(db: Session, token: str) -> Optional[UserSession]:
+def find_session(db: Session, token: str) -> UserSession | None:
     """Действующая сессия по токену из cookie либо None (нет записи или срок вышел)."""
     row = db.scalar(select(UserSession).where(UserSession.token_hash == token_digest(token)))
     if row is None or row.expires_at < now():

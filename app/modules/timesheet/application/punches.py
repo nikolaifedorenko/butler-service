@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import threading
 from collections import defaultdict
-from typing import Optional, cast
+from typing import cast
 
 from pydantic import BaseModel
 from sqlalchemy import String, select
@@ -70,8 +70,8 @@ def _lock_for(emp_id: int) -> threading.Lock:
 class PunchIn(BaseModel):
     kind: str = "auto"        # in | out | auto
     note: str = ""
-    employee_id: Optional[int] = None  # только для менеджера (ручная отметка за сотрудника)
-    ts: Optional[str] = None           # только для менеджера: отметка задним числом (ISO, локальное время)
+    employee_id: int | None = None  # только для менеджера (ручная отметка за сотрудника)
+    ts: str | None = None           # только для менеджера: отметка задним числом (ISO, локальное время)
 
 
 class BackfillSessionIn(BaseModel):
@@ -87,7 +87,7 @@ def _employed_on(db: Session, emp: Employee, date: dt.date) -> bool:
     return employed_on(periods, date)
 
 
-def _resolve_employee(principal: Principal, employee_id: Optional[int], db: Session) -> Employee:
+def _resolve_employee(principal: Principal, employee_id: int | None, db: Session) -> Employee:
     # отметка за другого — по ключу punches.punch_for_others (бывш. is_manager, §5.2);
     # без права — 403, а не молча своя отметка
     if employee_id and employee_id != (principal.employee.id if principal.employee else None):
@@ -102,7 +102,7 @@ def _resolve_employee(principal: Principal, employee_id: Optional[int], db: Sess
     raise Forbidden("К вашей учётной записи не привязан сотрудник")
 
 
-def _open_session(db: Session, emp_id: int) -> Optional[Punch]:
+def _open_session(db: Session, emp_id: int) -> Punch | None:
     """Открытая сессия = последняя по времени (ts, id) отметка является «пришёл».
 
     Окно — вся история, ровно как на доске «кто на работе» (last_marks):
@@ -148,7 +148,7 @@ def _backfill_kind(db: Session, emp_id: int, ts: dt.datetime, kind: str,
 
 
 def _punch_permissions(db: Session, emp_id: int,
-                       now: dt.datetime) -> tuple[bool, bool, Optional[str]]:
+                       now: dt.datetime) -> tuple[bool, bool, str | None]:
     """Можно ли сейчас нажать «Пришёл»/«Ушёл» — и текст статуса для подсказки.
 
     Два слоя, оба соблюдает СЕРВЕР (прежде флаги
@@ -413,9 +413,9 @@ def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Empl
     return result
 
 
-def list_punches(db: Session, principal: Principal, date: Optional[dt.date] = None,
-                 year: Optional[int] = None, month: Optional[int] = None,
-                 employee_id: Optional[int] = None) -> list[dict]:
+def list_punches(db: Session, principal: Principal, date: dt.date | None = None,
+                 year: int | None = None, month: int | None = None,
+                 employee_id: int | None = None) -> list[dict]:
     """Журнал отметок. Сотрудник видит только свои, менеджер — всех."""
     stmt = select(Punch).order_by(Punch.ts.desc())
     # день или месяц сами ограничивают объём; раньше месяц обрезался на 2000 строк, и при
@@ -455,7 +455,7 @@ def list_punches(db: Session, principal: Principal, date: Optional[dt.date] = No
 
 
 @transactional
-def delete_punch(db: Session, principal: Principal, punch_id: int) -> Optional[str]:
+def delete_punch(db: Session, principal: Principal, punch_id: int) -> str | None:
     """Отменить ошибочную отметку. Возвращает предупреждение, если период
     отметки закрыт и отмена попадёт в результат только через пересчёт."""
     p = db.get(Punch, punch_id)

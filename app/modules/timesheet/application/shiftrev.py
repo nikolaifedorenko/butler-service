@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -59,8 +58,8 @@ class ShiftView:
     is_default_off: bool
     doc_type: str
 
-    def __init__(self, shift: ShiftType, values: Optional[dict] = None,
-                 revision_from: Optional[dt.date] = None):
+    def __init__(self, shift: ShiftType, values: dict | None = None,
+                 revision_from: dt.date | None = None):
         self.id = shift.id
         self.active = shift.active
         self.sort_order = shift.sort_order
@@ -95,7 +94,7 @@ class ShiftCatalog:
     def __init__(self, shifts: list[ShiftType], revisions: list[ShiftRevision]):
         self._by_code: dict[str, ShiftType] = {}
         self._by_id: dict[int, ShiftType] = {}
-        self._default_off: Optional[ShiftType] = None
+        self._default_off: ShiftType | None = None
         for sh in shifts:
             self._by_code.setdefault(sh.code, sh)
             self._by_id[sh.id] = sh
@@ -111,16 +110,16 @@ class ShiftCatalog:
     def load(cls, db: Session) -> ShiftCatalog:
         return cls(list(db.scalars(select(ShiftType))), list(db.scalars(select(ShiftRevision))))
 
-    def by_code(self, code: str) -> Optional[ShiftType]:
+    def by_code(self, code: str) -> ShiftType | None:
         return self._by_code.get(code) if code else None
 
-    def by_id(self, shift_id: Optional[int]) -> Optional[ShiftType]:
+    def by_id(self, shift_id: int | None) -> ShiftType | None:
         return self._by_id.get(shift_id) if shift_id is not None else None
 
-    def default_off(self) -> Optional[ShiftType]:
+    def default_off(self) -> ShiftType | None:
         return self._default_off
 
-    def view_at(self, shift: Optional[ShiftType], date: dt.date) -> Optional[ShiftView]:
+    def view_at(self, shift: ShiftType | None, date: dt.date) -> ShiftView | None:
         if shift is None:
             return None
         rev = None
@@ -135,8 +134,8 @@ class ShiftCatalog:
                          revision_from=rev.valid_from)
 
 
-def view_at(db: Session, shift: Optional[ShiftType], date: dt.date,
-            catalog: Optional[ShiftCatalog] = None) -> Optional[ShiftView]:
+def view_at(db: Session, shift: ShiftType | None, date: dt.date,
+            catalog: ShiftCatalog | None = None) -> ShiftView | None:
     """Смена такой, какой она была в дату `date` (по ревизиям словаря).
 
     `catalog` — предзагруженный словарь (см. ShiftCatalog): без запроса к БД."""

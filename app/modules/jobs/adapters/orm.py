@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import Boolean, CheckConstraint, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -37,12 +36,12 @@ class Job(Base):
     run_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3)
-    locked_until: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
-    schedule_name: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    locked_until: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
+    schedule_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     last_error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
-    started_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
-    finished_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    started_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
+    finished_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
 
 
 class Schedule(Base):
@@ -53,5 +52,5 @@ class Schedule(Base):
     name: Mapped[str] = mapped_column(String(80), primary_key=True)
     every_seconds: Mapped[int] = mapped_column(Integer)
     next_run_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
-    last_run_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    last_run_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)

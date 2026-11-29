@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -64,14 +63,14 @@ class NightArea(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160), unique=True)
-    zone_id: Mapped[Optional[int]] = mapped_column(ForeignKey("night_zones.id"), nullable=True, index=True)
+    zone_id: Mapped[int | None] = mapped_column(ForeignKey("night_zones.id"), nullable=True, index=True)
     category: Mapped[str] = mapped_column(String(80), default="")
     sort_order: Mapped[int] = mapped_column(Integer, default=100)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
 
-    zone: Mapped[Optional[NightZone]] = relationship(back_populates="areas")
+    zone: Mapped[NightZone | None] = relationship(back_populates="areas")
 
 
 class ZoneChecklistItem(Base):
@@ -94,7 +93,7 @@ class ZoneChecklistItem(Base):
     zone_id: Mapped[int] = mapped_column(ForeignKey("night_zones.id"), index=True)
     text: Mapped[str] = mapped_column(String(300))
     # ответственная служба (этап 3): кто получает недостаток по этому пункту
-    service_id: Mapped[Optional[int]] = mapped_column(
+    service_id: Mapped[int | None] = mapped_column(
         ForeignKey("responsibility_services.id"), nullable=True, index=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=100)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -117,7 +116,7 @@ class ChecklistItem(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     area_id: Mapped[int] = mapped_column(ForeignKey("night_areas.id"), index=True)
     text: Mapped[str] = mapped_column(String(300))
-    service_id: Mapped[Optional[int]] = mapped_column(
+    service_id: Mapped[int | None] = mapped_column(
         ForeignKey("responsibility_services.id"), nullable=True, index=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=100)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -147,7 +146,7 @@ class ChecklistOverride(Base):
     text: Mapped[str] = mapped_column(String(300), default="")
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
     # своя служба у этого объекта (None = как в шаблоне зоны)
-    service_id: Mapped[Optional[int]] = mapped_column(
+    service_id: Mapped[int | None] = mapped_column(
         ForeignKey("responsibility_services.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
@@ -169,13 +168,13 @@ class NightReport(Base):
     date: Mapped[dt.date] = mapped_column(Date, unique=True, index=True)
     shift_label: Mapped[str] = mapped_column(String(80), default="Ночная смена 20:00–08:00")
     status: Mapped[str] = mapped_column(String(16), default="open")   # open | closed
-    closed_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    closed_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
     close_reason: Mapped[str] = mapped_column(String(16), default="")  # auto | manual
     # момент ручного переоткрытия: пока он проставлен,
     # фоновая синхронизация НЕ закрывает отчёт автоматически — переоткрытую смену
     # закрывает вручную тот, кто её переоткрыл. Раньше ближайший sync_reports
     # (вызывался из каждого GET) закрывал отчёт снова, и переоткрытие «жило» < 2 минут.
-    reopened_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    reopened_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
     result: Mapped[str] = mapped_column(String(16), default="")        # full | partial ('' пока открыт)
     cars_step_done: Mapped[bool] = mapped_column(Boolean, default=False)  # шаг «Проверка электрокаров» завершён
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
@@ -199,21 +198,21 @@ class NightAreaSection(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("night_reports.id"), index=True)
-    area_id: Mapped[Optional[int]] = mapped_column(ForeignKey("night_areas.id"), nullable=True)
+    area_id: Mapped[int | None] = mapped_column(ForeignKey("night_areas.id"), nullable=True)
     name: Mapped[str] = mapped_column(String(160))
     category: Mapped[str] = mapped_column(String(80), default="")
     # зона снимком (id + название): переименование/отключение зоны не меняет прошлые смены
-    zone_id: Mapped[Optional[int]] = mapped_column(ForeignKey("night_zones.id"), nullable=True)
+    zone_id: Mapped[int | None] = mapped_column(ForeignKey("night_zones.id"), nullable=True)
     zone_name: Mapped[str] = mapped_column(String(160), default="")
     snapshot: Mapped[list] = mapped_column(Json, default=list)
     sort_order: Mapped[int] = mapped_column(Integer, default=100)
     # кто ведёт проверку области сейчас
-    taken_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    taken_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     taken_by_name: Mapped[str] = mapped_column(String(120), default="")
-    taken_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    taken_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="free")   # free | taken | done
-    closed_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
-    closed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    closed_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
+    closed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
     report: Mapped[NightReport] = relationship(back_populates="areas")
     items: Mapped[list[NightCheckItem]] = relationship(
@@ -228,27 +227,27 @@ class NightCheckItem(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     section_id: Mapped[int] = mapped_column(ForeignKey("night_area_sections.id"), index=True)
-    item_id: Mapped[Optional[int]] = mapped_column(ForeignKey("checklist_items.id"), nullable=True)
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("checklist_items.id"), nullable=True)
     # пункт из шаблона зоны (v2): item_id и zone_item_id — ровно один из двух
-    zone_item_id: Mapped[Optional[int]] = mapped_column(
+    zone_item_id: Mapped[int | None] = mapped_column(
         ForeignKey("zone_checklist_items.id"), nullable=True)
     text: Mapped[str] = mapped_column(String(300))
     sort_order: Mapped[int] = mapped_column(Integer, default=100)
     # служба — снимком (id + название): переименование службы не меняет закрытые смены
-    service_id: Mapped[Optional[int]] = mapped_column(
+    service_id: Mapped[int | None] = mapped_column(
         ForeignKey("responsibility_services.id"), nullable=True, index=True)
     service_name: Mapped[str] = mapped_column(String(160), default="")
     answer: Mapped[str] = mapped_column(String(8), default="")   # '' (не отмечено) | ok | bad
     comment: Mapped[str] = mapped_column(Text, default="")
-    answered_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    answered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     answered_by_name: Mapped[str] = mapped_column(String(120), default="")
-    answered_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    answered_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
     # отправка недостатка службе (этап 5): отправленное помечается и повторно не шлётся.
     # Если пункт исправили ПОСЛЕ отправки, ничего не отправляем и не отзываем —
     # в интерфейсе это видно как «исправлено после отправки».
-    dispatch_id: Mapped[Optional[int]] = mapped_column(
+    dispatch_id: Mapped[int | None] = mapped_column(
         ForeignKey("notify_dispatches.id"), nullable=True)
-    dispatched_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    dispatched_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
 
     section: Mapped[NightAreaSection] = relationship(back_populates="items")
 
@@ -261,9 +260,9 @@ class NightInterception(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     report_id: Mapped[int] = mapped_column(ForeignKey("night_reports.id"), index=True)
     section_id: Mapped[int] = mapped_column(ForeignKey("night_area_sections.id"), index=True)
-    from_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    from_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     from_user_name: Mapped[str] = mapped_column(String(120), default="")
-    to_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    to_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     to_user_name: Mapped[str] = mapped_column(String(120), default="")
     ts: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 

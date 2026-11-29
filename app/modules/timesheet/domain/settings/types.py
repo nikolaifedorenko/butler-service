@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final, Literal, Mapping, Sequence
+from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 from ..types.entities import MinuteOfDay, Minutes, Period, StepMinutes

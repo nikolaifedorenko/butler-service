@@ -2,7 +2,7 @@
 имена слитно («ДЯ», «ДН», «ДЯ2», «ДН2»); длительности не округляются (4.5)."""
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from ..settings.types import Settings
 from ..types.entities import Day, Interval, Minutes

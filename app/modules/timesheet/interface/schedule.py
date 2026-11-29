@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
@@ -84,7 +83,7 @@ def timeoff_hours(employee_id: int, date: dt.date,
 
 
 @router.get("/absence-period", response_model=AbsencePeriodOut)
-def absence_period(employee_id: int, date: dt.date, absence_id: Optional[int] = None,
+def absence_period(employee_id: int, date: dt.date, absence_id: int | None = None,
                    principal: Principal = Depends(require_perm("schedule.view")),
                    db: Session = Depends(get_db)):
     """Непрерывный период одного отсутствия вокруг даты — для печати заявления."""

@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from sqlalchemy import select
@@ -53,7 +52,7 @@ def check_key_config() -> None:
             ) from exc
 
 
-def _fernet() -> Optional[MultiFernet]:
+def _fernet() -> MultiFernet | None:
     keys = _keys()
     return MultiFernet([Fernet(k) for k in keys]) if keys else None
 

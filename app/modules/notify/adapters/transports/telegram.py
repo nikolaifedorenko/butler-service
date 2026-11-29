@@ -16,14 +16,13 @@
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Callable, Optional
 
 from ...ports.transports import TransportError, UnknownDelivery
 
 # (url, payload, files, timeout) → ответ Bot API как dict
-Sender = Callable[[str, Optional[dict], Optional[dict], float], dict]
+Sender = Callable[[str, dict | None, dict | None, float], dict]
 TELEGRAM_TEXT_LIMIT = 4096
 
 
@@ -40,7 +39,7 @@ def text_chunks(text: str) -> Iterator[str]:
     yield text[start:]
 
 
-def http_sender(url: str, payload: Optional[dict], files: Optional[dict], timeout: float) -> dict:
+def http_sender(url: str, payload: dict | None, files: dict | None, timeout: float) -> dict:
     """Отправитель по умолчанию: httpx (обязательная зависимость проекта).
 
     Отправитель отвечает ТОЛЬКО за доставку запроса и разбор JSON: проверку
@@ -93,7 +92,7 @@ class TelegramBot:
     """Клиент Bot API: токен + необязательный свой отправитель (для тестов)."""
 
     def __init__(self, token: str, api_base: str = "https://api.telegram.org",
-                 timeout: float = 20.0, sender: Optional[Sender] = None):
+                 timeout: float = 20.0, sender: Sender | None = None):
         if not (token or "").strip():
             raise TransportError("Токен бота Telegram не задан (Настройки → Чаты и Почта)")
         self.token = token.strip()
@@ -101,8 +100,8 @@ class TelegramBot:
         self.timeout = float(timeout or 20)
         self._sender = sender or http_sender
 
-    def call(self, method: str, payload: Optional[dict] = None,
-             files: Optional[dict] = None) -> dict:
+    def call(self, method: str, payload: dict | None = None,
+             files: dict | None = None) -> dict:
         """Вызвать метод Bot API и проверить ответ. Токен в ошибку не попадает."""
         url = f"{self.api_base}/bot{self.token}/{method}"
         data = self._sender(url, payload, files, self.timeout)
@@ -126,7 +125,7 @@ class TelegramBot:
                                            "disable_web_page_preview": True})
         return _message_id(result)
 
-    def send_media_part(self, chat_id: int, name: str, path: Path, mime: str) -> Optional[int]:
+    def send_media_part(self, chat_id: int, name: str, path: Path, mime: str) -> int | None:
         """Отправить файл потоком с диска. None означает, что файл исчез до открытия."""
         method, field = _media_method(mime)
         try:

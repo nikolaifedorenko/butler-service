@@ -1,7 +1,7 @@
 """INV-CLOSE-BALANCE (частично) и INV-CUT-POSITIVE (10.1: после стадии 11)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..codes_registry.invariant_codes import INV_CLOSE_BALANCE, INV_CUT_POSITIVE
 from ..settings.types import Settings

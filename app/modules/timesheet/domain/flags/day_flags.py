@@ -4,7 +4,8 @@ late + early + off_shift, подавление LATE(None), каноническ�
 from __future__ import annotations
 
 import datetime as dt
-from typing import Sequence, cast
+from collections.abc import Sequence
+from typing import cast
 
 from ..codes_registry.flag_codes import ALL as FLAG_ORDER
 from ..schedule.shift_segments import Segment

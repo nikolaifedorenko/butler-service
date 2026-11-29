@@ -6,7 +6,7 @@ deferred_carry (7.3). PeriodState — closed/previous_closed/next_closed/opening
 from __future__ import annotations
 
 import datetime as dt
-from typing import Sequence
+from collections.abc import Sequence
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError

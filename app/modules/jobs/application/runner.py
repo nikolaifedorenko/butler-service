@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -34,7 +34,7 @@ class Report:
 
 
 def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, Handler], *,
-                now: Optional[Callable[[], dt.datetime]] = None, limit: int = 100,
+                now: Callable[[], dt.datetime] | None = None, limit: int = 100,
                 lease_seconds: int = queue.DEFAULT_LEASE_SECONDS) -> Report:
     """Выполнить готовые задачи, не больше ``limit`` за раз. Задача с неизвестным именем — отказ
     без повторов: повтор её не починит."""
@@ -47,7 +47,7 @@ def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, H
                 break
             handler = handlers.get(job.name)
             if handler is None:
-                error: Optional[str] = f"нет обработчика задачи «{job.name}»"
+                error: str | None = f"нет обработчика задачи «{job.name}»"
             else:
                 with trace_job(job.id, job.attempts, job.request_id):
                     error = _run(session_factory, handler, job.payload)
@@ -63,7 +63,7 @@ def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, H
     return report
 
 
-def _run(session_factory: Callable[[], Session], handler: Handler, payload: dict) -> Optional[str]:
+def _run(session_factory: Callable[[], Session], handler: Handler, payload: dict) -> str | None:
     """Вызвать обработчик в своей сессии; текст ошибки или None."""
     with session_factory() as db:
         try:

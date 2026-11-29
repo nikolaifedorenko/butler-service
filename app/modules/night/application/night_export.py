@@ -14,8 +14,6 @@ notify_dispatches), поэтому выгрузка закрытой смены 
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from sqlalchemy.orm import Session
 
 from app.core.media import BASE_DIR, Photo
@@ -36,7 +34,7 @@ from app.modules.notify.application.dispatch import dispatch_dict, journal_of
 from .night import report_dict
 
 
-def _fmt_ts(iso: Optional[str]) -> str:
+def _fmt_ts(iso: str | None) -> str:
     return iso.replace("T", " ")[:16] if iso else "—"
 
 
@@ -55,7 +53,7 @@ def _photo(ph: dict, width_mm: float) -> Picture:
 
 
 def night_document(report_id_data: dict, photos: dict[int, list[dict]], *, company: str = "",
-                   defects: Optional[dict] = None, dispatches: Optional[list[dict]] = None,
+                   defects: dict | None = None, dispatches: list[dict] | None = None,
                    duty: str = "") -> Document:
     """Документ ночного отчёта.
 
@@ -199,7 +197,7 @@ def night_document(report_id_data: dict, photos: dict[int, list[dict]], *, compa
 
 
 def build_docx(report_id_data: dict, photos: dict[int, list[dict]], *, company: str = "",
-               defects: Optional[dict] = None, dispatches: Optional[list[dict]] = None,
+               defects: dict | None = None, dispatches: list[dict] | None = None,
                duty: str = "") -> bytes:
     """Собрать .docx ночного отчёта."""
     return write_docx(night_document(report_id_data, photos, company=company, defects=defects,
@@ -218,7 +216,7 @@ def _photo_payload(db: Session, photos: dict[int, list[dict]]) -> dict[int, list
 
 
 def render_night_report_docx(db: Session, report_id: int, *, company: str = "",
-                             photos_map: Optional[dict[int, list[dict]]] = None) -> bytes:
+                             photos_map: dict[int, list[dict]] | None = None) -> bytes:
     """DOCX ночного отчёта (зоны и объекты + кары + недостатки + отправки + перехваты)."""
     from ..adapters.orm import NightReport
     from .night import defects_of, duty_of

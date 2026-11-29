@@ -1,7 +1,7 @@
 """Модели ответов API ночного обхода: справочники, ход смены, замечания и отправка."""
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal
 
 from app.core.schemas import ApiModel, PhotoOut
 from app.modules.cars.application.schemas import NightCarCheckSavedOut
@@ -17,7 +17,7 @@ class OwnItemOut(ApiModel):
     text: str
     sort_order: int
     active: bool
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str
 
 
@@ -25,7 +25,7 @@ class AreaOut(ApiModel):
     id: int
     name: str
     category: str
-    zone_id: Optional[int]
+    zone_id: int | None
     zone_name: str
     sort_order: int
     active: bool
@@ -77,7 +77,7 @@ class ZoneOut(ApiModel):
     active: bool
     areas_total: int
     items_total: int
-    created_at: Optional[str]
+    created_at: str | None
 
 
 class ZonesOut(ApiModel):
@@ -101,7 +101,7 @@ class ZoneItemOut(ApiModel):
     sort_order: int
     active: bool
     overrides: int              # у скольких объектов пункт изменён
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str
 
 
@@ -129,7 +129,7 @@ class ZoneItemAddedOut(ApiModel):
 class ChecklistAreaOut(ApiModel):
     id: int
     name: str
-    zone_id: Optional[int]
+    zone_id: int | None
     zone_name: str
     active: bool
 
@@ -144,11 +144,11 @@ class TemplateItemOut(ApiModel):
     disabled: bool
     effective_text: str
     in_checklist: bool
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str
-    override_service_id: Optional[int]
+    override_service_id: int | None
     override_service_name: str
-    effective_service_id: Optional[int]
+    effective_service_id: int | None
     effective_service_name: str
 
 
@@ -159,7 +159,7 @@ class EffectiveItemOut(ApiModel):
     src: Literal["zone", "area"]
     text: str
     overridden: bool
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str
     service_own: bool           # у объекта своя служба, а не как в шаблоне зоны
 
@@ -195,7 +195,7 @@ class ServiceOut(ApiModel):
     ready_telegram: bool        # канал включён и получатель заполнен
     ready_email: bool
     ready: bool
-    created_at: Optional[str]
+    created_at: str | None
 
 
 class ServicesOut(ApiModel):
@@ -227,16 +227,16 @@ class CheckItemOut(ApiModel):
     """Пункт чек-листа объекта в отчёте смены."""
 
     id: int
-    item_id: Optional[int]          # свой пункт объекта; у пункта шаблона зоны — пусто
+    item_id: int | None          # свой пункт объекта; у пункта шаблона зоны — пусто
     text: str
     sort_order: int
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str               # название службы, каким оно было в смену
     answer: Literal["", "ok", "bad"]
     answer_title: str
     comment: str
     answered_by_name: str
-    answered_at: Optional[str]
+    answered_at: str | None
 
 
 class CheckItemPhotosOut(CheckItemOut):
@@ -247,18 +247,18 @@ class SectionBriefOut(ApiModel):
     """Объект обхода в отчёте смены; шаг «Проверка электрокаров» — объект с is_cars."""
 
     id: int
-    area_id: Optional[int]
+    area_id: int | None
     name: str
     category: str
-    zone_id: Optional[int]
+    zone_id: int | None
     zone_name: str
     is_cars: bool
     status: Literal["free", "taken", "done"]
     status_title: str
-    taken_by: Optional[int]
+    taken_by: int | None
     taken_by_name: str
-    taken_at: Optional[str]
-    closed_at: Optional[str]
+    taken_at: str | None
+    closed_at: str | None
     items_total: int
     items_answered: int
     items_bad: int
@@ -281,7 +281,7 @@ class ProgressOut(ApiModel):
 
 
 class ZoneProgressOut(ApiModel):
-    zone_id: Optional[int]          # пусто — объекты без зоны
+    zone_id: int | None          # пусто — объекты без зоны
     name: str
     areas_total: int
     done: int
@@ -300,9 +300,9 @@ class ReportBase(ApiModel):
     status: Literal["open", "closed"]
     result: str                     # full | partial | '' — пока смена открыта
     result_title: str
-    closed_at: Optional[str]
+    closed_at: str | None
     close_reason: str               # auto | manual | ''
-    reopened_at: Optional[str]      # переоткрыта вручную: автозакрытие выключено
+    reopened_at: str | None      # переоткрыта вручную: автозакрытие выключено
     deadline: str                   # момент автозакрытия
     readonly: bool
     cars_step_done: bool
@@ -320,10 +320,10 @@ class CarCheckOut(ApiModel):
     """Отметка кара в обходе смены."""
 
     id: int
-    car_id: Optional[int]
+    car_id: int | None
     car_number: str
     checker_name: str
-    checked_at: Optional[str]
+    checked_at: str | None
     found: bool
     location: str
     found_location: str
@@ -343,7 +343,7 @@ class InterceptionOut(ApiModel):
     """Перехват объекта: один батлер взял объект, который вёл другой."""
 
     id: int
-    ts: Optional[str]
+    ts: str | None
     area_name: str
     from_user_name: str
     to_user_name: str
@@ -386,7 +386,7 @@ class TodayPendingOut(ApiModel):
 class SectionTakenOut(ApiModel):
     ok: bool = True
     section: SectionOut
-    warning: Optional[str]          # перехват или переоткрытие объекта
+    warning: str | None          # перехват или переоткрытие объекта
     already: bool                   # объект и так был за пользователем
 
 
@@ -437,19 +437,19 @@ class DefectOut(ApiModel):
     kind: Literal["bad", "unchecked", "fixed"]
     kind_title: str
     section_id: int
-    area_id: Optional[int]
+    area_id: int | None
     area: str
     zone: str
     text: str
     comment: str
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str
     answered_by_name: str
-    answered_at: Optional[str]
+    answered_at: str | None
     media: list[PhotoOut]
     dispatched: bool
-    dispatched_at: Optional[str]
-    dispatch_id: Optional[int]
+    dispatched_at: str | None
+    dispatch_id: int | None
     fixed_after_dispatch: bool
     sendable: bool                  # ещё не отправлялась и не исправлена после отправки
 
@@ -476,7 +476,7 @@ class GroupCountsOut(ApiModel):
 class DefectGroupOut(ApiModel):
     """Позиции одной службы и готовность отправить их ей."""
 
-    service_id: Optional[int]       # пусто — позиции без службы
+    service_id: int | None       # пусто — позиции без службы
     service_name: str
     sort_order: int
     active: bool
@@ -526,7 +526,7 @@ class DefectsOut(ApiModel):
 
 
 class SkippedGroupOut(ApiModel):
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str
     defects: int
     problems: list[str]
@@ -547,7 +547,7 @@ class DispatchesOut(ApiModel):
 
 
 class PreviewMessageOut(ApiModel):
-    service_id: Optional[int]
+    service_id: int | None
     service_name: str
     channels: list[str]
     problems: list[str]

@@ -2,7 +2,7 @@
 (carries_hours = Нет ⇒ 0; Да ⇒ > 0) и кратен 15 — представим в нотации значения (3.3)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..day_card.policy_of import policy_of
 from ..settings.types import Settings

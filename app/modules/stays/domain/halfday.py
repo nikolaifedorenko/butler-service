@@ -7,8 +7,8 @@ ordinal*2 + half. Занятость — отрезок [start_pos, end_pos] с 
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 AM = 0
 PM = 1

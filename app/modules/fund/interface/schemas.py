@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from app.core.schemas import ApiModel
 
@@ -33,7 +33,7 @@ class SnapshotCategoryOut(ApiModel):
 
 class SnapshotGroupOut(ApiModel):
     id: int
-    parent_id: Optional[int]
+    parent_id: int | None
     title: str
     sort_order: int
     escorted: bool
@@ -44,7 +44,7 @@ class SnapshotUnitOut(ApiModel):
     id: int
     label: str
     category_id: int
-    group_id: Optional[int]
+    group_id: int | None
     floor: str
     flags: list[int]
     path: list[int]
@@ -79,34 +79,34 @@ class FundVersionRowOut(ApiModel):
     id: int
     valid_from: str
     status: str
-    author: Optional[str]
-    note: Optional[str]
-    published_at: Optional[str]
+    author: str | None
+    note: str | None
+    published_at: str | None
 
 
 class DraftOpenedOut(ApiModel):
-    rev: Optional[int]
+    rev: int | None
     id: int
     valid_from: str
 
 
 class DraftMovedOut(ApiModel):
-    rev: Optional[int]
+    rev: int | None
     valid_from: str
 
 
 class DraftEntityOut(ApiModel):
-    rev: Optional[int]
+    rev: int | None
     id: int
 
 
 class DraftSplitOut(ApiModel):
-    rev: Optional[int]
+    rev: int | None
     ids: list[int]
 
 
 class DraftRevOut(ApiModel):
-    rev: Optional[int]
+    rev: int | None
 
 
 class IdOut(ApiModel):
@@ -117,7 +117,7 @@ class IdOut(ApiModel):
 class RetiredOut(ApiModel):
     entity: str
     id: int
-    name: Optional[str]
+    name: str | None
 
 
 class FlagChangesOut(ApiModel):

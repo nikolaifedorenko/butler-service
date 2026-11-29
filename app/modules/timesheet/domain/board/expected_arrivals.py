@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import AbstractSet, Sequence
+from collections.abc import Sequence, Set
 
 from ..settings.types import Settings
 from ..types.entities import Absence, Shift
@@ -24,7 +24,7 @@ def _arrival(emp: str, shifts: Sequence[Shift], absences: Sequence[Absence],
 
 
 def expected_arrivals(shifts: Sequence[Shift], absences: Sequence[Absence],
-                      present_ids: AbstractSet[str], now: dt.datetime,
+                      present_ids: Set[str], now: dt.datetime,
                       st: Settings) -> tuple[ExpectedArrival, ...]:
     by_emp_shifts = group_by_employee(shifts)
     by_emp_absences = group_by_employee(absences)

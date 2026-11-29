@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import Update, select, update
 from sqlalchemy.orm import Session
@@ -42,8 +42,8 @@ def _trace_fields(job: Job | Claimed) -> dict[str, int | str | None]:
             "request_id": job.request_id, "subject_id": job.subject_id}
 
 
-def enqueue(db: Session, name: str, payload: Optional[dict[str, Any]] = None, *, run_at: Optional[dt.datetime] = None,
-            max_attempts: int = 3, schedule_name: Optional[str] = None, commit: bool = True,
+def enqueue(db: Session, name: str, payload: dict[str, Any] | None = None, *, run_at: dt.datetime | None = None,
+            max_attempts: int = 3, schedule_name: str | None = None, commit: bool = True,
             subject_id: int | None = None) -> int:
     """Положить задачу в очередь; возвращает её номер. Фиксирует транзакцию вызывающего: так
     задача не пропадёт, если после постановки процесс упадёт. commit=False оставляет
@@ -58,8 +58,8 @@ def enqueue(db: Session, name: str, payload: Optional[dict[str, Any]] = None, *,
     return job.id
 
 
-def claim_next(db: Session, *, now: Optional[dt.datetime] = None, lease_seconds: int = DEFAULT_LEASE_SECONDS,
-               commit: bool = True) -> Optional[Claimed]:
+def claim_next(db: Session, *, now: dt.datetime | None = None, lease_seconds: int = DEFAULT_LEASE_SECONDS,
+               commit: bool = True) -> Claimed | None:
     """Взять самую раннюю готовую задачу (``queued`` и ``run_at`` наступил) на срок ``lease_seconds``;
     нет готовых — None. ``commit=False`` оставляет взятие в открытой транзакции (для проверки замков)."""
     moment = now or _now()
@@ -87,7 +87,7 @@ def _update_active_attempt(job: Claimed, moment: dt.datetime) -> Update:
                              Job.attempts == job.attempts, Job.locked_until >= moment)
 
 
-def finish(db: Session, job: Claimed, *, now: Optional[dt.datetime] = None) -> bool:
+def finish(db: Session, job: Claimed, *, now: dt.datetime | None = None) -> bool:
     """Завершить действующую попытку. False, если воркер уже потерял захват."""
     moment = now or _now()
     completed = db.scalar(_update_active_attempt(job, moment).values(
@@ -98,8 +98,8 @@ def finish(db: Session, job: Claimed, *, now: Optional[dt.datetime] = None) -> b
     return completed is not None
 
 
-def fail(db: Session, job: Claimed, error: str, *, now: Optional[dt.datetime] = None, base_delay: int = 30,
-         permanent: bool = False) -> Optional[str]:
+def fail(db: Session, job: Claimed, error: str, *, now: dt.datetime | None = None, base_delay: int = 30,
+         permanent: bool = False) -> str | None:
     """Вернуть действующую попытку в очередь с паузой или отметить отказ (permanent — без повтора).
     Возвращает новый статус или None, если воркер уже потерял захват."""
     moment = now or _now()
@@ -114,7 +114,7 @@ def fail(db: Session, job: Claimed, error: str, *, now: Optional[dt.datetime] = 
     return status
 
 
-def requeue_stale(db: Session, *, now: Optional[dt.datetime] = None) -> int:
+def requeue_stale(db: Session, *, now: dt.datetime | None = None) -> int:
     """Вернуть задачи, которые воркер взял и не закончил (срок захвата вышел): ещё есть попытки — в
     очередь, иначе — отказ. Возвращает, сколько задач тронуто."""
     moment = now or _now()

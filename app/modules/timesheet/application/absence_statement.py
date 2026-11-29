@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -44,7 +43,7 @@ def doc_type_of_absence(db: Session, kind: ShiftType, whole_shift: bool) -> str:
     return wanted if statement_kind_exists(db, wanted) else own
 
 
-def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[Optional[float], str]:
+def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[float | None, str]:
     """Часы «выходного за ранее отработанные часы» — стандартное окно смен сотрудника.
 
     Порядок вывода:
@@ -60,7 +59,7 @@ def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[Optional[flo
     отсутствие не влияет на план, часы и банк (RUL-ABSENCE-ONLY-FLAGS), недостачу дня
     гасит банк (EX-29).
     """
-    def window_hours(row) -> Optional[float]:
+    def window_hours(row) -> float | None:
         if row is None:
             return None
         policy = st.day_code_policy.get(row.code)
@@ -126,7 +125,7 @@ def timeoff_hours(db: Session, employee_id: int, date: dt.date) -> dict:
             "hours_source": source}
 
 
-def _interval_info(db: Session, emp: Optional[Employee], row: ScheduleAbsence) -> Optional[dict]:
+def _interval_info(db: Session, emp: Employee | None, row: ScheduleAbsence) -> dict | None:
     """Интервал согласованного отсутствия как фрагмент заявления.
 
     None — запись без вида словаря либо у вида нет заявления (doc_type пуст):
@@ -164,7 +163,7 @@ def _interval_info(db: Session, emp: Optional[Employee], row: ScheduleAbsence) -
 
 
 def absence_period(db: Session, employee_id: int, date: dt.date,
-                   absence_id: Optional[int] = None) -> dict:
+                   absence_id: int | None = None) -> dict:
     """Непрерывный период одного отсутствия вокруг даты — для печати заявления.
 
     Источник — Табель (коды отсутствий) либо записи согласованного отсутствия

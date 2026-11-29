@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import datetime as dt
 from decimal import Decimal
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -93,12 +92,12 @@ class FundVersion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     valid_from: Mapped[dt.date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(10), default="draft")    # draft | published
-    base_version_id: Mapped[Optional[int]] = mapped_column(ForeignKey("fund_versions.id"), nullable=True)
+    base_version_id: Mapped[int | None] = mapped_column(ForeignKey("fund_versions.id"), nullable=True)
     rev: Mapped[int] = mapped_column(Integer, default=1)
-    author_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
-    published_at: Mapped[Optional[dt.datetime]] = mapped_column(Moment, nullable=True)
+    published_at: Mapped[dt.datetime | None] = mapped_column(Moment, nullable=True)
 
 
 class CategoryState(Base):
@@ -124,7 +123,7 @@ class GroupState(Base):
 
     version_id: Mapped[int] = mapped_column(ForeignKey("fund_versions.id"), primary_key=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("fund_groups.id"), primary_key=True)
-    parent_id: Mapped[Optional[int]] = mapped_column(ForeignKey("fund_groups.id"), nullable=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("fund_groups.id"), nullable=True)
     title: Mapped[str] = mapped_column(String(120))
     sort_order: Mapped[int] = mapped_column(Integer, default=100)
     escorted: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -144,7 +143,7 @@ class UnitState(Base):
     unit_id: Mapped[int] = mapped_column(ForeignKey("fund_units.id"), primary_key=True)
     label: Mapped[str] = mapped_column(String(40))
     category_id: Mapped[int] = mapped_column(Integer)
-    group_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    group_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     floor: Mapped[str] = mapped_column(String(8), default="")
 
 

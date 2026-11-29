@@ -1,7 +1,7 @@
 """Модели ответов fund, которые нужны и другим модулям (публикация версии показывает ту же разницу)."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import Field
 
@@ -17,7 +17,7 @@ class DiffEntryOut(ApiModel):
     kind: str
     before: JsonDict
     after: JsonDict
-    from_: Optional[list[str]] = Field(None, alias="from")     # у нового объекта — из кого он получился
+    from_: list[str] | None = Field(None, alias="from")     # у нового объекта — из кого он получился
 
 
 class FundDiffOut(ApiModel):

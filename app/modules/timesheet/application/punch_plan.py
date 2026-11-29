@@ -8,7 +8,6 @@ import-linter). Лёгкий расчёт: отрезки смен (generated/ma
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,7 +23,7 @@ def day_bounds_utc(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
 
 
 def plan_for_date(db: Session, emp_id: int, today: dt.date,
-                   at_ts: Optional[dt.datetime] = None):
+                   at_ts: dt.datetime | None = None):
     """План на «сегодня» из Графика (generated/manual); ранним утром учитывается
     вчерашняя смена через полночь. Возвращает (shift_brief | None, plan_start, plan_end,
     plan_date, subintervals)."""

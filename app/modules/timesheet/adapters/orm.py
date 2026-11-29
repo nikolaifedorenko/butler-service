@@ -11,7 +11,6 @@ DoublePayDay, VipDoublePay). Каталог персонала (Employee, Depart
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -47,7 +46,7 @@ class BlockAssignment(Base):
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
     group: Mapped[str] = mapped_column(String(80))
     start_date: Mapped[dt.date] = mapped_column(Date)
-    end_date: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # None — текущий блок
+    end_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # None — текущий блок
     # индивидуальный шаблон графика внутри блока:
     #   {"kind":"week5","off_weekdays":[6,0],"shift_code":"DAY9"}            — пятидневка со своими выходными
     #   {"kind":"cycle","cycle":"3/3","shift_code":"NIGHT12","anchor":"…"}   — другие смены (3/3, 1/3, РРВВ…)
@@ -70,7 +69,7 @@ class BankAdjustment(Base):
                                                                       # "OPENING_SEED" — посев
                                                                       # начального банка (R37)
     note: Mapped[str] = mapped_column(String(255), default="")        # «почему»
-    author_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     author_name: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
@@ -90,7 +89,7 @@ class DoublePayDay(Base):
     date: Mapped[dt.date] = mapped_column(Date, unique=True, index=True)
     scope: Mapped[str] = mapped_column(String(16), default="all")   # shift | week5 | all
     note: Mapped[str] = mapped_column(String(255), default="")      # «Новогодние праздники», «письмо C&B»
-    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
 
@@ -106,7 +105,7 @@ class VipDoublePay(Base):
     start_date: Mapped[dt.date] = mapped_column(Date)
     end_date: Mapped[dt.date] = mapped_column(Date)
     note: Mapped[str] = mapped_column(String(255), default="")      # «ВИП-гость: фамилия»
-    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_by_name: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
@@ -131,7 +130,7 @@ class Punch(Base):
     ts: Mapped[dt.datetime] = mapped_column(Moment, index=True)
     kind: Mapped[str] = mapped_column(String(4))                    # IN | OUT
     source: Mapped[str] = mapped_column(String(16), default="web")  # web | telegram | manual | import
-    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     note: Mapped[str] = mapped_column(String(255), default="")
 
 # ────
@@ -166,7 +165,7 @@ class ShiftType(Base):
     punch_out_allowed: Mapped[bool] = mapped_column(Boolean, default=True)
     # какой документ печатаем по этому отсутствию (ключ из DOC_TYPES); пусто — документ не предлагается
     doc_type: Mapped[str] = mapped_column(String(40), default="")
-    archived_at: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # архив: в прошлом виден, в новых ячейках недоступен
+    archived_at: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # архив: в прошлом виден, в новых ячейках недоступен
 
     @property
     def planned_hours(self) -> float:
@@ -227,9 +226,9 @@ class ScheduleShift(Base):
     start_utc: Mapped[dt.datetime] = mapped_column(Moment)
     end_utc: Mapped[dt.datetime] = mapped_column(Moment)
     source: Mapped[str] = mapped_column(String(10), default="generated")  # generated | manual
-    shift_type_id: Mapped[Optional[int]] = mapped_column(ForeignKey("shift_types.id"), nullable=True)
+    shift_type_id: Mapped[int | None] = mapped_column(ForeignKey("shift_types.id"), nullable=True)
     note: Mapped[str] = mapped_column(String(255), default="")
-    updated_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
 
 
@@ -249,15 +248,15 @@ class ScheduleAbsence(Base):
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
     start_utc: Mapped[dt.datetime] = mapped_column(Moment)
     end_utc: Mapped[dt.datetime] = mapped_column(Moment)
-    kind_id: Mapped[Optional[int]] = mapped_column(ForeignKey("shift_types.id"), nullable=True)
+    kind_id: Mapped[int | None] = mapped_column(ForeignKey("shift_types.id"), nullable=True)
     note: Mapped[str] = mapped_column(String(255), default="")
     # выбранный сотрудником/менеджером шаблон заявления: переопределяет
     # привязку вида и точку ввода; пусто — правило по точке ввода (вся смена/интервал)
     doc_type: Mapped[str] = mapped_column(String(40), default="")
-    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
-    kind: Mapped[Optional[ShiftType]] = relationship(lazy="joined")
+    kind: Mapped[ShiftType | None] = relationship(lazy="joined")
 # ────
 # ── Хранилище расчётного движка (бывш. models/engine_store.py) ──
 # ────
@@ -281,7 +280,7 @@ class TabelDay(Base):
     plan_minutes: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(String(255), default="")
     source: Mapped[str] = mapped_column(String(16), default="manual")   # manual | schedule
-    updated_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
 
 
@@ -319,10 +318,10 @@ class DayModifier(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(32))                  # double_overtime | pays_overtime | …
     value: Mapped[str] = mapped_column(String(8))                  # "1" | "0" | "auto"
-    employee_id: Mapped[Optional[int]] = mapped_column(ForeignKey("employees.id"), nullable=True)
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     group: Mapped[str] = mapped_column(String(80), default="")
-    date: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True, index=True)
-    period_start: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True, index=True)
+    date: Mapped[dt.date | None] = mapped_column(Date, nullable=True, index=True)
+    period_start: Mapped[dt.date | None] = mapped_column(Date, nullable=True, index=True)
     note: Mapped[str] = mapped_column(String(255), default="")
     created_by_name: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)

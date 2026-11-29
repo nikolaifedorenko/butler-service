@@ -1,7 +1,7 @@
 """Модели данных доставки, которые отдаёт прикладной слой — в том числе разделам-отправителям."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from app.core.schemas import ApiModel
 
@@ -11,10 +11,10 @@ class DispatchOut(ApiModel):
 
     id: int
     domain: str
-    ref_id: Optional[int]
-    ts: Optional[str]
+    ref_id: int | None
+    ts: str | None
     actor_name: str
-    recipient_id: Optional[int]
+    recipient_id: int | None
     recipient_name: str
     channel: str
     channel_title: str

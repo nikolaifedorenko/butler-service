@@ -4,8 +4,6 @@
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
@@ -118,7 +116,7 @@ def car_give(car_id: int, payload: GiveIn, db: Session = Depends(get_db),
 
 @router.post("/{car_id}/return", response_model=CarOperationOut)
 def car_return(car_id: int,
-               by_employee_id: Optional[int] = Form(None),
+               by_employee_id: int | None = Form(None),
                by_name: str = Form(""),
                location: str = Form(""),
                charge: str = Form("full"),
@@ -127,9 +125,9 @@ def car_return(car_id: int,
                trash: bool = Form(False),
                clean: bool = Form(True),
                on_charge: bool = Form(False),
-               key_returned: Optional[bool] = Form(None),
+               key_returned: bool | None = Form(None),
                comment: str = Form(""),
-               file: Optional[UploadFile] = File(None),
+               file: UploadFile | None = File(None),
                db: Session = Depends(get_db),
                principal: Principal = Depends(require_perm("cars.use"))):
     """Возврат кара (multipart): состояние и фото."""

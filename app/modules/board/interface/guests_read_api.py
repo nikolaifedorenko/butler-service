@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -35,9 +35,9 @@ def list_guests(q: str = "", mine_only: bool = Query(False, alias="mine"), detai
 
 
 @router.get("/guests/list", response_model=GuestTabOut)
-def guests_tab(q: str = "", special: bool = False, vip_code_id: Optional[int] = None,
-               stayed_from: Optional[dt.date] = None, stayed_to: Optional[dt.date] = None,
-               birthday_days: Optional[int] = Query(None, ge=0, le=guests_list.MAX_BIRTHDAY_DAYS),
+def guests_tab(q: str = "", special: bool = False, vip_code_id: int | None = None,
+               stayed_from: dt.date | None = None, stayed_to: dt.date | None = None,
+               birthday_days: int | None = Query(None, ge=0, le=guests_list.MAX_BIRTHDAY_DAYS),
                sort: Literal["name", "special", "last_stay", "stays"] = "name", dir: Literal["asc", "desc"] = "asc",
                offset: int = Query(0, ge=0), limit: int = Query(guests_list.MAX_LIMIT, ge=1, le=guests_list.MAX_LIMIT),
                principal: Principal = Depends(require_perm("stays.guests")), db: Session = Depends(get_db)):

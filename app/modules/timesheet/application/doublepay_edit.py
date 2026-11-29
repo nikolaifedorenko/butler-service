@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Optional
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -43,7 +42,7 @@ def _author_name(principal: Principal) -> str:
     return principal.user.username
 
 
-def _parse_date(raw: str) -> Optional[dt.date]:
+def _parse_date(raw: str) -> dt.date | None:
     raw = (raw or "").strip()
     for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d.%m.%y", "%Y/%m/%d", "%d/%m/%Y"):
         try:
@@ -92,7 +91,7 @@ def _vip_dict(v: VipDoublePay) -> dict:
             "days": days, "note": v.note or "", "author": v.created_by_name or ""}
 
 
-def calendar(db: Session, year: Optional[int] = None) -> dict:
+def calendar(db: Session, year: int | None = None) -> dict:
     """Календарь двойных дней (за год или весь) + ВИП-периоды."""
     q = select(DoublePayDay).order_by(DoublePayDay.date)
     if year:
@@ -111,9 +110,9 @@ def calendar(db: Session, year: Optional[int] = None) -> dict:
 
 class DaysIn(BaseModel):
     dates: str = ""                        # список дат: «2026-01-01, 07.01.2026 …»
-    start: Optional[str] = None            # …или период start–end…
-    end: Optional[str] = None
-    weekdays: Optional[list[int]] = None   # …с фильтром по дням недели (0=пн … 6=вс)
+    start: str | None = None            # …или период start–end…
+    end: str | None = None
+    weekdays: list[int] | None = None   # …с фильтром по дням недели (0=пн … 6=вс)
     scope: str = SCOPE_ALL                 # shift | week5 | all
     note: str = ""
 

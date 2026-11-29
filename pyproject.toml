@@ -51,9 +51,6 @@ package = false
 [tool.ruff]
 line-length = 118
 target-version = "py315"
-# tools/ — dev-скрипты (харнесы смоуков/сценариев, генераторы, утилиты):
-# линтеру там нечего делать, а шум мешает видеть проблемы в app/ и tests/.
-extend-exclude = ["tools/"]
 
 [tool.ruff.lint]
 # E/W — pycodestyle, F — pyflakes, I — сортировка импортов, B — багберы,
@@ -68,9 +65,6 @@ ignore = [
     "B904",   # raise ... from e: массовое изменение обработчиков ошибок не в этом батче
     "SIM108", # тернарник не всегда читаемее if/else
     "RET504", # «лишнее» присваивание перед return часто намеренное
-    "UP006",  # Optional[...] → [... | None]: проект сознательно на typing.Optional
-    "UP035",  # то же: импорт Optional из typing не считаем устаревшим
-    "UP045",  # то же
 ]
 
 [tool.ruff.lint.per-file-ignores]

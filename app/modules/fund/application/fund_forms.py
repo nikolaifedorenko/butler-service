@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -55,7 +55,7 @@ class DraftCategoryIn(CategoryIn, DraftRevisionIn):
 
 class DraftGroupIn(DraftRevisionIn):
     title: str = Field(min_length=1, max_length=120)
-    parent_id: Optional[int] = None
+    parent_id: int | None = None
     sort_order: int = SORT
     escorted: bool = False
 
@@ -63,7 +63,7 @@ class DraftGroupIn(DraftRevisionIn):
 class UnitFields(BaseModel):
     label: str = Field(min_length=1, max_length=40)
     category_id: int
-    group_id: Optional[int] = None
+    group_id: int | None = None
     floor: str = Field("", max_length=8)
 
 
@@ -73,8 +73,8 @@ class DraftUnitIn(UnitFields, DraftRevisionIn):
 
 class PartIn(BaseModel):
     label: str = Field(min_length=1, max_length=40)
-    category_id: Optional[int] = None
-    group_id: Optional[int] = None
+    category_id: int | None = None
+    group_id: int | None = None
     floor: str = Field("", max_length=8)
 
 
@@ -85,8 +85,8 @@ class SplitIn(DraftRevisionIn):
 class MergeIn(DraftRevisionIn):
     unit_ids: list[int] = Field(min_length=2, max_length=50)
     label: str = Field(min_length=1, max_length=40)
-    category_id: Optional[int] = None
-    group_id: Optional[int] = None
+    category_id: int | None = None
+    group_id: int | None = None
     floor: str = Field("", max_length=8)
 
 
@@ -173,6 +173,6 @@ class SettingsIn(BaseModel):
     # колонки Numeric(5,2): больше 999.99 PostgreSQL не примет; NaN сломал бы сравнения с лимитом
     model_config = ConfigDict(allow_inf_nan=False)
 
-    special_factor: Optional[float] = Field(None, ge=0.1, le=99)
+    special_factor: float | None = Field(None, ge=0.1, le=99)
     daily_limit: float = Field(le=999)
     replacement_codes: str = Field("", max_length=120)

@@ -2,7 +2,7 @@
 Правила — в ``application/statements.py``."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, UploadFile
 from fastapi.responses import HTMLResponse, Response
@@ -28,7 +28,7 @@ class KindTemplateOut(ApiModel):
     """Фирменный бланк вида."""
 
     uploaded: bool
-    filename: Optional[str]
+    filename: str | None
     size: int
     placeholders: list[str]
 

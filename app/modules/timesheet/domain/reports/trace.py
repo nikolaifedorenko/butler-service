@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Mapping, Sequence
 
 from ..codes_registry.reason_codes import PLAN_EQUALS_FACT, STEP_CARDS
 from ..day_card.plan_of_day import plan_of_day

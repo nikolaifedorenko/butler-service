@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -30,7 +29,7 @@ router = APIRouter(prefix="/api/engine-settings", tags=["engine-settings"])
 
 
 @router.get("", response_model=EngineSettingsOut)
-def get_settings(on: Optional[dt.date] = None, version_id: Optional[int] = None,
+def get_settings(on: dt.date | None = None, version_id: int | None = None,
                  principal: Principal = Depends(require_perm("settings.view")), db: Session = Depends(get_db)):
     """Справочники на дату или конкретная публикация и история."""
     return engine_settings.current(db, on, version_id=version_id)
@@ -63,14 +62,14 @@ def delete_modifier(mod_id: int, principal: Principal = Depends(require_perm("se
 
 
 @router.get("/health", response_model=HealthOut)
-def get_health(on: Optional[dt.date] = None, principal: Principal = Depends(require_perm("settings.view")),
+def get_health(on: dt.date | None = None, principal: Principal = Depends(require_perm("settings.view")),
                db: Session = Depends(get_db)):
     """Здоровье настроек и паспорт объекта для экрана «Обзор»."""
     return engine_settings.health(db, on)
 
 
 @router.get("/rules/resolve", response_model=ResolvedRulesOut)
-def resolve_rules(employee_id: int, date: dt.date, name: Optional[str] = None,
+def resolve_rules(employee_id: int, date: dt.date, name: str | None = None,
                   principal: Principal = Depends(require_perm("settings.view")),
                   db: Session = Depends(get_db)):
     """«Проверитель»: какое значение правила подействовало для сотрудника в день и почему."""

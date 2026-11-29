@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Optional
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -54,7 +53,7 @@ class ManualShiftIn(BaseModel):
     employee_id: int
     date: dt.date
     shifts: list[ShiftIntervalIn]
-    shift_type_id: Optional[int] = None     # пресет из словаря (время берётся из него)
+    shift_type_id: int | None = None     # пресет из словаря (время берётся из него)
 
 
 @transactional
@@ -125,7 +124,7 @@ class AbsenceIn(BaseModel):
     from_time: str                   # "HH:MM"
     until_time: str                  # "HH:MM"
     next_day: bool = False
-    kind_id: Optional[int] = None    # тип отсутствия из словаря (заявление, режим отметок)
+    kind_id: int | None = None    # тип отсутствия из словаря (заявление, режим отметок)
     note: str = ""
     doc_type: str = ""               # шаблон заявления: пусто — по точке ввода
 
@@ -195,7 +194,7 @@ class RangeAbsenceIn(BaseModel):
     employee_ids: list[int]
     first: dt.date
     last: dt.date
-    shift_type_id: Optional[int] = None   # вид отсутствия из словаря (код — из его Т-13)
+    shift_type_id: int | None = None   # вид отсутствия из словаря (код — из его Т-13)
     code: str = ""                        # либо код Табеля напрямую (ОТ/ДО/Б/ОВ/НН…)
     note: str = ""
     workdays_only: bool = False           # только дни, где по Табелю была работа
@@ -372,7 +371,7 @@ def _range_absence_as_code(db: Session, principal: Principal, payload: RangeAbse
 
 
 class ClearMonthIn(BaseModel):
-    employee_ids: Optional[list[int]] = None
+    employee_ids: list[int] | None = None
     year: int
     month: int
 

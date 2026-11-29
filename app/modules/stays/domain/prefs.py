@@ -5,8 +5,8 @@
 сумма priority выполненных пожеланий, больше — лучше."""
 from __future__ import annotations
 
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from typing import Callable, Collection, Mapping
 
 
 @dataclass(frozen=True)

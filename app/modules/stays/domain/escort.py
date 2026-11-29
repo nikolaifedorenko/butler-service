@@ -5,8 +5,8 @@
 правил: «требуется» — нужен всегда, «гость отказался» — не нужен никогда."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Sequence
 
 REQUIRED_REASON = "отмечено вручную"
 DECLINED_REASON = "гость отказался"

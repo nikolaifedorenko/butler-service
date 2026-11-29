@@ -15,7 +15,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import Result, select, update
 from sqlalchemy.exc import IntegrityError
@@ -80,7 +80,7 @@ class CarInterceptAssigned(CarOpError):
         return {"interception": True, "message": self.message}
 
 
-def _emp_label(e: Optional[Employee]) -> str:
+def _emp_label(e: Employee | None) -> str:
     return e.display_name if e else ""
 
 
@@ -91,7 +91,7 @@ def get_car(db: Session, car_id: int) -> Car:
     return car
 
 
-def _held_by(db: Session, user_id: Optional[int], *, exclude: Optional[int] = None) -> Optional[Car]:
+def _held_by(db: Session, user_id: int | None, *, exclude: int | None = None) -> Car | None:
     """Кар, который пользователь сейчас держит (busy/charging/maintenance)."""
     if not user_id:
         return None
@@ -101,7 +101,7 @@ def _held_by(db: Session, user_id: Optional[int], *, exclude: Optional[int] = No
     return db.scalar(q)
 
 
-def find_free_car(db: Session, employee_id: int) -> Optional[Car]:
+def find_free_car(db: Session, employee_id: int) -> Car | None:
     """Свободный кар для сотрудника (для кнопки «Взять свободный кар» в «Мои отметки»).
     Сначала — закрепленный за ним, затем первый свободный."""
     emp = db.get(Employee, employee_id)
@@ -117,7 +117,7 @@ def find_free_car(db: Session, employee_id: int) -> Optional[Car]:
                      .order_by(Car.number))
 
 
-def resolve_person(db: Session, *, employee_id: Optional[int], name: str) -> tuple[Optional[int], str]:
+def resolve_person(db: Session, *, employee_id: int | None, name: str) -> tuple[int | None, str]:
     """Внутренний сотрудник (по id) или внешний (по ФИО-строке)."""
     if employee_id:
         emp = db.get(Employee, employee_id)
@@ -162,7 +162,7 @@ def _assigned_name(car: Car) -> str:
     return _emp_label(emp) if emp else ""
 
 
-def car_dict(car: Car, *, extra: Optional[dict] = None, assigned_name: Optional[str] = None) -> dict:
+def car_dict(car: Car, *, extra: dict | None = None, assigned_name: str | None = None) -> dict:
     data = {
         "id": car.id, "number": car.number, "status": car.status,
         "status_title": STATUS_TITLES.get(car.status, car.status),
@@ -185,8 +185,8 @@ def car_dict(car: Car, *, extra: Optional[dict] = None, assigned_name: Optional[
 
 
 def add_history(db: Session, car: Car, action: str, principal, *, person: str = "",
-                with_key: Optional[bool] = None, location: str = "",
-                details: Optional[dict] = None) -> CarHistory:
+                with_key: bool | None = None, location: str = "",
+                details: dict | None = None) -> CarHistory:
     rec = CarHistory(
         car_id=car.id, ts=local_now(), action=action,
         actor_user_id=principal.user.id if principal else None,
@@ -255,7 +255,7 @@ def take_car(db: Session, principal: Principal, car_id: int, *, ack_assigned: bo
 
 
 @transactional
-def handover_car(db: Session, principal: Principal, car_id: int, *, employee_id: Optional[int], name: str,
+def handover_car(db: Session, principal: Principal, car_id: int, *, employee_id: int | None, name: str,
                  with_key: bool = True, comment: str = "") -> dict:
     """Передать кар другому человеку (ТЗ «Отдал»).
 
@@ -291,7 +291,7 @@ def handover_car(db: Session, principal: Principal, car_id: int, *, employee_id:
 
 
 @transactional
-def give_car(db: Session, principal: Principal, car_id: int, *, employee_id: Optional[int], name: str,
+def give_car(db: Session, principal: Principal, car_id: int, *, employee_id: int | None, name: str,
              with_key: bool = True) -> dict:
     """Выдать кар сотруднику (право выдачи). Внешним — по ФИО, без учётной записи."""
     car = get_car(db, car_id)
@@ -317,9 +317,9 @@ def give_car(db: Session, principal: Principal, car_id: int, *, employee_id: Opt
 
 
 @transactional
-def return_car(db: Session, principal: Principal, car_id: int, *, by_employee_id: Optional[int],
+def return_car(db: Session, principal: Principal, car_id: int, *, by_employee_id: int | None,
                by_name: str, location: str, charge: str, canopy: bool, condition: str,
-               trash: bool, clean: bool, on_charge: bool, key_returned: Optional[bool],
+               trash: bool, clean: bool, on_charge: bool, key_returned: bool | None,
                comment: str, photo_refs: list[UploadRef]) -> dict:
     """Возврат кара на парковку.
 
@@ -413,7 +413,7 @@ def set_status(db: Session, principal: Principal, car_id: int, status: str, note
 
 
 @transactional
-def assign_employee(db: Session, principal: Principal, car_id: int, employee_id: Optional[int]) -> dict:
+def assign_employee(db: Session, principal: Principal, car_id: int, employee_id: int | None) -> dict:
     """Закрепление (рекомендательное); пустой employee_id снимает его."""
     car = get_car(db, car_id)
     emp = db.get(Employee, employee_id) if employee_id else None
@@ -460,7 +460,7 @@ def create_car(db: Session, principal: Principal, number: str, location: str = "
     return car_dict(car)
 
 
-def register_car(db: Session, principal: Optional[Principal], number: str, location: str = "") -> Car:
+def register_car(db: Session, principal: Principal | None, number: str, location: str = "") -> Car:
     """Завести кар в парке с записью в его историю. Часть операции: транзакцию ведёт вызывающий."""
     number = (number or "").strip()
     if not number:
@@ -507,8 +507,8 @@ def add_location(db: Session, principal: Principal, name: str) -> dict:
 
 
 @transactional
-def update_location(db: Session, principal: Principal, loc_id: int, *, name: Optional[str] = None,
-                    active: Optional[bool] = None) -> None:
+def update_location(db: Session, principal: Principal, loc_id: int, *, name: str | None = None,
+                    active: bool | None = None) -> None:
     """Переименовать/отключить место. Переименование обновляет текст в карточках каров."""
     loc = db.get(CarLocation, loc_id)
     if loc is None:
@@ -639,7 +639,7 @@ def night_cars_state(db: Session, report) -> dict:
 def check_car_night(db: Session, report, car: Car, principal, *, found: bool, location: str,
                     canopy: bool, charge: str, on_charge: bool, condition: str,
                     trash: bool, clean: bool, comment: str,
-                    photo_refs: Optional[list[UploadRef]] = None,
+                    photo_refs: list[UploadRef] | None = None,
                     found_location: str = "", moved: bool = False) -> dict:
     """Отметка по кару в ходе ночного обхода (перезапись — last write wins).
 

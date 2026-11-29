@@ -16,7 +16,6 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import re
-from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -66,14 +65,14 @@ def save_base_config(db: Session, cfg: dict) -> None:
     row.groups = {normalize_group(k): v for k, v in (cfg.get("groups") or {}).items()}
 
 
-def parse_pattern(pattern: Optional[dict]) -> dict:
+def parse_pattern(pattern: dict | None) -> dict:
     """Индивидуальный шаблон из BlockAssignment.pattern — копия; пусто или неизвестный вид — нет шаблона."""
     if not pattern or (pattern.get("kind") or "") not in PATTERN_KINDS:
         return {}
     return dict(pattern)
 
 
-def clean_pattern(pattern: Optional[dict]) -> dict:
+def clean_pattern(pattern: dict | None) -> dict:
     """Шаблон без пустых значений — в таком виде он хранится."""
     return {k: v for k, v in (pattern or {}).items() if v not in (None, "", [])}
 
@@ -110,7 +109,7 @@ def validate_pattern_label(pattern: dict) -> str:
 
 
 def pattern_for_date(db: Session, emp: Employee, date: dt.date,
-                     cfg: Optional[dict] = None, index: Optional[BlockIndex] = None) -> dict:
+                     cfg: dict | None = None, index: BlockIndex | None = None) -> dict:
     """Эффективный шаблон сотрудника в дату: индивидуальный важнее общих настроек блока."""
     cfg = cfg or load_base_config(db)
     a = assignment_for_date(db, emp, date, index=index)

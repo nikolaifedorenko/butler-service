@@ -1,7 +1,7 @@
 """Модели запросов и ответов раздела «Сотрудники»."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -17,14 +17,14 @@ class SuggestGenitiveIn(BaseModel):
 class DatedAction(BaseModel):
     """Перевод, смена блока графика или увольнение с даты (пусто — с сегодняшней)."""
 
-    date: Optional[str] = None
+    date: str | None = None
     position: str = ""
     group: str = ""
     # свой шаблон блока: у пятидневки — свои выходные, у «Других смен» — свой цикл
     kind: str = ""                 # base | week5 | cycle | manual (пусто — по типу блока)
     value: str = ""                # значение рабочего дня («Я 10,75»)
     cycle: str = ""                # "3/3", "1/3", "custom:РРВВРВ"
-    anchor: Optional[str] = None   # опорная дата цикла
+    anchor: str | None = None   # опорная дата цикла
     off_weekdays: list[int] = []   # выходные дни недели (0 — пн … 6 — вс) для пятидневки
     label: str = ""
 
@@ -52,15 +52,15 @@ class EmployeeOut(ApiModel):
     position: str
     phone: str
     tab_number: str
-    hired_at: Optional[str]
+    hired_at: str | None
     emergency_name: str
     emergency_phone: str
     telegram: str
     email: str
-    dismissed_at: Optional[str]
+    dismissed_at: str | None
     contacts: list[ContactOut]
-    department_id: Optional[int]
-    department: Optional[str]
+    department_id: int | None
+    department: str | None
     nationality: str
     subdivision: str
     schedule_group: str
@@ -68,20 +68,20 @@ class EmployeeOut(ApiModel):
     schedule_pattern: str
     active: bool
     deleted: bool                   # скрыт из списков; история сохранена
-    deleted_at: Optional[str]
-    assigned_car_id: Optional[int]
+    deleted_at: str | None
+    assigned_car_id: int | None
     assigned_car_number: str
 
 
 class EmployeeUserOut(EmployeeOut):
     """Сотрудник с учётной записью."""
 
-    username: Optional[str]
-    role: Optional[str]
+    username: str | None
+    role: str | None
 
 
 class EmployeeCreatedOut(EmployeeUserOut):
-    initial_password: Optional[str]     # сгенерированный пароль; показывается один раз
+    initial_password: str | None     # сгенерированный пароль; показывается один раз
 
 
 class GenitiveOut(ApiModel):
@@ -91,12 +91,12 @@ class GenitiveOut(ApiModel):
 class PositionPeriodOut(ApiModel):
     position: str
     start: str
-    end: Optional[str]
+    end: str | None
 
 
 class EmploymentPeriodOut(ApiModel):
     start: str
-    end: Optional[str]
+    end: str | None
     note: str
     current: bool
 

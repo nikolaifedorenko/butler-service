@@ -4,7 +4,7 @@ last_end(S) < S.end − лимит. При отсутствии присутст
 from __future__ import annotations
 
 import datetime as dt
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..codes_registry.flag_codes import EARLY_DEPARTURE
 from ..schedule.shift_segments import Segment

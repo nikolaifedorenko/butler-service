@@ -12,8 +12,6 @@
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -52,7 +50,7 @@ from .night import (
 class AreaIn(BaseModel):
     name: str
     category: str = ""
-    zone_id: Optional[int] = None     # зона обхода: её чек-лист действует для объекта
+    zone_id: int | None = None     # зона обхода: её чек-лист действует для объекта
     sort_order: int = 100
     active: bool = True
 
@@ -64,7 +62,7 @@ class AreaBulkIn(BaseModel):
     start: int
     count: int
     category: str = ""
-    zone_id: Optional[int] = None
+    zone_id: int | None = None
 
 
 class ZoneIn(BaseModel):
@@ -79,7 +77,7 @@ class ItemIn(BaseModel):
     text: str
     sort_order: int = 100
     active: bool = True
-    service_id: Optional[int] = None   # ответственная служба: кто получает недостаток
+    service_id: int | None = None   # ответственная служба: кто получает недостаток
 
 
 class OverrideIn(BaseModel):
@@ -87,7 +85,7 @@ class OverrideIn(BaseModel):
 
     text: str = ""                       # своя формулировка ('' — как в шаблоне зоны)
     disabled: bool = False               # пункт у этого объекта не проверяется
-    service_id: Optional[int] = None     # своя служба (None — как в шаблоне зоны)
+    service_id: int | None = None     # своя служба (None — как в шаблоне зоны)
 
 
 class ServiceIn(BaseModel):
@@ -123,13 +121,13 @@ def _zone(db: Session, zone_id: int) -> NightZone:
     return zone
 
 
-def _check_service(db: Session, service_id: Optional[int]) -> None:
+def _check_service(db: Session, service_id: int | None) -> None:
     """Служба пункта обязана существовать, иначе недостаток останется без получателя."""
     if service_id and db.get(ResponsibilityService, service_id) is None:
         raise Rejected("Ответственная служба не найдена")
 
 
-def _check_zone(db: Session, zone_id: Optional[int]) -> None:
+def _check_zone(db: Session, zone_id: int | None) -> None:
     if zone_id and db.get(NightZone, zone_id) is None:
         raise Rejected("Зона обхода не найдена")
 
@@ -574,7 +572,7 @@ def list_services(db: Session) -> list[dict]:
                                 .order_by(ResponsibilityService.sort_order, ResponsibilityService.id))]
 
 
-def _service_name_taken(db: Session, name: str, exclude_id: Optional[int] = None) -> bool:
+def _service_name_taken(db: Session, name: str, exclude_id: int | None = None) -> bool:
     """Занято ли название службы — без учёта регистра."""
     want = name.strip().casefold()
     query = select(ResponsibilityService.id, ResponsibilityService.name)
@@ -583,7 +581,7 @@ def _service_name_taken(db: Session, name: str, exclude_id: Optional[int] = None
     return any(n.strip().casefold() == want for _, n in db.execute(query).all())
 
 
-def _service_fields(db: Session, data: ServiceIn, exclude_id: Optional[int] = None) -> dict:
+def _service_fields(db: Session, data: ServiceIn, exclude_id: int | None = None) -> dict:
     """Проверенные поля службы: название свободно, выбран канал, у письма есть ящик."""
     name = data.name.strip()[:160]
     if not name:

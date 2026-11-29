@@ -3,7 +3,7 @@
 весь факт — переработка."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..settings.types import Window
 from ..types.entities import Interval

@@ -2,8 +2,6 @@
 DOCX и PDF. Правила — в ``application/shift.py``."""
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -48,7 +46,7 @@ def report_car_check(report_id: int, car_id: int,
                      trash: bool = Form(False),
                      clean: bool = Form(True),
                      comment: str = Form(""),
-                     file: Optional[UploadFile] = File(None),
+                     file: UploadFile | None = File(None),
                      principal: Principal = Depends(VIEW),
                      db: Session = Depends(get_db)):
     """Отметить кар в ночном обходе (multipart): состояние, места и фото."""

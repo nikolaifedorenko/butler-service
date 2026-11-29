@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
@@ -27,13 +27,13 @@ SEE = require_perm("stays.view", "stays.occupancy")
 
 def fund_filters(request: Request, group_ids: list[int] = Query(default=[]),
                  category_ids: list[int] = Query(default=[]), flag_ids: list[int] = Query(default=[]),
-                 kind_ids: list[int] = Query(default=[]), floor: Optional[str] = None) -> dict:
+                 kind_ids: list[int] = Query(default=[]), floor: str | None = None) -> dict:
     """Измерения фонда (§7) — повторяющиеся параметры; прежние одиночные — 422."""
     return fund_filter_dims(request.query_params, group_ids, category_ids, flag_ids, kind_ids, floor)
 
 
 def board_filters(dims: dict = Depends(fund_filters), escorted: bool = False, special: bool = False,
-                  vip_code_ids: list[int] = Query(default=[]), employee_id: Optional[int] = None,
+                  vip_code_ids: list[int] = Query(default=[]), employee_id: int | None = None,
                   q: str = "") -> views.BoardFilters:
     return views.BoardFilters(**dims, escorted_only=escorted, special=special, vip_code_ids=tuple(vip_code_ids),
                               employee_id=employee_id, q=q)

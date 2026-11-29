@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select, text
@@ -74,7 +74,7 @@ def _version_note(version: EngineSettingsVersion) -> str:
     return version.note
 
 
-def current(db: Session, on: Optional[dt.date] = None, *, version_id: Optional[int] = None) -> dict:
+def current(db: Session, on: dt.date | None = None, *, version_id: int | None = None) -> dict:
     """Действующая на дату версия справочников и список последних версий."""
     day = on or local_date()
     ver = base_version(db, day) if version_id is None else db.get(EngineSettingsVersion, version_id)
@@ -96,7 +96,7 @@ class SettingsIn(BaseModel):
     payload: dict
     note: str = ""
     # CONC-03: последняя версия, которую видел редактор (latest_id из GET); None — не сверяем
-    base_version_id: Optional[int] = None
+    base_version_id: int | None = None
 
 
 def applies_from(valid_from: dt.date, granularity: str) -> dt.date:
@@ -192,7 +192,7 @@ def publish(db: Session, principal: Principal, data: SettingsIn) -> dict:
             "period": period_state_of(db, start)}
 
 
-def lock_and_check_base_version(db: Session, base_version_id: Optional[int]) -> None:
+def lock_and_check_base_version(db: Session, base_version_id: int | None) -> None:
     """«Моя версия ещё последняя?» и вставка новой — под одной блокировкой (CONC-03).
 
     Раньше сверка и вставка не были атомарны: две вкладки, опубликовавшие в одну и ту же
@@ -275,10 +275,10 @@ def list_modifiers(db: Session, year: int, month: int) -> list[dict]:
 class ModifierIn(BaseModel):
     name: str
     value: str                       # "1" | "0" | "auto"
-    employee_id: Optional[int] = None
+    employee_id: int | None = None
     group: str = ""
-    date: Optional[dt.date] = None
-    period_start: Optional[dt.date] = None
+    date: dt.date | None = None
+    period_start: dt.date | None = None
     note: str = ""
 
 
@@ -287,8 +287,8 @@ def _scope_form(data: ModifierIn) -> tuple:
     return (bool(data.employee_id), bool(data.group), bool(data.date), bool(data.period_start))
 
 
-def _conflicting(db: Session, data: ModifierIn, period: Optional[Period],
-                 granularity: str) -> Optional[DayModifier]:
+def _conflicting(db: Session, data: ModifierIn, period: Period | None,
+                 granularity: str) -> DayModifier | None:
     """Запись того же уровня приоритета, матчащая те же дни (CHK-MODIFIER-CONFLICT).
 
     Ищем до сохранения: конфликт, обнаруженный при загрузке настроек, останавливает
@@ -472,7 +472,7 @@ def _app_checks(db: Session, payload: dict, day: dt.date) -> list[dict]:
     return out
 
 
-def health(db: Session, on: Optional[dt.date] = None) -> dict:
+def health(db: Session, on: dt.date | None = None) -> dict:
     """Здоровье конфигурации + паспорт объекта для экрана «Обзор».
 
     Два слоя: (1) доменные проверки уровня 1 на payload действующей версии —
@@ -591,7 +591,7 @@ def _rule_source(db: Session, entry, day: dt.date) -> dict:
             "text": "Правило из справочников"}
 
 
-def resolve_rules(db: Session, employee_id: int, date: dt.date, name: Optional[str] = None) -> dict:
+def resolve_rules(db: Session, employee_id: int, date: dt.date, name: str | None = None) -> dict:
     """«Проверитель»: какое значение правила подействовало для сотрудника в день и почему.
 
     Приоритет 1–7 считается ДОМЕНОМ (`resolve_modifier_trace`) — тем же кодом, что и

@@ -1,8 +1,6 @@
 """Модели ответов API (ADR-0013, раздел 4)."""
 from __future__ import annotations
 
-from typing import Optional
-
 from pydantic import BaseModel, ConfigDict
 
 
@@ -22,7 +20,7 @@ class PhotoOut(ApiModel):
     url: str                    # пусто, если файла уже нет
     missing: bool
     uploaded_by_name: str
-    created_at: Optional[str]   # местное время объекта
+    created_at: str | None   # местное время объекта
 
 
 class Ok(ApiModel):

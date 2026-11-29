@@ -4,7 +4,6 @@ from __future__ import annotations
 import datetime as dt
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -219,7 +218,7 @@ def schema_report() -> dict:
 
 
 @app.get("/api/selfcheck")
-def selfcheck(principal: Optional[Principal] = Depends(optional_principal)):
+def selfcheck(principal: Principal | None = Depends(optional_principal)):
     """Самодиагностика: соответствует ли схема БД моделям текущего кода.
 
     Список таблиц и колонок берётся из Base.metadata (models.py) — единственного

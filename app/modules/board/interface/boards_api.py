@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -44,8 +43,8 @@ def board_butlers(first: dt.date, last: dt.date, principal: Principal = Depends(
 
 
 @router.get("/day", response_model=DayBoardOut)
-def day_board(date: Optional[dt.date] = None, dims: dict = Depends(fund_filters), escorted_only: bool = False, special: bool = False,
-              vip_code_ids: list[int] = Query(default=[]), employee_id: Optional[int] = None, q: str = "",
+def day_board(date: dt.date | None = None, dims: dict = Depends(fund_filters), escorted_only: bool = False, special: bool = False,
+              vip_code_ids: list[int] = Query(default=[]), employee_id: int | None = None, q: str = "",
               principal: Principal = Depends(require_perm("stays.view", "stays.occupancy")),
               db: Session = Depends(get_db)):
     f = boards.DayFilters(**dims, escorted_only=escorted_only, special=special, vip_code_ids=tuple(vip_code_ids),

@@ -3,7 +3,7 @@
 порядку тарифов CFG-PLACEMENT (3.4) — уже обеспечен collect_deferred."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..types.results import Reason
 

@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -24,7 +24,7 @@ class EmployeeBriefOut(ApiModel):
     short_name: str
     position: str
     group: str
-    color: Optional[str]
+    color: str | None
     tab_number: str
 
 
@@ -51,15 +51,15 @@ class GridShiftOut(ApiModel):
     end: str
     start_hm: str
     end_hm: str
-    note: Optional[str]       # None — у пользователя нет права на полные данные сетки
-    id: Optional[int]
+    note: str | None       # None — у пользователя нет права на полные данные сетки
+    id: int | None
 
 
 class AbsenceKindOut(ApiModel):
     id: int
     code: str
     name: str
-    color: Optional[str]
+    color: str | None
     doc_type: str
 
 
@@ -67,14 +67,14 @@ class GridAbsenceOut(ApiModel):
     """Согласованное отсутствие в ячейке. Без права на полные данные заполнены только
     ``start_hm``, ``end_hm`` и ``whole_shift``."""
 
-    id: Optional[int]
-    start: Optional[str]
-    end: Optional[str]
+    id: int | None
+    start: str | None
+    end: str | None
     start_hm: str
     end_hm: str
-    note: Optional[str]
-    whole_shift: Optional[bool]    # покрывает рабочее окно дня целиком — «выходной за часы»
-    kind: Optional[AbsenceKindOut]
+    note: str | None
+    whole_shift: bool | None    # покрывает рабочее окно дня целиком — «выходной за часы»
+    kind: AbsenceKindOut | None
 
 
 class GridTabelOut(ApiModel):
@@ -82,15 +82,15 @@ class GridTabelOut(ApiModel):
     value: str
     hours: float
     source: str
-    note: Optional[str]
+    note: str | None
 
 
 class GridCellOut(ApiModel):
-    tabel: Optional[GridTabelOut]
+    tabel: GridTabelOut | None
     shifts: list[GridShiftOut]
     segments: list[list[str]]      # видимые отрезки смены (минус отсутствия)
     absences: list[GridAbsenceOut]
-    color: Optional[str]
+    color: str | None
     planned_hours: float
     employed: bool
     editable: bool                 # ручную смену можно поставить
@@ -103,23 +103,23 @@ class GridEmployeeOut(ApiModel):
     full_name: str
     short_name: str
     full_name_genitive: str
-    position: Optional[str]
+    position: str | None
     tab_number: str
     schedule_group: str
     group_color: str
     schedule_pattern: str
     active: bool
-    hired_at: Optional[str]
-    dismissed_at: Optional[str]
+    hired_at: str | None
+    dismissed_at: str | None
 
 
 class DateRangeOut(ApiModel):
     start: str
-    end: Optional[str]
+    end: str | None
 
 
 class GridBlockOut(ApiModel):
-    group: Optional[str]
+    group: str | None
     ranges: list[DateRangeOut]
     pattern_label: str
 
@@ -184,7 +184,7 @@ class RangeAbsenceOut(ApiModel):
     written: int
     skipped: int
     errors: list[DayRefusalOut]
-    mode: Optional[str]            # schedule_absence — записано в График, а не кодом Табеля
+    mode: str | None            # schedule_absence — записано в График, а не кодом Табеля
 
 
 class ResetMonthOut(ApiModel):
@@ -200,16 +200,16 @@ class ResetMonthOut(ApiModel):
 class TimeoffHoursOut(ApiModel):
     employee_id: int
     date: str
-    hours: Optional[float]
+    hours: float | None
     hours_source: str              # window_of_day | timesheet_mode | default
 
 
 class StatementKindOut(ApiModel):
-    id: Optional[int]              # None — отсутствие задано кодом Табеля
+    id: int | None              # None — отсутствие задано кодом Табеля
     code: str
     name: str
     kind: str
-    color: Optional[str]
+    color: str | None
     doc_type: str
 
 
@@ -218,7 +218,7 @@ class StatementEmployeeOut(ApiModel):
     full_name: str
     short_name: str
     full_name_genitive: str
-    position: Optional[str]
+    position: str | None
     tab_number: str
     nationality: str
     subdivision: str
@@ -231,7 +231,7 @@ class StatementIntervalOut(ApiModel):
     end: str
     from_time: str
     until_time: str
-    hours: Optional[float]
+    hours: float | None
     hours_source: str
     whole_shift: bool
     kind: StatementKindOut
@@ -248,7 +248,7 @@ class StatementPartialOut(ApiModel):
 
 
 class AbsencePeriodOut(ApiModel):
-    employee: Optional[StatementEmployeeOut]
+    employee: StatementEmployeeOut | None
     source: str                    # schedule_absence | tabel_code
     whole_shift: bool
     doc_type: str
@@ -257,11 +257,11 @@ class AbsencePeriodOut(ApiModel):
     days: int
     shift: StatementKindOut
     note: str
-    hours: Optional[float]
+    hours: float | None
     hours_source: str
-    partial: Optional[StatementPartialOut]             # только для отсутствий Графика
-    intervals: Optional[list[StatementIntervalOut]]    # только для отсутствий Графика
-    intervals_text: Optional[str]
+    partial: StatementPartialOut | None             # только для отсутствий Графика
+    intervals: list[StatementIntervalOut] | None    # только для отсутствий Графика
+    intervals_text: str | None
     notes: list[str]
 
 
@@ -292,19 +292,19 @@ class PunchStatusOut(ApiModel):
     plan_date: str
     punch_in_allowed: bool
     punch_out_allowed: bool
-    punch_status_hint: Optional[str]
-    shift: Optional[PlanShiftOut]
-    planned_start: Optional[str]
-    planned_end: Optional[str]
+    punch_status_hint: str | None
+    shift: PlanShiftOut | None
+    planned_start: str | None
+    planned_end: str | None
     expected: list[list[str]]          # ожидаемые подинтервалы: [начало, конец]
     on_shift: bool
-    session_start: Optional[str]
-    elapsed_hours: Optional[float]
+    session_start: str | None
+    elapsed_hours: float | None
     is_late: bool
-    last_punch: Optional[LastPunchOut]
+    last_punch: LastPunchOut | None
     today_hours: float
     balance_hours: float
-    balance_period: Optional[PeriodOut]
+    balance_period: PeriodOut | None
     balance_note: str
 
 
@@ -337,13 +337,13 @@ class PunchRowOut(ApiModel):
     ts: str
     kind: str
     source: str
-    note: Optional[str]
-    created_by: Optional[int]
+    note: str | None
+    created_by: int | None
 
 
 class PunchDeletedOut(ApiModel):
     ok: bool
-    warning: Optional[str]
+    warning: str | None
 
 
 class PunchNoteOut(ApiModel):
@@ -357,15 +357,15 @@ class PunchNoteOut(ApiModel):
 class BoardEmployeeOut(ApiModel):
     """Сотрудник карточки доски; у записи без сотрудника все поля пусты."""
 
-    id: Optional[int]
-    full_name: Optional[str]
-    short_name: Optional[str]
-    position: Optional[str]
-    group: Optional[str]
-    color: Optional[str]
-    tab_number: Optional[str]
-    phone: Optional[str]
-    telegram: Optional[str]
+    id: int | None
+    full_name: str | None
+    short_name: str | None
+    position: str | None
+    group: str | None
+    color: str | None
+    tab_number: str | None
+    phone: str | None
+    telegram: str | None
 
 
 class OpenSessionCardOut(ApiModel):
@@ -404,12 +404,12 @@ class FactEmployeeOut(ApiModel):
     """Сотрудник истории сессий; у неизвестного номера заполнен только ``id``."""
 
     id: int
-    full_name: Optional[str]
-    short_name: Optional[str]
-    position: Optional[str]
-    group: Optional[str]
-    color: Optional[str]
-    tab_number: Optional[str]
+    full_name: str | None
+    short_name: str | None
+    position: str | None
+    group: str | None
+    color: str | None
+    tab_number: str | None
 
 
 class FactRangeOut(ApiModel):
@@ -424,13 +424,13 @@ class FactRangeOut(ApiModel):
 class FactSessionOut(ApiModel):
     employee_id: str
     start_utc: str
-    end_utc: Optional[str]
+    end_utc: str | None
     open: bool
     started_before_range: bool
     closed_after_range: bool
     start_local: str
-    end_local: Optional[str]
-    minutes: Optional[int]
+    end_local: str | None
+    minutes: int | None
 
 
 class FactSessionsOut(ApiModel):
@@ -456,16 +456,16 @@ class FactMonthDayOut(ApiModel):
 
 class FactBarOut(ApiModel):
     start: str
-    end: Optional[str]
+    end: str | None
     open: bool
 
 
 class FactMonthCellOut(ApiModel):
-    tabel: Optional[str]
-    window: Optional[list[str]]
+    tabel: str | None
+    window: list[str] | None
     absences: list[list[str]]
     out_of_staff: bool
-    color: Optional[str]
+    color: str | None
 
 
 class FactMonthRowOut(ApiModel):
@@ -491,9 +491,9 @@ class FactMarkOut(ApiModel):
 
 class FactSegmentOut(ApiModel):
     start: str
-    end: Optional[str]
+    end: str | None
     open: bool
-    crosses_midnight: Optional[bool]       # None — сессия ещё открыта
+    crosses_midnight: bool | None       # None — сессия ещё открыта
 
 
 class FlagOut(ApiModel):
@@ -506,7 +506,7 @@ class FlagOut(ApiModel):
 
 class FactDayCardOut(ApiModel):
     timesheet_value: str
-    window: Optional[list[str]]
+    window: list[str] | None
     plan_minutes: int
     timesheet_plan_minutes: int
     fact_minutes: int
@@ -521,11 +521,11 @@ class FactDayCardOut(ApiModel):
 
 class FactDayRowOut(ApiModel):
     employee: EmployeeBriefOut
-    error: Optional[str]
+    error: str | None
     out_of_staff: bool
     marks: list[FactMarkOut]
     segments: list[FactSegmentOut]
-    card: Optional[FactDayCardOut]
+    card: FactDayCardOut | None
 
 
 class FactDayOut(ApiModel):
@@ -545,7 +545,7 @@ class TabelCellOut(ApiModel):
     code: str
     hours: float
     source: str
-    note: Optional[str]
+    note: str | None
     value: str
 
 
@@ -570,7 +570,7 @@ class TabelCodeOut(ApiModel):
 class TabelOut(ApiModel):
     year: int
     month: int
-    half: Optional[int]
+    half: int | None
     granularity: str
     period: PeriodOut
     days: list[str]
@@ -584,7 +584,7 @@ class TabelOut(ApiModel):
 
 class TabelCellSavedOut(ApiModel):
     ok: bool
-    warning: Optional[str]
+    warning: str | None
 
 
 class CellRefusalOut(ApiModel):
@@ -688,7 +688,7 @@ class MgmtReasonOut(ApiModel):
 
 class MgmtCutOut(ApiModel):
     source_day: str
-    placed_day: Optional[str]
+    placed_day: str | None
     tariff: str
     taken_minutes: int
     paid_minutes: int
@@ -710,51 +710,51 @@ class MgmtStateOut(ApiModel):
 
 
 class NullablePeriodOut(ApiModel):
-    start: Optional[str]
-    end: Optional[str]
+    start: str | None
+    end: str | None
 
 
 class MgmtRowOut(ApiModel):
     """Строка сотрудника. При отказе расчёта — сотрудник, сообщение и причина блокировки."""
 
     employee: EmployeeBriefOut
-    error: Optional[str]
-    error_code: Optional[Literal["PREVIOUS_PERIOD_NOT_CLOSED", "OPENING_BANK_REQUIRED", "EMPLOYMENT_CHAIN_GAP"]]
-    revision: Optional[int]                # сведения о закрытии — только у закрытого периода
-    closed_by: Optional[str]
-    closed_at: Optional[str]
-    versions: Optional[list[str]]
-    effective_period: Optional[NullablePeriodOut]
-    employment: Optional[NullablePeriodOut]
-    out_of_staff_days: Optional[list[str]]
-    days: Optional[list[MgmtDayOut]]
-    ut: Optional[dict[str, dict[str, int]]]     # дата → код УТ → минуты
-    bank: Optional[MgmtBankOut]
-    debt: Optional[MgmtDebtOut]
-    deferred: Optional[list[MgmtDeferredOut]]
-    exceptions: Optional[list[MgmtReasonOut]]
-    cuts: Optional[list[MgmtCutOut]]
-    totals: Optional[dict[str, int]]
-    trace: Optional[list[MgmtTraceOut]]
-    state: Optional[MgmtStateOut]
-    source: Optional[str]                  # saved — сохранённый результат, view — живой расчёт
+    error: str | None
+    error_code: Literal["PREVIOUS_PERIOD_NOT_CLOSED", "OPENING_BANK_REQUIRED", "EMPLOYMENT_CHAIN_GAP"] | None
+    revision: int | None                # сведения о закрытии — только у закрытого периода
+    closed_by: str | None
+    closed_at: str | None
+    versions: list[str] | None
+    effective_period: NullablePeriodOut | None
+    employment: NullablePeriodOut | None
+    out_of_staff_days: list[str] | None
+    days: list[MgmtDayOut] | None
+    ut: dict[str, dict[str, int]] | None     # дата → код УТ → минуты
+    bank: MgmtBankOut | None
+    debt: MgmtDebtOut | None
+    deferred: list[MgmtDeferredOut] | None
+    exceptions: list[MgmtReasonOut] | None
+    cuts: list[MgmtCutOut] | None
+    totals: dict[str, int] | None
+    trace: list[MgmtTraceOut] | None
+    state: MgmtStateOut | None
+    source: str | None                  # saved — сохранённый результат, view — живой расчёт
 
 
 class MgmtPreviousPeriodOut(PeriodOut):
     year: int
     month: int
-    half: Optional[Literal[1, 2]]
+    half: Literal[1, 2] | None
 
 
 class MgmtBlockingOut(ApiModel):
-    previous_period: Optional[MgmtPreviousPeriodOut]
+    previous_period: MgmtPreviousPeriodOut | None
     opening_bank_missing: int
 
 
 class MgmtOut(ApiModel):
     year: int
     month: int
-    half: Optional[int]
+    half: int | None
     granularity: str
     period: PeriodOut
     days: list[str]
@@ -850,7 +850,7 @@ class ScopeOut(ApiModel):
 class DoubleCalendarOut(ApiModel):
     days: list[DoubleDayOut]
     vip: list[VipPeriodOut]
-    year: Optional[int]
+    year: int | None
     scopes: list[ScopeOut]
     reason_titles: dict[str, str]
 
@@ -912,7 +912,7 @@ class ShiftTypeOut(ApiModel):
     punch_in_allowed: bool
     punch_out_allowed: bool
     archived: bool
-    archived_at: Optional[str]
+    archived_at: str | None
     revisions: int
 
 
@@ -954,7 +954,7 @@ class ShiftRevisionOut(ApiModel):
     is_working: bool
     counts_as_worked: bool
     is_default_off: bool
-    doc_type: Optional[str]
+    doc_type: str | None
 
 
 class ShiftRevisionsOut(ApiModel):
@@ -966,17 +966,17 @@ class ShiftRevisionsOut(ApiModel):
 
 
 class ActiveSettingsOut(ApiModel):
-    id: Optional[int]                      # None — версий ещё нет, показаны справочники по умолчанию
-    valid_from: Optional[str]
+    id: int | None                      # None — версий ещё нет, показаны справочники по умолчанию
+    valid_from: str | None
     payload: JsonDict                      # документ справочников целиком
 
 
 class SettingsVersionOut(ApiModel):
     id: int
     valid_from: str
-    note: Optional[str]
-    created_by: Optional[str]
-    created_at: Optional[str]
+    note: str | None
+    created_by: str | None
+    created_at: str | None
 
 
 class ModifierNameOut(ApiModel):
@@ -986,7 +986,7 @@ class ModifierNameOut(ApiModel):
 
 class EngineSettingsOut(ApiModel):
     active: ActiveSettingsOut
-    latest_id: Optional[int]
+    latest_id: int | None
     versions: list[SettingsVersionOut]
     modifier_names: list[ModifierNameOut]
 
@@ -995,9 +995,9 @@ class PeriodClosedStateOut(ApiModel):
     """Закрыт ли период — по сотрудникам, и доступен ли пересчёт."""
 
     start: str
-    end: Optional[str]
+    end: str | None
     closed: bool
-    last_closed_start: Optional[str]
+    last_closed_start: str | None
     closed_count: int
     total: int
     complete: bool
@@ -1017,12 +1017,12 @@ class ModifierOut(ApiModel):
     name: str
     title: str
     value: str
-    employee_id: Optional[int]
-    group: Optional[str]
-    date: Optional[str]
-    period_start: Optional[str]
-    note: Optional[str]
-    created_by: Optional[str]
+    employee_id: int | None
+    group: str | None
+    date: str | None
+    period_start: str | None
+    note: str | None
+    created_by: str | None
 
 
 class ModifierAddedOut(ApiModel):
@@ -1039,24 +1039,24 @@ class HealthCheckOut(ApiModel):
 class HealthPeriodsOut(ApiModel):
     granularity: str
     current: PeriodOut
-    last_closed_start: Optional[str]
-    last_closed: Optional[PeriodClosedStateOut]
+    last_closed_start: str | None
+    last_closed: PeriodClosedStateOut | None
 
 
 class HealthVersionOut(ApiModel):
-    id: Optional[int]
-    valid_from: Optional[str]
-    note: Optional[str]
-    created_by: Optional[str]
+    id: int | None
+    valid_from: str | None
+    note: str | None
+    created_by: str | None
     created_at: str
 
 
 class HealthStatsOut(ApiModel):
     tz: str
-    step_minutes: Optional[int]
+    step_minutes: int | None
     period_granularity: str
-    late_limit_minutes: Optional[int]
-    day_limit_minutes: Optional[int]
+    late_limit_minutes: int | None
+    day_limit_minutes: int | None
     codes: int
     windows: int
     groups: int
@@ -1075,9 +1075,9 @@ class HealthUpcomingOut(ApiModel):
 
 class HealthRecentOut(ApiModel):
     ts: str
-    actor: Optional[str]
+    actor: str | None
     action: str
-    target: Optional[str]
+    target: str | None
     title: str
 
 
@@ -1093,7 +1093,7 @@ class HealthOut(ApiModel):
 
 class RuleSourceOut(ApiModel):
     kind: str                              # rule | calendar | vip | static | global_default | code_column | none
-    id: Optional[int]
+    id: int | None
     author: str
     note: str
     text: str
@@ -1108,10 +1108,10 @@ class RuleChainOut(ApiModel):
 class ResolvedRuleOut(ApiModel):
     name: str
     title: str
-    value: Optional[str]
+    value: str | None
     text: str
-    level: Optional[int]
-    scope: Optional[str]
+    level: int | None
+    scope: str | None
     source: RuleSourceOut
     chain: list[RuleChainOut]
 
@@ -1130,8 +1130,8 @@ class ResolvePeriodOut(ApiModel):
 
 
 class ResolveVersionOut(ApiModel):
-    id: Optional[int]
-    valid_from: Optional[str]
+    id: int | None
+    valid_from: str | None
 
 
 class ResolvedRulesOut(ApiModel):

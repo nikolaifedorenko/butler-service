@@ -4,8 +4,6 @@
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -23,7 +21,7 @@ router = APIRouter(prefix="/api/mgmt", tags=["mgmt-timesheet"])
 
 
 @router.get("", response_model=MgmtOut)
-def get_mgmt(year: int, month: int, half: Optional[int] = None, employee_id: Optional[int] = None,
+def get_mgmt(year: int, month: int, half: int | None = None, employee_id: int | None = None,
              detail: bool = False, principal: Principal = Depends(require_perm("mgmt.view")),
              db: Session = Depends(get_db)):
     """Управленческий табель периода: месяц либо половина месяца."""
@@ -45,7 +43,7 @@ def recalc(payload: PeriodAction, principal: Principal = Depends(require_perm("m
 
 
 @router.get("/xlsx", response_class=Response)
-def export_xlsx(year: int, month: int, half: Optional[int] = None,
+def export_xlsx(year: int, month: int, half: int | None = None,
                 principal: Principal = Depends(require_perm("mgmt.view")),
                 db: Session = Depends(get_db)):
     """Управленческий табель в Excel."""

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
@@ -30,12 +30,12 @@ SEE = require_perm("stays.view", "stays.occupancy")
 
 def fund_filters(request: Request, group_ids: list[int] = Query(default=[]),
                  category_ids: list[int] = Query(default=[]), flag_ids: list[int] = Query(default=[]),
-                 kind_ids: list[int] = Query(default=[]), floor: Optional[str] = None) -> dict:
+                 kind_ids: list[int] = Query(default=[]), floor: str | None = None) -> dict:
     """Измерения фонда (§7) — повторяющиеся параметры; прежние одиночные — 422."""
     return fund_filter_dims(request.query_params, group_ids, category_ids, flag_ids, kind_ids, floor)
 
 
-def _query(first: Optional[dt.date] = None, last: Optional[dt.date] = None, dims: dict = Depends(fund_filters),
+def _query(first: dt.date | None = None, last: dt.date | None = None, dims: dict = Depends(fund_filters),
            q: str = "", sort: str = "start", dir: Literal["asc", "desc"] = "asc", offset: int = Query(0, ge=0),
            limit: int = Query(ooo.MAX_LIMIT, ge=1, le=ooo.MAX_LIMIT)) -> ooo.OooQuery:
     return ooo.OooQuery(first, last, BoardFilters(**dims, q=q), sort, dir, offset, limit)
