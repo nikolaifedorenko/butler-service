@@ -84,6 +84,15 @@ interface  →  application  →  domain
 Что нижнему модулю нужно от верхнего, он получает без импорта: функцию подключает `bootstrap`
 либо модуль объявляет её в манифесте.
 
+### Где проверять конкретные сценарии
+
+| Сценарий | Правила и интерфейс | Реализация | Проверка |
+|---|---|---|---|
+| Открыть и изменить бронь | [Шахматка](07-manual.md#78-шахматка) | [Блокировка редактирования](../app/modules/stays/application/edit_lease.py) | [Конкурентное редактирование брони](../tests/stays/test_reservation_edit_lease.py) |
+| Добавить ребёнка и родителей | [Семейное дерево](07-manual.md#781-семейное-дерево) | [Связи гостей](../app/modules/guests/application/family.py) | [Браузерные сценарии дерева и карточек](../e2e/stays-forms.spec.mjs) |
+| Закрыть расчётный период | [Контракты сценариев расчёта](09-timesheet-calculation-v7-1.md#72-разница-сценариев) | [Закрытие периода](../app/modules/timesheet/application/close_period.py) | [Сценарии движка](../tests/engine/test_application.py), [атомарное закрытие](../tests/test_close_all_or_nothing.py) |
+| Узнать результат фоновой задачи | [Журналы оператора](10-operator-runbook.md#104-журналы) | [Очередь](../app/modules/jobs/application/queue.py) | [Тесты очереди и воркера](../tests/jobs/) |
+
 ## 2.6 Движок расчёта
 
 Модуль `timesheet` — детерминированный движок v7.1 ([документ 9](09-timesheet-calculation-v7-1.md)): чистые
