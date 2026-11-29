@@ -2,7 +2,7 @@
    ролью, светлая тема, десктоп и телефон. Запуск: SHOTS=1 npx playwright test e2e/screenshots.spec.mjs
    (результат — каталог ui-screenshots/, в репозиторий не попадает). */
 import fs from 'node:fs';
-import { test } from '@playwright/test';
+import { test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 const OUT = 'ui-screenshots';

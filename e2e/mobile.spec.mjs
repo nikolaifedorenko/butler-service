@@ -1,6 +1,6 @@
 /* Телефон (375 px): каждый раздел меню помещается в ширину окна, прокручивается только внутри
    своих таблиц и сеток; кнопки и поля нажимаются пальцем (шаг 6и). */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const ROLES = ['admin', 'ivanov', 'rukovod', 'gromova'];

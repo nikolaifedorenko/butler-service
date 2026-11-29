@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 test('карточка показывает редактора брони и освобождает правку после отмены и сохранения', async ({ page, browser, baseURL }) => {

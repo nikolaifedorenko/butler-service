@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 test('батлер видит закрепления и главного гостя, сохраняет сопровождающего', async ({ page, browser, baseURL }) => {

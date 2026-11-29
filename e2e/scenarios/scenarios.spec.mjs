@@ -1,6 +1,6 @@
 /* Длинные пользовательские пути разделов (бывшие сценарии jsdom, tools/*_scenario.mjs): каждая
    проверка сценария — отдельная строка отчёта; тест падает, если провалена хоть одна. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures.mjs';
 import { login } from '../helpers.mjs';
 import { fundScenario } from './fund.mjs';
 import { layersScenario } from './layers.mjs';

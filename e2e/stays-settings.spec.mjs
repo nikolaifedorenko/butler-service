@@ -1,5 +1,5 @@
 /* Экраны шахматки в Настройках: сопровождение, поля, метки, фонд и категории (шаг 6д-4). */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const open = (page, view) => page.evaluate(v => window.navigate(v), view);

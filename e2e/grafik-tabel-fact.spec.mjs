@@ -1,5 +1,5 @@
 /* «Табель» и «Факт» (шаг 6г-2): слои Графика на lit-html и настоящих модулях. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 async function open(page, view) {

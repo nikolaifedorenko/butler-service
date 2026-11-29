@@ -1,5 +1,5 @@
 /* «План / График» (шаг 6г-3): сетка, редакторы ячейки и периода на lit-html и настоящих модулях. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const open = (page, view) => page.evaluate(v => window.navigate(v), view);

@@ -1,6 +1,6 @@
 /* Основа интерфейса (шаг 6а): файлы подключаются как ES-модули, точка входа для тестов
    доступна, lit-html экранирует вставки. Сценарии разделов добавляются по мере переноса. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 test('все скрипты оболочки — ES-модули', async ({ page }) => {

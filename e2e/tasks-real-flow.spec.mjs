@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 test('администратор назначает задачу, батлер выполняет её и результат виден в истории', async ({ page, browser, baseURL }) => {

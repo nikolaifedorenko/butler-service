@@ -1,7 +1,7 @@
 /* Обход разделов в настоящем браузере (бывший смоук интерфейса): каждый пункт меню роли и каждый экран
    «Настроек» открывается, рисует текст без «Загрузка…» и мусора (undefined, NaN, [object Object]) и не
    пишет ошибок в консоль. Роли — по одной на уровень доступа. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const ROLES = ['gromova', 'ivanov', 'admin', 'rukovod', 'sluzhba'];

@@ -1,5 +1,5 @@
 /* Ночной обход: сценарии идут при открытой ночной смене (сервер с поясом, где сейчас ~23:00). */
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures.mjs';
 import { login } from '../helpers.mjs';
 import { nightCarsScenario } from './night_cars.mjs';
 import { nightZonesScenario } from './night_zones.mjs';

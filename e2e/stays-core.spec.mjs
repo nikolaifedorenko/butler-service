@@ -1,5 +1,5 @@
 /* «Шахматка», основные виды (шаг 6д-1): объекты, батлеры, табло дня, загрузка, брони. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const open = (page, view) => page.evaluate(v => window.navigate(v), view);

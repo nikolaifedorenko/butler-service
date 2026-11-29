@@ -2,7 +2,7 @@
    «Настроек» под ролью, в светлой и тёмной теме. Ловит то, что видно без человека: подписи у кнопок и
    полей, контраст, роли и имена элементов. Клавиатуру и экранные читалки это не заменяет. */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 const ROLES = ['admin', 'ivanov', 'rukovod'];

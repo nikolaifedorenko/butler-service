@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 const internal = /\bv7\.1\b|\b(?:CFG|RUL|CHK|INV)-[A-Z*]|\b(?:getMe|getUpdates|payload)\b|версия\s*#\d+|слой\s*[0-3]/i;

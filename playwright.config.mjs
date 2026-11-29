@@ -10,7 +10,7 @@ const NIGHT_PORT = PORT + 2;
 const server = (port, db, mode = '') => ({
   command: `./tools/e2e_server.sh ${port} ${db} ${mode}`,
   url: `http://127.0.0.1:${port}/api/health`,
-  reuseExistingServer: !process.env.CI,
+  reuseExistingServer: !process.env.CI && !process.env.BUTLER_COVERAGE_STATIC,
   timeout: 120_000,
 });
 

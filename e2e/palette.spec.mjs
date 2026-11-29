@@ -1,6 +1,6 @@
 /* Палитра команд (⌘K / Ctrl+K): разделы, действия модулей, живой поиск гостей.
    Открытие/закрытие, навигация клавишами, переход и карточка гостя, Esc только палитру. */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login, watchErrors } from './helpers.mjs';
 
 const open = page => page.keyboard.press('Control+k');

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
 test('карточка брони получает доступное имя и удерживает фокус до закрытия', async ({ page }) => {
