@@ -2,13 +2,39 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
+from app.core.audit import AuditLog
 from app.core.identity import AccessGrant, User
-from app.modules.people.application import Employee
+from app.modules.guests.application.catalog import Guest
+from tests.conftest import isolated_employee
 from tests.stays.conftest import _role_user
+
+
+@pytest.fixture
+def matrix_identity(app_stack, db, permissions):
+    suffix = uuid.uuid4().hex[:8]
+    role = f"gmx_{suffix}"
+    username = f"guests_{suffix}"
+    guest_name = f"Матрица{suffix}"
+    mine_create = "stays.mine_guest_edit" in permissions
+    employee = isolated_employee("Батлер проверки прав") if mine_create else nullcontext()
+    with employee as employee_id:
+        try:
+            db.add_all(AccessGrant(role=role, permission=permission, effect="allow") for permission in permissions)
+            db.commit()
+            yield _role_user(app_stack, username, role, employee_id=employee_id), guest_name, mine_create
+        finally:
+            db.rollback()
+            user_id = select(User.id).where(User.username == username).scalar_subquery()
+            db.execute(delete(AuditLog).where(AuditLog.actor_id == user_id))
+            db.execute(delete(Guest).where(Guest.last_name == guest_name))
+            db.execute(delete(AccessGrant).where(AccessGrant.role == role))
+            db.execute(delete(User).where(User.username == username))
+            db.commit()
 
 
 @pytest.mark.parametrize(
@@ -22,19 +48,8 @@ from tests.stays.conftest import _role_user
         ((), False, False),
     ],
 )
-def test_guests_section_capability_matrix(app_stack, db, permissions, directory, create):
-    suffix = uuid.uuid4().hex[:8]
-    role = f"gmx_{suffix}"
-    db.add_all(AccessGrant(role=role, permission=permission, effect="allow") for permission in permissions)
-    db.commit()
-    client = _role_user(app_stack, f"guests_{suffix}", role)
-    mine_create = "stays.mine_guest_edit" in permissions
-    if mine_create:
-        user = db.scalar(select(User).where(User.username == f"guests_{suffix}"))
-        user.employee_id = db.scalar(select(Employee.id).limit(1))
-        db.commit()
-        client = _role_user(app_stack, f"guests_{suffix}", role)
-
+def test_guests_section_capability_matrix(matrix_identity, directory, create):
+    client, guest_name, mine_create = matrix_identity
     me = client.get("/api/auth/me").json()
     assert ("guests" in {item["id"] for item in me["menu"]}) is (directory or create)
     assert (client.get("/api/stays/guests/list").status_code == 200) is directory
@@ -45,7 +60,7 @@ def test_guests_section_capability_matrix(app_stack, db, permissions, directory,
     assert client.get("/api/stays/fund/snapshot", params={"date": "2000-01-01"}).status_code == 403
     assert client.get("/api/stays/fund/snapshot", params={"version_id": 1}).status_code == 403
     assert client.get("/api/stays/fund/versions").status_code == 403
-    response = client.post("/api/stays/guests", json={"last_name": f"Матрица{suffix}"})
+    response = client.post("/api/stays/guests", json={"last_name": guest_name})
     assert (response.status_code == 200) is create
 
 

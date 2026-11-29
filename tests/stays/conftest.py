@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import func, select
 
 
-def _role_user(app_stack, username: str, role: str):
+def _role_user(app_stack, username: str, role: str, *, employee_id: int | None = None):
     from app.core.db import SessionLocal
     from app.core.identity import User
     from app.core.security import hash_password
@@ -13,7 +13,8 @@ def _role_user(app_stack, username: str, role: str):
 
     with SessionLocal() as s:
         if s.scalar(select(User).where(User.username == username)) is None:
-            s.add(User(username=username, password_hash=hash_password(DEMO_PASSWORD), role=role))
+            s.add(User(username=username, password_hash=hash_password(DEMO_PASSWORD),
+                       role=role, employee_id=employee_id))
             s.commit()
     return _login(app_stack["app"], username)
 
