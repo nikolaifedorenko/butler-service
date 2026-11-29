@@ -4,6 +4,8 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from bisect import bisect_right
+from itertools import accumulate
 from pathlib import Path
 
 from docx import Document as DocxDocument
@@ -204,44 +206,77 @@ def _paragraphs(doc):
             yield from hf.paragraphs
 
 
+_RUN = qn("w:r")
+_RUN_PROPERTIES = qn("w:rPr")
+_TEXT = qn("w:t")
+_HYPERLINK = qn("w:hyperlink")
+_TEXT_MARKERS = {qn(tag) for tag in ("w:pPr", "w:bookmarkStart", "w:bookmarkEnd", "w:proofErr")}
+
+
+def _text_groups(container):
+    """Непрерывный текст через границы фрагментов. Ссылки обрабатываются отдельно."""
+    group = []
+    for child in container:
+        if child.tag == _RUN:
+            for element in child:
+                if element.tag == _TEXT:
+                    if element.text:
+                        group.append(element)
+                elif element.tag != _RUN_PROPERTIES and group:
+                    yield group
+                    group = []
+        elif child.tag not in _TEXT_MARKERS:
+            if group:
+                yield group
+                group = []
+            if child.tag == _HYPERLINK:
+                yield from _text_groups(child)
+    if group:
+        yield group
+
+
 def placeholders(path: Path) -> set[str]:
-    found: set[str] = set()
-    for p in _paragraphs(DocxDocument(str(path))):
-        found.update(PH_RE.findall("".join(r.text for r in p.runs) or p.text))
-    return found
+    return {name for p in _paragraphs(DocxDocument(str(path)))
+            for nodes in _text_groups(p._p) for name in PH_RE.findall("".join(n.text for n in nodes))}
 
 
-def _set_run_text_multiline(run, value: str) -> None:
-    lines = value.split("\n")
-    run.text = lines[0]
-    for extra in lines[1:]:
-        run._r.append(run._r.makeelement(qn("w:br"), {}))
-        t = run._r.makeelement(qn("w:t"), {})
-        t.set(qn("xml:space"), "preserve")
-        t.text = extra
-        run._r.append(t)
+def _write_text(node, value: str) -> None:
+    """Заменить только текстовый узел, оставив служебные элементы фрагмента на месте."""
+    parts = re.split(r"(\r\n|[\r\n\t])", value)
+    node.set(qn("xml:space"), "preserve")
+    node.text = parts[0]
+    for separator, text in zip(parts[1::2], parts[2::2], strict=True):
+        marker = OxmlElement("w:tab" if separator == "\t" else "w:br")
+        node.addnext(marker)
+        node = OxmlElement("w:t")
+        node.set(qn("xml:space"), "preserve")
+        node.text = text
+        marker.addnext(node)
 
 
 def _fill_paragraph(p, values: dict) -> None:
-    """Подставить значения, сохранив оформление: текст пишется в первый фрагмент абзаца.
-    Плейсхолдер, разбитый редактором на несколько фрагментов («{full_» + «name}»), склеивается."""
-    def sub(source: str) -> str:
-        return PH_RE.sub(lambda m: str(values.get(m.group(1), m.group(0))), source)
-
-    runs = p.runs
-    if not runs:
-        if PH_RE.search(p.text or ""):
-            p.text = sub(p.text)
-        return
-    full = "".join(r.text for r in runs)
-    if not PH_RE.search(full):
-        return
-    new = sub(full)
-    if new == full:
-        return
-    _set_run_text_multiline(runs[0], new)
-    for r in runs[1:]:
-        r.text = ""
+    for nodes in _text_groups(p._p):
+        original = [node.text for node in nodes]
+        matches = [m for m in PH_RE.finditer("".join(original)) if m.group(1) in values]
+        if not matches:
+            continue
+        offsets = list(accumulate(map(len, original), initial=0))
+        # Правки справа налево сохраняют исходные позиции предыдущих совпадений.
+        for match in reversed(matches):
+            value = str(values[match.group(1)])
+            if value == match.group(0):
+                continue
+            first = bisect_right(offsets, match.start()) - 1
+            last = bisect_right(offsets, match.end() - 1) - 1
+            prefix = (nodes[first].text or "")[:match.start() - offsets[first]]
+            suffix = (nodes[last].text or "")[match.end() - offsets[last]:]
+            if first == last:
+                _write_text(nodes[first], prefix + value + suffix)
+            else:
+                _write_text(nodes[first], prefix + value)
+                for node in nodes[first + 1:last]:
+                    node.text = ""
+                _write_text(nodes[last], suffix)
 
 
 def fill(template: Path | None, values: dict, fallback_text: str) -> bytes:
@@ -252,6 +287,9 @@ def fill(template: Path | None, values: dict, fallback_text: str) -> bytes:
         doc = DocxDocument()
         for line in fallback_text.split("\n"):
             doc.add_paragraph(line)
+    seen = set()
     for p in _paragraphs(doc):
-        _fill_paragraph(p, values)
+        if p._p not in seen:  # один XML-абзац бывает общим у колонтитулов и объединённых ячеек
+            _fill_paragraph(p, values)
+            seen.add(p._p)
     return _save(doc)
