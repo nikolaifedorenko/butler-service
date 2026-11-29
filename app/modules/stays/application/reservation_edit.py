@@ -16,9 +16,11 @@ from app.core.db import transactional
 from app.core.errors import NotFound, Validation
 from app.modules.fund.application.locking import lock_module
 
-from ..adapters.orm import Reservation, StayGroup
+from ..adapters.orm import Reservation
+from ..domain.reservation_groups import GroupCandidate, JoinGroupRuleError, plan_join
 from ..ports.duty import DutyPort
 from ..ports.edit_lease import EditLeaseStore
+from ..ports.reservation_groups import GroupStore
 from ..ports.reservation_status import StatusRosterStore
 from . import allocation, coverage, edit_lease, mine, reservations
 from .guest_access import butler_id
@@ -178,31 +180,57 @@ def cohabit(db: Session, rid: int) -> list[dict]:
         raise NotFound(str(e)) from e
 
 
-def join_group(db: Session, principal: Principal, payload: JoinIn, *, leases: EditLeaseStore, preview_only: bool,
+def join_group(db: Session, principal: Principal, payload: JoinIn, *, leases: EditLeaseStore,
+               groups: GroupStore[Reservation], preview_only: bool,
                duty: DutyPort | None = None) -> dict:
     """Совместное проживание (§3.3): брони — в одну группу, с предпросмотром размещения."""
     lock_module(db)
-    found = [r for r in (db.get(Reservation, i) for i in payload.reservation_ids) if r is not None]
-    edit_lease.guard(leases, principal, payload.reservation_ids, [r.group_id for r in found])
+    ids = tuple(dict.fromkeys(payload.reservation_ids))
+    bookings = groups.bookings(ids)
+    selected = [bookings.get(rid) for rid in ids]
+    found = [r for r in selected if r is not None]
+    edit_lease.guard(leases, principal, ids, [r.group_id for r in found])
 
-    def operation():
-        gid, saved = reservations.join_group(db, payload.reservation_ids)
-        for r, before in saved:
+    def operation() -> dict[str, int]:
+        try:
+            plan = plan_join([GroupCandidate(r.id, r.status, r.category_id, r.group_id) if r is not None else None
+                              for r in selected])
+        except JoinGroupRuleError as error:
+            raise reservations.ReservationInvalid(str(error)) from error
+        gid = groups.create("") if plan.group_id is None else plan.group_id
+        saved: list[tuple[Reservation, dict, int | None]] = []
+        for rid in plan.reservation_ids:
+            r = bookings[rid]
+            old_group = r.group_id
+            doc = reservations.doc_of(db, r)
+            doc["group_id"] = gid
+            updated, before = reservations.save_reservation(db, doc, rid, r.version)
+            saved.append((updated, before, old_group))
+        for r, before, old_group in saved:
             audit(db, principal, "stays_reservation", f"reservation:{r.id}",
                   {"diff": reservations.diff_of(before, db, r)})
+            if old_group is not None:
+                _cleanup(db, principal, r, old_group)
         return {"group_id": gid}
     return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=_span(found) if found else None, duty=duty)
 
 
-def leave_group(db: Session, principal: Principal, payload: LeaveIn, *, leases: EditLeaseStore, preview_only: bool,
+def leave_group(db: Session, principal: Principal, payload: LeaveIn, *, leases: EditLeaseStore,
+                groups: GroupStore[Reservation], preview_only: bool,
                 duty: DutyPort | None = None) -> dict:
     lock_module(db)
-    r0 = db.get(Reservation, payload.reservation_id)
-    edit_lease.guard(leases, principal, [payload.reservation_id], [r0.group_id] if r0 else [])
+    rid = payload.reservation_id
+    r0 = groups.bookings([rid]).get(rid)
+    edit_lease.guard(leases, principal, [rid], [r0.group_id] if r0 else [])
 
-    def operation():
-        r, before, old = reservations.leave_group(db, payload.reservation_id)
+    def operation() -> dict:
+        if r0 is None or r0.group_id is None:
+            raise reservations.ReservationInvalid("Бронь не в группе совместного проживания")
+        old = r0.group_id
+        doc = reservations.doc_of(db, r0)
+        doc["group_id"] = None
+        r, before = reservations.save_reservation(db, doc, rid, r0.version)
         audit(db, principal, "stays_reservation", f"reservation:{r.id}",
               {"diff": reservations.diff_of(before, db, r)})
         _cleanup(db, principal, r, old)
@@ -212,9 +240,8 @@ def leave_group(db: Session, principal: Principal, payload: LeaveIn, *, leases: 
 
 
 @transactional
-def create_group(db: Session, principal: Principal, payload: GroupIn) -> dict:
-    g = StayGroup(title=payload.title)
-    db.add(g)
-    db.flush()
-    audit(db, principal, "stays_reservation", f"group:{g.id}", {"title": payload.title})
-    return {"id": g.id, "title": g.title}
+def create_group(db: Session, principal: Principal, payload: GroupIn, *,
+                 groups: GroupStore[Reservation]) -> dict[str, int | str]:
+    gid = groups.create(payload.title)
+    audit(db, principal, "stays_reservation", f"group:{gid}", {"title": payload.title})
+    return {"id": gid, "title": payload.title}

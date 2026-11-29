@@ -9,6 +9,8 @@ from .reservation_document import StayOccupancy, occupancy_error
 
 STATUS_TITLES = {"tentative": "предварительная", "confirmed": "подтверждена", "in_house": "заселён",
                  "checked_out": "выехал", "cancelled": "отменена", "no_show": "не заехал"}
+# Статусы, в которых бронь занимает объект (§4.7).
+OCCUPYING = ("tentative", "confirmed", "in_house", "checked_out")
 _TRANSITIONS = {
     "tentative": {"confirmed", "cancelled", "no_show"},
     "confirmed": {"tentative", "in_house", "cancelled", "no_show"},

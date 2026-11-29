@@ -36,9 +36,8 @@ from ..domain.allocate import AllocItem, AllocWarning, Key, OooRef, SlotKey, Uni
 from ..domain.blocks import slots
 from ..domain.halfday import AM, PIECE_BASE, PM, Piece, Segment, ooo_span, overlaps, pieces, pos, segments
 from ..domain.prefs import Pref, scorer, successors
+from ..domain.reservation_status import OCCUPYING as OCCUPYING
 
-# статусы, которые занимают объект (отменённая и no-show — нет, §4.7)
-OCCUPYING = ("tentative", "confirmed", "in_house", "checked_out")
 FROZEN_STATUSES = ("in_house", "checked_out")
 CACHE_KEY = "stays_allocation"
 
