@@ -517,6 +517,46 @@ test('панель фильтров: поиск не теряет фокус и 
   expect(errors).toEqual([]);
 });
 
+test.describe('сброс поиска при незавершённой загрузке шахматки', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('кнопка сброса видна при выборе категории сразу после сброса поиска', async ({ page }) => {
+    await login(page, 'admin');
+    await open(page, 'stays');
+    const view = page.locator('#view-stays');
+    await expect(view.locator('.sb-grid')).toBeVisible();
+    const reset = view.locator('#sf-reset');
+    const searched = page.waitForResponse(response => new URL(response.url()).searchParams.get('q') === 'Орлов');
+    await view.locator('#sf-q').fill('Орлов');
+    await searched;
+    await expect(view.locator('#sb-feedback')).toHaveText('');
+    await openFilters(view);
+    await view.locator('[data-sf-dd=cat] summary').click();
+
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let holdReset = true;
+    await page.route('**/api/stays/board/units?**', async route => {
+      const { searchParams } = new URL(route.request().url());
+      if (holdReset && !searchParams.has('q') && !searchParams.has('category_ids')) {
+        holdReset = false;
+        started.resolve();
+        await release.promise;
+      }
+      await route.continue();
+    });
+    try {
+      await reset.click();
+      await started.promise;
+      await view.locator('[data-sf-cat]').first().check();
+      await expect(view.locator('[data-sf-dd=cat] summary b')).not.toHaveText('все');
+      await expect(reset).toBeVisible();
+      await reset.click();
+      await expect(view.locator('[data-sf-dd=cat] summary b')).toHaveText('все');
+    } finally { release.resolve(); }
+  });
+});
+
 test('мобильный счётчик фильтров принадлежит кнопке и шаблон не печатает комментарий', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await login(page, 'admin');

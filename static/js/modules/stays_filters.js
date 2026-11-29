@@ -9,7 +9,7 @@
 'use strict';
 
 import { state, toast } from '../core.js';
-import { html, nothing } from '../ui/html.js';
+import { html, liveHidden, nothing } from '../ui/html.js';
 import { staysEmptyFilters, staysState } from './stays.js';
 import { boardState } from './stays_board.js';
 import { staysBook, staysBookEmpty } from './stays_bookings.js';
@@ -171,7 +171,7 @@ export function filterPanelTemplate(fund, filters, onChange, { people = true, on
     ${people ? f.vip_code_ids.map(id => chip(titleOf(vipItems, id), () => emit({ vip_code_ids: f.vip_code_ids.filter(x => x !== id) }))) : nothing}`;
   const activeCount = f.group_ids.length + f.category_ids.length + f.flag_ids.length + f.kind_ids.length
     + (f.escorted ? 1 : 0) + (people && f.special ? 1 : 0) + (people ? f.vip_code_ids.length : 0);
-  const reset = html`<button class="btn btn-sm btn-ghost" id="sf-reset" ?hidden=${compact && !activeCount && !f.q.trim()} @click=${event => {
+  const reset = html`<button class="btn btn-sm btn-ghost" id="sf-reset" ${liveHidden(compact && !activeCount && !f.q.trim())} @click=${event => {
     const input = event.currentTarget.closest('[data-lit-root]').querySelector('#sf-q');
     if (input) input.value = '';
     if (compact) {
