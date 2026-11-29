@@ -17,6 +17,7 @@ from app.core.schemas import Ok
 
 from ..adapters.duty_timesheet import TimesheetDuty
 from ..adapters.edit_lease import SqlEditLeaseStore
+from ..adapters.reservation_status import SqlStatusRosterStore
 from ..application import reservation_edit
 from ..application.reservation_forms import EditLeaseIn, GroupIn, JoinIn, LeaveIn, ReservationIn, StatusIn
 from ._ops import PREVIEW
@@ -83,7 +84,8 @@ def update_reservation(rid: int, payload: ReservationIn, preview_flag: bool = PR
 def change_status(rid: int, payload: StatusIn, preview_flag: bool = PREVIEW,
                   principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
     return reservation_edit.change_status(db, principal, rid, payload, leases=SqlEditLeaseStore(db),
-                                          preview_only=preview_flag, duty=TimesheetDuty(db))
+                                          roster=SqlStatusRosterStore(db), preview_only=preview_flag,
+                                          duty=TimesheetDuty(db))
 
 
 @router.get("/reservations/{rid}/cohabit", response_model=list[CohabitCandidateOut])

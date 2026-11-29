@@ -19,6 +19,7 @@ from app.modules.fund.application.locking import lock_module
 from ..adapters.orm import Reservation, StayGroup
 from ..ports.duty import DutyPort
 from ..ports.edit_lease import EditLeaseStore
+from ..ports.reservation_status import StatusRosterStore
 from . import allocation, coverage, edit_lease, mine, reservations
 from .guest_access import butler_id
 from .previewed import run_previewed
@@ -151,7 +152,7 @@ def update(db: Session, principal: Principal, rid: int, payload: ReservationIn, 
 
 
 def change_status(db: Session, principal: Principal, rid: int, payload: StatusIn, *, leases: EditLeaseStore,
-                  preview_only: bool,
+                  roster: StatusRosterStore, preview_only: bool,
                   duty: DutyPort | None = None) -> dict:
     lock_module(db)
     r0 = db.get(Reservation, rid)
@@ -159,7 +160,8 @@ def change_status(db: Session, principal: Principal, rid: int, payload: StatusIn
     window = _window(r0) if r0 else None
 
     def operation():
-        r, before = reservations.set_status(db, rid, payload.status, payload.version, payload.new_check_in)
+        r, before = reservations.set_status(db, rid, payload.status, payload.version, payload.new_check_in,
+                                            roster=roster)
         audit(db, principal, "stays_reservation_status", f"reservation:{r.id}",
               {"diff": reservations.diff_of(before, db, r)})
         _cleanup(db, principal, r)
