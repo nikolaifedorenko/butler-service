@@ -15,7 +15,7 @@ from ..domain.day_card.window_of_day import window_of_day
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Day, Period, Shift, ShiftEntry
 from ..domain.types.errors import DomainError
-from .context import EnginePorts
+from ..ports.engine import EnginePorts
 from .errors import ScheduleDayNotEditableError, ScheduleInputError
 from .months import month_period, period_containing
 from .timesheet_edit import ensure_unlocked

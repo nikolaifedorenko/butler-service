@@ -12,7 +12,7 @@ from ..domain.types.entities import Day, Period
 from ..domain.validation.check_day_values import check_day_values
 from ..domain.validation.check_known_day_codes import check_known_day_codes
 from ..domain.validation.check_plan_minutes import check_plan_minutes
-from .context import EnginePorts
+from ..ports.engine import EnginePorts
 from .errors import TimesheetLockedError, TimesheetOutsideEmploymentError
 from .months import period_containing
 

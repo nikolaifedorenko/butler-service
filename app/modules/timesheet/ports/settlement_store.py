@@ -9,6 +9,10 @@ from ..domain.types.entities import ClosingInputs, Period, PeriodState
 from ..domain.types.results import FlagsResult, SettleResult
 
 
+class SnapshotDecodeError(Exception):
+    """Сохранённый снимок закрытия не удалось восстановить."""
+
+
 class SettlementStorePort(Protocol):
     def save_result(self, employee_id: str, period: Period, result: SettleResult,
                     flags: FlagsResult, inputs_snapshot: ClosingInputs,
@@ -17,7 +21,9 @@ class SettlementStorePort(Protocol):
         следующего периода цепочки, 7.4)."""
         ...
     def load_result(self, employee_id: str,
-                    period: Period) -> tuple[SettleResult, FlagsResult] | None: ...
+                    period: Period) -> tuple[SettleResult, FlagsResult] | None:
+        """Результат закрытия, None при отсутствии записи или SnapshotDecodeError при повреждении."""
+        ...
     def period_state(self, employee_id: str, period: Period) -> PeriodState: ...
     def lock_marks(self, employee_ids: Sequence[str],
                    period: Period) -> dict[str, tuple[bool, bool]]:

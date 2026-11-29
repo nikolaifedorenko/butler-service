@@ -8,7 +8,7 @@ import datetime as dt
 from ..domain.sessions.pair_marks import pair_marks
 from ..domain.types.entities import KIND_IN, KIND_OUT
 from ..domain.types.results import SessionView
-from .context import EnginePorts
+from ..ports.engine import EnginePorts
 
 
 def _views(employee_id: str, sessions, opening, closing) -> tuple[SessionView, ...]:

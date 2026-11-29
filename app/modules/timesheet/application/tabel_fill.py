@@ -34,10 +34,11 @@ from sqlalchemy.orm import Session
 from app.core.time import now
 from app.modules.people.application import Employee, employed_on, periods_of
 
+from ..adapters.block_assignments import BlockIndex
 from ..adapters.orm import TabelDay
 from ..adapters.sql_settings import SqlSettingsAdapter
 from ..domain.settings.types import Settings
-from .base_schedule import BlockIndex, load_base_config, pattern_for_date, working_flag
+from .base_schedule import load_base_config, pattern_for_date, working_flag
 from .engine_common import lock_employee_inputs
 from .months import month_period
 

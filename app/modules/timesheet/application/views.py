@@ -7,10 +7,10 @@ import datetime as dt
 from zoneinfo import ZoneInfo
 
 from app.core.config import settings as app_settings
+from app.core.serialization import plain
 
 from ..domain.types.results import DayView
 from .period_view import PeriodView, day_views
-from .serialize import plain
 from .texts import flag_hint, flag_text, hours, reason_text
 
 

@@ -11,9 +11,9 @@ from __future__ import annotations
 import datetime as dt
 
 from ..domain.types.entities import Period
+from ..ports.engine import EnginePorts
 from ._pipeline import run_pipeline
 from .calendar_periods import next_period
-from .context import EnginePorts
 from .employment import require_effective
 from .errors import PeriodNotClosedError, RecalculationForbiddenError
 from .load_inputs import load_inputs

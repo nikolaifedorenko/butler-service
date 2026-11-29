@@ -329,12 +329,8 @@ def _fill_empty(db: Session) -> None:
     db.flush()
 
     # ───────────────────── отметки прихода/ухода (от acc_start до сегодня) ─────────────────────
-    from ..modules.timesheet.application.base_schedule import (
-        BlockIndex,
-        load_base_config,
-        pattern_for_date,
-        working_flag,
-    )
+    from ..modules.timesheet.adapters.block_assignments import BlockIndex
+    from ..modules.timesheet.application.base_schedule import load_base_config, pattern_for_date, working_flag
     base_cfg = load_base_config(db)
     block_index = BlockIndex.load(db, [e.id for e, _, _ in employees])
     now = local_now()

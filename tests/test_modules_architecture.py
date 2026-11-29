@@ -34,23 +34,6 @@ STDLIB_OK = {"__future__", "dataclasses", "datetime", "json", "re", "types",
 # обязан таким оставаться: новая кросс-модульная связь падает тестом.
 CROSS_RELATIONSHIPS: dict[tuple[str, str], str] = {}
 
-# Исключения СВОЕГО модуля (не кросс-модульные — те легальны по R3 и прикрыты
-# private-контрактами import-linter). Всё — изначальная архитектура движка v7.1,
-# перенесённая «как есть» (§4: логика не переписывается); собственные AST-законы
-# движка (tests/engine/test_architecture.py) адаптеры исторически не проверяли:
-#   factory.py        — собирает порты через application.context (composition
-#                       адаптерной фабрики — так было в app/engine);
-#   sql_bank/sql_closings — month_period из application.months;
-#   sql_closings      — serialize/deserialize сохранённых срезов периода
-#                       (хранилище знает формат представления);
-#   sql_timesheet     — чистые хелперы базового графика (долг C2, §12).
-# Кандидаты на распутывание в продуктовом батче «порты/DTO» (после C7).
-ADAPTERS_TO_APPLICATION_EXCEPTIONS = {
-    "timesheet": {"sql_timesheet.py", "factory.py", "sql_bank.py", "sql_closings.py"},
-}
-ADAPTERS_TO_INTERFACE_EXCEPTIONS = {"timesheet": {"sql_closings.py"}}
-
-
 def _mod_root(name: str) -> pathlib.Path:
     return ROOT / "app" / "modules" / name
 
@@ -151,13 +134,10 @@ def test_application_does_not_import_interface(mod):
 @pytest.mark.parametrize("mod", MODULES)
 def test_adapters_do_not_import_own_interface(mod):
     """Кросс-модульные interface-импорты запрещают private-контракты lint-imports;
-    здесь — закон СВОЕГО модуля (кроме задокументированных исключений движка)."""
-    allowed = ADAPTERS_TO_INTERFACE_EXCEPTIONS.get(mod, set())
+    здесь — закон своего модуля."""
     own = f"app.modules.{mod}.interface"
     offenders = []
     for path in _py_files(_mod_root(mod) / "adapters"):
-        if path.name in allowed:
-            continue
         for imp in _imports(path):
             if imp.startswith(own):
                 offenders.append((str(path), imp))
@@ -167,14 +147,10 @@ def test_adapters_do_not_import_own_interface(mod):
 @pytest.mark.parametrize("mod", MODULES)
 def test_adapters_do_not_import_own_application(mod):
     """Кросс-модульный импорт чужого application из adapters — R3-легально
-    (публичная граница); запрещён только СВОЙ application (слой ниже), кроме
-    задокументированных исключений движка."""
-    allowed = ADAPTERS_TO_APPLICATION_EXCEPTIONS.get(mod, set())
+    (публичная граница); этот тест проверяет импорты внутри своего модуля."""
     own = f"app.modules.{mod}.application"
     offenders = []
     for path in _py_files(_mod_root(mod) / "adapters"):
-        if path.name in allowed:
-            continue
         for imp in _imports(path):
             if imp.startswith(own):
                 offenders.append((str(path), imp))

@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 
 from ..domain.types.entities import Period
-from .context import EnginePorts
+from ..ports.engine import EnginePorts
 from .errors import AdjustmentClosedPeriodError, SeedNotAllowedError
 from .months import is_first_period, period_containing
 

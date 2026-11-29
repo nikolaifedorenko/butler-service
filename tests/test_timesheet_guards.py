@@ -56,10 +56,10 @@ from app.modules.timesheet.adapters.orm import (
     TabelDay,
 )
 from app.modules.timesheet.adapters.settings_codec import from_payload, to_payload
+from app.modules.timesheet.adapters.settlement_codec import result_from_dict
 from app.modules.timesheet.adapters.sql_closings import SqlSettlementStore
 from app.modules.timesheet.adapters.sql_uow import SqlUnitOfWork
 from app.modules.timesheet.application.close_period import close_period
-from app.modules.timesheet.application.deserialize import result_from_dict
 from app.modules.timesheet.application.engine_common import covers_window
 from app.modules.timesheet.application.errors import (
     PeriodAlreadyClosedError,
@@ -72,6 +72,7 @@ from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.types.entities import ClosingInputs, Employment, Period
 from app.modules.timesheet.domain.types.errors import ConfigError
 from app.modules.timesheet.domain.types.results import FlagsResult, SettleResult
+from app.modules.timesheet.ports.settlement_store import SnapshotDecodeError
 from app.modules.timesheet.ports.unit_of_work import StorageConflictError
 from tests.engine.fakes import FakeDb, build_fakes
 from tests.engine.helpers import EMP, at, day
@@ -395,7 +396,7 @@ def test_ts5_bad_tz_in_editor_is_422(admin_client):
 # ── P1-ts-6: deserialize без assert — типизированно, в т.ч. под python -O ─────
 
 def test_ts6_deserialize_raises_typed_error_not_assert():
-    with pytest.raises(StoredResultCorruptError):
+    with pytest.raises(SnapshotDecodeError):
         result_from_dict(json.loads(_corrupt_result_json("НЕСУЩЕСТВУЮЩИЙ")))
 
 
@@ -404,12 +405,12 @@ def test_ts6_deserialize_typed_error_under_python_o():
     Типизированная ошибка обязана бросаться в любом режиме."""
     script = (
         "import json, sys\n"
-        "from app.modules.timesheet.application.deserialize import result_from_dict\n"
-        "from app.modules.timesheet.application.errors import StoredResultCorruptError\n"
+        "from app.modules.timesheet.adapters.settlement_codec import result_from_dict\n"
+        "from app.modules.timesheet.ports.settlement_store import SnapshotDecodeError\n"
         "assert not __debug__, 'ожидается режим -O'\n"
         "try:\n"
         "    result_from_dict(json.load(sys.stdin))\n"
-        "except StoredResultCorruptError:\n"
+        "except SnapshotDecodeError:\n"
         "    sys.exit(0)\n"
         "sys.exit(1)\n"
     )
@@ -421,14 +422,17 @@ def test_ts6_deserialize_typed_error_under_python_o():
     assert proc.returncode == 0, proc.stderr
 
 
-def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db):
+@pytest.mark.parametrize("missing_cards", [False, True], ids=["unknown-step", "missing-cards"])
+def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db, missing_cards):
     """Вкладка «Управленческий табель»: битый сохранённый результат — ошибка в
     payload строки (200 + error, семантика _row), а не 500 на весь период."""
     emp = _ivanov(db)
     start, end = dt.date(2027, 2, 1), dt.date(2027, 2, 28)
-    row = PeriodClosing(employee_id=emp.id, period_start=start, period_end=end,
-                        revision=1, result=json.loads(_corrupt_result_json("НЕСУЩЕСТВУЮЩИЙ")),
-                        flags={"flags": []})
+    result = json.loads(_corrupt_result_json("НЕСУЩЕСТВУЮЩИЙ"))
+    if missing_cards:
+        del result["cards"]
+    row = PeriodClosing(employee_id=emp.id, period_start=start, period_end=end, revision=1,
+                        result=result, flags={"flags": []})
     db.add(row)
     db.commit()
     try:

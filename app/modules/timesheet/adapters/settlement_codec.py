@@ -7,7 +7,7 @@ import datetime as dt
 from ..domain.codes_registry.reason_codes import ALL_STEPS
 from ..domain.types.entities import DeferredBlock
 from ..domain.types.results import Cut, DayCard, Flag, FlagsResult, Reason, SettleResult
-from .errors import StoredResultCorruptError
+from ..ports.settlement_store import SnapshotDecodeError
 
 
 def _date(value: str) -> dt.date:
@@ -30,7 +30,7 @@ def _reason(d: dict) -> Reason:
         # Не assert: он исчезает под python -O (битые данные молча проходят), а без -O
         # даёт AssertionError → 500. Путь горячий — каждое чтение закрытого периода
         # (7.2, RUL-CLOSED-PERIOD-IMMUTABLE). Типизированный отказ состояния → 409.
-        raise StoredResultCorruptError(f"повреждён: неизвестный шаг расчёта «{d['step']}»")
+        raise SnapshotDecodeError(f"повреждён: неизвестный шаг расчёта «{d['step']}»")
     return Reason(d["step"], d["code"], data)
 
 
