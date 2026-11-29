@@ -1336,6 +1336,62 @@
         "title": "BlockTopOut",
         "type": "object"
       },
+      "BoardBlockOut": {
+        "additionalProperties": false,
+        "properties": {
+          "block_id": {
+            "title": "Block Id",
+            "type": "integer"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_pos": {
+            "title": "End Pos",
+            "type": "integer"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_pos": {
+            "title": "Start Pos",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unit_id": {
+            "title": "Unit Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "start_pos",
+          "end_pos",
+          "block_id",
+          "category_id",
+          "slot",
+          "unit_id",
+          "title"
+        ],
+        "title": "BoardBlockOut",
+        "type": "object"
+      },
       "BoardEmployeeOut": {
         "additionalProperties": false,
         "description": "Сотрудник карточки доски; у записи без сотрудника все поля пусты.",
@@ -1452,6 +1508,282 @@
           "telegram"
         ],
         "title": "BoardEmployeeOut",
+        "type": "object"
+      },
+      "BoardHoldOut": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_half": {
+            "enum": [
+              "AM",
+              "PM"
+            ],
+            "title": "End Half",
+            "type": "string"
+          },
+          "end_pos": {
+            "title": "End Pos",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "ooo",
+            "title": "Kind",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_half": {
+            "enum": [
+              "AM",
+              "PM"
+            ],
+            "title": "Start Half",
+            "type": "string"
+          },
+          "start_pos": {
+            "title": "Start Pos",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unit_id": {
+            "title": "Unit Id",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "start_pos",
+          "end_pos",
+          "id",
+          "unit_id",
+          "kind",
+          "start_half",
+          "end_half",
+          "version",
+          "title"
+        ],
+        "title": "BoardHoldOut",
+        "type": "object"
+      },
+      "BoardMainGuestOut": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          },
+          "guest": {
+            "title": "Guest",
+            "type": "string"
+          },
+          "to": {
+            "format": "date",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guest",
+          "from",
+          "to"
+        ],
+        "title": "BoardMainGuestOut",
+        "type": "object"
+      },
+      "BoardUnitCategoryOut": {
+        "additionalProperties": false,
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "from": {
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "category_id",
+          "code"
+        ],
+        "title": "BoardUnitCategoryOut",
+        "type": "object"
+      },
+      "BoardUnitLabelOut": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "label"
+        ],
+        "title": "BoardUnitLabelOut",
+        "type": "object"
+      },
+      "BoardUnitOut": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/BoardUnitCategoryOut"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "flags": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "floor": {
+            "title": "Floor",
+            "type": "string"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_path": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Group Path",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/BoardUnitLabelOut"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "load": {
+            "title": "Load",
+            "type": "number"
+          },
+          "off": {
+            "items": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "absent",
+                    "filtered"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Off",
+            "type": "array"
+          },
+          "unit_id": {
+            "title": "Unit Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unit_id",
+          "label",
+          "labels",
+          "category_id",
+          "category",
+          "categories",
+          "group_path",
+          "group",
+          "floor",
+          "flags",
+          "load",
+          "off"
+        ],
+        "title": "BoardUnitOut",
+        "type": "object"
+      },
+      "BoardWarningOut": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reservation_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Reservation Ids",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "reservation_ids",
+          "text"
+        ],
+        "title": "BoardWarningOut",
         "type": "object"
       },
       "Body_add_item_photo_api_night_items__item_id__photo_post": {
@@ -2335,6 +2667,266 @@
           "active"
         ],
         "title": "CarOut",
+        "type": "object"
+      },
+      "CardButlerOut": {
+        "additionalProperties": false,
+        "properties": {
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "integer"
+          },
+          "guest_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Guest Ids",
+            "type": "array"
+          },
+          "line_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "overnight": {
+            "title": "Overnight",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "employee_id",
+          "name",
+          "guest_ids",
+          "line_id",
+          "overnight"
+        ],
+        "title": "CardButlerOut",
+        "type": "object"
+      },
+      "CardCoverageOut": {
+        "additionalProperties": false,
+        "properties": {
+          "butlers": {
+            "items": {
+              "$ref": "#/components/schemas/CardButlerOut"
+            },
+            "title": "Butlers",
+            "type": "array"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/CardCoverageWarningOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "day",
+          "butlers",
+          "warnings"
+        ],
+        "title": "CardCoverageOut",
+        "type": "object"
+      },
+      "CardCoverageWarningOut": {
+        "additionalProperties": false,
+        "properties": {
+          "employee_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Id"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "employee_id",
+          "text"
+        ],
+        "title": "CardCoverageWarningOut",
+        "type": "object"
+      },
+      "CardOccupantOut": {
+        "additionalProperties": false,
+        "properties": {
+          "date_from": {
+            "format": "date",
+            "title": "Date From",
+            "type": "string"
+          },
+          "date_to": {
+            "format": "date",
+            "title": "Date To",
+            "type": "string"
+          },
+          "guest": {
+            "title": "Guest",
+            "type": "string"
+          },
+          "guest_id": {
+            "title": "Guest Id",
+            "type": "integer"
+          },
+          "relatives": {
+            "items": {
+              "$ref": "#/components/schemas/CardRelativeOut"
+            },
+            "title": "Relatives",
+            "type": "array"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "special": {
+            "title": "Special",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "guest_id",
+          "guest",
+          "special",
+          "date_from",
+          "date_to",
+          "role",
+          "relatives"
+        ],
+        "title": "CardOccupantOut",
+        "type": "object"
+      },
+      "CardPreferenceOut": {
+        "additionalProperties": false,
+        "properties": {
+          "met": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Met"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "met",
+          "partial",
+          "title"
+        ],
+        "title": "CardPreferenceOut",
+        "type": "object"
+      },
+      "CardRelativeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "guest_id": {
+            "title": "Guest Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guest_id",
+          "title",
+          "name"
+        ],
+        "title": "CardRelativeOut",
+        "type": "object"
+      },
+      "CardSegmentOut": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id"
+          }
+        },
+        "required": [
+          "index",
+          "start",
+          "end",
+          "unit_id",
+          "unit"
+        ],
+        "title": "CardSegmentOut",
         "type": "object"
       },
       "CarsFinishedOut": {
@@ -7676,6 +8268,233 @@
         "title": "FormerIn",
         "type": "object"
       },
+      "FullBarOut": {
+        "additionalProperties": false,
+        "properties": {
+          "butlers_today": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Butlers Today",
+            "type": "array"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "customer": {
+            "title": "Customer",
+            "type": "string"
+          },
+          "early": {
+            "title": "Early",
+            "type": "boolean"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_pos": {
+            "title": "End Pos",
+            "type": "integer"
+          },
+          "escort_mode": {
+            "title": "Escort Mode",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "guests_count": {
+            "title": "Guests Count",
+            "type": "integer"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingLabelOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "late": {
+            "title": "Late",
+            "type": "boolean"
+          },
+          "main_guest": {
+            "title": "Main Guest",
+            "type": "string"
+          },
+          "mains": {
+            "items": {
+              "$ref": "#/components/schemas/BoardMainGuestOut"
+            },
+            "title": "Mains",
+            "type": "array"
+          },
+          "mine": {
+            "default": false,
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "overbooked": {
+            "title": "Overbooked",
+            "type": "boolean"
+          },
+          "paid_category_id": {
+            "title": "Paid Category Id",
+            "type": "integer"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "integer"
+          },
+          "seg_index": {
+            "title": "Seg Index",
+            "type": "integer"
+          },
+          "special": {
+            "title": "Special",
+            "type": "boolean"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_pos": {
+            "title": "Start Pos",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id"
+          },
+          "vip_code": {
+            "title": "Vip Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "start_pos",
+          "end_pos",
+          "reservation_id",
+          "seg_index",
+          "unit_id",
+          "category_id",
+          "status",
+          "early",
+          "late",
+          "guests_count",
+          "overbooked",
+          "number",
+          "label",
+          "main_guest",
+          "mains",
+          "special",
+          "vip_code",
+          "butlers_today",
+          "customer",
+          "paid_category_id",
+          "note",
+          "escort_mode",
+          "fields"
+        ],
+        "title": "FullBarOut",
+        "type": "object"
+      },
+      "FullBoardOut": {
+        "additionalProperties": false,
+        "properties": {
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/FullBarOut"
+            },
+            "title": "Bars",
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BoardBlockOut"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/BoardHoldOut"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/BoardUnitOut"
+            },
+            "title": "Units",
+            "type": "array"
+          },
+          "visibility": {
+            "const": "full",
+            "title": "Visibility",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/BoardWarningOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "units",
+          "holds",
+          "blocks",
+          "warnings",
+          "visibility",
+          "bars"
+        ],
+        "title": "FullBoardOut",
+        "type": "object"
+      },
       "FundDiffOut": {
         "additionalProperties": false,
         "properties": {
@@ -12849,6 +13668,205 @@
         "title": "NamedOut",
         "type": "object"
       },
+      "NamesBarOut": {
+        "additionalProperties": false,
+        "properties": {
+          "butlers_today": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Butlers Today",
+            "type": "array"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "early": {
+            "title": "Early",
+            "type": "boolean"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_pos": {
+            "title": "End Pos",
+            "type": "integer"
+          },
+          "guests_count": {
+            "title": "Guests Count",
+            "type": "integer"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingLabelOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "late": {
+            "title": "Late",
+            "type": "boolean"
+          },
+          "main_guest": {
+            "title": "Main Guest",
+            "type": "string"
+          },
+          "mains": {
+            "items": {
+              "$ref": "#/components/schemas/BoardMainGuestOut"
+            },
+            "title": "Mains",
+            "type": "array"
+          },
+          "mine": {
+            "default": false,
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "overbooked": {
+            "title": "Overbooked",
+            "type": "boolean"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "integer"
+          },
+          "seg_index": {
+            "title": "Seg Index",
+            "type": "integer"
+          },
+          "special": {
+            "title": "Special",
+            "type": "boolean"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_pos": {
+            "title": "Start Pos",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id"
+          },
+          "vip_code": {
+            "title": "Vip Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "start_pos",
+          "end_pos",
+          "reservation_id",
+          "seg_index",
+          "unit_id",
+          "category_id",
+          "status",
+          "early",
+          "late",
+          "guests_count",
+          "overbooked",
+          "number",
+          "label",
+          "main_guest",
+          "mains",
+          "special",
+          "vip_code",
+          "butlers_today"
+        ],
+        "title": "NamesBarOut",
+        "type": "object"
+      },
+      "NamesBoardOut": {
+        "additionalProperties": false,
+        "properties": {
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/NamesBarOut"
+            },
+            "title": "Bars",
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BoardBlockOut"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/BoardHoldOut"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/BoardUnitOut"
+            },
+            "title": "Units",
+            "type": "array"
+          },
+          "visibility": {
+            "const": "names",
+            "title": "Visibility",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/BoardWarningOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "units",
+          "holds",
+          "blocks",
+          "warnings",
+          "visibility",
+          "bars"
+        ],
+        "title": "NamesBoardOut",
+        "type": "object"
+      },
       "NewGuestIn": {
         "properties": {
           "first_name": {
@@ -13169,6 +14187,158 @@
           "end"
         ],
         "title": "NullablePeriodOut",
+        "type": "object"
+      },
+      "OccupancyBarOut": {
+        "additionalProperties": false,
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "early": {
+            "title": "Early",
+            "type": "boolean"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_pos": {
+            "title": "End Pos",
+            "type": "integer"
+          },
+          "guests_count": {
+            "title": "Guests Count",
+            "type": "integer"
+          },
+          "late": {
+            "title": "Late",
+            "type": "boolean"
+          },
+          "mine": {
+            "default": false,
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "overbooked": {
+            "title": "Overbooked",
+            "type": "boolean"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "integer"
+          },
+          "seg_index": {
+            "title": "Seg Index",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_pos": {
+            "title": "Start Pos",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "start_pos",
+          "end_pos",
+          "reservation_id",
+          "seg_index",
+          "unit_id",
+          "category_id",
+          "status",
+          "early",
+          "late",
+          "guests_count",
+          "overbooked"
+        ],
+        "title": "OccupancyBarOut",
+        "type": "object"
+      },
+      "OccupancyBoardOut": {
+        "additionalProperties": false,
+        "properties": {
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/OccupancyBarOut"
+            },
+            "title": "Bars",
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BoardBlockOut"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/BoardHoldOut"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/BoardUnitOut"
+            },
+            "title": "Units",
+            "type": "array"
+          },
+          "visibility": {
+            "const": "occupancy",
+            "title": "Visibility",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/BoardWarningOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "units",
+          "holds",
+          "blocks",
+          "warnings",
+          "visibility",
+          "bars"
+        ],
+        "title": "OccupancyBoardOut",
         "type": "object"
       },
       "OccupancyOut": {
@@ -16031,10 +17201,12 @@
             "type": "string"
           },
           "check_in": {
+            "format": "date",
             "title": "Check In",
             "type": "string"
           },
           "check_out": {
+            "format": "date",
             "title": "Check Out",
             "type": "string"
           },
@@ -16042,8 +17214,7 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/ReservationCompanionOut"
                 },
                 "type": "array"
               },
@@ -16055,8 +17226,7 @@
           },
           "coverage": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/CardCoverageOut"
             },
             "title": "Coverage",
             "type": "array"
@@ -16077,9 +17247,7 @@
             "type": "boolean"
           },
           "escort": {
-            "additionalProperties": true,
-            "title": "Escort",
-            "type": "object"
+            "$ref": "#/components/schemas/ReservationEscortOut"
           },
           "escort_mode": {
             "title": "Escort Mode",
@@ -16088,7 +17256,9 @@
           "fields": {
             "anyOf": [
               {
-                "additionalProperties": true,
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
                 "type": "object"
               },
               {
@@ -16115,14 +17285,12 @@
           "label": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/BookingLabelOut"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Label"
+            ]
           },
           "late": {
             "title": "Late",
@@ -16132,8 +17300,7 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/ReservationLogisticsOut"
                 },
                 "type": "array"
               },
@@ -16171,8 +17338,7 @@
           },
           "occupants": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/CardOccupantOut"
             },
             "title": "Occupants",
             "type": "array"
@@ -16187,17 +17353,17 @@
           },
           "pref": {
             "anyOf": [
-              {},
+              {
+                "$ref": "#/components/schemas/CardPreferenceOut"
+              },
               {
                 "type": "null"
               }
-            ],
-            "title": "Pref"
+            ]
           },
           "segments": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/CardSegmentOut"
             },
             "title": "Segments",
             "type": "array"
@@ -16221,14 +17387,12 @@
           "vip_code": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/ReservationVipCodeOut"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Vip Code"
+            ]
           }
         },
         "required": [
@@ -21136,74 +22300,6 @@
           "date"
         ],
         "title": "UncoveredDayOut",
-        "type": "object"
-      },
-      "UnitsBoardOut": {
-        "additionalProperties": false,
-        "description": "Шахматка объектов; поля внутри полос и объектов зависят от уровня видимости (§8).",
-        "properties": {
-          "bars": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Bars",
-            "type": "array"
-          },
-          "blocks": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Blocks",
-            "type": "array"
-          },
-          "days": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Days",
-            "type": "array"
-          },
-          "holds": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Holds",
-            "type": "array"
-          },
-          "units": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Units",
-            "type": "array"
-          },
-          "visibility": {
-            "title": "Visibility",
-            "type": "string"
-          },
-          "warnings": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Warnings",
-            "type": "array"
-          }
-        },
-        "required": [
-          "days",
-          "units",
-          "bars",
-          "holds",
-          "blocks",
-          "warnings",
-          "visibility"
-        ],
-        "title": "UnitsBoardOut",
         "type": "object"
       },
       "UpcomingVersionOut": {
@@ -30911,7 +32007,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnitsBoardOut"
+                  "discriminator": {
+                    "mapping": {
+                      "full": "#/components/schemas/FullBoardOut",
+                      "names": "#/components/schemas/NamesBoardOut",
+                      "occupancy": "#/components/schemas/OccupancyBoardOut"
+                    },
+                    "propertyName": "visibility"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OccupancyBoardOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NamesBoardOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FullBoardOut"
+                    }
+                  ],
+                  "title": "Response Board Units Api Stays Board Units Get"
                 }
               }
             },

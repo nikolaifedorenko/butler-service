@@ -1,30 +1,202 @@
 """Модели ответов модуля «Табло».
 
-Каждый ключ ответа присутствует всегда; значение, которого в данном случае нет, — ``None``.
-Состав полей в видах зависит от уровня видимости (§8): то, чего уровню не положено, — ``None``.
+Шахматка опускает поля, которых нет в выбранном уровне видимости (§8).
+В карточке брони закрытые поля присутствуют со значением ``None``.
 """
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Optional
+from typing import Annotated, Any, Literal, Optional
+
+from pydantic import Field, JsonValue, StrictInt
 
 from app.core.schemas import ApiModel
 from app.modules.guests.application.guest_schemas import GuestCardOut, GuestPrefOut  # noqa: F401
 from app.modules.stays.application.guest_events import EventKind, Presence
+from app.modules.stays.application.reservation_read_schemas import (
+    ReservationCompanionOut,
+    ReservationEscortOut,
+    ReservationLogisticsOut,
+    ReservationVipCodeOut,
+)
 
 JsonDict = dict[str, Any]
 
 
-class UnitsBoardOut(ApiModel):
-    """Шахматка объектов; поля внутри полос и объектов зависят от уровня видимости (§8)."""
+class BookingLabelOut(ApiModel):
+    title: str
+    color: str
 
-    days: list[str]
-    units: list[JsonDict]
-    bars: list[JsonDict]
-    holds: list[JsonDict]
-    blocks: list[JsonDict]
-    warnings: list[JsonDict]
-    visibility: str
+
+class BoardSpanOut(ApiModel):
+    start: dt.date
+    end: dt.date
+    start_pos: StrictInt
+    end_pos: StrictInt
+
+
+class OccupancyBarOut(BoardSpanOut):
+    reservation_id: int
+    seg_index: int
+    unit_id: int | None
+    category_id: int
+    status: str
+    early: bool
+    late: bool
+    guests_count: int
+    overbooked: bool
+    mine: bool = False                     # в ответе присутствует только у батлера
+
+
+class BoardMainGuestOut(ApiModel):
+    guest: str
+    start: dt.date = Field(alias="from")
+    end: dt.date = Field(alias="to")
+
+
+class NamesBarOut(OccupancyBarOut):
+    number: str
+    label: BookingLabelOut | None
+    main_guest: str
+    mains: list[BoardMainGuestOut]
+    special: bool
+    vip_code: str
+    butlers_today: list[str]
+
+
+class FullBarOut(NamesBarOut):
+    customer: str
+    paid_category_id: int
+    note: str
+    escort_mode: str
+    fields: dict[str, JsonValue]
+
+
+class BoardUnitLabelOut(ApiModel):
+    start: dt.date = Field(alias="from")
+    label: str
+
+
+class BoardUnitCategoryOut(ApiModel):
+    start: dt.date = Field(alias="from")
+    category_id: int
+    code: str
+
+
+class BoardUnitOut(ApiModel):
+    unit_id: int
+    label: str
+    labels: list[BoardUnitLabelOut]
+    category_id: int
+    category: str
+    categories: list[BoardUnitCategoryOut]
+    group_path: list[int]
+    group: str
+    floor: str
+    flags: list[int]
+    load: float
+    off: list[tuple[dt.date, dt.date, Literal["absent", "filtered"]]]
+
+
+class BoardHoldOut(BoardSpanOut):
+    id: int
+    unit_id: int
+    kind: Literal["ooo"]
+    start_half: Literal["AM", "PM"]
+    end_half: Literal["AM", "PM"]
+    version: int
+    title: str
+
+
+class BoardBlockOut(BoardSpanOut):
+    block_id: int
+    category_id: int
+    slot: int
+    unit_id: int
+    title: str
+
+
+class BoardWarningOut(ApiModel):
+    kind: str
+    reservation_ids: list[int]
+    text: str
+
+
+class UnitsBoardBaseOut(ApiModel):
+    days: list[dt.date]
+    units: list[BoardUnitOut]
+    holds: list[BoardHoldOut]
+    blocks: list[BoardBlockOut]
+    warnings: list[BoardWarningOut]
+
+
+class OccupancyBoardOut(UnitsBoardBaseOut):
+    visibility: Literal["occupancy"]
+    bars: list[OccupancyBarOut]
+
+
+class NamesBoardOut(UnitsBoardBaseOut):
+    visibility: Literal["names"]
+    bars: list[NamesBarOut]
+
+
+class FullBoardOut(UnitsBoardBaseOut):
+    visibility: Literal["full"]
+    bars: list[FullBarOut]
+
+
+UnitsBoardOut = Annotated[OccupancyBoardOut | NamesBoardOut | FullBoardOut, Field(discriminator="visibility")]
+
+
+class CardSegmentOut(ApiModel):
+    index: int
+    start: dt.date
+    end: dt.date
+    unit_id: int | None
+    unit: str | None
+
+
+class CardRelativeOut(ApiModel):
+    guest_id: int
+    title: str
+    name: str
+
+
+class CardOccupantOut(ApiModel):
+    guest_id: int
+    guest: str
+    special: bool
+    date_from: dt.date
+    date_to: dt.date
+    role: str
+    relatives: list[CardRelativeOut]
+
+
+class CardPreferenceOut(ApiModel):
+    met: bool | None
+    partial: bool
+    title: str
+
+
+class CardButlerOut(ApiModel):
+    employee_id: int
+    name: str
+    guest_ids: list[int]
+    line_id: int | None
+    overnight: bool
+
+
+class CardCoverageWarningOut(ApiModel):
+    kind: str
+    employee_id: int | None
+    text: str
+
+
+class CardCoverageOut(ApiModel):
+    day: dt.date
+    butlers: list[CardButlerOut]
+    warnings: list[CardCoverageWarningOut]
+
 
 
 class ReservationCardOut(ApiModel):
@@ -35,29 +207,29 @@ class ReservationCardOut(ApiModel):
     number: str
     status: str
     status_title: str
-    check_in: str
-    check_out: str
+    check_in: dt.date
+    check_out: dt.date
     early: bool
     late: bool
     category: str
     paid_category: str
     paid_category_id: int
     upgrade: str
-    label: Optional[JsonDict]
-    customer: Optional[str]                  # заказчик, примечание, поля, спутники и логистика — только полный уровень
-    note: Optional[str]
+    label: BookingLabelOut | None
+    customer: str | None                    # заказчик, примечание, поля, спутники и логистика — только полный уровень
+    note: str | None
     escort_mode: str
-    escort: JsonDict
-    vip_code: Optional[JsonDict]
-    pref: Optional[Any]
-    group_id: Optional[int]
-    fields: Optional[JsonDict]
-    segments: list[JsonDict]
-    occupants: list[JsonDict]
-    companions: Optional[list[JsonDict]]
-    logistics: Optional[list[JsonDict]]
-    coverage: list[JsonDict]
-    mine: Optional[bool]                     # только батлеру: своя ли бронь
+    escort: ReservationEscortOut
+    vip_code: ReservationVipCodeOut | None
+    pref: CardPreferenceOut | None
+    group_id: int | None
+    fields: dict[str, JsonValue] | None
+    segments: list[CardSegmentOut]
+    occupants: list[CardOccupantOut]
+    companions: list[ReservationCompanionOut] | None
+    logistics: list[ReservationLogisticsOut] | None
+    coverage: list[CardCoverageOut]
+    mine: bool | None                        # только батлеру: своя ли бронь
 
 
 class ReservationHistoryOut(ApiModel):
@@ -202,11 +374,6 @@ class MineGuestCardOut(GuestCardOut):
     """Профиль своего гостя и история проживаний с тем, кто его вёл."""
 
     history: list[JsonDict]
-
-
-class BookingLabelOut(ApiModel):
-    title: str
-    color: str
 
 
 class BookingRowOut(ApiModel):
