@@ -276,18 +276,20 @@ curl --fail --silent --show-error https://butler.example.org/api/health
 
 ## 6. Приложение в контейнере — не от root
 
-С 22.10.2026 приложение работает от пользователя `app` (uid 10001). Новые тома
-(`app_data` и `app_templates`, в `docker-compose.yml` — `tt_data` и `tt_templates`) получают
-этого владельца из образа сами. Тома, созданные раньше, принадлежат root: приложение не
-стартует и пишет в лог «Нет прав на запись в …». Передайте их один раз:
+Приложение работает от пользователя `app` (UID 10001). В обоих профилях Compose новые
+тома `app_data` и `app_templates` получают владельца из образа. Если старый том принадлежит
+root и в журнале появляется «Нет прав на запись в …», выполните команду из корня репозитория.
+Она меняет владельца файлов в этих двух томах:
 
 ```bash
 docker compose -f docker-compose.prod.yml run --rm --user root app \
   chown -R app:app /srv/timetrack/data /srv/timetrack/templates
 ```
 
-Для `docker-compose.yml` — та же команда без `-f docker-compose.prod.yml` и с сервисом
-`timetrack` вместо `app`. Если вместо томов смонтированы каталоги хоста:
+Для локального `docker-compose.yml` используйте ту же команду без
+`-f docker-compose.prod.yml`. Сервис тоже называется `app`.
+Если вместо томов вы подключили каталоги хоста, сверьте пути монтирования.
+Для каталогов `./data` и `./templates` команда будет
 `sudo chown -R 10001:10001 ./data ./templates`.
 
 ## 7. Без Docker: Ubuntu 22.04/24.04, systemd + nginx + HTTPS
