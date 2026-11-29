@@ -5,22 +5,27 @@
 import { poll, registerModule } from '../app.js';
 import { CAR_BADGE, carHandoverModal, carReturnModal } from './cars.js';
 import {
-  $, api, closeModal, confirmDialog, hhmm, hours, MONTHS_GEN, openModal, state, syncServerClock, toast, WD,
+  $, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, hhmm, hours, loadGeneration,
+  loadGenerationFor, MONTHS_GEN, openModal, state, syncServerClock, toast, WD,
 } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 
 registerModule({ views: { me: loadMe } });
 
 export async function loadMe() {
+  if (punchOwner === state.user) return;
+  const current = currentStatusRead();
   const host = mount($('#view-me'));
   render(html`<div class="me-wrap"><div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div></div>`, host);
   try {
     const status = await api('/api/punches/status');
+    if (!current()) return;
     state.status = status;
     syncServerClock(status.now);
     renderMe(status);
     poll('me', loadMeSilently);
   } catch (e) {
+    if (!current()) return;
     render(html`<div class="me-wrap"><div class="panel"><h3 class="panel-title">Мои отметки</h3>
       <p style="color:var(--muted);font-size:14px">К вашей учётной записи не привязан сотрудник — отметки недоступны.<br><br>${e.message}</p></div></div>`, host);
   }
@@ -32,7 +37,7 @@ function punchButton(s, nowHm) {
   const outOk = s.punch_out_allowed !== false;
   const hint = s.punch_status_hint || 'согласованное отсутствие';
   if (s.on_shift && outOk) {
-    return html`<button class="punch-btn out" id="punch-btn" @click=${doPunch}>Ушёл с работы
+    return html`<button class="punch-btn out" id="punch-btn" @click=${() => doPunch('out')}>Ушёл с работы
       <small>нажать в ${s.planned_end ? hhmm(s.planned_end) : '—'} · сейчас ${nowHm}</small></button>`;
   }
   if (s.on_shift) {
@@ -44,24 +49,23 @@ function punchButton(s, nowHm) {
       <small>${hint} — отмечать приход запрещено</small></button>`;
   }
   if (s.shift) {
-    return html`<button class="punch-btn in" id="punch-btn" @click=${doPunch}>Пришёл на работу
+    return html`<button class="punch-btn in" id="punch-btn" @click=${() => doPunch('in')}>Пришёл на работу
       <small>смена ${s.shift.start_hm}–${s.shift.end_hm} · сейчас ${nowHm}</small></button>`;
   }
-  return html`<button class="punch-btn in" id="punch-btn" @click=${doPunch}>Пришёл на работу
+  return html`<button class="punch-btn in" id="punch-btn" @click=${() => doPunch('in')}>Пришёл на работу
     <small>по Графику смены нет — часы будут учтены как переработка (коды ДЯ/ДН)</small></button>`;
 }
 
 function renderMe(s) {
-  const d = new Date(s.today + 'T00:00:00');
+  const d = new Date(s.today + 'T00:00:00Z');
   const shift = s.shift;
-  const nowD = new Date(s.now);
-  const nowHm = nowD.toTimeString().slice(0, 5);
+  const nowHm = hhmm(s.now);
   const expected = s.expected || [];
   /* #me-history и #car-strip — пустые контейнеры: их наполняют loadMyHistory и bindCarStrip
      своими render(); перерисовка страницы раз в 30 с их содержимое не стирает. */
   render(html`
   <div class="me-wrap">
-    <div class="me-date">${WD[d.getDay()]}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]} ${d.getFullYear()} · ${nowHm}</div>
+    <div class="me-date">${WD[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS_GEN[d.getUTCMonth()]} ${d.getUTCFullYear()} · ${nowHm}</div>
 
     <div class="me-shift">
       <div class="code">${shift ? (shift.source === 'manual' ? 'ручная смена' : 'смена из Табеля') : 'График'}</div>
@@ -97,13 +101,7 @@ function renderMe(s) {
       <b>${state.user.name}</b>. Отметки, нажатые здесь, попадут в его табель.</p></div>` : nothing}
   </div>`, mount($('#view-me')));
 
-  /* История — с catch: без него сбой запроса
-     (/api/punches) уходил в unhandledrejection и пугал общим тостом «Ошибка
-     интерфейса… обновите страницу»; причина показывается в самой панели. */
-  loadMyHistory().catch(e => {
-    const h = $('#me-history');
-    if (h) render(html`<div class="empty">Историю отметок не загрузить: ${e && e.message || e}</div>`, h);
-  });
+  loadMyHistory(s.today);
   bindCarStrip();   // свой try/catch внутри — «Раздел недоступен»
 }
 
@@ -166,39 +164,50 @@ async function takeCar(car) {
   }
 }
 
+function currentStatusRead() {
+  const owner = state.user, started = authContextSnapshot(), fresh = loadGeneration('me-status');
+  return () => owner === state.user && state.view === 'me' && fresh() && authContextIsCurrent(started);
+}
+
 async function loadMeSilently() {
+  if (punchOwner === state.user) return;
+  const current = currentStatusRead();
   try {
-    if (punchInFlight) return;   // не перерисовываем кнопку, пока отметка отправляется
     const s = await api('/api/punches/status', { silent: true });
+    if (!current()) return;
     state.status = s;
     syncServerClock(s.now);
-    if (state.view === 'me' && !punchInFlight) renderMe(s);
+    renderMe(s);
   } catch { /* тихо */ }
 }
 
-let punchInFlight = false;
-async function doPunch() {
-  if (punchInFlight) return;               // двойной тап
-  punchInFlight = true;
+let punchOwner = null;
+async function doPunch(kind) {
+  const owner = state.user, started = authContextSnapshot();
+  if (!owner || punchOwner === owner || !authContextIsCurrent(started)) return;
+  punchOwner = owner;
+  loadGeneration('me-status');   // Ответы, запрошенные до сохранения, уже устарели.
+  const current = () => owner === state.user && authContextIsCurrent(started);
   const btn = $('#punch-btn');
   if (btn) btn.disabled = true;
-  // направление — по тому, что видит пользователь на кнопке, а не «auto» на сервере:
-  // иначе второй тап превращается в «Ушёл» через секунду после «Пришёл»
-  const kind = state.status?.on_shift ? 'out' : 'in';
   try {
     const res = await api('/api/punches', { method: 'POST', body: { kind } });
+    if (!current()) return;
     toast(res.message, 'ok', res.warnings || []);
     state.status = res.status;
-    punchInFlight = false;
-    renderMe(res.status);
-    if (res.punch?.kind === 'OUT') {
-      openOtNoteModal(res.punch.id, '', 0);
+    syncServerClock(res.status.now);
+    if (state.view === 'me') {
+      renderMe(res.status);
+      if (res.punch?.kind === 'OUT') openOtNoteModal(res.punch.id, '', 0);
     }
   } catch (e) {
-    toast(e.message, 'err');
-    if (btn) btn.disabled = false;
+    if (current()) {
+      toast(e.message, 'err');
+      if (btn) btn.disabled = false;
+    }
   } finally {
-    punchInFlight = false;
+    if (punchOwner === owner) punchOwner = null;
+    if (current() && state.view === 'me') poll('me', loadMeSilently);
   }
 }
 
@@ -225,7 +234,7 @@ export function openOtNoteModal(punchId, current, otHours) {
   });
 }
 
-async function loadMyHistory() {
+async function loadMyHistory(today) {
   const host = $('#me-history');
   if (!host) return;
   /* учётка без сотрудника (администратор): без фильтра API вернул бы отметки ВСЕХ
@@ -235,19 +244,28 @@ async function loadMyHistory() {
     return;
   }
   if (!host.dataset.ready) render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, host);
-  const d = new Date();
-  const items = await api(`/api/punches?year=${d.getFullYear()}&month=${d.getMonth() + 1}&employee_id=${state.user.employee_id}`);
+  const d = new Date(today + 'T00:00:00Z');
+  const fresh = loadGenerationFor(host), started = authContextSnapshot();
+  const current = () => host.isConnected && fresh() && authContextIsCurrent(started);
+  let items;
+  try {
+    items = await api(`/api/punches?year=${d.getUTCFullYear()}&month=${d.getUTCMonth() + 1}&employee_id=${state.user.employee_id}`);
+  } catch (e) {
+    if (current()) render(html`<div class="empty">Историю отметок не загрузить: ${e.message}</div>`, host);
+    return;
+  }
+  if (!current()) return;
   host.dataset.ready = '1';
   if (!items.length) { render(html`<div class="empty">Отметок пока нет</div>`, host); return; }
   render(html`${items.slice(0, 30).map(p => {
-    const dt = new Date(p.ts);
+    const day = new Date(p.ts.slice(0, 10) + 'T00:00:00Z');
     return html`<div class="history-item">
       <div class="ic ${p.kind === 'IN' ? 'in' : 'out'}">${p.kind === 'IN' ? '→' : '←'}</div>
       <div class="meta">${p.kind === 'IN' ? 'Пришёл на работу' : 'Ушёл с работы'}
-        <small>${dt.getDate()} ${MONTHS_GEN[dt.getMonth()]} · ${p.source === 'manual' ? 'добавлено менеджером' : 'самостоятельно'}${p.note ? ' · ★ ' + p.note : ''}</small></div>
+        <small>${day.getUTCDate()} ${MONTHS_GEN[day.getUTCMonth()]} · ${p.source === 'manual' ? 'добавлено менеджером' : 'самостоятельно'}${p.note ? ' · ★ ' + p.note : ''}</small></div>
       ${p.kind === 'OUT'
         ? html`<button class="btn btn-sm btn-ghost note-btn" data-note=${p.id} @click=${() => openOtNoteModal(p.id, p.note || '', 0)}>★ описание</button>` : nothing}
-      <div class="t">${dt.toTimeString().slice(0, 5)}</div>
+      <div class="t">${hhmm(p.ts)}</div>
     </div>`;
   })}`, host);
 }

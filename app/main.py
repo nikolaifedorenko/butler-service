@@ -20,6 +20,7 @@ from .core.auth import Principal, optional_principal
 from .core.config import settings
 from .core.db import SessionLocal, engine
 from .core.errors import ServiceError
+from .core.schemas import ApiModel
 from .core.startup_lock import startup_lock
 from .core.time import local_iso, local_now
 from .modules.timesheet.application.errors import ApplicationError
@@ -235,7 +236,18 @@ def selfcheck(principal: Optional[Principal] = Depends(optional_principal)):
             "details": "" if full["ok"] else "перечень расхождений доступен администратору"}
 
 
-@app.get("/api/health")
+class HealthOut(ApiModel):
+    ok: bool
+    app: str
+    version: str
+    db: str
+    tz: str
+    server_time_local: str
+    server_time_utc: str
+
+
+@app.get("/api/health", response_model=HealthOut,
+         responses={503: {"model": HealthOut, "description": "PostgreSQL недоступен"}})
 def health():
     """Liveness + readiness: 200, если приложение отвечает и БД доступна;
     503 — если БД недоступна (healthcheck контейнера/балансировщика должен падать,

@@ -68,3 +68,39 @@ test('«Фонд и категории»: дерево, вкладки, спра
   await modal.locator('[data-close]').click();
   expect(errors).toEqual([]);
 });
+
+test('правка из старого черновика сохраняет ввод при отказе сервера', async ({ page }) => {
+  test.setTimeout(60_000);
+  await login(page, 'admin');
+  const create = (day, previous) => page.evaluate(async ({ day, previous }) => {
+    const { api } = await import('/static/js/core.js');
+    if (previous) await api(`/api/stays/fund/versions/${previous.id}?rev=${previous.rev}`, { method: 'DELETE' });
+    return api('/api/stays/fund/draft', { method: 'POST', body: { valid_from: day } });
+  }, { day, previous });
+  const original = await create('2094-04-01');
+  let current = original;
+  try {
+    const view = await openScreen(page, 'stays_fund');
+    await view.locator('[data-fund-relabel]').first().click();
+    const modal = page.locator('#modal');
+    const typed = 'Введённый новый номер';
+    await modal.locator('#fu-label').fill(typed);
+    current = await create('2094-05-01', original);
+    expect(current.rev).toBe(original.rev);
+    const saved = page.waitForResponse(r => r.url().includes('/api/stays/fund/draft/units/') && r.request().method() === 'PUT');
+    await modal.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    const response = await saved;
+    expect(response.request().postDataJSON().draft_id).toBe(original.id);
+    expect(response.status()).toBe(409);
+    await expect(modal.locator('#fu-label')).toHaveValue(typed);
+    await expect(modal.getByRole('alert')).toContainText('Черновик изменился или закрыт');
+    await expect(modal.getByRole('button', { name: 'Сохранить', exact: true })).toBeDisabled();
+    await expect(view.locator('#fund-draft-bar')).toContainText('01.05.2094');
+  } finally {
+    await page.evaluate(async ({ id }) => {
+      const { api } = await import('/static/js/core.js');
+      const { version } = await api(`/api/stays/fund/snapshot?version_id=${id}`);
+      await api(`/api/stays/fund/versions/${id}?rev=${version.rev}`, { method: 'DELETE' });
+    }, current);
+  }
+});

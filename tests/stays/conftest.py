@@ -132,14 +132,14 @@ def big_fund(app_stack):
     with SessionLocal() as s:
         if s.scalar(select(CategoryState.category_id).where(CategoryState.code == "BIGDLX")) is None:
             draft = fd.open_draft(s, local_date(), None, "big_fund")
-            cat_ids = [fd.save_category(s, draft.rev, {"code": f"BIG{k}", "title": k, "kind_id": kind_id("room"),
+            cat_ids = [fd.save_category(s, draft.id, draft.rev, {"code": f"BIG{k}", "title": k, "kind_id": kind_id("room"),
                                                        "escorted": k == "VIL", "weight": 1}, None)
                        for k in ("DLX", "STE", "VIL")]
             for i in range(440):
-                fd.save_unit(s, draft.rev, {"label": f"B{i:03d}", "category_id": cat_ids[i % 3],
+                fd.save_unit(s, draft.id, draft.rev, {"label": f"B{i:03d}", "category_id": cat_ids[i % 3],
                                             "floor": str(i // 40)}, None)
             with mock.patch.object(fp.allocation, "run_allocation", lambda db: None):
-                fp.publish(s, None)                 # распределение — один раз, после броней
+                fp.publish(s, None, draft.id, draft.rev)                 # распределение — один раз, после броней
             base = dt.date(2029, 6, 1)
             vip = VipCode(code="79999999", title="big_fund", escorted=True)   # одна бронь с кодом — запрос кодов в видах
             s.add(vip)

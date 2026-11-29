@@ -2,7 +2,7 @@
 
 Единственный писатель снимков (CategoryState / GroupState / UnitState / UnitStateFlag).
 Черновик — полная копия снимка базовой версии; действия правят копию, публикация делает её
-версией. Каждая запись начинается с lock_module и сверяет rev черновика (409 при
+версией. Каждая запись начинается с lock_module и сверяет ID и rev черновика (409 при
 одновременной правке). Ничего не коммитит — commit в роутере.
 
 Черновик на дату уже опубликованной версии (Plan, Decision 1) заменяет её снимок при публикации:
@@ -36,7 +36,7 @@ from ..adapters.orm import (
     UnitState,
     UnitStateFlag,
 )
-from .fund import FundConflict, FundError
+from .fund import FundConflict, FundError, StaleFundDraft
 from .fund_versions import INITIAL_DATE, FundSnapshot, snapshot_of
 from .fund_xlsx import SHEET_CATEGORIES, SHEET_FLAGS, SHEET_TREE, SHEET_UNITS, FileError, ParsedFund
 from .locking import lock_module
@@ -46,11 +46,6 @@ from .locking import lock_module
 
 def current_draft(db: Session) -> FundVersion | None:
     return db.scalar(select(FundVersion).where(FundVersion.status == "draft"))
-
-
-def check_rev(draft: FundVersion, rev: int) -> None:
-    if draft.rev != rev:
-        raise FundConflict("черновик изменён другим пользователем — обновите страницу")
 
 
 def bump(draft: FundVersion) -> None:
@@ -101,18 +96,18 @@ def open_draft(db: Session, valid_from: dt.date, author_id: int | None, note: st
     return draft
 
 
-def _draft(db: Session, rev: int) -> FundVersion:
-    """Первое действие каждой записи: замок модуля, черновик, сверка rev."""
+def require_draft(db: Session, draft_id: int, rev: int) -> FundVersion:
+    """Сверить ID и ревизию черновика после захвата замка, даже если его уже читали."""
     lock_module(db)
-    draft = current_draft(db)
-    if draft is None:
-        raise FundConflict("черновика фонда нет — откройте его")
-    check_rev(draft, rev)
+    draft = db.scalar(select(FundVersion).where(FundVersion.id == draft_id, FundVersion.status == "draft")
+                      .execution_options(populate_existing=True))
+    if draft is None or draft.rev != rev:
+        raise StaleFundDraft()
     return draft
 
 
-def move_draft_date(db: Session, rev: int, valid_from: dt.date) -> None:
-    draft = _draft(db, rev)
+def move_draft_date(db: Session, draft_id: int, rev: int, valid_from: dt.date) -> None:
+    draft = require_draft(db, draft_id, rev)
     if valid_from < local_date():
         raise FundError("дата версии не может быть в прошлом")
     if _published_on(db, valid_from) is not None:
@@ -228,8 +223,8 @@ def _kind_for(db: Session, kind_id, current: int | None) -> int:
     return kind.id
 
 
-def save_category(db: Session, rev: int, data: dict, category_id: int | None) -> int:
-    draft = _draft(db, rev)
+def save_category(db: Session, draft_id: int, rev: int, data: dict, category_id: int | None) -> int:
+    draft = require_draft(db, draft_id, rev)
     row = _cat(db, draft.id, category_id) if category_id is not None else None
     code = _text(data, "code", row.code if row else None, 16, "код категории")
     title = _text(data, "title", row.title if row else None, 120, "название категории")
@@ -259,8 +254,8 @@ def save_category(db: Session, rev: int, data: dict, category_id: int | None) ->
     return row.category_id
 
 
-def retire_category(db: Session, rev: int, category_id: int) -> None:
-    draft = _draft(db, rev)
+def retire_category(db: Session, draft_id: int, rev: int, category_id: int) -> None:
+    draft = require_draft(db, draft_id, rev)
     _cat(db, draft.id, category_id)
     if db.scalar(select(func.count()).select_from(UnitState).where(
             UnitState.version_id == draft.id, UnitState.category_id == category_id)):
@@ -274,8 +269,8 @@ def retire_category(db: Session, rev: int, category_id: int) -> None:
 # ── дерево ─────────────────────────────────────────────────────────────────
 
 
-def save_group(db: Session, rev: int, data: dict, group_id: int | None) -> int:
-    draft = _draft(db, rev)
+def save_group(db: Session, draft_id: int, rev: int, data: dict, group_id: int | None) -> int:
+    draft = require_draft(db, draft_id, rev)
     row = _grp(db, draft.id, group_id)
     title = _text(data, "title", row.title if row else None, 120, "название узла")
     parent_id = data.get("parent_id", row.parent_id if row else None)
@@ -309,8 +304,8 @@ def save_group(db: Session, rev: int, data: dict, group_id: int | None) -> int:
     return row.group_id
 
 
-def retire_group(db: Session, rev: int, group_id: int) -> None:
-    draft = _draft(db, rev)
+def retire_group(db: Session, draft_id: int, rev: int, group_id: int) -> None:
+    draft = require_draft(db, draft_id, rev)
     _grp(db, draft.id, group_id)
     if db.scalar(select(func.count()).select_from(UnitState).where(
             UnitState.version_id == draft.id, UnitState.group_id == group_id)):
@@ -342,8 +337,8 @@ def _new_unit(db: Session, vid: int, label: str, category_id: int | None, group_
     return u.id
 
 
-def save_unit(db: Session, rev: int, data: dict, unit_id: int | None) -> int:
-    draft = _draft(db, rev)
+def save_unit(db: Session, draft_id: int, rev: int, data: dict, unit_id: int | None) -> int:
+    draft = require_draft(db, draft_id, rev)
     if unit_id is None:
         uid = _new_unit(db, draft.id, data.get("label", ""), data.get("category_id"), data.get("group_id"),
                         data.get("floor", ""), list(data.get("flags", [])))
@@ -365,15 +360,16 @@ def save_unit(db: Session, rev: int, data: dict, unit_id: int | None) -> int:
     return uid
 
 
-def retire_unit(db: Session, rev: int, unit_id: int) -> None:
-    draft = _draft(db, rev)
+def retire_unit(db: Session, draft_id: int, rev: int, unit_id: int) -> None:
+    draft = require_draft(db, draft_id, rev)
     _unit(db, draft.id, unit_id)
     _remove_unit(db, draft.id, unit_id)
     bump(draft)
+    db.flush()
 
 
-def split_unit(db: Session, rev: int, unit_id: int, parts: list[dict]) -> list[int]:
-    draft = _draft(db, rev)
+def split_unit(db: Session, draft_id: int, rev: int, unit_id: int, parts: list[dict]) -> list[int]:
+    draft = require_draft(db, draft_id, rev)
     src = _unit(db, draft.id, unit_id)
     if len(parts) < 2:
         raise FundError("для деления нужно минимум две части")
@@ -392,8 +388,8 @@ def split_unit(db: Session, rev: int, unit_id: int, parts: list[dict]) -> list[i
     return ids
 
 
-def merge_units(db: Session, rev: int, unit_ids: list[int], data: dict) -> int:
-    draft = _draft(db, rev)
+def merge_units(db: Session, draft_id: int, rev: int, unit_ids: list[int], data: dict) -> int:
+    draft = require_draft(db, draft_id, rev)
     unit_ids = list(dict.fromkeys(unit_ids))     # повтор id — одна строка происхождения
     if len(unit_ids) < 2:
         raise FundError("для объединения нужно минимум два объекта")
@@ -417,8 +413,8 @@ def merge_units(db: Session, rev: int, unit_ids: list[int], data: dict) -> int:
     return new_id
 
 
-def set_flag(db: Session, rev: int, flag_id: int, unit_ids: list[int], value: bool) -> None:
-    draft = _draft(db, rev)
+def set_flag(db: Session, draft_id: int, rev: int, flag_id: int, unit_ids: list[int], value: bool) -> None:
+    draft = require_draft(db, draft_id, rev)
     flag = db.get(UnitFlag, flag_id)
     if flag is None:
         raise FundError("флага нет в справочнике")
@@ -690,17 +686,11 @@ class PublishResult:
     transfers: list[dict] = field(default_factory=list)
 
 
-def publish_data(db: Session, rev: int | None = None, propagate: bool = True) -> PublishResult:
+def publish_data(db: Session, draft_id: int, rev: int, propagate: bool = True) -> PublishResult:
     """Данные публикации: черновик становится версией (или заменяет снимок версии на ту же дату),
     правки переносятся в поздние версии. Перевод броней, пересчёт размещения и журнал делает тот, кто
-    знает о бронях (``fund_publish``). ``rev`` сверяется под замком модуля, как в каждой записи."""
-    lock_module(db)
-    draft = current_draft(db)
-    if draft is None:
-        raise FundConflict("черновика фонда нет")
-    if rev is not None:
-        db.refresh(draft)                  # после замка: правка коллеги могла bump-нуть rev
-        check_rev(draft, rev)
+    знает о бронях (``fund_publish``). ID и ревизия сверяются под замком модуля."""
+    draft = require_draft(db, draft_id, rev)
     day = draft.valid_from
     if day < local_date():
         raise FundConflict("дата черновика прошла — сдвиньте на сегодня или позже")
@@ -730,13 +720,19 @@ def publish_data(db: Session, rev: int | None = None, propagate: bool = True) ->
     return out
 
 
-def delete_version_data(db: Session, version_id: int) -> bool:
+def delete_version_data(db: Session, version_id: int, *, expected_draft_rev: int | None = None) -> bool:
     """Удалить версию или черновик. ``True`` — удалена опубликованная версия: размещение броней
     придётся пересчитать (это делает ``fund_publish``)."""
-    lock_module(db)
-    v = db.get(FundVersion, version_id)
-    if v is None:
-        raise FundError("версии фонда нет")
+    v: FundVersion | None
+    if expected_draft_rev is not None:
+        v = require_draft(db, version_id, expected_draft_rev)
+    else:
+        lock_module(db)
+        v = db.get(FundVersion, version_id, populate_existing=True)
+        if v is None:
+            raise FundError("версии фонда нет")
+        if v.status == "draft":
+            raise FundError("Для удаления черновика укажите его ревизию")
     if v.status == "published":
         first = db.scalar(select(func.min(FundVersion.valid_from)).where(FundVersion.status == "published"))
         if v.valid_from == first:
@@ -930,7 +926,7 @@ def _plan_flags(parsed: ParsedFund, dictionary: dict[int, UnitFlag], err) -> _Fl
     return plan
 
 
-def apply_file(db: Session, rev: int, parsed: ParsedFund) -> tuple[FundDiff, dict]:
+def apply_file(db: Session, draft_id: int, rev: int, parsed: ParsedFund) -> tuple[FundDiff, dict]:
     """Разобранный файл фонда → снимок черновика (§9.2): строка с ID — та же сущность (меняется
     всё, что изменено), пустой ID — новая, сущность черновика без строки в файле выводится,
     «Из чего» у новой строки — lineage. ID, которого нет в черновике (на листе «Флаги» — в
@@ -939,7 +935,7 @@ def apply_file(db: Session, rev: int, parsed: ParsedFund) -> tuple[FundDiff, dic
     цвет флага и новые флаги применяются к нему сразу, как правка справочника, и при удалении
     черновика не откатываются; флаг без строки в файле не удаляется. Возвращает разницу
     черновика с его базой и правки справочника {created, renamed, recoloured}."""
-    draft = _draft(db, rev)
+    draft = require_draft(db, draft_id, rev)
     have = _load_fund(db, draft.id)
     hc, hg, hu = have.rows["category"], have.rows["group"], have.rows["unit"]
     errors: list[FileError] = []

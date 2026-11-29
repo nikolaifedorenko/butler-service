@@ -15,15 +15,16 @@ def _version(setup_client, valid_from: str, *edits) -> dict:
     """Опубликовать версию фонда с даты: edits — (метод, путь, тело) правок черновика."""
     r = setup_client.post(f"{API}/fund/draft", json={"valid_from": valid_from})
     assert r.status_code == 200, r.text
+    draft_id = r.json()["id"]
     rev = r.json()["rev"]
     for method, path, body in edits:
         if method == "DELETE":
-            resp = setup_client.delete(f"{API}/fund/draft/{path}", params={"rev": rev})
+            resp = setup_client.delete(f"{API}/fund/draft/{path}", params={"draft_id": draft_id, "rev": rev})
         else:
-            resp = setup_client.request(method, f"{API}/fund/draft/{path}", json={"rev": rev, **body})
+            resp = setup_client.request(method, f"{API}/fund/draft/{path}", json={"draft_id": draft_id, "rev": rev, **body})
         assert resp.status_code == 200, resp.text
         rev = resp.json()["rev"]
-    resp = setup_client.post(f"{API}/fund/draft/publish", json={"rev": rev})
+    resp = setup_client.post(f"{API}/fund/draft/publish", json={"draft_id": draft_id, "rev": rev})
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -194,14 +195,15 @@ def test_in_house_piece_after_withdrawal_relocated(manager_role_client, manager_
     def publish(*edits) -> list:
         opened = manager_role_client.post(f"{API}/fund/draft", json={"valid_from": "2035-10-05"})
         assert opened.status_code == 200, opened.text
+        draft_id = opened.json()["id"]
         rev = opened.json()["rev"]
         for path, body in edits:
             resp = manager_role_client.request("PUT" if body else "DELETE", f"{API}/fund/draft/{path}",
-                                               **({"json": {"rev": rev, **body}} if body else {"params": {"rev": rev}}))
+                                               **({"json": {"draft_id": draft_id, "rev": rev, **body}} if body else {"params": {"draft_id": draft_id, "rev": rev}}))
             assert resp.status_code == 200, resp.text
             rev = resp.json()["rev"]
         db.expire_all()
-        fund_publish.publish(db, None, rev)
+        fund_publish.publish(db, None, draft_id, rev)
         state = db.info[allocation.CACHE_KEY]
         db.commit()
         return [w.text for w in state.warnings if w.kind == "unit_invalid" and r["id"] in state.members[w.key]]

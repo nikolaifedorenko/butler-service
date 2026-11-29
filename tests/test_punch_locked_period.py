@@ -12,6 +12,8 @@ from sqlalchemy import select
 
 from app.core.time import from_local, local_date
 
+from .conftest import isolated_employee
+
 
 def _month_start(d: dt.date, back: int) -> dt.date:
     y, m = d.year, d.month - back
@@ -26,26 +28,25 @@ def closed_two_months(db):
     from app.modules.people.application.catalog import Employee
     from app.modules.timesheet.adapters.orm import PeriodClosing, Punch
 
-    emp = db.scalar(select(Employee).where(Employee.full_name.like("Иванов%")))
     m2, m1, m0 = (_month_start(local_date(), k) for k in (2, 1, 0))
-    # другие тесты набора могли уже закрыть эти месяцы — добавляем только недостающие закрытия
-    have = set(db.scalars(select(PeriodClosing.period_start).where(PeriodClosing.employee_id == emp.id)))
-    rows = [PeriodClosing(employee_id=emp.id, period_start=s, period_end=e)
-            for s, e in ((m2, m1 - dt.timedelta(days=1)), (m1, m0 - dt.timedelta(days=1)))
-            if s not in have]
-    assert not db.scalar(select(PeriodClosing.id).where(PeriodClosing.employee_id == emp.id,
-                                                        PeriodClosing.period_start >= m0)), \
-        "текущий месяц закрыт — прошлый уже не «последний закрытый», тест не о том"
-    old = Punch(employee_id=emp.id, ts=from_local(dt.datetime.combine(m1 - dt.timedelta(days=1), dt.time(8))),
-                kind="IN", source="manual")
-    db.add_all([*rows, old])
-    db.commit()
-    yield emp, m1 - dt.timedelta(days=1), m0 - dt.timedelta(days=1), old.id
-    db.query(Punch).filter(Punch.employee_id == emp.id, Punch.note == "проба периода").delete()
-    for r in [*rows, db.get(Punch, old.id)]:
-        if r is not None:
-            db.delete(r)
-    db.commit()
+    frozen_day = m1 - dt.timedelta(days=1)
+    last_closed_day = m0 - dt.timedelta(days=1)
+    with isolated_employee("Сотрудник с двумя закрытыми периодами") as employee_id:
+        emp = db.get(Employee, employee_id)
+        emp.hired_at = m2
+        rows = [PeriodClosing(employee_id=employee_id, period_start=start, period_end=end)
+                for start, end in ((m2, frozen_day), (m1, last_closed_day))]
+        old = Punch(employee_id=employee_id, ts=from_local(dt.datetime.combine(frozen_day, dt.time(8))),
+                    kind="IN", source="manual")
+        db.add_all([*rows, old])
+        db.commit()
+        try:
+            yield emp, frozen_day, last_closed_day, old.id
+        finally:
+            db.rollback()
+            for row in rows:
+                db.delete(row)
+            db.commit()
 
 
 def test_frozen_period_rejects_backfill_and_cancel(manager_client, closed_two_months):

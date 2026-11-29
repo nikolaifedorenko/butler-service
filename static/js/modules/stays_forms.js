@@ -200,7 +200,7 @@ export async function openReservationForm(id, opts = {}) {
     companions: (r?.companions || []).map(c => ({ ...c })),
     firstSegment: { pin: pins.get(0) ?? null },
   };
-  const catCode = cid => fund.categories.find(c => c.id === Number(cid))?.code || '?';
+  const catCode = cid => fund.categories.find(c => c.id === Number(cid))?.code || '#' + cid;
   /* категории фонда на дату заезда (§5); текущее значение, которого в фонде нет, остаётся выбранным —
      иначе браузер молча подставит первую категорию, и сохранение запишет ложный «апгрейд» */
   const catOptions = (cats, cur) => {
@@ -219,6 +219,8 @@ export async function openReservationForm(id, opts = {}) {
     onClose: lease?.release,
     body: html`
       ${lease ? reservationLeaseErrorView() : nothing}
+      ${opts.mine ? html`<p class="muted">Условия брони, переезды, объекты и главные гости доступны для просмотра.
+        Здесь можно изменить состав проживающих, логистику, сопровождающих и примечание.</p>` : nothing}
       <div class="grid-2">
         ${fieldRow('Номер брони (Fidelio)', textInput('rf-number', r?.number))}
         ${fieldRow('Категория', html`<select id="rf-category"></select>`)}
@@ -243,7 +245,8 @@ export async function openReservationForm(id, opts = {}) {
       <div class="sb-toolbar"><input id="rf-new-last" placeholder="Новый гость: фамилия">
         <label class="chk"><input type="checkbox" id="rf-new-special"> ${STAYS_SPECIAL_MARK}Особый гость</label>
         <button class="btn btn-sm" id="rf-new-add">+ Новый гость</button></div>
-      <h4>Переезды</h4><div id="rf-moves"></div><button class="btn btn-sm btn-ghost" id="rf-move-add">+ Переезд</button>
+      <h4>Переезды</h4><div id="rf-moves"></div>
+      ${opts.mine ? nothing : html`<button class="btn btn-sm btn-ghost" id="rf-move-add">+ Переезд</button>`}
       <h4>Объекты</h4><div id="rf-pins"></div>
       <div id="rf-linked-box"></div>
       <h4>Логистика</h4><div id="rf-logistics"></div><button class="btn btn-sm btn-ghost" id="rf-log-add">+ Рейс / трансфер / авто</button>
@@ -264,13 +267,8 @@ export async function openReservationForm(id, opts = {}) {
       render(html`${optionView('', '—', r?.label_id)}${fund.labels.map(l => optionView(l.id, l.title, r?.label_id))}`, $('#rf-label', m));
       if (opts.mine) {
         ['#rf-number', '#rf-category', '#rf-check-in', '#rf-check-out', '#rf-early', '#rf-late', '#rf-vip-code', '#rf-escort',
-          '#rf-label', '#rf-customer', '#rf-paid', '#rf-move-add', '#rf-new-add', '#rf-new-last']
+          '#rf-label', '#rf-customer', '#rf-paid', '#rf-new-add', '#rf-new-last']
           .forEach(sel => { const el = $(sel, m); if (el) el.disabled = true; });
-        if (r) {
-          render(html`<option value=${r.category_id}>—</option>`, $('#rf-category', m));
-          render(html`<option value=${r.paid_category_id ?? r.category_id}>—</option>`, $('#rf-paid', m));
-          render(html`<option value=${r.label_id ?? ''}>—</option>`, $('#rf-label', m));
-        }
       }
       /* главный гость выбран — VIP-код брони из его профиля (§3.1); можно поменять вручную */
       const takeCode = o => {
@@ -283,14 +281,17 @@ export async function openReservationForm(id, opts = {}) {
       const drawOcc = () => {
         render(form.occupants.length ? form.occupants.map((o, i) => html`<div class="sb-line">
           <b>${o.name || ''}</b>
-          <select data-occ-role=${i} @change=${e => { o.role = e.target.value; if (o.role === 'main') takeCode(o); }}>${optionView('main', STAYS_ROLE.main, o.role)}${optionView('guest', STAYS_ROLE.guest, o.role)}</select>
-          <input type="date" data-occ-from=${i} .value=${o.date_from || ''} @change=${e => { o.date_from = e.target.value; }}> –
-          <input type="date" data-occ-to=${i} .value=${o.date_to || ''} @change=${e => { o.date_to = e.target.value; }}>
-          <button class="btn btn-sm btn-ghost" data-occ-del=${i} @click=${() => { form.occupants.splice(i, 1); drawOcc(); }}>×</button></div>`)
+          ${opts.mine ? html`<span class="muted">${STAYS_ROLE[o.role]}</span>`
+            : html`<select data-occ-role=${i} @change=${e => { o.role = e.target.value; if (o.role === 'main') takeCode(o); }}>${optionView('main', STAYS_ROLE.main, o.role)}${optionView('guest', STAYS_ROLE.guest, o.role)}</select>`}
+          ${opts.mine && o.role === 'main' ? html`<span>${dateRu(o.date_from)} – ${dateRu(o.date_to)}</span>` : html`
+            <input type="date" data-occ-from=${i} .value=${o.date_from || ''} @change=${e => { o.date_from = e.target.value; }}> –
+            <input type="date" data-occ-to=${i} .value=${o.date_to || ''} @change=${e => { o.date_to = e.target.value; }}>
+            <button class="btn btn-sm btn-ghost" data-occ-del=${i} @click=${() => { form.occupants.splice(i, 1); drawOcc(); }}>×</button>`}
+          </div>`)
           : html`<div class="muted">Гостей пока нет</div>`, $('#rf-occupants', m));
       };
       const addGuest = (gid, name, vipCode) => {
-        const o = { guest_id: gid, name, vip_code_id: vipCode, role: form.occupants.some(x => x.role === 'main') ? 'guest' : 'main',
+        const o = { guest_id: gid, name, vip_code_id: vipCode, role: opts.mine || form.occupants.some(x => x.role === 'main') ? 'guest' : 'main',
           date_from: val('#rf-check-in'), date_to: val('#rf-check-out') };
         form.occupants.push(o);
         if (o.role === 'main') takeCode(o);
@@ -300,12 +301,27 @@ export async function openReservationForm(id, opts = {}) {
       const datedMoves = () => form.moves.filter(mv => mv.move_date)
         .sort((a, b) => a.move_date.localeCompare(b.move_date));
       const drawMoves = () => {
+        if (opts.mine) {
+          render(form.moves.length ? form.moves.map(mv => html`<div class="sb-line">
+            ${dateRu(mv.move_date)} · ${catCode(mv.category_id)}</div>`) : html`<span class="muted">Переездов нет</span>`, $('#rf-moves', m));
+          return;
+        }
         render(html`${form.moves.map((mv, i) => html`<div class="sb-line">
           <input type="date" data-mv-date=${i} .value=${mv.move_date || ''} @change=${e => { mv.move_date = e.target.value; drawPins(); }}>
           <select data-mv-cat=${i} @change=${e => { mv.category_id = Number(e.target.value); drawPins(); }}>${fund.categories.map(c => optionView(c.id, c.code, mv.category_id))}</select>
           <button class="btn btn-sm btn-ghost" data-mv-del=${i} @click=${() => { form.moves.splice(i, 1); drawMoves(); drawPins(); }}>×</button></div>`)}`, $('#rf-moves', m));
       };
       const drawPins = () => {
+        if (opts.mine) {
+          render(r.segments.map(s => {
+            const unit = fund.units.find(u => u.id === s.unit_id);
+            const label = unit?.label || (s.unit_id == null ? 'Без объекта' : 'Объект #' + s.unit_id);
+            return html`<div class="sb-line">Сегмент ${s.index + 1} (${catCode(s.category_id)}) ·
+              ${dateRu(s.start)} – ${dateRu(s.end)}: <b>${label}</b>${s.pinned ? html`<span class="muted"> · закреплён</span>` : nothing}
+            </div>`;
+          }), $('#rf-pins', m));
+          return;
+        }
         const segments = [form.firstSegment, ...datedMoves()];
         render(html`${segments.map((segment, i) => {
           const cid = i === 0 ? Number(val('#rf-category')) : segment.category_id;
@@ -363,7 +379,8 @@ export async function openReservationForm(id, opts = {}) {
       let paidTouched = !!r && (r.paid_category_id ?? r.category_id) !== r.category_id;
       $('#rf-paid', m).onchange = () => { paidTouched = true; };
       $('#rf-category', m).onchange = () => { if (!paidTouched) $('#rf-paid', m).value = val('#rf-category'); drawPins(); };
-      $('#rf-move-add', m).onclick = () => { form.moves.push({ move_date: '', category_id: Number(val('#rf-category')), pin: null }); drawMoves(); };
+      const addMove = $('#rf-move-add', m);
+      if (addMove) addMove.onclick = () => { form.moves.push({ move_date: '', category_id: Number(val('#rf-category')), pin: null }); drawMoves(); };
       $('#rf-log-add', m).onclick = () => { form.logistics.push({ kind: 'transfer', date: val('#rf-check-in'), time: '', description: '' }); drawLog(); };
       let timer = null;
       $('#rf-guest-q', m).oninput = e => {
@@ -387,13 +404,19 @@ export async function openReservationForm(id, opts = {}) {
       };
       const body = () => {
         const moves = datedMoves();
-        return {
+        const terms = opts.mine ? Object.fromEntries([
+          'number', 'category_id', 'check_in', 'check_out', 'early', 'late', 'escort_mode', 'vip_code_id', 'label_id',
+          'customer', 'paid_category_id',
+        ].map(key => [key, r[key]])) : {
           number: val('#rf-number'), category_id: Number(val('#rf-category')),
           check_in: val('#rf-check-in'), check_out: val('#rf-check-out'),
           early: $('#rf-early', m).checked, late: $('#rf-late', m).checked, escort_mode: val('#rf-escort'),
           vip_code_id: val('#rf-vip-code') ? Number(val('#rf-vip-code')) : null,
-          label_id: opts.mine ? (r?.label_id ?? null) : (val('#rf-label') ? Number(val('#rf-label')) : null),
-          customer: val('#rf-customer'), paid_category_id: Number(val('#rf-paid')), note: val('#rf-note'),
+          label_id: val('#rf-label') ? Number(val('#rf-label')) : null,
+          customer: val('#rf-customer'), paid_category_id: Number(val('#rf-paid')),
+        };
+        return {
+          ...terms, note: val('#rf-note'),
           group_id: r?.group_id ?? null, fields: { ...(r?.fields || {}), ...staysFieldValues(m, 'data-rf-field') },
           occupants: form.occupants.map(({ id: oid, guest_id, role, date_from, date_to }) => ({ id: oid, guest_id, role, date_from, date_to })),
           moves: moves.map(({ move_date, category_id }) => ({ move_date, category_id })),

@@ -29,3 +29,23 @@ class Ok(ApiModel):
     """Ответ операции, у которой нет данных для интерфейса."""
 
     ok: bool = True
+
+
+class ErrorOut(ApiModel):
+    """Сообщение прикладной ошибки."""
+
+    detail: str
+
+
+class RequestIssue(BaseModel):
+    """Поля ошибки, которые FastAPI возвращает для некорректного запроса."""
+
+    type: str
+    loc: list[str | int]
+    msg: str
+
+
+class ValidationErrorOut(ApiModel):
+    """Ответ 422 от прикладного правила или проверки полей запроса."""
+
+    detail: str | list[RequestIssue]

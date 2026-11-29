@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut, ValidationErrorOut
 
 from ..application import tasks
 from ..application.schemas import (
@@ -58,7 +59,13 @@ def task_detail(task_id: int, principal: Principal = Depends(VIEW), db: Session 
     return tasks.detail(db, principal, task_id)
 
 
-@router.patch("/{task_id}", response_model=TaskDetailOut)
+@router.patch("/{task_id}", response_model=TaskDetailOut, responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Изменение запрещено"},
+    404: {"model": ErrorOut, "description": "Задача недоступна"},
+    409: {"model": ErrorOut, "description": "Ревизия задачи уже изменилась"},
+    422: {"model": ValidationErrorOut, "description": "Некорректные поля или данные задачи"},
+})
 def update_task(task_id: int, payload: TaskChangeIn, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     return tasks.update(db, principal, task_id, payload)
 

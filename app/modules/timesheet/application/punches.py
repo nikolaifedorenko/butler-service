@@ -74,6 +74,13 @@ class PunchIn(BaseModel):
     ts: Optional[str] = None           # только для менеджера: отметка задним числом (ISO, локальное время)
 
 
+class BackfillSessionIn(BaseModel):
+    employee_id: int
+    ts: str
+    end_ts: str
+    note: str = ""
+
+
 def _employed_on(db: Session, emp: Employee, date: dt.date) -> bool:
     """Работал ли сотрудник в компании в эту дату (приём → увольнение → повторный приём)."""
     periods = periods_of(db, emp.id) or ensure_periods(db, emp)
@@ -109,11 +116,35 @@ def _open_session(db: Session, emp_id: int) -> Optional[Punch]:
     return last if last is not None and last.kind == "IN" else None
 
 
-def _open_session_at(db: Session, emp_id: int, ts: dt.datetime) -> Optional[Punch]:
-    """Открытая на момент ts сессия: последняя отметка ДО ts — «пришёл» (как _open_session)."""
-    last = db.scalar(select(Punch).where(Punch.employee_id == emp_id, Punch.ts < ts)
-                     .order_by(Punch.ts.desc(), Punch.id.desc()).limit(1))
-    return last if last is not None and last.kind == "IN" else None
+def _backfill_kind(db: Session, emp_id: int, ts: dt.datetime, kind: str,
+                   closing_at: dt.datetime | None) -> str:
+    """Проверить обе границы вставки, уже под блокировкой сотрудника."""
+    marks = select(Punch).where(Punch.employee_id == emp_id)
+    following = db.scalar(marks.where(Punch.ts >= ts).order_by(Punch.ts, Punch.id).limit(1))
+    if following is not None and following.ts == ts.astimezone(dt.UTC):
+        raise Conflict(f"На {ts:%d.%m %H:%M} уже есть отметка. Проверьте её в журнале.")
+
+    previous = db.scalar(marks.where(Punch.ts < ts).order_by(Punch.ts.desc(), Punch.id.desc()).limit(1))
+    on_shift = previous is not None and previous.kind == "IN"
+    if kind == "auto":
+        kind = "OUT" if on_shift else "IN"
+    if previous is not None and previous.kind == kind:
+        earlier = to_local(previous.ts)
+        if kind == "IN":
+            raise Conflict(
+                f"На {ts:%d.%m %H:%M} сотрудник уже на смене с {earlier:%d.%m %H:%M}. "
+                "Если смена прерывалась, сначала отметьте уход.")
+        raise Conflict(f"Предыдущий уход уже отмечен {earlier:%d.%m в %H:%M}. "
+                       "Проверьте в журнале, есть ли отдельная отметка прихода для этой смены.")
+    if closing_at is not None and following is not None and following.ts <= closing_at:
+        raise Conflict(f"В этот интервал попадает отметка {to_local(following.ts):%d.%m в %H:%M}. "
+                       "Проверьте время прихода и ухода.")
+    last_kind = "OUT" if closing_at is not None else kind
+    if following is not None and following.kind == last_kind:
+        what = "приход" if last_kind == "IN" else "уход"
+        raise Conflict(f"В журнале уже есть следующий {what} {to_local(following.ts):%d.%m в %H:%M}. "
+                       "Проверьте соседние отметки.")
+    return kind
 
 
 def _punch_permissions(db: Session, emp_id: int,
@@ -223,7 +254,7 @@ def _need(principal: Principal, db: Session, key: str) -> None:
         raise Forbidden(f"Недостаточно прав: {key}")
 
 
-def punch(db: Session, principal: Principal, payload: PunchIn) -> dict:
+def punch(db: Session, principal: Principal, payload: PunchIn, *, end_ts: str | None = None) -> dict:
     """Кнопки «Пришёл на работу» / «Ушёл с работы».
 
     Права: отметка за себя — me.punch; чужая отметка или отметка задним числом — punches.manage.
@@ -235,54 +266,87 @@ def punch(db: Session, principal: Principal, payload: PunchIn) -> dict:
         _need(principal, db, "me.punch")
     emp = _resolve_employee(principal, payload.employee_id, db)
     with _lock_for(emp.id):
-        return _punch_locked(db, principal, payload, emp)
+        return _punch_locked(db, principal, payload, emp, end_ts=end_ts)
+
+
+def backfill_session(db: Session, principal: Principal, payload: BackfillSessionIn) -> dict:
+    """Сохранить обе забытые отметки одним действием."""
+    if not payload.ts or not payload.end_ts:
+        raise Validation("Укажите время прихода и ухода")
+    return punch(db, principal, PunchIn(kind="in", employee_id=payload.employee_id, ts=payload.ts,
+                                       note=payload.note), end_ts=payload.end_ts)
+
+
+def _backfill_timestamp(value: str, now: dt.datetime) -> dt.datetime:
+    try:
+        ts = dt.datetime.fromisoformat(value.replace("Z", ""))
+    except ValueError:
+        raise Validation("Некорректный формат времени (ожидается ISO, например 2026-09-20T08:00)")
+    if ts.tzinfo is not None:
+        raise Validation("Время должно быть локальным, без часового пояса")
+    ts = from_local(ts)
+    if ts > now:
+        raise Validation("Отметка не может быть в будущем")
+    if now - ts > dt.timedelta(days=62):
+        raise Validation("Слишком старая отметка (максимум 2 месяца)")
+    return ts
+
+
+def _entry_plan(db: Session, principal: Principal, emp: Employee, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
+    date = ts.date()
+    needs_recalculate = timesheet_edit.ensure_unlocked(str(emp.id), date, engine_ports(db, principal))
+    shift, _p_start, _p_end, plan_date, _subs = _plan_for_date(db, emp.id, date, at_ts=ts)
+    if not _employed_on(db, emp, plan_date):
+        raise Conflict("Отметку поставить нельзя: в эту дату сотрудник не работал в компании "
+                       "(до приёма или после увольнения)")
+    return plan_date, shift is None, needs_recalculate
+
+
+def _punch_summary(p: Punch) -> dict:
+    return {"id": p.id, "kind": p.kind, "ts": local_iso(p.ts, "minutes"), "source": p.source}
 
 
 @transactional
-def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Employee) -> dict:
+def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Employee,
+                  *, end_ts: str | None = None) -> dict:
     # Межпроцессное взаимное исключение: threading.Lock в punch() защищает только внутри
     # процесса. При нескольких воркерах гонку «прочитал состояние — вставил отметку»
     # закрывает блокировка строки сотрудника (lock_employee); она же сериализует отметку
     # с закрытием периода (TOCTOU).
     lock_employee(db, emp.id)
     now = local_now()
-    backfill = False
+    backfill = bool(payload.ts)
     ts = now
+    closing_at = None
 
     perms = principal_permissions(db, principal)
     if payload.ts:
         if "punches.backfill" not in perms:
             raise Forbidden("Отметка задним числом требует права "
                                        "«Отметки: отметка задним числом»")
-        try:
-            ts = dt.datetime.fromisoformat(payload.ts.replace("Z", ""))
-        except ValueError:
-            raise Validation("Некорректный формат времени (ожидается ISO, например 2026-09-20T08:00)")
-        if ts.tzinfo is not None:
-            raise Validation("Время должно быть локальным, без часового пояса")
-        ts = from_local(ts)
-        if ts > now:
-            raise Validation("Отметка не может быть в будущем")
-        if now - ts > dt.timedelta(days=62):
-            raise Validation("Слишком старая отметка (максимум 2 месяца)")
-        backfill = True
+        ts = _backfill_timestamp(payload.ts, now)
+        if end_ts is not None:
+            closing_at = _backfill_timestamp(end_ts, now)
+            if closing_at <= ts:
+                raise Validation("Время ухода должно быть позже времени прихода")
 
-    target_date = ts.date()
-    needs_recalculate = timesheet_edit.ensure_unlocked(str(emp.id), target_date,
-                                                       engine_ports(db, principal))
-    shift, p_start, _p_end, plan_date, _subs = _plan_for_date(db, emp.id, target_date, at_ts=ts)
-    if not _employed_on(db, emp, plan_date):
-        raise Conflict("Отметку поставить нельзя: в эту дату сотрудник не работал в компании "
-                                   "(до приёма или после увольнения)")
-    open_in = _open_session(db, emp.id)
+    plan_date, off_schedule, needs_recalculate = _entry_plan(db, principal, emp, ts)
+    if closing_at is not None:
+        _, end_off_schedule, end_needs_recalculate = _entry_plan(db, principal, emp, closing_at)
+        off_schedule = off_schedule or end_off_schedule
+        needs_recalculate = needs_recalculate or end_needs_recalculate
 
     kind = payload.kind
-    if kind == "auto":
-        kind = "OUT" if open_in else "IN"
-    kind = kind.upper()
-    if kind not in ("IN", "OUT"):
+    if kind != "auto":
+        kind = kind.upper()
+    if kind not in ("IN", "OUT", "auto"):
         raise Validation("kind должен быть in/out/auto")
-    if not backfill:
+    if backfill:
+        kind = _backfill_kind(db, emp.id, ts, kind, closing_at)
+    else:
+        open_in = _open_session(db, emp.id)
+        if kind == "auto":
+            kind = "OUT" if open_in else "IN"
         # Режим отметок соблюдается на сервере: флаги вида
         # отсутствия и карточки кода Табеля раньше читал только фронтенд — прямой
         # запрос к API позволял отметиться в отпуске. Корректировка задним числом
@@ -292,10 +356,8 @@ def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Empl
             what = "приход" if kind == "IN" else "уход"
             raise Conflict(f"Отметку поставить нельзя: {hint or 'отметки ограничены'}"
                                        f" — отмечать {what} запрещено")
-    if kind == "OUT" and not open_in:
-        if not backfill:
+        if kind == "OUT" and not open_in:
             raise Conflict("Нет открытой смены: сначала нажмите «Пришёл на работу»")
-    if not backfill:
         if kind == "IN" and open_in:
             raise Conflict(f"Вы уже на смене с {to_local(open_in.ts):%H:%M} — повторная отметка прихода не нужна")
         # «auto» сам выбирает направление, поэтому двойной тап превратился бы в IN+OUT за секунду;
@@ -306,18 +368,6 @@ def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Empl
             what = "приход" if last.kind == "IN" else "уход"
             raise Conflict(f"Отметка уже принята: {what} в {to_local(last.ts):%H:%M}. "
                                        "Следующую можно поставить через минуту")
-    if backfill:
-        # Корректировка задним числом: направление — по сессии, открытой на момент ts, как
-        # у кнопок (_open_session). Раньше «auto» смотрел только отметки с 00:00 даты ts:
-        # ночной «Пришёл» накануне не попадал в окно, и «Ушёл» в 00:30 становился вторым
-        # «Пришёл»
-        open_at = _open_session_at(db, emp.id, ts)
-        if payload.kind == "auto":
-            kind = "OUT" if open_at else "IN"
-        elif kind == "IN" and open_at:
-            raise Conflict(
-                f"На {ts:%d.%m %H:%M} сотрудник уже на смене с {to_local(open_at.ts):%d.%m %H:%M} — "
-                "второй «Пришёл» не нужен; если смена прерывалась, сначала отметьте уход")
 
     # Ворот отметок нет (RUL-ALL-MARKS-COUNTED): все реальные отметки участвуют в расчёте.
 
@@ -329,19 +379,25 @@ def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Empl
     if principal.impersonated:
         # «как сотрудник» — отметка ручная, с автором
         note = f"поставил {principal.user.username} в режиме «как сотрудник»" + (f": {note}" if note else "")
-    p = Punch(employee_id=emp.id, ts=ts, kind=kind, source=source,
-              created_by=principal.user.id, note=note[:255])
-    db.add(p)
-    audit(db, principal, "punch_" + kind.lower() + ("_backfill" if backfill else ""),
-          f"employee:{emp.id}", {"ts": local_iso(ts, "minutes"), "source": source})
-    db.flush()      # номер отметки нужен ответу
+    marks = [(ts, kind)]
+    if closing_at is not None:
+        marks.append((closing_at, "OUT"))
+    inserted = []
+    for at, mark_kind in marks:
+        p = Punch(employee_id=emp.id, ts=at, kind=mark_kind, source=source,
+                  created_by=principal.user.id, note=note[:255])
+        db.add(p)
+        inserted.append(p)
+        audit(db, principal, "punch_" + mark_kind.lower() + ("_backfill" if backfill else ""),
+              f"employee:{emp.id}", {"ts": local_iso(at, "minutes"), "source": source})
+    db.flush()      # номера отметок нужны ответу
 
     warnings = []
     if backfill:
         warnings.append("Отметка добавлена задним числом — действие записано в журнал аудита")
     if needs_recalculate:
         warnings.append(RECALC_WARNING)
-    if shift is None:
+    if off_schedule:
         warnings.append("По Графику в этот день смены нет — отметка сохранена; работа без плана "
                         "учитывается как переработка (коды ДЯ/ДН), руководитель увидит флаг "
                         "«Работа вне Графика»")
@@ -349,11 +405,12 @@ def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Empl
     day_prefix = "" if ts.date() == now.date() else f"{ts:%d.%m} "
     message = (f"Отмечен приход {day_prefix}в {ts:%H:%M}" if kind == "IN"
                else f"Отмечен уход {day_prefix}в {ts:%H:%M}")
-    return {"ok": True, "message": message, "backfill": backfill,
-            "plan_date": plan_date.isoformat(),
-            "punch": {"id": p.id, "kind": p.kind, "ts": local_iso(p.ts, "minutes"),
-                      "source": p.source},
-            "warnings": warnings, "status": status}
+    result = {"ok": True, "message": message, "backfill": backfill, "plan_date": plan_date.isoformat(),
+              "punch": _punch_summary(inserted[0]), "warnings": warnings, "status": status}
+    if closing_at is not None:
+        result["message"] = f"Отмечены приход {ts:%d.%m в %H:%M} и уход {closing_at:%d.%m в %H:%M}"
+        result["end_punch"] = _punch_summary(inserted[1])
+    return result
 
 
 def list_punches(db: Session, principal: Principal, date: Optional[dt.date] = None,

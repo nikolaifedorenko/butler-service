@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.core.db import get_db
+from app.core.errors import Validation
 from app.core.permissions import require_perm
 from app.core.uploads import read_upload
 from app.modules.fund.application import fund_xlsx
@@ -30,10 +31,14 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @router.delete("/fund/versions/{vid}", response_model=DeleteVersionOut)
-def remove_version(vid: int, preview_flag: bool = PREVIEW, principal: Principal = Depends(SETUP),
+def remove_version(vid: int, rev: int | None = Query(None, gt=0, description="Ревизия удаляемого черновика"),
+                   published: bool = Query(False, description="Удалить будущую опубликованную версию"),
+                   preview_flag: bool = PREVIEW, principal: Principal = Depends(SETUP),
                    db: Session = Depends(get_db)):
-    """Удаление черновика или будущей версии и его предпросмотр (?preview=1)."""
-    return fund_publish.delete_previewed(db, principal, vid, preview_only=preview_flag)
+    """Удаление черновика (rev) или будущей версии (published=1), с предпросмотром (?preview=1)."""
+    if (rev is not None) == published:
+        raise Validation("Укажите ревизию черновика или published=1 для опубликованной версии")
+    return fund_publish.delete_previewed(db, principal, vid, preview_only=preview_flag, expected_draft_rev=rev)
 
 
 @router.post("/fund/draft/publish", response_model=PublishOut)

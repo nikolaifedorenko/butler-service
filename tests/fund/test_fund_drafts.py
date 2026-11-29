@@ -100,15 +100,15 @@ def test_second_draft_409(db, world):
 
 def test_rev_mismatch_409(db, world):
     d = _open(db)
-    fd.save_unit(db, d.rev, {"floor": "5"}, world["u1"])
+    fd.save_unit(db, d.id, d.rev, {"floor": "5"}, world["u1"])
     with pytest.raises(FundConflict):
-        fd.save_unit(db, d.rev - 1, {"floor": "6"}, world["u1"])      # устаревший rev
+        fd.save_unit(db, d.id, d.rev - 1, {"floor": "6"}, world["u1"])      # устаревший rev
     assert d.rev == 2
 
 
 def test_change_category_of_unit_keeps_id(db, world):
     d = _open(db)
-    uid = fd.save_unit(db, d.rev, {"category_id": world["b"]}, world["u1"])
+    uid = fd.save_unit(db, d.id, d.rev, {"category_id": world["b"]}, world["u1"])
     assert uid == world["u1"]
     assert snapshot_of(db, d.id).units[uid].category_id == world["b"]
     assert snapshot_of(db, world["v0"]).units[uid].category_id == world["a"]
@@ -116,18 +116,18 @@ def test_change_category_of_unit_keeps_id(db, world):
 
 def test_rename_category_code_keeps_id(db, world):
     d = _open(db)
-    cid = fd.save_category(db, d.rev, {"code": "DKG"}, world["a"])
+    cid = fd.save_category(db, d.id, d.rev, {"code": "DKG"}, world["a"])
     assert cid == world["a"]
     assert snapshot_of(db, d.id).categories[cid].code == "DKG"
     assert snapshot_of(db, d.id).categories[cid].title == "Кат А"
     with pytest.raises(FundConflict):                      # код занят другой категорией
-        fd.save_category(db, d.rev, {"code": "TB"}, world["a"])
+        fd.save_category(db, d.id, d.rev, {"code": "TB"}, world["a"])
 
 
 def test_change_label_from_date(db, world):
     d = _open(db)
-    fd.save_unit(db, d.rev, {"label": "4103"}, world["u1"])
-    fp.publish(db, None)
+    fd.save_unit(db, d.id, d.rev, {"label": "4103"}, world["u1"])
+    fp.publish(db, None, d.id, d.rev)
     u = world["u1"]
     assert fund_on(db, D - dt.timedelta(days=1)).units[u].label == "4003"
     assert fund_on(db, D).units[u].label == "4103"
@@ -135,7 +135,7 @@ def test_change_label_from_date(db, world):
 
 def test_split_creates_lineage(db, world):
     d = _open(db)
-    ids = fd.split_unit(db, d.rev, world["u1"], [{"label": "4003A"}, {"label": "4003B", "floor": "5"}])
+    ids = fd.split_unit(db, d.id, d.rev, world["u1"], [{"label": "4003A"}, {"label": "4003B", "floor": "5"}])
     snap = snapshot_of(db, d.id)
     assert world["u1"] not in snap.units
     assert [snap.units[i].label for i in ids] == ["4003A", "4003B"]
@@ -149,10 +149,10 @@ def test_split_creates_lineage(db, world):
 def test_merge_mixed_groups_requires_choice(db, world):
     d = _open(db)
     with pytest.raises(FundError):                         # разные узлы и категории, выбора нет
-        fd.merge_units(db, d.rev, [world["u1"], world["u2"]], {"label": "4003-4"})
+        fd.merge_units(db, d.id, d.rev, [world["u1"], world["u2"]], {"label": "4003-4"})
     with pytest.raises(FundError):                         # узел выбран, категория — нет
-        fd.merge_units(db, d.rev, [world["u1"], world["u2"]], {"label": "M", "group_id": world["g1"]})
-    new = fd.merge_units(db, d.rev, [world["u1"], world["u2"]],
+        fd.merge_units(db, d.id, d.rev, [world["u1"], world["u2"]], {"label": "M", "group_id": world["g1"]})
+    new = fd.merge_units(db, d.id, d.rev, [world["u1"], world["u2"]],
                          {"label": "4003-4", "group_id": world["g1"], "category_id": world["a"]})
     snap = snapshot_of(db, d.id)
     assert set(snap.units) == {new} and snap.units[new].flags == {world["flag"]}
@@ -163,20 +163,20 @@ def test_merge_mixed_groups_requires_choice(db, world):
 def test_retire_category_with_units_409(db, world):
     d = _open(db)
     with pytest.raises(FundConflict):
-        fd.retire_category(db, d.rev, world["a"])
-    fd.retire_unit(db, d.rev, world["u1"])
-    fd.retire_category(db, d.rev, world["a"])
+        fd.retire_category(db, d.id, d.rev, world["a"])
+    fd.retire_unit(db, d.id, d.rev, world["u1"])
+    fd.retire_category(db, d.id, d.rev, world["a"])
     assert world["a"] not in snapshot_of(db, d.id).categories
 
 
 def test_retire_group_with_units_or_children_409(db, world):
     d = _open(db)
     with pytest.raises(FundConflict):
-        fd.retire_group(db, d.rev, world["g1"])            # подузел и объект
+        fd.retire_group(db, d.id, d.rev, world["g1"])            # подузел и объект
     with pytest.raises(FundConflict):
-        fd.retire_group(db, d.rev, world["g2"])            # объект
-    fd.retire_unit(db, d.rev, world["u1"])
-    fd.retire_group(db, d.rev, world["g2"])
+        fd.retire_group(db, d.id, d.rev, world["g2"])            # объект
+    fd.retire_unit(db, d.id, d.rev, world["u1"])
+    fd.retire_group(db, d.id, d.rev, world["g2"])
     assert world["g2"] not in snapshot_of(db, d.id).groups
 
 
@@ -184,17 +184,17 @@ def test_group_cycle_422(db, world):
     d = _open(db)
     for gid, parent in ((world["g1"], world["g2"]), (world["g1"], world["g1"])):
         with pytest.raises(FundError) as e:
-            fd.save_group(db, d.rev, {"parent_id": parent}, gid)
+            fd.save_group(db, d.id, d.rev, {"parent_id": parent}, gid)
         assert _exact(e, FundError)
-    new = fd.save_group(db, d.rev, {"title": "Новый", "parent_id": world["g2"]}, None)
+    new = fd.save_group(db, d.id, d.rev, {"title": "Новый", "parent_id": world["g2"]}, None)
     assert snapshot_of(db, d.id).groups[new].path == (world["g1"], world["g2"], new)
 
 
 def test_flag_from_date(db, world):
     d = _open(db)
-    fd.set_flag(db, d.rev, world["flag"], [world["u2"]], True)
-    fd.set_flag(db, d.rev, world["flag"], [world["u1"]], False)
-    fp.publish(db, None)
+    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u2"]], True)
+    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u1"]], False)
+    fp.publish(db, None, d.id, d.rev)
     before, after = fund_on(db, D - dt.timedelta(days=1)), fund_on(db, D)
     assert before.units[world["u1"]].flags == {world["flag"]} and before.units[world["u2"]].flags == set()
     assert after.units[world["u1"]].flags == set() and after.units[world["u2"]].flags == {world["flag"]}
@@ -202,13 +202,13 @@ def test_flag_from_date(db, world):
 
 def test_draft_on_existing_version_date_replaces_it(db, world):
     d = _open(db)
-    fd.save_unit(db, d.rev, {"floor": "7"}, world["u1"])
-    first = fp.publish(db, None).version
+    fd.save_unit(db, d.id, d.rev, {"floor": "7"}, world["u1"])
+    first = fp.publish(db, None, d.id, d.rev).version
     d2 = _open(db, D)                                     # правка «с той же даты»
     assert d2.valid_from == D and d2.base_version_id == first.id
     assert snapshot_of(db, d2.id).units[world["u1"]].floor == "7"
-    fd.save_unit(db, d2.rev, {"floor": "8", "label": "4003x"}, world["u1"])
-    second = fp.publish(db, None).version
+    fd.save_unit(db, d2.id, d2.rev, {"floor": "8", "label": "4003x"}, world["u1"])
+    second = fp.publish(db, None, d2.id, d2.rev).version
     assert second.id == first.id and fd.current_draft(db) is None
     assert db.scalar(select(func.count()).select_from(FundVersion).where(FundVersion.valid_from == D)) == 1
     u = fund_on(db, D).units[world["u1"]]
@@ -220,15 +220,15 @@ def test_publish_stale_draft_date_409(db, world, today):
     d = _open(db, dt.date(2093, 1, 11))                   # «завтра»
     today("2093-01-12")                                   # «сегодня» — послезавтра
     with pytest.raises(FundConflict, match="сдвиньте"):
-        fp.publish(db, None)
-    fd.move_draft_date(db, d.rev, dt.date(2093, 1, 12))
-    assert fp.publish(db, None).version.valid_from == dt.date(2093, 1, 12)
+        fp.publish(db, None, d.id, d.rev)
+    fd.move_draft_date(db, d.id, d.rev, dt.date(2093, 1, 12))
+    assert fp.publish(db, None, d.id, d.rev).version.valid_from == dt.date(2093, 1, 12)
 
 
 def test_publish_writes_audit(db, world):
     d = _open(db)
-    fd.save_unit(db, d.rev, {"label": "4103"}, world["u1"])
-    v = fp.publish(db, None).version
+    fd.save_unit(db, d.id, d.rev, {"label": "4103"}, world["u1"])
+    v = fp.publish(db, None, d.id, d.rev).version
     db.flush()
     row = db.scalar(select(AuditLog).where(AuditLog.action == "stays_fund_version").order_by(AuditLog.id.desc()))
     assert row.target == f"fund_version:{v.id}" and "4103" in json.dumps(row.payload, ensure_ascii=False)
@@ -236,10 +236,10 @@ def test_publish_writes_audit(db, world):
 
 def test_diff_kinds(db, world):
     d = _open(db)
-    fd.save_unit(db, d.rev, {"label": "4103"}, world["u1"])
-    fd.retire_unit(db, d.rev, world["u2"])
-    new = fd.save_unit(db, d.rev, {"label": "9", "category_id": world["a"]}, None)
-    fd.set_flag(db, d.rev, world["flag"], [new], True)
+    fd.save_unit(db, d.id, d.rev, {"label": "4103"}, world["u1"])
+    fd.retire_unit(db, d.id, d.rev, world["u2"])
+    new = fd.save_unit(db, d.id, d.rev, {"label": "9", "category_id": world["a"]}, None)
+    fd.set_flag(db, d.id, d.rev, world["flag"], [new], True)
     out = fd.diff(db, world["v0"], d.id)
     kinds = {e["id"]: e["kind"] for e in out.units}
     assert kinds == {world["u1"]: "changed", world["u2"]: "retired", new: "added"}
@@ -256,11 +256,11 @@ def test_delete_current_version_409(db, world):
 
 def test_delete_future_version_ok(db, world):
     d = _open(db)
-    v = fp.publish(db, None).version
+    v = fp.publish(db, None, d.id, d.rev).version
     fp.delete_version(db, v.id)
     assert db.get(FundVersion, v.id) is None
     d2 = _open(db, dt.date(2093, 3, 1))                   # черновик тоже удаляется
-    fp.delete_version(db, d2.id)
+    fp.delete_version(db, d2.id, expected_draft_rev=d2.rev)
     assert fd.current_draft(db) is None
     assert d.id  # публикация переиспользовала строку черновика
 
@@ -272,7 +272,7 @@ def test_delete_used_flag_409_archive_ok(db, world):
     assert db.get(UnitFlag, world["flag"]).archived is True
     d = _open(db)
     with pytest.raises(FundError):                        # архивный флаг не ставится
-        fd.set_flag(db, d.rev, world["flag"], [world["u2"]], True)
+        fd.set_flag(db, d.id, d.rev, world["flag"], [world["u2"]], True)
     free = fd.save_flag(db, {"title": "тест-флаг-свободный"}, None)
     fd.delete_flag(db, free)
     assert db.get(UnitFlag, free) is None
@@ -280,12 +280,12 @@ def test_delete_used_flag_409_archive_ok(db, world):
 
 def test_delete_version_under_draft_409(db, world):
     d = _open(db)
-    v = fp.publish(db, None).version
+    v = fp.publish(db, None, d.id, d.rev).version
     d2 = _open(db, D)                                     # черновик опирается на v
     assert d2.base_version_id == v.id
     with pytest.raises(FundConflict, match="черновик"):
         fp.delete_version(db, v.id)
-    fp.delete_version(db, d2.id)
+    fp.delete_version(db, d2.id, expected_draft_rev=d2.rev)
     fp.delete_version(db, v.id)
     assert d.id
 
@@ -293,28 +293,28 @@ def test_delete_version_under_draft_409(db, world):
 def test_split_and_merge_keep_archived_flag(db, world):
     fd.archive_flag(db, world["flag"], True)
     d = _open(db)
-    a, b = fd.split_unit(db, d.rev, world["u1"], [{"label": "S1"}, {"label": "S2"}])
+    a, b = fd.split_unit(db, d.id, d.rev, world["u1"], [{"label": "S1"}, {"label": "S2"}])
     assert snapshot_of(db, d.id).units[a].flags == {world["flag"]}
-    m = fd.merge_units(db, d.rev, [a, b], {"label": "M1"})
+    m = fd.merge_units(db, d.id, d.rev, [a, b], {"label": "M1"})
     assert snapshot_of(db, d.id).units[m].flags == {world["flag"]}
     with pytest.raises(FundError):                        # а вот выбрать архивный флаг заново нельзя
-        fd.save_unit(db, d.rev, {"label": "N", "category_id": world["a"], "flags": [world["flag"]]}, None)
+        fd.save_unit(db, d.id, d.rev, {"label": "N", "category_id": world["a"], "flags": [world["flag"]]}, None)
 
 
 def test_publish_checks_rev_under_lock(db, world):
     d = _open(db)
-    fd.save_unit(db, d.rev, {"floor": "5"}, world["u1"])
+    fd.save_unit(db, d.id, d.rev, {"floor": "5"}, world["u1"])
     with pytest.raises(FundConflict):
-        fp.publish(db, None, d.rev - 1)
+        fp.publish(db, None, d.id, d.rev - 1)
     assert fd.current_draft(db) is not None
-    fp.publish(db, None, d.rev)
+    fp.publish(db, None, d.id, d.rev)
     assert fd.current_draft(db) is None
 
 
 def test_group_title_with_slash_422(db, world):
     d = _open(db)
     with pytest.raises(FundError) as e:
-        fd.save_group(db, d.rev, {"title": "A/B", "parent_id": world["g1"]}, None)
+        fd.save_group(db, d.id, d.rev, {"title": "A/B", "parent_id": world["g1"]}, None)
     assert _exact(e, FundError) and "«/»" in str(e.value)
     with pytest.raises(FundError):
         fd.seed_initial(db, [], [{"path": ["A/B"]}], [], [])
@@ -322,39 +322,39 @@ def test_group_title_with_slash_422(db, world):
 
 def test_sibling_group_with_same_title_409(db, world):
     d = _open(db)
-    fd.save_group(db, d.rev, {"title": "Дубль", "parent_id": world["g1"]}, None)
+    fd.save_group(db, d.id, d.rev, {"title": "Дубль", "parent_id": world["g1"]}, None)
     d = fd.current_draft(db)
     with pytest.raises(FundConflict):
-        fd.save_group(db, d.rev, {"title": "Дубль", "parent_id": world["g1"]}, None)
-    fd.save_group(db, d.rev, {"title": "Дубль", "parent_id": world["g2"]}, None)   # другой родитель — можно
+        fd.save_group(db, d.id, d.rev, {"title": "Дубль", "parent_id": world["g1"]}, None)
+    fd.save_group(db, d.id, d.rev, {"title": "Дубль", "parent_id": world["g2"]}, None)   # другой родитель — можно
 
 
 def test_missing_draft_409(db, world):
     """Нет черновика — состояние, а не ввод: 409 (FundConflict) и у записи, и у публикации."""
     with pytest.raises(FundConflict):
-        fd.save_unit(db, 1, {"floor": "5"}, world["u1"])
+        fd.save_unit(db, 999999, 1, {"floor": "5"}, world["u1"])
     with pytest.raises(FundConflict):
-        fp.publish(db, None)
+        fp.publish(db, None, 999999, 1)
 
 
 def test_repeated_ids_in_merge_and_set_flag(db, world):
     """Повтор id в объединении и флаге — как один id, без IntegrityError."""
     d = _open(db)
-    fd.set_flag(db, d.rev, world["flag"], [world["u2"], world["u2"]], True)
-    new = fd.merge_units(db, d.rev, [world["u1"], world["u1"], world["u2"]],
+    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u2"], world["u2"]], True)
+    new = fd.merge_units(db, d.id, d.rev, [world["u1"], world["u1"], world["u2"]],
                          {"label": "M", "group_id": world["g1"], "category_id": world["a"]})
     preds = set(db.scalars(select(UnitLineage.predecessor_id).where(UnitLineage.unit_id == new)))
     assert preds == {world["u1"], world["u2"]}
     with pytest.raises(FundError) as e:
-        fd.merge_units(db, d.rev, [world["u1"], world["u1"]], {"label": "N"})      # один объект дважды
+        fd.merge_units(db, d.id, d.rev, [world["u1"], world["u1"]], {"label": "N"})      # один объект дважды
     assert _exact(e, FundError)
 
 
 @pytest.mark.parametrize("bad", ["abc", None, 1.5, True, 10**9])
 def test_bad_sort_order_422(db, world, bad):
     d = _open(db)
-    for call in (lambda: fd.save_category(db, d.rev, {"sort_order": bad}, world["a"]),
-                 lambda: fd.save_group(db, d.rev, {"sort_order": bad}, world["g1"]),
+    for call in (lambda: fd.save_category(db, d.id, d.rev, {"sort_order": bad}, world["a"]),
+                 lambda: fd.save_group(db, d.id, d.rev, {"sort_order": bad}, world["g1"]),
                  lambda: fd.save_flag(db, {"sort_order": bad}, world["flag"])):
         with pytest.raises(FundError) as e:
             call()
@@ -368,8 +368,8 @@ def test_fund_on_before_first_version(db, world):
 
 def test_group_escorted_versioned(db, world):
     d = _open(db)
-    fd.save_group(db, d.rev, {"escorted": True}, world["g1"])
-    fp.publish(db, None)
+    fd.save_group(db, d.id, d.rev, {"escorted": True}, world["g1"])
+    fp.publish(db, None, d.id, d.rev)
     assert fund_on(db, D - dt.timedelta(days=1)).groups[world["g1"]].escorted is False
     assert fund_on(db, D).groups[world["g1"]].escorted is True
     assert fund_on(db, D).groups[world["g2"]].escorted is False       # узел отмечается сам, не потомки
@@ -377,8 +377,8 @@ def test_group_escorted_versioned(db, world):
 
 def test_branch_inherits_escorted(db, world):
     d = _open(db)
-    fd.save_group(db, d.rev, {"escorted": True}, world["g1"])
-    fp.publish(db, None)
+    fd.save_group(db, d.id, d.rev, {"escorted": True}, world["g1"])
+    fp.publish(db, None, d.id, d.rev)
     snap, before = fund_on(db, D), fund_on(db, D - dt.timedelta(days=1))
     assert snap.unit_escorted(world["u1"]) and snap.unit_escorted(world["u2"])   # u1 — во внуке, u2 — в самом узле
     assert not before.unit_escorted(world["u1"]) and not snap.unit_escorted(None) and not snap.unit_escorted(-1)
@@ -386,15 +386,15 @@ def test_branch_inherits_escorted(db, world):
 
 def test_unit_escorted_by_category(db, world):
     d = _open(db)
-    fd.save_category(db, d.rev, {"escorted": True}, world["b"])
-    fp.publish(db, None)
+    fd.save_category(db, d.id, d.rev, {"escorted": True}, world["b"])
+    fp.publish(db, None, d.id, d.rev)
     snap = fund_on(db, D)
     assert snap.unit_escorted(world["u2"]) and not snap.unit_escorted(world["u1"])
 
 
 def test_group_escorted_in_diff(db, world):
     d = _open(db)
-    fd.save_group(db, d.rev, {"escorted": True}, world["g2"])
+    fd.save_group(db, d.id, d.rev, {"escorted": True}, world["g2"])
     out = fd.diff(db, world["v0"], d.id)
     (entry,) = out.groups
     assert entry["id"] == world["g2"] and entry["kind"] == "changed"
@@ -403,11 +403,11 @@ def test_group_escorted_in_diff(db, world):
 
 def test_carry_to_later_versions_keeps_escorted(db, world):
     later = fd.open_draft(db, dt.date(2093, 3, 1), None)
-    fd.save_unit(db, later.rev, {"floor": "9"}, world["u1"])
-    fp.publish(db, None)
+    fd.save_unit(db, later.id, later.rev, {"floor": "9"}, world["u1"])
+    fp.publish(db, None, later.id, later.rev)
     d = _open(db)
-    fd.save_group(db, d.rev, {"escorted": True}, world["g1"])
-    fp.publish(db, None)
+    fd.save_group(db, d.id, d.rev, {"escorted": True}, world["g1"])
+    fp.publish(db, None, d.id, d.rev)
     assert fund_on(db, dt.date(2093, 3, 2)).groups[world["g1"]].escorted is True      # перенесено
     assert fund_on(db, dt.date(2093, 3, 2)).units[world["u1"]].floor == "9"
 
@@ -419,6 +419,6 @@ def test_apply_file_sets_group_escorted(db, world):
     assert errs == []
     for g in parsed.groups:
         g.escorted = g.id == world["g2"]
-    out, _ = fd.apply_file(db, d.rev, parsed)
+    out, _ = fd.apply_file(db, d.id, d.rev, parsed)
     assert [e["id"] for e in out.groups] == [world["g2"]]
     assert snapshot_of(db, d.id).groups[world["g2"]].escorted is True

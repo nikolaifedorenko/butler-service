@@ -114,25 +114,54 @@ function punchForOtherModal(emps) {
         ${emps.map(e => html`<option value=${e.id} ?selected=${String(e.id) === punchJournal.employeeId}>${e.full_name}</option>`)}
       </select></label>
       <label class="field"><span>Отметка</span><select id="pf-kind">
-        <option value="in">Пришёл</option><option value="out">Ушёл</option></select></label>
-      ${backfill ? html`<label class="field"><span>Время (локальное)</span>
-        <input type="datetime-local" id="pf-ts" max=${maxTs}></label>` : nothing}
+        <option value="in">Пришёл</option><option value="out">Ушёл</option>
+        ${backfill ? html`<option value="session">Пришёл и ушёл</option>` : nothing}
+      </select></label>
+      ${backfill ? html`<label class="field"><span id="pf-ts-label">Время (локальное)</span>
+        <input type="datetime-local" id="pf-ts" max=${maxTs}></label>
+        <label class="field hidden" id="pf-end-field"><span>Время ухода (локальное)</span>
+          <input type="datetime-local" id="pf-end" max=${maxTs}></label>` : nothing}
       <label class="field"><span>Комментарий</span><input type="text" id="pf-note" maxlength="255"
         placeholder="например: забыл отметить уход"></label>`,
     footer: html`<button class="btn btn-ghost" data-cancel>Отмена</button>
              <button class="btn btn-primary" data-save>Поставить отметку</button>`,
     onMount(m) {
       m.querySelector('[data-cancel]').onclick = closeModal;
-      m.querySelector('[data-save]').onclick = async () => {
-        const body = { employee_id: Number($('#pf-emp', m).value), kind: $('#pf-kind', m).value,
-                       note: $('#pf-note', m).value.trim() };
+      const save = m.querySelector('[data-save]');
+      const kind = $('#pf-kind', m);
+      if (backfill) {
+        kind.onchange = () => {
+          const completeSession = kind.value === 'session';
+          $('#pf-end-field', m).classList.toggle('hidden', !completeSession);
+          $('#pf-ts-label', m).textContent = completeSession ? 'Время прихода (локальное)' : 'Время (локальное)';
+          save.textContent = completeSession ? 'Поставить обе отметки' : 'Поставить отметку';
+        };
+      }
+      save.onclick = async () => {
+        const body = { employee_id: Number($('#pf-emp', m).value), note: $('#pf-note', m).value.trim() };
+        const completeSession = kind.value === 'session';
         const ts = $('#pf-ts', m)?.value;
+        const endTs = $('#pf-end', m)?.value;
+        if (completeSession && (!ts || !endTs)) {
+          toast('Укажите время прихода и ухода', 'err');
+          (ts ? $('#pf-end', m) : $('#pf-ts', m)).focus();
+          return;
+        }
         if (ts) body.ts = ts;
-        const r = await api('/api/punches', { method: 'POST', body });
-        closeModal();
-        toast(r.message || 'Отметка поставлена', 'ok', r.warnings || []);
-        await fetchPunchJournal();
-        fetchMarks(true);
+        save.disabled = true;
+        try {
+          const r = completeSession
+            ? await api('/api/punches/backfill-session', { method: 'POST', body: { ...body, end_ts: endTs } })
+            : await api('/api/punches', { method: 'POST', body: { ...body, kind: kind.value } });
+          if (m.contains(save)) closeModal();
+          toast(r.message || 'Отметка поставлена', 'ok', r.warnings || []);
+          await fetchPunchJournal();
+          fetchMarks(true);
+        } catch (error) {
+          toast(error.message, 'err');
+        } finally {
+          save.disabled = false;
+        }
       };
     },
   });
