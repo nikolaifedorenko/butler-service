@@ -1,0 +1,55 @@
+"""Check each line and branch floor independently of displayed rounding."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "tools" / "check_coverage.py"
+TOTAL = 100_000  # один шаг меньше точности процента в отчёте
+
+
+@pytest.mark.parametrize(("app", "domain", "branch_mode", "status"), [
+    ((94_500, 84_000), (97_500, 86_500), True, 0),
+    ((94_499, 84_000), (97_500, 86_500), True, 1),
+    ((94_500, 83_999), (97_500, 86_500), True, 1),
+    ((94_500, 84_000), (97_499, 86_500), True, 1),
+    ((94_500, 84_000), (97_500, 86_499), True, 1),
+    ((94_500, 84_000), (97_500, 86_500), False, 1),
+])
+def test_python_coverage_gate_exit_status(tmp_path, app, domain, branch_mode, status):
+    def summary(lines, branches):
+        return {
+            "covered_lines": lines, "num_statements": TOTAL,
+            "covered_branches": branches, "num_branches": TOTAL,
+        }
+
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps({
+        "meta": {"branch_coverage": branch_mode},
+        "totals": summary(*app),
+        "files": {"app/modules/timesheet/domain/example.py": {"summary": summary(*domain)}},
+    }), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(TOOL), str(path)], capture_output=True, text=True)
+    assert result.returncode == status, result.stdout + result.stderr
+    if branch_mode:
+        assert f"branches {app[1]}/{TOTAL}" in result.stdout
+
+
+@pytest.mark.parametrize(("lines", "branches", "status"), [
+    (82_000, 66_000, 0),
+    (81_999, 66_000, 1),
+    (82_000, 65_999, 1),
+    (82_000, 0, 1),
+])
+def test_javascript_coverage_gate_exit_status(tmp_path, lines, branches, status):
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps({"totals": {
+        "lines": {"covered": lines, "total": TOTAL},
+        "branches": {"covered": branches, "total": TOTAL if branches else 0},
+    }}), encoding="utf-8")
+    result = subprocess.run([sys.executable, str(TOOL), str(path), "--browser"], capture_output=True, text=True)
+    assert result.returncode == status, result.stdout + result.stderr
+    assert "JavaScript" in result.stdout
