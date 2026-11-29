@@ -206,7 +206,8 @@ def kin_of(person_id: int, people: Mapping[int, Person], parents: Parents, spous
                     candidates.append((2, t, title_t, (s, p, b), former))
             for t, f in partners.get(b, ()):
                 if t != s and not f:
-                    candidates.append((2, t, "партнёр сиблинга партнёра", (s, p, b), former))
+                    title_t = "партнёр сиблинга партнёра" if is_partner else "партнёр сиблинга супруга(и)"
+                    candidates.append((2, t, title_t, (s, p, b), former))
     # супруги и партнёры сиблингов: зять — муж сестры, невестка — жена брата
     for b, p in siblings(person_id):
         for t, f in spouses.get(b, ()):
