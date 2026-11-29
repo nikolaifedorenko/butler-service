@@ -13,13 +13,16 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
+from app.core.schemas import Ok
 
 from ..adapters.duty_timesheet import TimesheetDuty
 from ..application import reservation_edit
-from ..application.reservation_forms import GroupIn, JoinIn, LeaveIn, ReservationIn, StatusIn
+from ..application.reservation_forms import EditLeaseIn, GroupIn, JoinIn, LeaveIn, ReservationIn, StatusIn
 from ._ops import PREVIEW
 from .schemas import (
     CohabitCandidateOut,
+    EditLeaseGrantedOut,
+    EditLeaseStatusOut,
     GroupJoinedOut,
     PreviewedOut,
     ReservationDocOut,
@@ -41,6 +44,30 @@ def create_reservation(payload: ReservationIn, preview_flag: bool = PREVIEW,
 @router.get("/reservations/{rid}", response_model=ReservationDocOut)
 def get_reservation(rid: int, principal: Principal = Depends(READ_OR_MINE), db: Session = Depends(get_db)):
     return reservation_edit.get(db, principal, rid)
+
+
+@router.get("/reservations/{rid}/edit-lease", response_model=EditLeaseStatusOut)
+def reservation_editor(rid: int, principal: Principal = Depends(EDIT_OR_MINE), db: Session = Depends(get_db)):
+    return reservation_edit.editor(db, principal, rid)
+
+
+@router.post("/reservations/{rid}/edit-lease", response_model=EditLeaseGrantedOut)
+def start_edit(rid: int, principal: Principal = Depends(EDIT_OR_MINE), db: Session = Depends(get_db)):
+    return reservation_edit.start_edit(db, principal, rid)
+
+
+@router.put("/reservations/{rid}/edit-lease", response_model=Ok)
+def renew_edit(rid: int, payload: EditLeaseIn, principal: Principal = Depends(EDIT_OR_MINE),
+               db: Session = Depends(get_db)):
+    reservation_edit.renew_edit(db, principal, rid, payload.token)
+    return Ok()
+
+
+@router.delete("/reservations/{rid}/edit-lease", response_model=Ok)
+def finish_edit(rid: int, payload: EditLeaseIn, principal: Principal = Depends(EDIT_OR_MINE),
+                db: Session = Depends(get_db)):
+    reservation_edit.finish_edit(db, principal, rid, payload.token)
+    return Ok()
 
 
 @router.put("/reservations/{rid}", response_model=PreviewedOut[ReservationDocOut])
