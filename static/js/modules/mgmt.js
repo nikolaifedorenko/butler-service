@@ -195,7 +195,8 @@ async function mgmtAction(kind) {
     try {
       const body = { year: d.year, month: d.month, half: d.half };
       // закрытие и пересчёт всего штата за период — дольше обычных 20 с (UI-03)
-      const r = await api(`/api/mgmt/${kind}`, { method: 'POST', body, timeout: 300000 });
+      const r = await api(kind === 'close' ? '/api/mgmt/close' : '/api/mgmt/recalculate',
+        { method: 'POST', body, timeout: 300000 });
       closeModal();
       if (r.ok) {
         const n = r.done.length;
