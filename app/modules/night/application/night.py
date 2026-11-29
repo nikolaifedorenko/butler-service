@@ -23,10 +23,10 @@ import copy
 import datetime as dt
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import Exists, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.media import photos_of
+from app.core.media import Photo, photos_of
 from app.core.time import TZ, local_iso, local_now, to_local
 from app.modules.cars.application.catalog import Car, CarNightCheck
 from app.modules.notify.application.catalog import ResponsibilityService
@@ -200,6 +200,16 @@ def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> Opt
                   with_for_update={"key_share": True})
 
 
+def lock_open_reports(db: Session) -> list[int]:
+    """Закрытие смены и загрузка файлов используют те же замки отчётов."""
+    return list(db.scalars(select(NightReport.id).where(NightReport.status == "open")
+                           .order_by(NightReport.id).with_for_update(key_share=True)))
+
+
+def item_has_attachment() -> Exists:
+    return select(Photo.id).where(Photo.kind == "night_item", Photo.ref_id == NightCheckItem.id).exists()
+
+
 # sync_reports() — обслуживание раздела: раньше он выполнялся прямо в GET /today и
 # GET /reports (на каждый тик поллинга), теперь GET-запросы
 # читают базу без побочных записей, а синхронизация работает:
@@ -321,16 +331,19 @@ def refresh_free_section(db: Session, area: NightArea) -> int:
 
     Применяется после правок шаблона зоны и индивидуальных правок объекта: там, где
     батлер ещё не начал проверку (status="free"), снимок безопасно пересобрать целиком;
-    начатые и закрытые области не трогаем — иначе потерялись бы отметки. Возвращает
-    число пересобранных областей.
+    вложение тоже означает, что работа началась. Начатые и закрытые области
+    сохраняют прежние пункты. Возвращает число пересобранных областей.
     """
+    reports = lock_open_reports(db)
     snap = effective_items(db, area)
+    has_attachments = (select(NightCheckItem.id)
+                       .where(NightCheckItem.section_id == NightAreaSection.id, item_has_attachment()).exists())
     touched = 0
     for sec in db.scalars(select(NightAreaSection)
-                          .join(NightReport, NightReport.id == NightAreaSection.report_id)
                           .where(NightAreaSection.area_id == area.id,
-                                 NightReport.status == "open",
-                                 NightAreaSection.status == "free")):
+                                 NightAreaSection.report_id.in_(reports),
+                                 NightAreaSection.status == "free",
+                                 ~has_attachments).execution_options(populate_existing=True)):
         sec.snapshot = copy.deepcopy(snap)
         for ni in list(sec.items):
             db.delete(ni)
@@ -468,18 +481,16 @@ def defects_of(db: Session, rep: NightReport) -> dict:
     }
 
 
-def car_checks_of(db, rep: NightReport) -> tuple[list[dict], list[dict]]:
+def car_checks_of(db: Session, rep: NightReport) -> tuple[list[dict], list[dict]]:
     """Снимок обхода электрокаров за смену + перехваты (нужны и API, и выгрузке DOCX)."""
     out = []
-    checks = list(db.scalars(select(CarNightCheck).where(CarNightCheck.report_id == rep.id)
-                             .order_by(CarNightCheck.checked_at, CarNightCheck.id)))
-    pmap = photos_of(db, "car_check", [c.id for c in checks])
-    for c in checks:
-        taken_after = False
-        if c.car_id:
-            car = db.get(Car, c.car_id)
-            if car is not None and car.last_taken_at and c.checked_at and car.last_taken_at > c.checked_at:
-                taken_after = True
+    checks = db.execute(select(CarNightCheck, Car.last_taken_at)
+                        .outerjoin(Car, Car.id == CarNightCheck.car_id)
+                        .where(CarNightCheck.report_id == rep.id)
+                        .order_by(CarNightCheck.checked_at, CarNightCheck.id)).all()
+    pmap = photos_of(db, "car_check", [check.id for check, _ in checks])
+    for c, last_taken_at in checks:
+        taken_after = bool(c.car_id and last_taken_at and c.checked_at and last_taken_at > c.checked_at)
         out.append({
             "id": c.id, "car_id": c.car_id, "car_number": c.car_number,
             "checker_name": c.checker_name or "",
