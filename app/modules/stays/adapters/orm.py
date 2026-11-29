@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import datetime as dt
 from decimal import Decimal
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -49,7 +48,7 @@ class Ooo(Base):
     reason: Mapped[str] = mapped_column(String(120), default="")
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
-    author_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
 class Block(Base):
@@ -64,7 +63,7 @@ class Block(Base):
     end: Mapped[dt.date] = mapped_column(Date)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
-    author_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
 class BlockNight(Base):
@@ -120,15 +119,15 @@ class Reservation(ExternalRefColumns, Base):
     early: Mapped[bool] = mapped_column(Boolean, default=False)
     late: Mapped[bool] = mapped_column(Boolean, default=False)
     category_id: Mapped[int] = mapped_column(ForeignKey("fund_categories.id"))
-    paid_category_id: Mapped[Optional[int]] = mapped_column(ForeignKey("fund_categories.id"), nullable=True)
-    label_id: Mapped[Optional[int]] = mapped_column(ForeignKey("stays_labels.id"), nullable=True)
+    paid_category_id: Mapped[int | None] = mapped_column(ForeignKey("fund_categories.id"), nullable=True)
+    label_id: Mapped[int | None] = mapped_column(ForeignKey("stays_labels.id"), nullable=True)
     customer: Mapped[str] = mapped_column(String(160), default="")
     note: Mapped[str] = mapped_column(Text, default="")
-    vip_code_id: Mapped[Optional[int]] = mapped_column(
+    vip_code_id: Mapped[int | None] = mapped_column(
         ForeignKey("guests_vip_codes.id", name="fk_stays_reservations_vip_code"), nullable=True)
     escort_mode: Mapped[str] = mapped_column(String(8), default="rules")   # rules | required | declined
     fields: Mapped[dict] = mapped_column(Json, default=dict)
-    group_id: Mapped[Optional[int]] = mapped_column(ForeignKey("stays_groups.id"), nullable=True,
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("stays_groups.id"), nullable=True,
                                                     index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     search_text: Mapped[str] = mapped_column(String(1000), default="")
@@ -176,11 +175,11 @@ class Assignment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     reservation_id: Mapped[int] = mapped_column(ForeignKey("stays_reservations.id"))
     seg_index: Mapped[int] = mapped_column(Integer)
-    unit_id: Mapped[Optional[int]] = mapped_column(ForeignKey("fund_units.id"), nullable=True,
+    unit_id: Mapped[int | None] = mapped_column(ForeignKey("fund_units.id"), nullable=True,
                                                    index=True)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
-    start_pos: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    pin_unit_id: Mapped[Optional[int]] = mapped_column(
+    start_pos: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pin_unit_id: Mapped[int | None] = mapped_column(
         ForeignKey("fund_units.id", name="fk_stays_assignments_pin_unit"), nullable=True)
 
 
@@ -216,7 +215,7 @@ class Logistics(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     reservation_id: Mapped[int] = mapped_column(ForeignKey("stays_reservations.id"), index=True)
     kind: Mapped[str] = mapped_column(String(12), default="transfer")   # flight | transfer | car
-    date: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)
+    date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     time: Mapped[str] = mapped_column(String(5), default="")
     description: Mapped[str] = mapped_column(String(255), default="")
 
@@ -248,9 +247,9 @@ class CoverageLine(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     day: Mapped[dt.date] = mapped_column(Date, index=True)
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
-    reservation_id: Mapped[Optional[int]] = mapped_column(ForeignKey("stays_reservations.id"),
+    reservation_id: Mapped[int | None] = mapped_column(ForeignKey("stays_reservations.id"),
                                                           nullable=True, index=True)
-    group_id: Mapped[Optional[int]] = mapped_column(ForeignKey("stays_groups.id"), nullable=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("stays_groups.id"), nullable=True)
     source: Mapped[str] = mapped_column(String(8), default="manual")    # template | manual
     overnight: Mapped[bool] = mapped_column(Boolean, default=False)
     comment: Mapped[str] = mapped_column(String(255), default="")

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..schedule.shift_segments import Segment
 from ..types.entities import RawInterval

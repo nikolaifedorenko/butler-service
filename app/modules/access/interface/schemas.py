@@ -1,7 +1,7 @@
 """Модели запросов и ответов входа и экрана «Права доступа»."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -34,7 +34,7 @@ class UserOut(ApiModel):
     username: str
     role: str
     name: str
-    employee_id: Optional[int]
+    employee_id: int | None
     impersonated: bool
 
 
@@ -62,16 +62,16 @@ class TodayPlanOut(ApiModel):
     """План сотрудника на сегодня."""
 
     date: str
-    shift: Optional[dict[str, Any]]     # отрезок Графика; нет — выходной
-    planned_start: Optional[str]
-    planned_end: Optional[str]
+    shift: dict[str, Any] | None     # отрезок Графика; нет — выходной
+    planned_start: str | None
+    planned_end: str | None
     expected: list[list[str]]           # отрезки «с — по», в которые ждут на работе
 
 
 class MeOut(AuthContextOut):
     user: UserOut
     server_time_local: str             # местное время объекта в ISO без смещения
-    today: Optional[TodayPlanOut]       # нет у учётной записи без сотрудника
+    today: TodayPlanOut | None       # нет у учётной записи без сотрудника
     permissions: list[str]
     roles: list[RoleTitleOut]
     assignable_roles: list[str]         # роли, которые пользователь может назначать

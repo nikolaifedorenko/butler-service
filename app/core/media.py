@@ -29,7 +29,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Optional
 
 from sqlalchemy import ForeignKey, Index, Integer, String, event, select
 from sqlalchemy.orm import Mapped, Session, SessionTransaction, mapped_column
@@ -70,7 +69,7 @@ class Photo(Base):
     path: Mapped[str] = mapped_column(String(400), default="")  # относительный путь от корня проекта
     size: Mapped[int] = mapped_column(Integer, default=0)
     media_type: Mapped[str] = mapped_column(String(8), default="photo")   # photo | video
-    uploaded_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     uploaded_by_name: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
@@ -340,7 +339,7 @@ def _write_photo(db: Session, photo: Photo, target: Path, write: Callable[[Path]
 
 
 def save_photo_ref(db: Session, *, kind: str, ref_id: int, ref: UploadRef,
-                   user_id: Optional[int], user_name: str, media_type: str = "") -> Photo:
+                   user_id: int | None, user_name: str, media_type: str = "") -> Photo:
     """Перенести потоковую загрузку на диск и зарегистрировать в БД."""
     try:
         detected, ext = _sniff_and_limit(db, ref.head, ref.filename, ref.size, media_type)
@@ -356,7 +355,7 @@ def save_photo_ref(db: Session, *, kind: str, ref_id: int, ref: UploadRef,
 
 
 def save_photo(db: Session, *, kind: str, ref_id: int, filename: str, blob: bytes,
-               user_id: Optional[int], user_name: str, media_type: str = "") -> Photo:
+               user_id: int | None, user_name: str, media_type: str = "") -> Photo:
     """Сохранить оригинал фото или видео на диск и зарегистрировать в БД (из байтов
     в памяти — тесты и мелкие файлы; продуктовые загрузки идут через
     read_upload_streaming + save_photo_ref).
@@ -435,7 +434,7 @@ def unlink_photo(p: Photo) -> None:
         _unlink_file(target)
 
 
-def get_photo_file(db: Session, photo_id: int) -> tuple[Optional[Photo], Optional[Path], str]:
+def get_photo_file(db: Session, photo_id: int) -> tuple[Photo | None, Path | None, str]:
     """Для отдачи: (фото, абсолютный путь, mime). Файл обязан остаться внутри UPLOAD_ROOT."""
     p = db.get(Photo, photo_id)
     if p is None:
@@ -462,7 +461,7 @@ def media_cleanup_job(db: Session, payload: dict) -> int:
     return removed
 
 
-def cleanup_photos(db: Session, days: Optional[int] = None) -> int:
+def cleanup_photos(db: Session, days: int | None = None) -> int:
     """Удалить файлы медиа старше срока хранения. Возвращает число удалённых файлов.
 
     Срок свой у фото и у видео (video_retention_days): видео весит в десятки раз

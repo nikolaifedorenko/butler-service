@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -72,7 +71,7 @@ def _shift_brief(row: ScheduleShift) -> dict:
             "note": row.note or "", "id": row.id}
 
 
-def _absence_brief(row: ScheduleAbsence, kind: Optional[ShiftType],
+def _absence_brief(row: ScheduleAbsence, kind: ShiftType | None,
                    whole_shift: bool = False) -> dict:
     start, end = to_local(row.start_utc), to_local(row.end_utc)
     return {"id": row.id, "start": local_iso(start, "auto"), "end": local_iso(end, "auto"),
@@ -86,8 +85,8 @@ def _absence_brief(row: ScheduleAbsence, kind: Optional[ShiftType],
              "doc_type": kind.doc_type or ""}}
 
 
-def _cell_color(shifts: list, absences: list, trow: Optional[TabelDay], work_types: dict,
-                code_colors: dict) -> Optional[str]:
+def _cell_color(shifts: list, absences: list, trow: TabelDay | None, work_types: dict,
+                code_colors: dict) -> str | None:
     """Цвет ячейки Графика.
 
     Разрешается СЕРВЕРОМ, чтобы экран, браузерная печать, PDF и Excel красили
@@ -133,7 +132,7 @@ def _visible_segments(shift_rows: list, absence_rows: list) -> list[list[str]]:
     return out
 
 
-def _position_rank(position: Optional[str]) -> int:
+def _position_rank(position: str | None) -> int:
     """Порядок внутри блока: старшие («Старший
     батлер» и т.п.) впереди остальных, дальше — алфавит. Работает на всех стоках
     сетки разом (экран, печать, PDF, Excel), потому что порядок задаётся здесь."""

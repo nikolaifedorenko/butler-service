@@ -1,7 +1,7 @@
 """Общий выброс нарушения инварианта."""
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from ..types.errors import InvariantViolationError
 

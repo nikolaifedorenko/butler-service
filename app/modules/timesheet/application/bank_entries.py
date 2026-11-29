@@ -1,8 +1,6 @@
 """Ручные корректировки банка часов сотрудника: добавить (+/−) с причиной и отменить."""
 from __future__ import annotations
 
-from typing import Optional
-
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -28,7 +26,7 @@ def _author_name(principal: Principal) -> str:
 
 class BankAdjustIn(BaseModel):
     hours: float                   # со знаком: +4 добавить, -8 списать
-    date: Optional[str] = None     # с какой даты учитывается (по умолчанию сегодня)
+    date: str | None = None     # с какой даты учитывается (по умолчанию сегодня)
     note: str = ""                 # «почему» — обязательное пояснение
     reason_code: str = "manual"    # "OPENING_SEED" — посев начального банка (v7.1/R37)
 

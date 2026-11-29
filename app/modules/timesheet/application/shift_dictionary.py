@@ -1,8 +1,6 @@
 """Словарь «Смены и отсутствия» и значения Табеля: справочник Графика с ревизиями."""
 from __future__ import annotations
 
-from typing import Optional
-
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -104,7 +102,7 @@ class ShiftTypeIn(BaseModel):
     doc_type: str = ""              # какой документ печатаем по этому отсутствию
     punch_in_allowed: bool = True   # можно ли жать «Пришёл» во время этой смены/отсутствия
     punch_out_allowed: bool = True  # можно ли жать «Ушёл»
-    effective_from: Optional[str] = None  # изменения вступают в силу с даты; прошлое не меняется
+    effective_from: str | None = None  # изменения вступают в силу с даты; прошлое не меняется
 
     @field_validator("color", mode="before")
     @classmethod

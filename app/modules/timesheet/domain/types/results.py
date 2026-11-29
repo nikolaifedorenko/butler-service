@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Mapping
 
 from .entities import DeferredBlock, Minutes, Session
 from .immutable import freeze_data, freeze_mapping_of_minutes, freeze_nested_mapping

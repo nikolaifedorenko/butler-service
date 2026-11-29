@@ -2,8 +2,6 @@
 модулям (обход каров в ночном отчёте)."""
 from __future__ import annotations
 
-from typing import Optional
-
 from app.core.schemas import ApiModel, PhotoOut
 
 
@@ -21,13 +19,13 @@ class CarOut(ApiModel):
     trash: bool
     clean: bool
     has_key: bool
-    holder_user_id: Optional[int]
+    holder_user_id: int | None
     holder_name: str
-    assigned_to: Optional[int]
+    assigned_to: int | None
     assigned_name: str
     note: str
-    last_checked_at: Optional[str]      # местное время объекта
-    last_taken_at: Optional[str]
+    last_checked_at: str | None      # местное время объекта
+    last_taken_at: str | None
     active: bool
 
 
@@ -47,7 +45,7 @@ class NightCarCheckOut(ApiModel):
     clean: bool
     comment: str
     checker_name: str
-    checked_at: Optional[str]
+    checked_at: str | None
     taken_after_check: bool     # кар взяли уже после проверки
     photos: list[PhotoOut]
 
@@ -55,7 +53,7 @@ class NightCarCheckOut(ApiModel):
 class NightCarEntryOut(ApiModel):
     car: CarOut
     checked: bool
-    check: Optional[NightCarCheckOut]
+    check: NightCarCheckOut | None
 
 
 class NightCarsStateOut(ApiModel):
@@ -73,4 +71,4 @@ class NightCarsStateOut(ApiModel):
 class NightCarCheckSavedOut(ApiModel):
     id: int
     found: bool
-    checked_at: Optional[str]
+    checked_at: str | None

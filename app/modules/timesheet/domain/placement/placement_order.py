@@ -2,7 +2,7 @@
 source_day по возрастанию, затем порядок тарифов CFG-PLACEMENT."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..settings.types import Settings
 from .codes import CodeBlock

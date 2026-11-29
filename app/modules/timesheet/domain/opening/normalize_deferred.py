@@ -5,7 +5,7 @@
 OPENING_ROUNDED следует порядку входа."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..codes_registry.reason_codes import OPENING_KIND_DEFERRED_BLOCK, OPENING_ROUNDED, STEP_OPENING
 from ..types.entities import DeferredBlock

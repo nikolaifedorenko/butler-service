@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import secrets
 import string
-from typing import Optional
 
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
@@ -52,7 +51,7 @@ _INITIAL_CHARS = "".join(c for c in string.ascii_lowercase + string.ascii_upperc
                          if c not in _LOOKALIKE)
 
 
-def _check_password(password: Optional[str]) -> None:
+def _check_password(password: str | None) -> None:
     """Пароль, который задаёт руководитель, — по тому же правилу, что смена своего."""
     if password and len(password) < MIN_PASSWORD_LEN:
         raise Validation(f"Пароль слишком короткий (минимум {MIN_PASSWORD_LEN} символов)")
@@ -109,8 +108,8 @@ def cars_by_employee(db: Session, employee_ids: list[int]) -> dict[int, Car]:
         select(Car).where(Car.assigned_to.in_(employee_ids))) if c.assigned_to is not None}
 
 
-def _guard_supervisor(db: Session, principal: Principal, new_role: Optional[str],
-                      target_user: Optional[User]) -> None:
+def _guard_supervisor(db: Session, principal: Principal, new_role: str | None,
+                      target_user: User | None) -> None:
     can_manage_user(db, principal, target_user, new_role)
 
 
@@ -127,20 +126,20 @@ class EmployeeIn(BaseModel):
     position: str = ""
     phone: str = ""
     tab_number: str = ""
-    hired_at: Optional[str] = None          # YYYY-MM-DD
+    hired_at: str | None = None          # YYYY-MM-DD
     emergency_name: str = ""
     emergency_phone: str = ""
     telegram: str = ""
     email: str = ""
     contacts: list[ContactIn] = []
-    department_id: Optional[int] = None
+    department_id: int | None = None
     nationality: str = ""          # гражданство — для документов
     subdivision: str = ""          # служба/подразделение в официальных документах
     schedule_group: str = ""
     group_color: str = "#8a94a6"
-    username: Optional[str] = None
-    password: Optional[str] = None
-    role: Optional[str] = None     # не передана — при правке роль не меняется
+    username: str | None = None
+    password: str | None = None
+    role: str | None = None     # не передана — при правке роль не меняется
 
     @field_validator("group_color", mode="before")
     @classmethod

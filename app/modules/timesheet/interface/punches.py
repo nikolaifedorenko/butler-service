@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -44,8 +43,8 @@ def backfill_session(payload: BackfillSessionIn, principal: Principal = Depends(
 
 
 @router.get("", response_model=list[PunchRowOut])
-def list_punches(date: Optional[dt.date] = None, year: Optional[int] = None, month: Optional[int] = None,
-                 employee_id: Optional[int] = None, principal: Principal = Depends(current_principal),
+def list_punches(date: dt.date | None = None, year: int | None = None, month: int | None = None,
+                 employee_id: int | None = None, principal: Principal = Depends(current_principal),
                  db: Session = Depends(get_db)):
     """Журнал отметок. Сотрудник видит только свои, менеджер — всех."""
     return punches.list_punches(db, principal, date, year, month, employee_id)

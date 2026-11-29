@@ -2,7 +2,7 @@
 часть банка входит в долг ровно один раз (4.8)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..types.results import DayCard
 

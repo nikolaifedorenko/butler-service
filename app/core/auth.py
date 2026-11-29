@@ -7,7 +7,7 @@ core/auth_guards.py, журнал — в core/audit.py.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -22,9 +22,9 @@ from .sessions import find_session, session_context
 @dataclass
 class Principal:
     user: User
-    employee: Optional[Any]       # people.Employee — ядро не знает модели модулей
+    employee: Any | None       # people.Employee — ядро не знает модели модулей
     impersonated: bool = False
-    session_id: Optional[int] = None   # запись user_sessions, по которой вошли (None — Principal собран не из cookie)
+    session_id: int | None = None   # запись user_sessions, по которой вошли (None — Principal собран не из cookie)
     # права, проверенные гейтом require_perm, — для чтений в том же запросе; пусто — гейт не проходили
     gate_permissions: set[str] = field(default_factory=set)
     auth_context: str | None = None
@@ -101,7 +101,7 @@ def current_principal(request: Request, db: Session = Depends(get_db)) -> Princi
                      auth_context=session_context(token))
 
 
-def optional_principal(request: Request, db: Session = Depends(get_db)) -> Optional[Principal]:
+def optional_principal(request: Request, db: Session = Depends(get_db)) -> Principal | None:
     try:
         return current_principal(request, db)
     except HTTPException:

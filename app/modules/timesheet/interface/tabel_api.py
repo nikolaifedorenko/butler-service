@@ -4,8 +4,6 @@
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -21,7 +19,7 @@ router = APIRouter(prefix="/api/tabel", tags=["tabel"])
 
 
 @router.get("", response_model=TabelOut)
-def get_tabel(year: int, month: int, half: Optional[int] = None,
+def get_tabel(year: int, month: int, half: int | None = None,
               principal: Principal = Depends(require_perm("tabel.view")),
               db: Session = Depends(get_db)):
     """Табель периода: месяц либо половина месяца."""

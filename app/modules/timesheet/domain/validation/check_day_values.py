@@ -7,7 +7,7 @@
 для них непостроим либо несогласован с кодом (3.3)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..day_card.policy_of import policy_of
 from ..day_card.value_of import value_of

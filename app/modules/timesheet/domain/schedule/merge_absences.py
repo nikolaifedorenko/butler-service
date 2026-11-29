@@ -2,7 +2,7 @@
 пересекающихся и примыкающих на UTC-оси (4.7, v7/R17; отсутствие может пересекать полночь)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..types.entities import Absence
 from .shift_segments import Segment, merge_spans

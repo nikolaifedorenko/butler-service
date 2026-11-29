@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -12,8 +12,8 @@ MAX_DAYS = 62
 
 
 class ScopeIn(BaseModel):
-    reservation_id: Optional[int] = None
-    group_id: Optional[int] = None
+    reservation_id: int | None = None
+    group_id: int | None = None
     guest_ids: list[int] = []
 
     def scope(self) -> Scope:
@@ -30,14 +30,14 @@ class TemplateIn(ScopeIn):
 
 class DayIn(ScopeIn):
     day: dt.date
-    employee_id: Optional[int] = None          # пусто — снять назначение дня
+    employee_id: int | None = None          # пусто — снять назначение дня
     overnight: bool = False
     comment: str = Field("", max_length=255)
 
 
 class DayChoice(BaseModel):
     day: dt.date
-    employee_id: Optional[int] = None
+    employee_id: int | None = None
 
 
 class DaysIn(ScopeIn):

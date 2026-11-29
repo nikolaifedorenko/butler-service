@@ -3,7 +3,7 @@
 ожидался (6.6, RUL-LATE-NONE-PERSISTS)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..types.results import Flag
 

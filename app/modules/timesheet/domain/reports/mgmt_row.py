@@ -3,7 +3,7 @@ placed_day и tariff (6.3, стадия 14). Только итоговое со�
 from __future__ import annotations
 
 import datetime as dt
-from typing import Mapping
+from collections.abc import Mapping
 
 from ..placement.codes import Codes
 

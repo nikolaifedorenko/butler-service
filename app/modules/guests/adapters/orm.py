@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import datetime as dt
 from decimal import Decimal
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -53,9 +52,9 @@ class Guest(ExternalRefColumns, Base):
     middle_name: Mapped[str] = mapped_column(String(80), default="")
     phone: Mapped[str] = mapped_column(String(24), default="")      # нормализованный: +79161234567
     email: Mapped[str] = mapped_column(String(120), default="")
-    birth_date: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)
+    birth_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     gender: Mapped[str] = mapped_column(String(1), default="")         # m | f | '' (не указан)
-    vip_code_id: Mapped[Optional[int]] = mapped_column(
+    vip_code_id: Mapped[int | None] = mapped_column(
         ForeignKey("guests_vip_codes.id", name="fk_guests_vip_code"), nullable=True)
     special: Mapped[bool] = mapped_column(Boolean, default=False)     # «Особый гость»
     preferences: Mapped[dict] = mapped_column(Json, default=dict)
@@ -63,7 +62,7 @@ class Guest(ExternalRefColumns, Base):
     fields: Mapped[dict] = mapped_column(Json, default=dict)
     note: Mapped[str] = mapped_column(Text, default="")
     # батлер, заведший профиль через семейное дерево: гость — его «свой» (часть 4 §3–§4)
-    created_by_employee_id: Mapped[Optional[int]] = mapped_column(
+    created_by_employee_id: Mapped[int | None] = mapped_column(
         ForeignKey("employees.id", name="fk_guests_created_by"), nullable=True, index=True)
     # нижний регистр Python: SQLite lower() кириллицу не понижает
     search_text: Mapped[str] = mapped_column(String(1000), default="")   # поиск подстрокой: индекс не помогает
@@ -103,8 +102,8 @@ class GuestLink(Base):
     guest_b_id: Mapped[int] = mapped_column(ForeignKey("guests.id"), index=True)
     kind: Mapped[str] = mapped_column(String(16))
     former: Mapped[bool] = mapped_column(Boolean, default=False)
-    marriage_start: Mapped[Optional[dt.date]] = mapped_column(Date)
-    marriage_end: Mapped[Optional[dt.date]] = mapped_column(Date)
+    marriage_start: Mapped[dt.date | None] = mapped_column(Date)
+    marriage_end: Mapped[dt.date | None] = mapped_column(Date)
 
 
 class GuestPref(Base):

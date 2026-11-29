@@ -1,7 +1,7 @@
 """Модели запросов и ответов раздела «Электрокары»."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -17,20 +17,20 @@ class TakeIn(BaseModel):
 
 
 class HandoverIn(BaseModel):
-    employee_id: Optional[int] = None
+    employee_id: int | None = None
     name: str = ""
     with_key: bool = True
     comment: str = ""
 
 
 class GiveIn(BaseModel):
-    employee_id: Optional[int] = None
+    employee_id: int | None = None
     name: str = ""
     with_key: bool = True
 
 
 class AssignIn(BaseModel):
-    employee_id: Optional[int] = None      # пусто / 0 — снять закрепление
+    employee_id: int | None = None      # пусто / 0 — снять закрепление
 
 
 class StatusIn(BaseModel):
@@ -44,10 +44,10 @@ class CarIn(BaseModel):
 
 
 class CarEditIn(BaseModel):
-    number: Optional[str] = None
-    location: Optional[str] = None
-    note: Optional[str] = None
-    active: Optional[bool] = None
+    number: str | None = None
+    location: str | None = None
+    note: str | None = None
+    active: bool | None = None
 
 
 class LocationIn(BaseModel):
@@ -55,8 +55,8 @@ class LocationIn(BaseModel):
 
 
 class LocationEditIn(BaseModel):
-    name: Optional[str] = None
-    active: Optional[bool] = None
+    name: str | None = None
+    active: bool | None = None
 
 
 # ── ответы ───────────────────────────────────────────────────────────────────
@@ -100,14 +100,14 @@ class LocationAddedOut(ApiModel):
 class MyCarsOut(ApiModel):
     """Кары текущего сотрудника: какой держит, какой закреплён, какой свободный предложить."""
 
-    held: Optional[int]
-    free_recommended: Optional[int]
-    assigned: Optional[int]
+    held: int | None
+    free_recommended: int | None
+    assigned: int | None
 
 
 class ParkOut(ApiModel):
     cars: list[CarOut]
-    me: Optional[MyCarsOut]             # нет у учётной записи без сотрудника
+    me: MyCarsOut | None             # нет у учётной записи без сотрудника
     can_manage: bool
 
 
@@ -118,12 +118,12 @@ class CarOperationOut(ApiModel):
 
 class HistoryItemOut(ApiModel):
     id: int
-    ts: Optional[str]
+    ts: str | None
     action: str
     action_title: str
     actor_name: str
     person: str
-    with_key: Optional[bool]
+    with_key: bool | None
     location: str
     details: dict[str, Any]
     photos: list[PhotoOut]

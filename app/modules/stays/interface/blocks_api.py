@@ -7,7 +7,7 @@ stays.edit, с предпросмотром, версией (409) и журна�
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -27,7 +27,7 @@ EDIT = require_perm("stays.edit")
 SEE = require_perm("stays.view", "stays.occupancy")
 
 
-def _query(first: Optional[dt.date] = None, last: Optional[dt.date] = None,
+def _query(first: dt.date | None = None, last: dt.date | None = None,
            category_ids: list[int] = Query(default=[]), short_only: bool = False, q: str = "", sort: str = "start",
            dir: Literal["asc", "desc"] = "asc", offset: int = Query(0, ge=0),
            limit: int = Query(blocks.MAX_LIMIT, ge=1, le=blocks.MAX_LIMIT)) -> blocks.BlockQuery:

@@ -7,8 +7,6 @@
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,8 +15,8 @@ from .errors import Forbidden, Validation
 from .identity import Role, User
 
 
-def can_manage_user(db: Session, principal: Principal, target_user: Optional[User],
-                    new_role: Optional[str] = None) -> None:
+def can_manage_user(db: Session, principal: Principal, target_user: User | None,
+                    new_role: str | None = None) -> None:
     """Можно ли управлять учёткой target_user и назначать ей new_role.
 
     Разрешено, если уровень роли цели и назначаемой роли не выше max_assignable_rank роли

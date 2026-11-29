@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 from ..domain.types.entities import Day, Period
 from ..domain.validation.check_day_values import check_day_values

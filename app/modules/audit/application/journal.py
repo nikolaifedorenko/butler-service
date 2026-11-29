@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from typing import Optional
 
 from sqlalchemy import Select, Text, cast, func, or_, select
 from sqlalchemy.orm import Session
@@ -16,7 +15,7 @@ from app.modules.exchange.application.tables import write_csv
 CSV_HEADER = ["Время", "Кто", "Действие", "Объект", "Данные"]
 
 
-def _query(q: str, action: str, actor: str, date_from: Optional[dt.date], date_to: Optional[dt.date]) -> Select:
+def _query(q: str, action: str, actor: str, date_from: dt.date | None, date_to: dt.date | None) -> Select:
     """Записи по фильтрам; даты — местные сутки объекта."""
     stmt = select(AuditLog)
     if q:
@@ -40,8 +39,8 @@ def _item(row: AuditLog, titles: dict[str, str]) -> dict:
             "payload": json.dumps(row.payload, ensure_ascii=False)}
 
 
-def page(db: Session, *, q: str = "", action: str = "", actor: str = "", date_from: Optional[dt.date] = None,
-         date_to: Optional[dt.date] = None, limit: int = 100, offset: int = 0) -> dict:
+def page(db: Session, *, q: str = "", action: str = "", actor: str = "", date_from: dt.date | None = None,
+         date_to: dt.date | None = None, limit: int = 100, offset: int = 0) -> dict:
     """Страница журнала, новые записи первыми; actions — действия, которые в журнале встречались."""
     stmt = _query(q, action, actor, date_from, date_to)
     titles = audit_titles()
@@ -54,7 +53,7 @@ def page(db: Session, *, q: str = "", action: str = "", actor: str = "", date_fr
 
 
 def export_csv(db: Session, *, q: str = "", action: str = "", actor: str = "",
-               date_from: Optional[dt.date] = None, date_to: Optional[dt.date] = None) -> bytes:
+               date_from: dt.date | None = None, date_to: dt.date | None = None) -> bytes:
     """Журнал по фильтрам в CSV, не больше 20 000 записей."""
     titles = audit_titles()
     rows = db.scalars(_query(q, action, actor, date_from, date_to).order_by(AuditLog.ts.desc()).limit(20000))

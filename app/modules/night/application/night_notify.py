@@ -19,8 +19,6 @@ Use-case'ы экрана «Недостатки смены»: собрать п�
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -109,7 +107,7 @@ def preview_message(db: Session, rep: NightReport, group: dict,
     return render_template(template_of(db, DOMAIN), ctx)
 
 
-def _selected(data: dict, mode: str, item_ids: Optional[list[int]], service_ids: Optional[list[int]]) -> list[dict]:
+def _selected(data: dict, mode: str, item_ids: list[int] | None, service_ids: list[int] | None) -> list[dict]:
     """Позиции к отправке: всё неотправленное либо выбранное, при необходимости — только
     по указанным службам."""
     rows = [d for d in data["items"] if d["sendable"]]
@@ -123,7 +121,7 @@ def _selected(data: dict, mode: str, item_ids: Optional[list[int]], service_ids:
 
 
 def preview_messages(db: Session, principal: Principal, report_id: int, *, mode: str = "all",
-                     item_ids: Optional[list[int]] = None, service_ids: Optional[list[int]] = None) -> list[dict]:
+                     item_ids: list[int] | None = None, service_ids: list[int] | None = None) -> list[dict]:
     """Что именно уйдёт каждой службе — без отправки."""
     rep = get_report(db, report_id)
     out = []
@@ -138,8 +136,8 @@ def preview_messages(db: Session, principal: Principal, report_id: int, *, mode:
 
 
 def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
-                     mode: str = "all", item_ids: Optional[list[int]] = None,
-                     service_ids: Optional[list[int]] = None,
+                     mode: str = "all", item_ids: list[int] | None = None,
+                     service_ids: list[int] | None = None,
                      bot=None, mailer=None) -> dict:
     """Отправить недостатки службам вручную: всё скопом (mode="all") или выбранное.
 
@@ -177,7 +175,7 @@ def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
 
 
 def _queue_defects(db: Session, rep: NightReport, principal: Principal, *, mode: str,
-                   item_ids: Optional[list[int]], service_ids: Optional[list[int]]):
+                   item_ids: list[int] | None, service_ids: list[int] | None):
     """Очередь отправки и пометки позиций одним commit; сети здесь нет.
     Возвращает (cfg, [(id позиций, строки журнала группы)], skipped)."""
     cfg = load_config(db)

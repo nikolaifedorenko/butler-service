@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -199,7 +198,7 @@ def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
 def resend(db: Session, principal: Principal, dispatch_id: int) -> dict:
     """Повторить неудачную доставку тем же текстом и составом. Строка журнала берётся в
     отправку до обращения к сети, поэтому двойной повтор второй раз не отправит."""
-    row: Optional[NotifyDispatch] = db.get(NotifyDispatch, dispatch_id)
+    row: NotifyDispatch | None = db.get(NotifyDispatch, dispatch_id)
     if row is None:
         raise NotFound("Запись журнала не найдена")
     if row.status != "failed" or not claim(db, row.id, "failed"):

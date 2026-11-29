@@ -4,8 +4,6 @@
 """
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -21,7 +19,7 @@ router = APIRouter(prefix="/api/doublepay", tags=["doublepay"])
 
 
 @router.get("", response_model=DoubleCalendarOut)
-def get_doublepay(year: Optional[int] = None, principal: Principal = Depends(require_perm("settings.view")),
+def get_doublepay(year: int | None = None, principal: Principal = Depends(require_perm("settings.view")),
                   db: Session = Depends(get_db)):
     """Календарь двойных дней (за год или весь) и ВИП-периоды."""
     return doublepay_edit.calendar(db, year)

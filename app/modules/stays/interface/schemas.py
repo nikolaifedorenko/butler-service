@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Optional
+from typing import Any
 
 from app.core.external import ExternalRef
 from app.core.schemas import ApiModel
@@ -66,14 +66,14 @@ class PublishOut(ApiModel):
     preview: bool
     result: PublishResultOut
     diff: ImpactDiffOut
-    overbook_refused: Optional[str]
+    overbook_refused: str | None
 
 
 class DeleteVersionOut(ApiModel):
     preview: bool
     result: JsonDict
     diff: ImpactDiffOut
-    overbook_refused: Optional[str]
+    overbook_refused: str | None
 
 
 # ── файл фонда ───────────────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ class EscortRowOut(ApiModel):
 
 
 class StaysSettingsOut(ApiModel):
-    special_factor: Optional[float]
+    special_factor: float | None
     daily_limit: float
     replacement_codes: str
 
@@ -154,7 +154,7 @@ class StaysDirectoriesOut(ApiModel):
     settings: StaysSettingsOut
     in_production: bool
     vip_codes: list[VipCodeOut]
-    staff: Optional[list[StaffRowOut]]          # только тем, у кого stays.setup
+    staff: list[StaffRowOut] | None          # только тем, у кого stays.setup
 
 
 class EscortChangedOut(ApiModel):
@@ -173,15 +173,15 @@ class GuestPrefsSavedOut(ApiModel):
     preview: bool
     result: list[GuestPrefOut]
     diff: ImpactDiffOut
-    overbook_refused: Optional[str]
+    overbook_refused: str | None
 
 
 class GuestUpdatedOut(ApiModel):
     preview: bool
     guest: GuestCardOut
     updated_reservations: int
-    diff: Optional[ImpactDiffOut]            # только если менялся код и есть брони, куда он дойдёт
-    overbook_refused: Optional[str]
+    diff: ImpactDiffOut | None            # только если менялся код и есть брони, куда он дойдёт
+    overbook_refused: str | None
 
 
 class GuestMergedOut(ApiModel):
@@ -190,7 +190,7 @@ class GuestMergedOut(ApiModel):
     drop_id: int
     moves: JsonDict
     diff: ImpactDiffOut
-    overbook_refused: Optional[str]
+    overbook_refused: str | None
 
 
 class GuestLinkCreatedOut(ApiModel):
@@ -202,8 +202,8 @@ class GuestLinkCreatedOut(ApiModel):
 class GuestLinkFormerOut(ApiModel):
     id: int
     former: bool
-    marriage_start: Optional[dt.date]
-    marriage_end: Optional[dt.date]
+    marriage_start: dt.date | None
+    marriage_end: dt.date | None
 
 
 # ── брони, группы, блоки, OOO ────────────────────────────────────────────────
@@ -217,7 +217,7 @@ class PreviewedOut[T](ApiModel):
     preview: bool
     result: T
     diff: ImpactDiffOut
-    overbook_refused: Optional[str]
+    overbook_refused: str | None
 
 
 class ReservationOccupantOut(ApiModel):
@@ -228,7 +228,7 @@ class ReservationOccupantOut(ApiModel):
     role: str
     name: str
     special: bool
-    vip_code_id: Optional[int]
+    vip_code_id: int | None
 
 
 class ReservationSegmentOut(ApiModel):
@@ -236,7 +236,7 @@ class ReservationSegmentOut(ApiModel):
     category_id: int
     start: str
     end: str
-    unit_id: Optional[int]
+    unit_id: int | None
     pinned: bool
 
 
@@ -267,14 +267,14 @@ class ReservationDocOut(ApiModel):
     late: bool
     category_id: int
     paid_category_id: int
-    label_id: Optional[int]
+    label_id: int | None
     customer: str
     note: str
     escort_mode: str
-    vip_code_id: Optional[int]
-    vip_code: Optional[ReservationVipCodeOut]
-    group_id: Optional[int]
-    external: Optional[ExternalRef]
+    vip_code_id: int | None
+    vip_code: ReservationVipCodeOut | None
+    group_id: int | None
+    external: ExternalRef | None
     fields: JsonDict
     moves: list[ReservationMoveOut]
     segments: list[ReservationSegmentOut]
@@ -300,7 +300,7 @@ class CohabitCandidateOut(ApiModel):
     check_in: str
     check_out: str
     main_guest: str
-    group_id: Optional[int]
+    group_id: int | None
 
 
 class BlockTopOut(ApiModel):
@@ -348,7 +348,7 @@ class BlockSavedOut(ApiModel):
     end: str
     version: int
     grid: dict[str, dict[str, int]]
-    dropped: Optional[list[Any]]               # ночи вне новых дат (только при замене блока)
+    dropped: list[Any] | None               # ночи вне новых дат (только при замене блока)
 
 
 class DeletedOut(ApiModel):
@@ -371,7 +371,7 @@ class OooRowOut(ApiModel):
     id: int
     unit_id: int
     unit: str
-    category_id: Optional[int]
+    category_id: int | None
     category: str
     group: str
     start: str
@@ -397,7 +397,7 @@ class CoverageWrittenOut(ApiModel):
 
 
 class CoverageLineOut(ApiModel):
-    line_id: Optional[int]
+    line_id: int | None
 
 
 class CoverageCandidateOut(ApiModel):
@@ -416,8 +416,8 @@ class ReplacementRowOut(ApiModel):
     employee_id: int
     employee: str
     reservation_id: int
-    group_id: Optional[int]
+    group_id: int | None
     number: str
     code: str
-    unit: Optional[str]
+    unit: str | None
     candidates: list[CoverageCandidateOut]

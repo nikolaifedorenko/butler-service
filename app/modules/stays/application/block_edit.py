@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
@@ -40,7 +39,7 @@ class BlockIn(BaseModel):
 
 class BlockPut(BlockIn):
     # не передана — прежняя сетка, ночи вне дат уходят; правке разрешено «не передано» (None), созданию — нет
-    grid: Optional[dict[int, dict[dt.date, int]]] = None   # type: ignore[assignment]
+    grid: dict[int, dict[dt.date, int]] | None = None   # type: ignore[assignment]
     version: int
 
 

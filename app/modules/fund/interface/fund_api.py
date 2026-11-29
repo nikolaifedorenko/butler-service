@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import Response
@@ -63,7 +62,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @router.get("/fund/snapshot", response_model=FundSnapshotOut)
-def get_snapshot(date: Optional[dt.date] = None, version_id: Optional[int] = None,
+def get_snapshot(date: dt.date | None = None, version_id: int | None = None,
                  principal: Principal = Depends(SNAPSHOT_READ), db: Session = Depends(get_db)):
     board_read = {"stays.view", "stays.occupancy", "stays.setup", "stays.mine"}
     if not board_read.intersection(principal.gate_permissions) and (

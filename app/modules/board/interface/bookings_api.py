@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/stays", tags=["stays"])
 
 def _query(first: dt.date, last: dt.date, mode: Literal["stay", "check_in", "check_out", "created"] = "stay",
            dims: dict = Depends(fund_filters), escorted: bool = False, special: bool = False,
-           vip_code_ids: list[int] = Query(default=[]), employee_id: Optional[int] = None, q: str = "",
+           vip_code_ids: list[int] = Query(default=[]), employee_id: int | None = None, q: str = "",
            statuses: list[str] = Query(default=[]),
            label_ids: list[int] = Query(default=[]), unassigned: bool = False, with_warnings: bool = False,
            sort: str = "check_in", dir: Literal["asc", "desc"] = "asc", offset: int = Query(0, ge=0),

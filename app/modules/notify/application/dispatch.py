@@ -17,10 +17,9 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -112,7 +111,7 @@ def _email_parts(attachments: Sequence[Attachment]) -> list[tuple[str, bytes, st
 
 
 def _deliver_telegram(client: TelegramBot, chat_id: int, message: str, attachments: Sequence[Attachment],
-                      progress: Optional[dict], confirm: Optional[Callable[[dict], None]]) -> str:
+                      progress: dict | None, confirm: Callable[[dict], None] | None) -> str:
     progress = progress or {
         "media_total": len(attachments),
         "media_ids": [a.photo_id for a in attachments[:MAX_FILES_PER_MESSAGE]],
@@ -150,9 +149,9 @@ def _deliver_telegram(client: TelegramBot, chat_id: int, message: str, attachmen
 
 def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
             subject: str = "", attachments: Sequence[Attachment] = (),
-            cc: Sequence[str] = (), bot: Optional[TelegramBot] = None,
-            mailer=None, telegram_progress: Optional[dict] = None,
-            confirm_telegram: Optional[Callable[[dict], None]] = None,
+            cc: Sequence[str] = (), bot: TelegramBot | None = None,
+            mailer=None, telegram_progress: dict | None = None,
+            confirm_telegram: Callable[[dict], None] | None = None,
             smtp_pending: Sequence[str] = ()) -> str:
     """Доставить одно сообщение одним каналом. Возвращает external_id.
 
@@ -207,7 +206,7 @@ def dispatch_dict(d: NotifyDispatch) -> dict:
     }
 
 
-def journal_of(db: Session, domain: str, ref_id: Optional[int] = None,
+def journal_of(db: Session, domain: str, ref_id: int | None = None,
                limit: int = 200) -> list[NotifyDispatch]:
     """Строки общего журнала раздела (или всего приложения, если ref_id не задан)."""
     q = select(NotifyDispatch).where(NotifyDispatch.domain == domain)
@@ -217,7 +216,7 @@ def journal_of(db: Session, domain: str, ref_id: Optional[int] = None,
                            .limit(max(1, min(limit, 500)))))
 
 
-def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: Optional[int],
+def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
                 actor_name: str, group: dict, message: str, subject: str = "") -> list[NotifyDispatch]:
     """Поставить сообщения группы недостатков в очередь (outbox): по строке журнала на
     доставку, status=queued, без сети. Отправляет run_outbox() после commit очереди.
@@ -332,7 +331,7 @@ def _delivery_trace(row: NotifyDispatch) -> dict[str, str | int | None]:
     }
 
 
-def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig] = None,
+def deliver_row(db: Session, row: NotifyDispatch, *, cfg: NotifyConfig | None = None,
                 bot=None, mailer=None) -> dict[str, str | int | None] | None:
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
     Первая отправка и ручной повтор идут одним путём. Возвращает поля для лога после коммита,
@@ -389,8 +388,8 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: Optional[NotifyConfig]
     return _delivery_trace(row) if applied else None
 
 
-def run_outbox(db: Session, *, ids: Optional[Sequence[int]] = None,
-               cfg: Optional[NotifyConfig] = None, bot=None, mailer=None) -> list[NotifyDispatch]:
+def run_outbox(db: Session, *, ids: Sequence[int] | None = None,
+               cfg: NotifyConfig | None = None, bot=None, mailer=None) -> list[NotifyDispatch]:
     """Отправить очередь: строки ids — сразу из запроса, без ids — все queued (фоновая
     доотправка — задача очереди notify_outbox). Состояние sending фиксируем до сети,
     квитанции Telegram — по мере получения, итоговый статус — после доставки."""

@@ -1,8 +1,6 @@
 """Модели запросов и ответов экрана «Настройки → Чаты и Почта»."""
 from __future__ import annotations
 
-from typing import Optional
-
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.schemas import ApiModel
@@ -15,16 +13,16 @@ from ..application.schemas import DispatchOut
 class ConfigIn(BaseModel):
     """Параметры доставки. Пустая строка у секрета означает «не менять»."""
 
-    notify_telegram_token: Optional[str] = None
-    notify_telegram_api: Optional[str] = None
-    notify_smtp_host: Optional[str] = None
-    notify_smtp_port: Optional[str] = None
-    notify_smtp_security: Optional[str] = None
-    notify_smtp_user: Optional[str] = None
-    notify_smtp_password: Optional[str] = None
-    notify_email_from: Optional[str] = None
-    notify_email_reply_to: Optional[str] = None
-    notify_timeout: Optional[str] = None
+    notify_telegram_token: str | None = None
+    notify_telegram_api: str | None = None
+    notify_smtp_host: str | None = None
+    notify_smtp_port: str | None = None
+    notify_smtp_security: str | None = None
+    notify_smtp_user: str | None = None
+    notify_smtp_password: str | None = None
+    notify_email_from: str | None = None
+    notify_email_reply_to: str | None = None
+    notify_timeout: str | None = None
 
 
 class TelegramCheckIn(BaseModel):
@@ -86,8 +84,8 @@ class ChatOut(ApiModel):
     title: str
     username: str
     kind: str
-    first_seen: Optional[str]
-    last_seen: Optional[str]
+    first_seen: str | None
+    last_seen: str | None
     used_by: list[str]          # службы, за которыми чат закреплён
 
 
@@ -107,7 +105,7 @@ class ConfigSavedOut(ApiModel):
 class BotOut(ApiModel):
     username: str
     first_name: str
-    id: Optional[int]
+    id: int | None
 
 
 class BotCheckedOut(ApiModel):

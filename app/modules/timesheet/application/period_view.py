@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Mapping, Sequence
 
 from ..domain.types.entities import Day, Employment
 from ..domain.types.results import DayView, Flag, FlagsResult, SettleResult

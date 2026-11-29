@@ -7,7 +7,7 @@ audit() — в app/auth.py. Запись журнала — сквозная и�
 from __future__ import annotations
 
 import datetime as dt
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
@@ -28,18 +28,18 @@ class AuditLog(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     ts: Mapped[dt.datetime] = mapped_column(Moment, default=now, index=True)
-    actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     actor_name: Mapped[str] = mapped_column(String(120), default="")
     action: Mapped[str] = mapped_column(String(64))
     target: Mapped[str] = mapped_column(String(200), default="")
     request_id: Mapped[str | None] = mapped_column(String(64))
     payload: Mapped[dict] = mapped_column(Json, default=dict)
 
-    actor: Mapped[Optional[User]] = relationship()  # noqa: F821 — разрешается реестром (User в core.identity)
+    actor: Mapped[User | None] = relationship()  # noqa: F821 — разрешается реестром (User в core.identity)
 
 
-def audit(db: Session, principal: Optional[Principal], action: str, target: str = "",
-          payload: Optional[dict] = None) -> None:
+def audit(db: Session, principal: Principal | None, action: str, target: str = "",
+          payload: dict | None = None) -> None:
     """Запись в журнал аудита (без commit — вызывающий код сам коммитит)."""
     db.add(AuditLog(
         actor_id=principal.user.id if principal else None,

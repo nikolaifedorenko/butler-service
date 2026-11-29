@@ -5,7 +5,7 @@ actual_at — по исходным интервалам; None — след «о
 from __future__ import annotations
 
 import datetime as dt
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..codes_registry.flag_codes import LATE
 from ..schedule.shift_segments import Segment

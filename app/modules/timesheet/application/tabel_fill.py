@@ -26,7 +26,6 @@ CFG-WINDOWS значения сотрудника («Я 10,75» → код «Я�
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -46,7 +45,7 @@ OFF_CODE = "В"
 
 
 def _value_for_day(db: Session, emp: Employee, day: dt.date, st: Settings,
-                   cfg: dict, index: BlockIndex) -> tuple[Optional[str], int, str]:
+                   cfg: dict, index: BlockIndex) -> tuple[str | None, int, str]:
     """Код, плановые минуты и предупреждение после проверки трудоустройства."""
     pat = pattern_for_date(db, emp, day, cfg, index=index)
     if pat.get("kind") == "manual":
@@ -77,7 +76,7 @@ def _value_for_day(db: Session, emp: Employee, day: dt.date, st: Settings,
 def fill_timesheet_from_cycles(db: Session, employees: list[Employee], first: dt.date,
                                last: dt.date, st: Settings | None = None,
                                overwrite: bool = False,
-                               actor_id: Optional[int] = None) -> dict:
+                               actor_id: int | None = None) -> dict:
     lock_employee_inputs(db, (e.id for e in employees))
     st = st or SqlSettingsAdapter(db).load(month_period(first.year, first.month))
     cfg = load_base_config(db)

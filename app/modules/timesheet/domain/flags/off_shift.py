@@ -5,7 +5,7 @@ first_presence_at — начало первого исходного интер�
 синтетическая граница 00:00; синтетические границы флаги, привязанные к отметкам, не порождают)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..codes_registry.flag_codes import OFF_SHIFT_ATTENDANCE
 from ..schedule.shift_segments import Segment

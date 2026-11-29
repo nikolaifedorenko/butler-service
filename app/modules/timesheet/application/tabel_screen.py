@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -73,7 +72,7 @@ def _code_colors(db: Session) -> dict[str, str]:
 
 
 def tabel(db: Session, principal: Principal, year: int, month: int,
-          half: Optional[int] = None) -> dict:
+          half: int | None = None) -> dict:
     ensure_period(year, month)
     granularity = _granularity(db, month_period(year, month))
     period = _period_of(db, year, month, half)
@@ -125,7 +124,7 @@ def tabel(db: Session, principal: Principal, year: int, month: int,
             "can_edit": "tabel.edit" in perms, "rows": out}
 
 
-def ports(db: Session, principal: Optional[Principal]):
+def ports(db: Session, principal: Principal | None):
     return engine_ports(db, principal, now_utc())
 
 
@@ -146,7 +145,7 @@ class BulkIn(BaseModel):
 
 
 def _apply_cell(db: Session, principal: Principal, emp_id: int, day: dt.date, code: str,
-                hours: float, note: str, *, rebuild: bool = True) -> Optional[str]:
+                hours: float, note: str, *, rebuild: bool = True) -> str | None:
     """Запись одной ячейки Табеля.
 
     `rebuild=False` — массовый режим: График перегенерирует
@@ -178,7 +177,7 @@ def _apply_cell(db: Session, principal: Principal, emp_id: int, day: dt.date, co
 
 
 @transactional
-def put_cell(db: Session, principal: Principal, payload: CellIn) -> Optional[str]:
+def put_cell(db: Session, principal: Principal, payload: CellIn) -> str | None:
     """Записать ячейку Табеля. Возвращает предупреждение для пользователя либо ``None``."""
     return _apply_cell(db, principal, payload.employee_id, payload.date, payload.code,
                        payload.hours, payload.note)
@@ -225,7 +224,7 @@ def _bulk(db: Session, principal: Principal, payload: BulkIn) -> dict:
 class FillIn(BaseModel):
     year: int
     month: int
-    employee_ids: Optional[list[int]] = None
+    employee_ids: list[int] | None = None
     overwrite: bool = False      # True — перезаписывать немарочные ячейки
 
 
@@ -250,7 +249,7 @@ def fill(db: Session, principal: Principal, payload: FillIn) -> dict:
     return res
 
 
-def _period_of(db: Session, year: int, month: int, half: Optional[int]) -> Period:
+def _period_of(db: Session, year: int, month: int, half: int | None) -> Period:
     """Период экрана: месяц либо половина месяца (настройка period_granularity, v7.1/R36)."""
     if _granularity(db, month_period(year, month)) == "half_month" and half:
         return half_month_period(year, month, 2 if half == 2 else 1)
@@ -285,8 +284,8 @@ def _uncovered(db: Session, emps: list[Employee], period: Period) -> list[dict]:
 class ResetIn(BaseModel):
     year: int
     month: int
-    half: Optional[int] = None
-    employee_ids: Optional[list[int]] = None   # пусто — весь период по всем сотрудникам
+    half: int | None = None
+    employee_ids: list[int] | None = None   # пусто — весь период по всем сотрудникам
 
 
 @transactional

@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
 from fastapi import Depends, HTTPException
 from sqlalchemy import select
@@ -87,7 +87,7 @@ def principal_permissions(db: Session, principal: Principal) -> set[str]:
         else role_permissions(db, ROLE_EMPLOYEE)
 
 
-def has_perm(db: Session, principal: Optional[Principal], key: str) -> bool:
+def has_perm(db: Session, principal: Principal | None, key: str) -> bool:
     return principal is not None and key in principal_permissions(db, principal)
 
 

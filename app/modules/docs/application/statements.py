@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -71,7 +70,7 @@ class RenderIn(BaseModel):
     format: str = "docx"        # docx | pdf
     from_time: str = ""         # «отпросился с 14:00…»
     until_time: str = ""        # «…до 16:00»
-    hours: Optional[float] = None
+    hours: float | None = None
     intervals: str = ""         # перечень интервалов одной строкой («с 14:00 до 16:00 (2 ч) и …»)
     reason: str = ""            # вид отсутствия из словаря («Отпуск», «Выходной за часы»…)
     note: str = ""              # примечание из ячейки графика (приказ, причина)
@@ -166,7 +165,7 @@ def sample(db: Session, code: str) -> tuple[bytes, str]:
     return build_sample_docx(kind.code, kind.text), f"sample_{kind.code}.docx"
 
 
-def upload_template(db: Session, principal: Principal, code: str, data: bytes, filename: Optional[str]) -> dict:
+def upload_template(db: Session, principal: Principal, code: str, data: bytes, filename: str | None) -> dict:
     """Загрузить фирменный бланк вида — файл .docx не больше 5 МБ."""
     if not CODE_RE.fullmatch(code):
         raise Validation(f"Неизвестный вид заявления: {code}")

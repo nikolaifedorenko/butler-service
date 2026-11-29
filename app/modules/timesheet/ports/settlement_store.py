@@ -3,7 +3,8 @@
 v7/R26, R37)."""
 from __future__ import annotations
 
-from typing import Protocol, Sequence
+from collections.abc import Sequence
+from typing import Protocol
 
 from ..domain.types.entities import ClosingInputs, Period, PeriodState
 from ..domain.types.results import FlagsResult, SettleResult

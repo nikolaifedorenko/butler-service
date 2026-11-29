@@ -1,7 +1,7 @@
 """Модели ответов экрана «Настройки»."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from app.core.schemas import ApiModel
 
@@ -26,8 +26,8 @@ class CountsOut(ApiModel):
 
 
 class EngineVersionOut(ApiModel):
-    id: Optional[int]
-    valid_from: Optional[str]
+    id: int | None
+    valid_from: str | None
     note: str
     on: str                         # дата, на которую показана версия
 
@@ -40,9 +40,9 @@ class ModifierOut(ApiModel):
 
 
 class LimitsOut(ApiModel):
-    step_minutes: Optional[int]
-    late_limit_minutes: Optional[int]
-    period_granularity: Optional[str]
+    step_minutes: int | None
+    late_limit_minutes: int | None
+    period_granularity: str | None
 
 
 class UpcomingVersionOut(ApiModel):

@@ -4,7 +4,7 @@ timesheet_value — по информационному плану строки 
 от окна (v7.1/R34)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..settings.types import Settings
 from ..types.entities import Day, Interval, Mark

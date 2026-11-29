@@ -15,7 +15,6 @@ access, employees); односторонняя связь Employee.user живё
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -38,7 +37,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(256))
     role: Mapped[str] = mapped_column(String(20), default=ROLE_EMPLOYEE)
-    employee_id: Mapped[Optional[int]] = mapped_column(ForeignKey("employees.id"), nullable=True)
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
@@ -53,7 +52,7 @@ class UserSession(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    employee_id: Mapped[Optional[int]] = mapped_column(ForeignKey("employees.id"), nullable=True)
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     impersonated: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     expires_at: Mapped[dt.datetime] = mapped_column(Moment, index=True)
@@ -86,8 +85,8 @@ class AccessGrant(Base):
     __tablename__ = "access_grants"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    group_id: Mapped[Optional[int]] = mapped_column(ForeignKey("access_groups.id"), nullable=True, index=True)
-    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("access_groups.id"), nullable=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     role: Mapped[str] = mapped_column(String(20), default="")       # переопределение базовой роли
     permission: Mapped[str] = mapped_column(String(48))
     effect: Mapped[str] = mapped_column(String(8), default="allow")  # allow | deny

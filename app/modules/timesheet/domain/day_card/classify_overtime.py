@@ -1,7 +1,7 @@
 """classify_overtime(parts, st) — суммы переработки по категориям (6.3, стадия 5)."""
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from ..settings.types import Settings
 from ..types.entities import Interval, Minutes

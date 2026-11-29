@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -44,7 +43,7 @@ class BlockChange:
     value: str = ""               # значение рабочего дня («Я 10,75») — ключ CFG-WINDOWS
     shift_code: str = ""          # легаси-поле старых паттернов, не используется
     cycle: str = ""
-    anchor: Optional[str] = None
+    anchor: str | None = None
     off_weekdays: list[int] = field(default_factory=list)
     label: str = ""
 
@@ -52,13 +51,13 @@ class BlockChange:
 # ─────────────────────────── общие помощники ───────────────────────────
 # (используются и оставшимися в employees.py create/update — импорт оттуда)
 
-def parse_date(value: Optional[str]) -> Optional[dt.date]:
+def parse_date(value: str | None) -> dt.date | None:
     if not value:
         return None
     try:
         return dt.date.fromisoformat(value)
-    except ValueError:
-        raise Validation("Дата должна быть в формате ГГГГ-ММ-ДД")
+    except ValueError as exc:
+        raise Validation("Дата должна быть в формате ГГГГ-ММ-ДД") from exc
 
 
 def touch_position(db: Session, emp: Employee, new_position: str, since: dt.date) -> None:
@@ -107,7 +106,7 @@ def normalize_block_history(db: Session, emp: Employee) -> None:
 
 
 def touch_block(db: Session, emp: Employee, new_group: str, since: dt.date,
-                pattern: Optional[dict] = None) -> None:
+                pattern: dict | None = None) -> None:
     """
     Перевод между блоками с произвольной датой: история с даты перевода перезаписывается.
     Все периоды, начинающиеся не позже `since`, заменяются новым открытым периодом;
@@ -177,7 +176,7 @@ def build_pattern(data: BlockChange) -> dict:
     try:
         label = validate_pattern_label(pattern)
     except ValueError as exc:
-        raise Validation(str(exc))
+        raise Validation(str(exc)) from exc
     if not pattern.get("label"):
         pattern["label"] = label
     return clean_pattern(pattern)
@@ -187,7 +186,7 @@ def build_pattern(data: BlockChange) -> dict:
 
 @transactional
 def position_change(db: Session, principal: Principal, employee_id: int,
-                    position: str, date: Optional[str]) -> Employee:
+                    position: str, date: str | None) -> Employee:
     """Перевод/повышение/понижение с произвольной даты."""
     emp = db.get(Employee, employee_id)
     if not emp:
@@ -205,7 +204,7 @@ def position_change(db: Session, principal: Principal, employee_id: int,
 
 @transactional
 def block_change(db: Session, principal: Principal, employee_id: int,
-                 data: BlockChange, date: Optional[str]) -> Employee:
+                 data: BlockChange, date: str | None) -> Employee:
     """Перевод между блоками графика (Смена 1 ↔ Смена 2) с произвольной даты."""
     emp = db.get(Employee, employee_id)
     if not emp:
@@ -231,7 +230,7 @@ def block_change(db: Session, principal: Principal, employee_id: int,
 
 @transactional
 def dismiss(db: Session, principal: Principal, employee_id: int,
-            date: Optional[str]) -> Employee:
+            date: str | None) -> Employee:
     """Увольнение (деактивация) с произвольной даты; история сохраняется."""
     emp = db.get(Employee, employee_id)
     if not emp:
@@ -257,8 +256,8 @@ def dismiss(db: Session, principal: Principal, employee_id: int,
 
 
 @transactional
-def rehire(db: Session, principal: Principal, employee_id: int, date: Optional[str],
-           position: str, block: Optional[BlockChange]) -> Employee:
+def rehire(db: Session, principal: Principal, employee_id: int, date: str | None,
+           position: str, block: BlockChange | None) -> Employee:
     """Повторный приём уволенного сотрудника с произвольной даты.
 
     В графике будут видны: смены ДО увольнения, неактивные дни между периодами

@@ -7,7 +7,6 @@ Employee, Department, Subdivision, EmergencyContact, PositionHistory, Employment
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -55,27 +54,27 @@ class Employee(Base):
     position: Mapped[str] = mapped_column(String(120), default="")    # батлер / старший батлер
     phone: Mapped[str] = mapped_column(String(40), default="")
     tab_number: Mapped[str] = mapped_column(String(40), default="")    # табельный номер
-    hired_at: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # дата приёма на работу
+    hired_at: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # дата приёма на работу
     emergency_name: Mapped[str] = mapped_column(String(200), default="")  # контакт близких (экстренно)
     emergency_phone: Mapped[str] = mapped_column(String(40), default="")
     telegram: Mapped[str] = mapped_column(String(64), default="")     # логин Telegram
     email: Mapped[str] = mapped_column(String(120), default="")       # рабочая почта
-    dismissed_at: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # дата увольнения
+    dismissed_at: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # дата увольнения
     nationality: Mapped[str] = mapped_column(String(120), default="")   # гражданство (для документов)
     subdivision: Mapped[str] = mapped_column(String(160), default="")   # служба/подразделение в официальных документах
-    department_id: Mapped[Optional[int]] = mapped_column(ForeignKey("departments.id"), nullable=True)
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
     schedule_group: Mapped[str] = mapped_column(String(80), default="")   # «Смена 1», «Смена 2», «Администрация»
     group_color: Mapped[str] = mapped_column(String(16), default="#8a94a6")  # цвет должности в сетке
     schedule_pattern: Mapped[str] = mapped_column(String(60), default="")  # «2/2», «5/2», «custom:РРВВ» — для продолжения
-    schedule_anchor: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # точка отсчёта цикла
+    schedule_anchor: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # точка отсчёта цикла
     balance_hours: Mapped[float] = mapped_column(Float, default=0.0)   # стартовый «банк часов»
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    deleted_at: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # «полное удаление»: скрыт, но в истории
+    deleted_at: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # «полное удаление»: скрыт, но в истории
 
-    department: Mapped[Optional[Department]] = relationship(back_populates="employees")
+    department: Mapped[Department | None] = relationship(back_populates="employees")
     # R6: связь с core — односторонняя (User.employee удалён);
     # user_id — строковый FK на users, маппер разрешает цель по реестру.
-    user: Mapped[Optional[User]] = relationship(uselist=False)
+    user: Mapped[User | None] = relationship(uselist=False)
     contacts: Mapped[list[EmergencyContact]] = relationship(
         cascade="all, delete-orphan", order_by="EmergencyContact.id")
 
@@ -105,7 +104,7 @@ class PositionHistory(Base):
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
     position: Mapped[str] = mapped_column(String(120))
     start_date: Mapped[dt.date] = mapped_column(Date)
-    end_date: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # None — текущая
+    end_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # None — текущая
 
     employee: Mapped[Employee] = relationship()
 
@@ -119,9 +118,9 @@ class EmploymentPeriod(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
     start_date: Mapped[dt.date] = mapped_column(Date)
-    end_date: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)  # None — работает сейчас
+    end_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)  # None — работает сейчас
     note: Mapped[str] = mapped_column(String(255), default="")
-    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
     employee: Mapped[Employee] = relationship()

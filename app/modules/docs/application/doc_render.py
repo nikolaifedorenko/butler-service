@@ -8,7 +8,6 @@ from __future__ import annotations
 import datetime as dt
 import re
 from pathlib import Path
-from typing import Optional
 
 from app.core.format import hours_text
 from app.core.time import local_date
@@ -116,7 +115,7 @@ def date_ru(d: dt.date) -> str:
 
 
 # ─────────────────────────── хранение шаблонов ───────────────────────────
-def template_path(doc_type: str) -> Optional[Path]:
+def template_path(doc_type: str) -> Path | None:
     return documents.template_path(doc_type)
 
 
@@ -146,7 +145,7 @@ def period_text_words(d1: dt.date, d2: dt.date) -> str:
     return date_ru_words(d1) if d1 == d2 else f"с {date_ru_words(d1)} по {date_ru_words(d2)}"
 
 
-def build_values(employee, date_from: dt.date, date_to: dt.date, extra: Optional[dict] = None) -> dict:
+def build_values(employee, date_from: dt.date, date_to: dt.date, extra: dict | None = None) -> dict:
     days = (date_to - date_from).days + 1
     today = local_date()
     extra = dict(extra or {})

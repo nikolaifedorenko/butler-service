@@ -4,7 +4,7 @@ raw_presence_intervals). INV-GRID на исходные интервалы не 
 from __future__ import annotations
 
 import datetime as dt
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from ..codes_registry.invariant_codes import INV_INTERVAL_WITHIN_DAY
 from ..settings.types import Settings

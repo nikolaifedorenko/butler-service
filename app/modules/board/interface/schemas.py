@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, JsonValue, StrictInt
 
@@ -261,12 +261,12 @@ class DayTotalsOut(ApiModel):
     in_house: int
     no_show: int
     overbooked: int
-    covered: Optional[int]
-    declined: Optional[int]
-    need_replacement: Optional[int]
-    not_required: Optional[int]
-    special: Optional[int]
-    uncovered: Optional[int]
+    covered: int | None
+    declined: int | None
+    need_replacement: int | None
+    not_required: int | None
+    special: int | None
+    uncovered: int | None
 
 
 class DayBoardOut(ApiModel):
@@ -361,8 +361,8 @@ class MineGuestRowOut(ApiModel):
     special: bool
     vip_code: str
     stays: int
-    last_stay: Optional[str]
-    next_stay: Optional[str]
+    last_stay: str | None
+    next_stay: str | None
 
 
 class MineGuestsOut(ApiModel):
@@ -393,7 +393,7 @@ class BookingRowOut(ApiModel):
     special: bool
     vip_code: str
     escort_mode: str
-    label: Optional[BookingLabelOut]
+    label: BookingLabelOut | None
     butlers: list[str]
     created_at: str
 
@@ -411,11 +411,11 @@ class GuestPickOut(ApiModel):
     first_name: str
     middle_name: str
     special: bool
-    vip_code_id: Optional[int]
+    vip_code_id: int | None
     vip_code: str
     short: str
-    phone: Optional[str] = None
-    birth_date: Optional[dt.date] = None
+    phone: str | None = None
+    birth_date: dt.date | None = None
 
 
 class GuestTabRowOut(ApiModel):
@@ -426,7 +426,7 @@ class GuestTabRowOut(ApiModel):
     vip_code_archived: bool
     gender: str
     phone: str
-    last_stay: Optional[str]
+    last_stay: str | None
     stays: int
 
 
@@ -453,8 +453,8 @@ class FamilyPersonOut(ApiModel):
     gender: str
     special: bool
     vip_code: str
-    phone: Optional[str]                     # телефон и дата рождения — только полный уровень
-    birth_date: Optional[str]
+    phone: str | None                     # телефон и дата рождения — только полный уровень
+    birth_date: str | None
     can_open_card: bool
     editable: bool
 
@@ -465,8 +465,8 @@ class FamilyLinkOut(ApiModel):
     a: int
     b: int
     former: bool
-    marriage_start: Optional[dt.date]
-    marriage_end: Optional[dt.date]
+    marriage_start: dt.date | None
+    marriage_end: dt.date | None
     editable: bool
 
 

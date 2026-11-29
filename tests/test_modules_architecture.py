@@ -34,6 +34,7 @@ STDLIB_OK = {"__future__", "dataclasses", "datetime", "json", "re", "types",
 # обязан таким оставаться: новая кросс-модульная связь падает тестом.
 CROSS_RELATIONSHIPS: dict[tuple[str, str], str] = {}
 
+
 def _mod_root(name: str) -> pathlib.Path:
     return ROOT / "app" / "modules" / name
 
@@ -193,6 +194,25 @@ def _orm_files() -> dict[pathlib.Path, ast.Module]:
     return result
 
 
+def _relationship_target(annotation: ast.expr) -> str:
+    match annotation:
+        case ast.Subscript(value=ast.Name(id="Mapped" | "list" | "set" | "Optional"), slice=inner):
+            return _relationship_target(inner)
+        case ast.BinOp(left=inner, op=ast.BitOr(), right=ast.Constant(value=None)):
+            return _relationship_target(inner)
+        case ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=inner):
+            return _relationship_target(inner)
+        case ast.Constant(value=str() as target):
+            return target
+        case _:
+            return ast.unparse(annotation)
+
+
+@pytest.mark.parametrize("annotation", ["Mapped[Other | None]", "Mapped[None | Other]", "Mapped[list['Other']]"])
+def test_r6_relationship_target_supports_python315_annotations(annotation):
+    assert _relationship_target(ast.parse(annotation, mode="eval").body) == "Other"
+
+
 def test_r6_fk_are_strings_and_relationships_allowlisted():
     found_cross: dict[tuple[str, str], str] = {}
     # классы unit'а: core — все core-файлы (одна инфраструктурная единица),
@@ -220,10 +240,7 @@ def test_r6_fk_are_strings_and_relationships_allowlisted():
                 fname = getattr(st.value.func, "id", None) or getattr(st.value.func, "attr", None)
                 if fname != "relationship":
                     continue
-                ann = ast.unparse(st.annotation)
-                target = ann
-                for wrap in ("Mapped[", "list[", "Optional[", "]"):
-                    target = target.replace(wrap, "")
+                target = _relationship_target(st.annotation)
                 if target in local:
                     continue
                 found_cross[(unit, f"{cls.name}.{st.target.id}")] = target

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -60,7 +59,7 @@ def remove_line(line_id: int, preview_flag: bool = PREVIEW, principal: Principal
 
 
 @router.get("/candidates", response_model=list[CoverageCandidateOut])
-def get_candidates(day: dt.date, reservation_id: Optional[int] = None, group_id: Optional[int] = None,
+def get_candidates(day: dt.date, reservation_id: int | None = None, group_id: int | None = None,
                    guest_ids: str = "", principal: Principal = Depends(READ_BOARD), db: Session = Depends(get_db)):
     return coverage_edit.candidates(db, day, reservation_id, group_id, guest_ids, TimesheetDuty(db))
 

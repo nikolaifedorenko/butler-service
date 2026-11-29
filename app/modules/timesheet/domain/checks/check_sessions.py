@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from ..codes_registry.invariant_codes import INV_GRID, INV_INTERVAL_WITHIN_DAY
 from ..types.entities import Interval

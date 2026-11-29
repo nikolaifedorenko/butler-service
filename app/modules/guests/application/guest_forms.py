@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
@@ -25,10 +25,10 @@ class GuestFormFields(BaseModel):
     middle_name: str = Field("", max_length=80)
     phone: str = Field("", max_length=40)
     email: str = Field("", max_length=120)
-    birth_date: Optional[dt.date] = None
+    birth_date: dt.date | None = None
     gender: Literal["m", "f", ""] = ""
     special: bool = False
-    vip_code_id: Optional[int] = None
+    vip_code_id: int | None = None
     preferences: dict[str, str] = {}
     note: str = Field("", max_length=4000)
 
@@ -69,23 +69,23 @@ class LinkIn(BaseModel):
     guest_id (существующий) или new_guest (создаётся в той же записи). other_is_parent — вторая
     сторона родитель гостя из пути; also_parent_id — второй родитель того же ребёнка;
     also_former_id — прежний брак гостя станет «бывшим» той же записью (новый супруг)."""
-    guest_id: Optional[int] = None
-    new_guest: Optional[NewGuestIn] = None
+    guest_id: int | None = None
+    new_guest: NewGuestIn | None = None
     kind: str
     former: bool = False
     other_is_parent: bool = False
-    also_parent_id: Optional[int] = None
-    expected_parent_ids: Optional[list[int]] = Field(None, max_length=2)
-    also_former_id: Optional[int] = None
-    marriage_start: Optional[dt.date] = None
-    marriage_end: Optional[dt.date] = None
+    also_parent_id: int | None = None
+    expected_parent_ids: list[int] | None = Field(None, max_length=2)
+    also_former_id: int | None = None
+    marriage_start: dt.date | None = None
+    marriage_end: dt.date | None = None
 
 
 class FormerIn(BaseModel):
     """Неуказанные поля сохраняются. Явный null очищает дату."""
     former: bool = False
-    marriage_start: Optional[dt.date] = None
-    marriage_end: Optional[dt.date] = None
+    marriage_start: dt.date | None = None
+    marriage_end: dt.date | None = None
 
 
 class PrefIn(BaseModel):

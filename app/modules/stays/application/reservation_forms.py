@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -13,7 +13,7 @@ class MoveIn(BaseModel):
 
 
 class OccupantIn(BaseModel):
-    id: Optional[int] = None
+    id: int | None = None
     guest_id: int
     date_from: dt.date
     date_to: dt.date
@@ -27,7 +27,7 @@ class CompanionIn(BaseModel):
 
 class LogisticsIn(BaseModel):
     kind: str = "transfer"
-    date: Optional[dt.date] = None
+    date: dt.date | None = None
     time: str = Field("", pattern=r"^(|\d{2}:\d{2})$")
     description: str = Field("", max_length=255)
 
@@ -40,20 +40,20 @@ class ReservationIn(BaseModel):
     early: bool = False
     late: bool = False
     category_id: int
-    paid_category_id: Optional[int] = None                       # пусто — категория брони
-    label_id: Optional[int] = None
+    paid_category_id: int | None = None                       # пусто — категория брони
+    label_id: int | None = None
     customer: str = Field("", max_length=160)
     note: str = Field("", max_length=4000)
     escort_mode: Literal["rules", "required", "declined"] = "rules"      # ручная отметка главнее правил
-    vip_code_id: Optional[int] = None            # пусто при создании — из профиля главного гостя
+    vip_code_id: int | None = None            # пусто при создании — из профиля главного гостя
     fields: dict = {}
-    group_id: Optional[int] = None
+    group_id: int | None = None
     moves: list[MoveIn] = []
     occupants: list[OccupantIn] = []
     companions: list[CompanionIn] = []
     logistics: list[LogisticsIn] = []
-    pins: Optional[dict[int, Optional[int]]] = None              # сегмент → объект; None — «авто»
-    version: Optional[int] = None                                 # обязательна при правке
+    pins: dict[int, int | None] | None = None              # сегмент → объект; None — «авто»
+    version: int | None = None                                 # обязательна при правке
     edit_token: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
 
 
@@ -64,7 +64,7 @@ class EditLeaseIn(BaseModel):
 class StatusIn(BaseModel):
     status: str
     version: int
-    new_check_in: Optional[dt.date] = None
+    new_check_in: dt.date | None = None
 
 
 class GroupIn(BaseModel):

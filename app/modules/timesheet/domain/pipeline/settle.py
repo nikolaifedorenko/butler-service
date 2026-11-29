@@ -9,7 +9,8 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal, Sequence
+from collections.abc import Sequence
+from typing import Literal
 
 from ..bank.applied_reason import bank_applied_reason
 from ..bank.available_bank import available_bank

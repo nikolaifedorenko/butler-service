@@ -4,7 +4,7 @@
 периода отбраковываются здесь (EX-55 к.1)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..time.period_days import period_days
 from ..types.entities import Day, Period

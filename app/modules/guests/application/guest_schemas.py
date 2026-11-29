@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Optional
+from typing import Any
 
 from app.core.external import ExternalRef
 from app.core.schemas import ApiModel
@@ -18,8 +18,8 @@ class GuestLinkRowOut(ApiModel):
     guest_id: int
     kind: str
     former: bool
-    marriage_start: Optional[dt.date]
-    marriage_end: Optional[dt.date]
+    marriage_start: dt.date | None
+    marriage_end: dt.date | None
     label: str
     name: str
     special: bool
@@ -47,14 +47,14 @@ class GuestCardOut(ApiModel):
     phone: str
     phone_display: str
     email: str
-    birth_date: Optional[str]
+    birth_date: str | None
     gender: str
     special: bool
-    vip_code_id: Optional[int]
-    vip_code: Optional[GuestVipCodeOut]
+    vip_code_id: int | None
+    vip_code: GuestVipCodeOut | None
     main_current: int                      # брони, куда дойдёт смена кода
     note: str
-    external: Optional[ExternalRef]
+    external: ExternalRef | None
     preferences: dict[str, str]
     special_dates: list[SpecialDateOut]
     fields: JsonDict

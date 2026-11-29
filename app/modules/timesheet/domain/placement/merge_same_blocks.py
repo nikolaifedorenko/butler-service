@@ -2,7 +2,7 @@
 (6.3, стадия 8, шаг 2; CFG-PLACEMENT «Объединение блоков»)."""
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from .codes import CodeBlock
 

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,14 +18,14 @@ OVERDUE_FACTOR = 3
 OVERDUE_MIN_SECONDS = 120
 
 
-def schedule_lags(db: Session, *, now: Optional[dt.datetime] = None) -> dict[str, float]:
+def schedule_lags(db: Session, *, now: dt.datetime | None = None) -> dict[str, float]:
     """Секунды просрочки каждого включённого расписания (0 — срок ещё не наступил)."""
     moment = now or _now()
     rows = db.execute(select(Schedule.name, Schedule.next_run_at).where(Schedule.enabled.is_(True)))
     return {name: max(0.0, (moment - next_run).total_seconds()) for name, next_run in rows}
 
 
-def overdue(db: Session, *, now: Optional[dt.datetime] = None) -> list[str]:
+def overdue(db: Session, *, now: dt.datetime | None = None) -> list[str]:
     """Имена расписаний, просроченных настолько, что воркер, вероятно, не работает."""
     moment = now or _now()
     limits = {name: max(OVERDUE_MIN_SECONDS, OVERDUE_FACTOR * every)
@@ -41,7 +40,7 @@ def queue_counts(db: Session) -> dict[str, int]:
     return counts
 
 
-def failed_since(db: Session, hours: int = 24, *, now: Optional[dt.datetime] = None) -> int:
+def failed_since(db: Session, hours: int = 24, *, now: dt.datetime | None = None) -> int:
     """Сколько задач окончательно провалилось за последние hours часов."""
     since = (now or _now()) - dt.timedelta(hours=hours)
     return db.scalar(select(func.count()).select_from(Job).where(Job.status == FAILED, Job.finished_at >= since)) or 0

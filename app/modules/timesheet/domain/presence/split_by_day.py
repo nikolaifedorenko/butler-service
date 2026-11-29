@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Sequence
+from collections.abc import Sequence
 
 from ..settings.types import Settings
 from ..time.local_midnight import local_midnight, next_midnight
