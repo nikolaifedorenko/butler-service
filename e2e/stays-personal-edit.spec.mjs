@@ -29,11 +29,16 @@ test('батлер видит закрепления и главного гос�
       await api('/api/stays/coverage/day', { method: 'PUT', body: {
         day: check_in, reservation_id: result.id, employee_id: employeeId,
       } });
-      return { ...result, unitLabels: units.map(unit => unit.label), categoryCode: category.code };
+      const unitLabels = result.segments.map(segment =>
+        fund.units.find(unit => unit.id === segment.unit_id)?.label || `Объект #${segment.unit_id}`);
+      return { ...result, unitLabels, categoryCode: category.code };
     }, employeeId);
   } finally {
     await manager.close();
   }
+
+  expect(reservation.segments).toHaveLength(2);
+  expect(reservation.segments.every(segment => segment.pinned && segment.unit_id != null)).toBe(true);
 
   await page.evaluate(async ({ check_in }) => {
     const { state } = await import('/static/js/core.js');
@@ -53,8 +58,11 @@ test('батлер видит закрепления и главного гос�
   await expect(moves.locator('input:enabled, select:enabled, button:enabled')).toHaveCount(0);
   await expect(moves).toContainText(reservation.categoryCode);
   await expect(pins.locator('input:enabled, select:enabled, button:enabled')).toHaveCount(0);
-  for (const label of reservation.unitLabels) {
-    await expect(pins).toContainText(label);
+  const segmentRows = pins.locator('.sb-line');
+  await expect(segmentRows).toHaveCount(reservation.segments.length);
+  for (const [i, label] of reservation.unitLabels.entries()) {
+    await expect(segmentRows.nth(i)).toContainText(label);
+    await expect(segmentRows.nth(i)).toContainText('закреплён');
   }
   await expect(main).toContainText('главный');
   await expect(main.locator('input:enabled, select:enabled, button:enabled')).toHaveCount(0);
