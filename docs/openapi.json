@@ -4796,6 +4796,11 @@
             "title": "Code",
             "type": "string"
           },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "escorted": {
             "default": false,
             "title": "Escorted",
@@ -4806,6 +4811,7 @@
             "type": "integer"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -4830,11 +4836,12 @@
           }
         },
         "required": [
+          "draft_id",
+          "rev",
           "code",
           "title",
           "kind_id",
-          "weight",
-          "rev"
+          "weight"
         ],
         "title": "DraftCategoryIn",
         "type": "object"
@@ -4867,6 +4874,11 @@
       },
       "DraftGroupIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "escorted": {
             "default": false,
             "title": "Escorted",
@@ -4884,6 +4896,7 @@
             "title": "Parent Id"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -4902,6 +4915,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "title"
         ],
@@ -4930,7 +4944,13 @@
       },
       "DraftMoveIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -4941,6 +4961,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "valid_from"
         ],
@@ -5060,6 +5081,11 @@
             "title": "Category Id",
             "type": "integer"
           },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "flags": {
             "default": [],
             "items": {
@@ -5092,14 +5118,16 @@
             "type": "string"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           }
         },
         "required": [
+          "draft_id",
+          "rev",
           "label",
-          "category_id",
-          "rev"
+          "category_id"
         ],
         "title": "DraftUnitIn",
         "type": "object"
@@ -7560,11 +7588,17 @@
       },
       "FlagValueIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "flag_id": {
             "title": "Flag Id",
             "type": "integer"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -7582,6 +7616,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "flag_id",
           "unit_ids",
@@ -11331,6 +11366,10 @@
             "title": "Roles",
             "type": "array"
           },
+          "server_time_local": {
+            "title": "Server Time Local",
+            "type": "string"
+          },
           "settings_screens": {
             "items": {
               "additionalProperties": true,
@@ -11356,6 +11395,7 @@
         "required": [
           "auth_context",
           "user",
+          "server_time_local",
           "today",
           "permissions",
           "roles",
@@ -14705,12 +14745,18 @@
       },
       "PublishIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "propagate": {
             "default": true,
             "title": "Propagate",
             "type": "boolean"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -14725,6 +14771,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev"
         ],
         "title": "PublishIn",
@@ -19024,6 +19071,11 @@
       },
       "SplitIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "parts": {
             "items": {
               "$ref": "#/components/schemas/PartIn"
@@ -19034,11 +19086,13 @@
             "type": "array"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "parts"
         ],
@@ -21878,6 +21932,11 @@
             ],
             "title": "Category Id"
           },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "floor": {
             "default": "",
             "maxLength": 8,
@@ -21902,6 +21961,7 @@
             "type": "string"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -21916,6 +21976,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "unit_ids",
           "label"
@@ -32453,9 +32514,20 @@
           },
           {
             "in": "query",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Draft Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
               "title": "Rev",
               "type": "integer"
             }
@@ -32657,9 +32729,20 @@
           },
           {
             "in": "query",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Draft Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
               "title": "Rev",
               "type": "integer"
             }
@@ -32896,9 +32979,20 @@
           },
           {
             "in": "query",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Draft Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
               "title": "Rev",
               "type": "integer"
             }
@@ -33685,7 +33779,7 @@
     },
     "/api/stays/fund/versions/{vid}": {
       "delete": {
-        "description": "Удаление черновика или будущей версии и его предпросмотр (?preview=1).",
+        "description": "Удаление черновика (rev) или будущей версии (published=1), с предпросмотром (?preview=1).",
         "operationId": "remove_version_api_stays_fund_versions__vid__delete",
         "parameters": [
           {
@@ -33695,6 +33789,37 @@
             "schema": {
               "title": "Vid",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Ревизия удаляемого черновика",
+            "in": "query",
+            "name": "rev",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ревизия удаляемого черновика",
+              "title": "Rev"
+            }
+          },
+          {
+            "description": "Удалить будущую опубликованную версию",
+            "in": "query",
+            "name": "published",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Удалить будущую опубликованную версию",
+              "title": "Published",
+              "type": "boolean"
             }
           },
           {

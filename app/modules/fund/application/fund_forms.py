@@ -30,8 +30,12 @@ class DraftIn(BaseModel):
     note: str = Field("", max_length=500)
 
 
-class DraftMoveIn(BaseModel):
-    rev: int
+class DraftRevisionIn(BaseModel):
+    draft_id: int = Field(gt=0)
+    rev: int = Field(gt=0)
+
+
+class DraftMoveIn(DraftRevisionIn):
     valid_from: dt.date
 
 
@@ -40,18 +44,16 @@ class TransferIn(BaseModel):
     category_id: int
 
 
-class PublishIn(BaseModel):
-    rev: int
+class PublishIn(DraftRevisionIn):
     propagate: bool = True                 # перенести правки в поздние версии (§4.4)
     transfers: list[TransferIn] = Field([], max_length=500)
 
 
-class DraftCategoryIn(CategoryIn):
-    rev: int
+class DraftCategoryIn(CategoryIn, DraftRevisionIn):
+    pass
 
 
-class DraftGroupIn(BaseModel):
-    rev: int
+class DraftGroupIn(DraftRevisionIn):
     title: str = Field(min_length=1, max_length=120)
     parent_id: Optional[int] = None
     sort_order: int = SORT
@@ -65,8 +67,7 @@ class UnitFields(BaseModel):
     floor: str = Field("", max_length=8)
 
 
-class DraftUnitIn(UnitFields):
-    rev: int
+class DraftUnitIn(UnitFields, DraftRevisionIn):
     flags: list[int] = []
 
 
@@ -77,13 +78,11 @@ class PartIn(BaseModel):
     floor: str = Field("", max_length=8)
 
 
-class SplitIn(BaseModel):
-    rev: int
+class SplitIn(DraftRevisionIn):
     parts: list[PartIn] = Field(min_length=2, max_length=50)
 
 
-class MergeIn(BaseModel):
-    rev: int
+class MergeIn(DraftRevisionIn):
     unit_ids: list[int] = Field(min_length=2, max_length=50)
     label: str = Field(min_length=1, max_length=40)
     category_id: Optional[int] = None
@@ -91,8 +90,7 @@ class MergeIn(BaseModel):
     floor: str = Field("", max_length=8)
 
 
-class FlagValueIn(BaseModel):
-    rev: int
+class FlagValueIn(DraftRevisionIn):
     flag_id: int
     unit_ids: list[int] = Field(max_length=500)
     value: bool

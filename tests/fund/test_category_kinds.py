@@ -99,7 +99,7 @@ def test_delete_used_kind_409_archive_ok(manager_role_client, db):
 def test_category_requires_known_kind(manager_role_client):
     c = manager_role_client
     d = FundDraft(c)
-    base = {"rev": d.rev, "code": "T" + uniq(), "title": "Кат", "weight": 1}
+    base = {"draft_id": d.id, "rev": d.rev, "code": "T" + uniq(), "title": "Кат", "weight": 1}
     assert c.post(f"{API}/fund/draft/categories", json=base).status_code == 422             # вид обязателен
     assert c.post(f"{API}/fund/draft/categories", json={**base, "kind_id": 999999}).status_code == 422
     assert c.post(f"{API}/fund/draft/categories", json={**base, "kind": "room"}).status_code == 422
@@ -127,10 +127,10 @@ def test_archived_kind_still_shown(manager_role_client, manager_client):
     assert {u["unit_id"] for u in r.json()["units"]} == {u["id"] for u in cat["units"]}
 
     d = FundDraft(c)
-    r = c.post(f"{API}/fund/draft/categories", json={"rev": d.rev, "code": "T" + uniq(), "title": "Нов",
+    r = c.post(f"{API}/fund/draft/categories", json={"draft_id": d.id, "rev": d.rev, "code": "T" + uniq(), "title": "Нов",
                                                      "kind_id": kid, "weight": 1})
     assert r.status_code == 422 and "архив" in r.json()["detail"]
-    r = c.put(f"{API}/fund/draft/categories/{other['id']}", json={"rev": d.rev, "code": other["code"],
+    r = c.put(f"{API}/fund/draft/categories/{other['id']}", json={"draft_id": d.id, "rev": d.rev, "code": other["code"],
                                                                   "title": other["code"], "kind_id": kid, "weight": 1})
     assert r.status_code == 422 and "архив" in r.json()["detail"]
     d.call("PUT", f"categories/{cat['id']}", code=cat["code"], title="Новое имя", kind_id=kid, weight=2)
@@ -177,7 +177,7 @@ def test_xlsx_kind_by_title(manager_role_client, db):
     assert entry["kind"] == "changed" and entry["before"]["kind_id"] == kind_id("villa")
     assert entry["after"]["kind_id"] == kid
     draft = _draft(db)
-    c.delete(f"{API}/fund/versions/{draft.id}")
+    c.delete(f"{API}/fund/versions/{draft.id}", params={"rev": draft.rev})
 
 
 def test_xlsx_unknown_kind_error(manager_role_client, db):
@@ -216,7 +216,7 @@ def test_xlsx_roundtrip_with_kinds(manager_role_client, db):
     r = _upload(c, _export(c))
     assert r.status_code == 200, r.text
     assert r.json()["diff"] == {"units": [], "categories": [], "groups": [], "flags": []}
-    c.delete(f"{API}/fund/versions/{_draft(db).id}")
+    c.delete(f"{API}/fund/versions/{r.json()['id']}", params={"rev": r.json()["rev"]})
 
 
 def test_reset_plan_kind_by_title(db):

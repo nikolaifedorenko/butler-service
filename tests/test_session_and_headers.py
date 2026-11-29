@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import datetime as dt
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -48,6 +50,20 @@ def test_srok_sessii_po_umolchaniyu_ne_bolee_48_chasov():
     from app.core.config import Settings
 
     assert Settings.model_fields["session_ttl_hours"].default <= 48
+
+
+def test_auth_me_includes_hotel_time_for_any_authenticated_role(admin_client, employee_client):
+    from app.core.time import local_now
+
+    for client in (admin_client, employee_client):
+        before = local_now().replace(tzinfo=None, microsecond=0)
+        response = client.get("/api/auth/me")
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        local_timestamp = dt.datetime.fromisoformat(payload["server_time_local"])
+        assert before <= local_timestamp <= local_now().replace(tzinfo=None)
+        if payload["today"]:
+            assert local_timestamp.date().isoformat() == payload["today"]["date"]
 
 
 # ── 2. цвета ─────────────────────────────────────────────────────────────────

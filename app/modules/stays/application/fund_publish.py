@@ -61,12 +61,12 @@ def _transfer(db: Session, principal, version: FundVersion, t: Transfer, categor
             "since": None if whole else day.isoformat()}
 
 
-def publish(db: Session, principal, rev: int | None = None, propagate: bool = True,
+def publish(db: Session, principal, draft_id: int, rev: int, propagate: bool = True,
             transfers: Sequence[Transfer] = ()) -> fd.PublishResult:
-    """``rev`` — ревизия, которую видел автор; сверяется под замком модуля, как в каждой записи.
+    """ID и ревизия, которые видел автор, сверяются под замком модуля, как в каждой записи.
     ``propagate`` — перенести правки в опубликованные версии после даты черновика (§4.4);
     ``transfers`` — перевод броней на категорию с даты версии (§4.3). Всё — одной транзакцией."""
-    out = fd.publish_data(db, rev, propagate)
+    out = fd.publish_data(db, draft_id, rev, propagate)
     version = out.version
     day = version.valid_from
     db.info.pop(allocation.CACHE_KEY, None)             # фонд другой — прежнее состояние распределения не годится
@@ -80,9 +80,9 @@ def publish(db: Session, principal, rev: int | None = None, propagate: bool = Tr
     return out
 
 
-def delete_version(db: Session, version_id: int) -> None:
+def delete_version(db: Session, version_id: int, *, expected_draft_rev: int | None = None) -> None:
     """Удалить версию или черновик; удаление опубликованной версии перераспределяет брони."""
-    if fd.delete_version_data(db, version_id):
+    if fd.delete_version_data(db, version_id, expected_draft_rev=expected_draft_rev):
         allocation.run_allocation(db)
 
 
@@ -91,12 +91,12 @@ def _may_overbook(principal: Principal) -> bool:
 
 
 def publish_previewed(db: Session, principal: Principal, payload: PublishIn, *, preview_only: bool) -> dict:
-    """Публикация и её предпросмотр — одна операция: предпросмотр откатывается (§4.3). ``rev``
-    сверяется в ``fd.publish_data`` под замком модуля."""
+    """Публикация и её предпросмотр — одна операция: предпросмотр откатывается (§4.3).
+    ``fd.publish_data`` сверяет ID и ревизию черновика под замком модуля."""
     transfers = [Transfer(t.reservation_id, t.category_id) for t in payload.transfers]
 
     def operation():
-        res = publish(db, principal, payload.rev, propagate=payload.propagate, transfers=transfers)
+        res = publish(db, principal, payload.draft_id, payload.rev, propagate=payload.propagate, transfers=transfers)
         v = res.version
         return {"version": {"id": v.id, "valid_from": v.valid_from.isoformat(), "rev": v.rev},
                 "fund_diff": res.fund_diff, "propagated": res.propagated, "kept": res.kept,
@@ -111,12 +111,13 @@ def publish_previewed(db: Session, principal: Principal, payload: PublishIn, *, 
     return out
 
 
-def delete_previewed(db: Session, principal: Principal, version_id: int, *, preview_only: bool) -> dict:
+def delete_previewed(db: Session, principal: Principal, version_id: int, *, preview_only: bool,
+                     expected_draft_rev: int | None = None) -> dict:
     """Удаление черновика или будущей версии и его предпросмотр — одна операция, как публикация:
     удаление опубликованной версии перераспределяет брони, новый овербукинг без права
     ``stays.overbook`` — 409 (часть 2 §7)."""
     def operation():
-        delete_version(db, version_id)
+        delete_version(db, version_id, expected_draft_rev=expected_draft_rev)
         audit(db, principal, "stays_fund_version", f"fund_version:{version_id}", {"delete": True})
         return {"ok": True}
     return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal))
