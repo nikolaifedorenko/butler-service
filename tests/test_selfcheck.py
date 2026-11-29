@@ -43,6 +43,15 @@ def test_selfcheck_bez_detalei_dlya_ne_admina(employee_client):
     assert "missing" not in data
 
 
+def test_schema_report_inspects_tables_in_batches(app_stack, sql_counter):
+    from app.main import schema_report
+
+    with sql_counter() as queries:
+        report = schema_report()
+    assert report["ok"] is True
+    assert queries["total"] <= 20, queries["by_statement"]
+
+
 def test_selfcheck_vidit_propushchennyi_unikalnyi_indeks(admin_client, employee_client, db):
     """Миграции 0004/0009 при дублях в данных индекс пропускают (данные не трогают): защита
     «один сотрудник — один кар» не работает, а самопроверка раньше писала «в порядке».

@@ -120,3 +120,49 @@ test('стрелка назад от полного месяца открыва�
   await view.locator('#ut-prev').click();
   await expect(view.locator('#ut-label')).toContainText('16–31');
 });
+
+test('Управленческий Табель: клавиатура открывает детали строки сотрудника', async ({ page }) => {
+  await login(page, 'admin');
+  const { year, month } = await page.evaluate(() => ({ year: window.state.year, month: window.state.month }));
+  const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+  const first = prefix + '01';
+  const { cookies } = await page.context().storageState();
+  const headers = { 'X-CSRF-Token': cookies.find(cookie => cookie.name === 'tt_csrf').value };
+  const fullName = 'Клавишев Управленческий Табель';
+  const created = await page.request.post('/api/employees', {
+    headers, data: { full_name: fullName, position: 'Батлер', hired_at: first,
+      schedule_group: 'Смена 1' },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  try {
+    await expect(await page.request.post(`/api/employees/${id}/bank-adjust`, {
+      headers, data: { hours: 0, date: first, note: 'Начальный остаток', reason_code: 'OPENING_SEED' },
+    })).toBeOK();
+    const dates = Array.from({ length: new Date(year, month, 0).getDate() },
+      (_, i) => prefix + String(i + 1).padStart(2, '0'));
+    await expect(await page.request.post('/api/tabel/bulk', {
+      headers, data: { employee_ids: [id], dates, code: 'В', hours: 0 },
+    })).toBeOK();
+
+    await page.evaluate(() => window.navigate('mgmt'));
+    const grid = page.locator('#ut-body .v4-grid-wrap');
+    const row = grid.locator(`tr[data-emp="${id}"]`);
+    await expect(row).toBeVisible();
+    await grid.focus();
+    await page.keyboard.press('Tab');
+    const details = row.getByRole('button', { name: /Клавишев/ });
+    await expect(details).toBeFocused({ timeout: 5000 });
+    const heading = page.getByRole('dialog').getByRole('heading', { name: fullName });
+    for (const key of ['Enter', 'Space']) {
+      await page.keyboard.press(key);
+      await expect(heading).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(details).toBeFocused();
+    }
+    await row.locator('td.v4-ut').first().click();
+    await expect(heading).toBeVisible();
+  } finally {
+    await expect(await page.request.post(`/api/employees/${id}/delete`, { headers })).toBeOK();
+  }
+});
