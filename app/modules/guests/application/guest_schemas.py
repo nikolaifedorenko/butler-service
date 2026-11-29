@@ -40,6 +40,7 @@ class SpecialDateOut(ApiModel):
 
 class GuestCardOut(ApiModel):
     id: int
+    revision: str
     last_name: str
     first_name: str
     middle_name: str
