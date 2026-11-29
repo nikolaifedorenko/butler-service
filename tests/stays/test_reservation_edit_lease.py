@@ -54,19 +54,33 @@ def test_one_editor_with_parallel_readers_and_atomic_save(demo_small, admin_clie
     assert admin_client.get(lease).json()["editor"] is None
 
 
-def test_failed_save_rolls_back_the_reservation_and_retains_the_lease(
+def test_preview_and_failed_save_roll_back_group_moves_and_retain_the_lease(
         demo_small, admin_client, manager_role_client, monkeypatch):
+    from sqlalchemy import select
+
     from app.core.errors import Validation
+    from app.modules.stays.adapters.orm import Move
     from app.modules.stays.application import reservation_edit
 
-    rid = demo_small.res[0]["id"]
-    path = f"/api/stays/reservations/{rid}"
+    first, second = demo_small.res[1:3]
+    path = f"/api/stays/reservations/{first['id']}"
+    other = f"/api/stays/reservations/{second['id']}"
+    ids = {first["id"], second["id"]}
     lease = path + "/edit-lease"
     token = admin_client.post(lease).json()["token"]
-    before = admin_client.get(path).json()
-    changed = {**before, "note": "Правка должна откатиться", "edit_token": token}
+    before, other_before = (admin_client.get(url).json() for url in (path, other))
+    move = {"move_date": "2029-02-04", "category_id": demo_small.cat["id"]}
+    changed = {**before, "moves": [move], "edit_token": token}
 
-    def fail_after_removing_the_lease(*_args):
+    preview = admin_client.put(path + "?preview=1", json=changed)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["result"]["moves"] == [move]
+    assert manager_role_client.get(path).json() == before
+    assert manager_role_client.get(other).json() == other_before
+    assert manager_role_client.post(lease).status_code == 409
+
+    def fail_after_removing_the_lease(db, _reservation):
+        assert set(db.scalars(select(Move.reservation_id).where(Move.reservation_id.in_(ids)))) == ids
         raise Validation("Сбой при подготовке результата")
 
     with monkeypatch.context() as patch:
@@ -74,8 +88,13 @@ def test_failed_save_rolls_back_the_reservation_and_retains_the_lease(
         failed = admin_client.put(path, json=changed)
     assert failed.status_code == 422, failed.text
     assert manager_role_client.get(path).json() == before
+    assert manager_role_client.get(other).json() == other_before
     assert manager_role_client.post(lease).status_code == 409
     assert admin_client.put(path, json=changed).status_code == 200
+    for url, old in ((path, before), (other, other_before)):
+        saved = manager_role_client.get(url).json()
+        assert saved["moves"] == [move]
+        assert saved["version"] == old["version"] + 1
     assert manager_role_client.get(lease).json()["editor"] is None
 
 
@@ -148,6 +167,31 @@ def test_simultaneous_claims_and_shared_stay(demo_small, admin_client, manager_r
         second_claim = pool.submit(claim, manager_role_client, paths[1])
         responses = [first_claim.result(), second_claim.result()]
     assert sorted(response.status_code for response in responses) == [200, 409]
+
+
+def test_simultaneous_group_saves_reject_the_stale_version(demo_small, admin_client, manager_role_client):
+    paths = [f"/api/stays/reservations/{entry['id']}" for entry in demo_small.res[1:3]]
+    docs = [admin_client.get(path).json() for path in paths]
+    dates = ["2029-02-04", "2029-02-05"]
+    category = demo_small.cat["id"]
+    moves = [{"move_date": day, "category_id": category} for day in dates]
+    starting = Barrier(2)
+
+    def save(client, index):
+        starting.wait(timeout=10)
+        return client.put(paths[index], json={**docs[index], "moves": [moves[index]]})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        admin_save = pool.submit(save, admin_client, 0)
+        manager_save = pool.submit(save, manager_role_client, 1)
+        responses = [admin_save.result(), manager_save.result()]
+    statuses = [response.status_code for response in responses]
+    assert sorted(statuses) == [200, 409], [response.text for response in responses]
+    winning_move = moves[statuses.index(200)]
+    for path, before in zip(paths, docs, strict=True):
+        current = admin_client.get(path).json()
+        assert current["version"] == before["version"] + 1
+        assert current["moves"] == [winning_move]
 
 
 def test_group_pin_invalidates_older_member_document(demo_small, admin_client, manager_role_client):

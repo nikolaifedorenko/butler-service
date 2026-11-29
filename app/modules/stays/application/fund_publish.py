@@ -41,10 +41,10 @@ def _transfer(db: Session, principal, version: FundVersion, t: Transfer, categor
     if r.check_out <= day:
         raise FundError(f"{who}: выезд до {day:%d.%m.%Y} — переводить нечего")
     whole = r.check_in >= day
+    doc = reservations.doc_of(db, r)
     if whole:
-        doc = reservations.doc_of(db, r, category_id=t.category_id)
+        doc["category_id"] = t.category_id
     else:
-        doc = reservations.doc_of(db, r)
         doc["moves"] = sorted([m for m in doc["moves"] if m["move_date"] != day]
                               + [{"move_date": day, "category_id": t.category_id}], key=lambda m: m["move_date"])
     # члены группы получают ту же категорию и переезды (save_reservation) — журнал и им

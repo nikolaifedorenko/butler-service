@@ -34,10 +34,6 @@ def mine_mode(db: Session, principal: Principal, rid: int) -> bool:
     return True
 
 
-def _doc(payload: ReservationIn) -> dict:
-    return payload.model_dump(exclude={"version", "edit_token"})
-
-
 def _result(db: Session, r: Reservation) -> dict:
     return reservations.reservation_dict(db, r, allocation.current_state(db))
 
@@ -103,7 +99,7 @@ def finish_edit(db: Session, principal: Principal, rid: int, token: str, *, leas
 
 def create(db: Session, principal: Principal, payload: ReservationIn, *, leases: EditLeaseStore, preview_only: bool,
            duty: DutyPort | None = None) -> dict:
-    doc = _doc(payload)
+    doc = payload.to_document()
 
     def operation():
         if payload.group_id is not None:
@@ -121,7 +117,7 @@ def update(db: Session, principal: Principal, rid: int, payload: ReservationIn, 
            duty: DutyPort | None = None) -> dict:
     if payload.version is None:
         raise Validation("Не указана версия брони")
-    doc = _doc(payload)
+    doc = payload.to_document()
     lock_module(db)
     r0 = db.get(Reservation, rid)
     if r0 is None:
