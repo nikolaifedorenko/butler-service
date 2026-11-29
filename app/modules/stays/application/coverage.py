@@ -346,6 +346,7 @@ def add_shift(db: Session, perms: set[str], employee_id: int, day: dt.date, shif
     if kind is None or kind.kind != "work":
         raise ReservationInvalid("Смена словаря не найдена")
     ports = engine_ports(db, principal)
+    ports.store.lock_employee(str(employee_id))
     current = roster([employee_id], day, day, ports).get((employee_id, day))
     if current is not None and current.on_shift:
         raise ReservationInvalid("У сотрудника уже есть смена в этот день")

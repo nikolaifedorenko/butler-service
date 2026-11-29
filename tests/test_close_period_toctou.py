@@ -111,3 +111,163 @@ def test_input_writer_waits_for_closing_lock(app_stack, emp_id, write):
         closing.commit()
     t.join(timeout=10)
     assert done.is_set() and not errors, errors
+
+
+@pytest.fixture
+def closing_race_employee(db):
+    from app.core.audit import AuditLog
+    from app.core.auth import Principal
+    from app.core.identity import User
+    from app.modules.people.application import Employee, EmploymentPeriod
+    from app.modules.timesheet.adapters.orm import (
+        BankAdjustment,
+        DeferredCarry,
+        PeriodClosing,
+        ScheduleAbsence,
+        ScheduleShift,
+        TabelDay,
+    )
+    from app.modules.timesheet.application import bank_entries, schedule_edit, tabel_screen
+    from app.modules.timesheet.application.engine_common import engine_ports
+    from app.modules.timesheet.application.months import month_period
+
+    first = month_period(DAY.year, DAY.month)
+    later = month_period(DAY.year, DAY.month + 1)
+    now = local_midnight(later.end + dt.timedelta(days=2))
+    emp = Employee(full_name="Проверка блокировки закрытия", hired_at=first.start, schedule_group="Смена 1")
+    db.add(emp)
+    db.flush()
+    emp_id = emp.id
+    db.add(EmploymentPeriod(employee_id=emp_id, start_date=first.start))
+    db.commit()
+    try:
+        admin = Principal(db.scalar(select(User).where(User.username == "admin")), None)
+        bank_entries.adjust(db, admin, emp_id, bank_entries.BankAdjustIn(
+            hours=0, date=first.start.isoformat(), note="Начальный банк", reason_code="OPENING_SEED"))
+        dates = [first.start + dt.timedelta(days=i) for i in range((later.end - first.start).days + 1)]
+        result = tabel_screen.bulk(db, admin, tabel_screen.BulkIn(employee_ids=[emp_id], dates=dates, code="В"))
+        assert result["ok"], result
+        cell = tabel_screen.CellIn(employee_id=emp_id, date=DAY, code="Я", hours=12, note="Исходная ячейка")
+        tabel_screen.put_cell(db, admin, cell)
+        schedule_edit.put_manual_shift(db, admin, schedule_edit.ManualShiftIn(
+            employee_id=emp_id, date=DAY, shifts=[schedule_edit.ShiftIntervalIn(start="09:00", end="18:00")]))
+        close_period(str(emp_id), first, now, engine_ports(db, admin, now))
+        # Последний закрытый период всё ещё допускает правки с предупреждением.
+        assert tabel_screen.put_cell(db, admin, cell)
+        absence_id = schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(
+            employee_id=emp_id, date=DAY, from_time="12:00", until_time="13:00"))
+        yield emp_id, admin.user.id, first, later, now, absence_id
+    finally:
+        db.rollback()
+        for model in (DeferredCarry, PeriodClosing, ScheduleShift, ScheduleAbsence, TabelDay,
+                      BankAdjustment, EmploymentPeriod):
+            db.execute(delete(model).where(model.employee_id == emp_id))
+        db.execute(delete(AuditLog).where(AuditLog.target == f"employee:{emp_id}"))
+        db.execute(delete(Employee).where(Employee.id == emp_id))
+        db.commit()
+
+
+@pytest.mark.parametrize("edit", [
+    "cell", "bulk", "fill", "tabel_reset", "schedule_reset",
+    "manual_shift", "drop_shift", "add_absence", "drop_absence",
+])
+def test_waiting_edit_respects_later_close(app_stack, closing_race_employee, edit):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+
+    from sqlalchemy import text
+
+    from app.core.audit import AuditLog
+    from app.core.auth import Principal
+    from app.core.db import lock_employee
+    from app.core.identity import User
+    from app.modules.timesheet.adapters.orm import PeriodClosing, ScheduleAbsence, ScheduleShift, TabelDay
+    from app.modules.timesheet.application import schedule_edit, tabel_screen
+    from app.modules.timesheet.application.engine_common import engine_ports
+    from app.modules.timesheet.application.errors import TimesheetLockedError
+
+    emp_id, admin_id, first, later, now, absence_id = closing_race_employee
+    session = app_stack["SessionLocal"]
+    worker_pid = Queue()
+    month = {"year": DAY.year, "month": DAY.month, "employee_ids": [emp_id]}
+
+    def writer():
+        with session() as db:
+            db.execute(text("SET LOCAL statement_timeout = '15s'"))
+            worker_pid.put(db.scalar(text("SELECT pg_backend_pid()")))
+            admin = Principal(db.get(User, admin_id), None)
+            try:
+                match edit:
+                    case "cell":
+                        return tabel_screen.put_cell(db, admin, tabel_screen.CellIn(
+                            employee_id=emp_id, date=DAY, code="В"))
+                    case "bulk":
+                        return tabel_screen.bulk(db, admin, tabel_screen.BulkIn(
+                            employee_ids=[emp_id], dates=[DAY], code="В"))
+                    case "fill":
+                        return tabel_screen.fill(db, admin, tabel_screen.FillIn(**month, overwrite=True))
+                    case "tabel_reset":
+                        return tabel_screen.reset(db, admin, tabel_screen.ResetIn(**month))
+                    case "schedule_reset":
+                        return schedule_edit.reset_month(db, admin, schedule_edit.ClearMonthIn(**month))
+                    case "manual_shift":
+                        return schedule_edit.put_manual_shift(db, admin, schedule_edit.ManualShiftIn(
+                            employee_id=emp_id, date=DAY,
+                            shifts=[schedule_edit.ShiftIntervalIn(start="10:00", end="18:00")]))
+                    case "drop_shift":
+                        return schedule_edit.delete_manual_shift(db, admin, emp_id, DAY)
+                    case "add_absence":
+                        return schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(
+                            employee_id=emp_id, date=DAY, from_time="14:00", until_time="15:00"))
+                    case "drop_absence":
+                        return schedule_edit.remove_absence(db, admin, absence_id)
+            except TimesheetLockedError:
+                return "locked"
+
+    shift_query = select(ScheduleShift.id, ScheduleShift.start_utc, ScheduleShift.end_utc).where(
+        ScheduleShift.employee_id == emp_id, ScheduleShift.date == DAY, ScheduleShift.source == "manual")
+    absence_query = select(ScheduleAbsence.id).where(ScheduleAbsence.employee_id == emp_id)
+    with ThreadPoolExecutor(max_workers=1) as pool, session() as closing:
+        old_closing = select(PeriodClosing).where(PeriodClosing.employee_id == emp_id,
+                                                  PeriodClosing.period_start == first.start)
+        before = closing.scalar(old_closing)
+        snapshot = (before.result, before.flags, before.revision)
+        before_shift = closing.execute(shift_query).one()
+        audit_ids = select(AuditLog.id).where(
+            AuditLog.target.in_([f"employee:{emp_id}", f"absence:{absence_id}"])).order_by(AuditLog.id)
+        previous_audits = list(closing.scalars(audit_ids))
+        lock_employee(closing, emp_id)
+        closing_pid = closing.scalar(text("SELECT pg_backend_pid()"))
+        future = pool.submit(writer)
+        pid = worker_pid.get(timeout=5)
+        deadline = time.monotonic() + 5
+        while not closing.scalar(text("SELECT :owner = ANY(pg_blocking_pids(:writer))"),
+                                 {"owner": closing_pid, "writer": pid}):
+            if future.done():
+                pytest.fail(f"Правка вернулась без ожидания блокировки: {future.result()}")
+            assert time.monotonic() < deadline, "Правка не дождалась блокировки сотрудника"
+            time.sleep(0.01)
+        close_period(str(emp_id), later, now, engine_ports(closing, None, now))
+        outcome = future.result(timeout=5)
+
+    with session() as db:
+        assert db.scalar(select(PeriodClosing.id).where(PeriodClosing.employee_id == emp_id,
+                                                        PeriodClosing.period_start == later.start))
+        row = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp_id, TabelDay.date == DAY))
+        assert (row.code, row.plan_minutes, row.source, row.note) == ("Я", 720, "manual", "Исходная ячейка")
+        assert db.execute(shift_query).one() == before_shift
+        assert list(db.scalars(absence_query)) == [absence_id]
+        saved = db.scalar(old_closing)
+        assert (saved.result, saved.flags, saved.revision) == snapshot
+        assert list(db.scalars(audit_ids)) == previous_audits
+
+    if edit in {"cell", "manual_shift", "drop_shift", "add_absence", "drop_absence"}:
+        assert outcome == "locked"
+    elif edit == "bulk":
+        assert outcome["written"] == 0 and outcome["errors"][0]["detail"].startswith("Период закрыт")
+    elif edit == "fill":
+        assert outcome["written"] == 0
+    elif edit == "tabel_reset":
+        assert outcome["cleared"] == outcome["written"] == 0 and outcome["locked_skipped"] == [emp_id]
+    else:
+        assert outcome["cleared"] == 0 and outcome["skipped_employees"] == 1

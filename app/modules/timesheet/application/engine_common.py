@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -102,13 +103,23 @@ def engine_ports(db: Session, principal=None, now: dt.datetime | None = None):
                        getattr(principal, "name", "") if principal else "")
 
 
+def lock_employee_inputs(db: Session, employee_ids: Iterable[int]) -> None:
+    """Массовые правки блокируют сотрудников в одном порядке, до чтения входа."""
+    ids = set(employee_ids)
+    if ids:
+        db.execute(select(Employee.id).where(Employee.id.in_(ids))
+                   .order_by(Employee.id).with_for_update()).all()
+
+
 def period_employees(db: Session, first: dt.date, last: dt.date,
-                     ids: list[int] | None = None) -> list[Employee]:
+                     ids: list[int] | None = None, *, for_update: bool = False) -> list[Employee]:
     """Сотрудники, трудоустроенные хотя бы один день периода (R35: периоды вне
     трудоустройства не показываются)."""
     q = select(Employee).where(Employee.deleted_at.is_(None))
     if ids:
         q = q.where(Employee.id.in_(ids))
+    if for_update:
+        q = q.order_by(Employee.id).with_for_update().execution_options(populate_existing=True)
     emps = list(db.scalars(q))
     periods: dict[int, list] = {}
     for p in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(
