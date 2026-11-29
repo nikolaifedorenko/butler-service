@@ -36,7 +36,15 @@ from ..adapters.orm import (
     NightZone,
     ZoneChecklistItem,
 )
-from .night import effective_items, refresh_free_section, service_dict, services_map, zone_dict
+from .night import (
+    effective_items,
+    item_has_attachment,
+    lock_open_reports,
+    refresh_free_section,
+    service_dict,
+    services_map,
+    zone_dict,
+)
 
 # ─────────────────────────── данные операций ───────────────────────────
 
@@ -132,6 +140,18 @@ def _open_items(*where):
             .join(NightAreaSection, NightAreaSection.id == NightCheckItem.section_id)
             .join(NightReport, NightReport.id == NightAreaSection.report_id)
             .where(NightReport.status == "open", NightAreaSection.status != "done", *where))
+
+
+def _remove_unused_items(db: Session, reports: list[int], source: str, item_id: int) -> int:
+    """Убрать из заблокированных отчётов пункты без отметок и вложений."""
+    column = NightCheckItem.item_id if source == "area" else NightCheckItem.zone_item_id
+    items = list(db.scalars(_open_items(NightAreaSection.report_id.in_(reports),
+                                       column == item_id, NightCheckItem.answer == "", ~item_has_attachment())))
+    for item in items:
+        item.section.snapshot = [entry for entry in item.section.snapshot
+                                 if (entry.get("src", "area"), entry.get("id")) != (source, item_id)]
+        db.delete(item)
+    return len(items)
 
 
 def can_edit(db: Session, principal: Principal) -> bool:
@@ -269,40 +289,37 @@ def add_item(db: Session, principal: Principal, area_id: int, data: ItemIn) -> d
 @transactional
 def update_item(db: Session, principal: Principal, item_id: int, data: ItemIn) -> None:
     """Правка своего пункта: текст, порядок и служба уходят в незакрытые объекты открытых смен;
-    выключенный пункт без отметки оттуда убирается."""
+    выключенный пункт без отметки и вложений оттуда убирается."""
     item = db.get(ChecklistItem, item_id)
     if item is None:
         raise NotFound("Пункт не найден")
     old_text = item.text
     _check_service(db, data.service_id)
+    reports = lock_open_reports(db)
     item.text = data.text.strip()[:300] or item.text
     item.sort_order = data.sort_order
     item.active = data.active
     item.service_id = data.service_id
     service_name = services_map(db).get(item.service_id or 0, "")
-    for ni in db.scalars(_open_items(NightCheckItem.item_id == item.id)):
+    for ni in db.scalars(_open_items(NightAreaSection.report_id.in_(reports), NightCheckItem.item_id == item.id)):
         ni.text = item.text
         ni.sort_order = item.sort_order
         ni.service_id = item.service_id
         ni.service_name = service_name
-        if not item.active and not ni.answer:
-            ni.section.snapshot = [x for x in ni.section.snapshot if x.get("id") != item.id]
-            db.delete(ni)
+    if not item.active:
+        _remove_unused_items(db, reports, "area", item.id)
     audit(db, principal, "night_item_update", f"item:{item.id}", {"text": old_text, **data.model_dump()})
 
 
 @transactional
 def delete_item(db: Session, principal: Principal, item_id: int) -> int:
-    """Выключить свой пункт: из незакрытых объектов он исчезает, если не отмечен; в закрытых
-    остаётся. Возвращает число убранных пунктов отчётов."""
+    """Выключить свой пункт. В отчёте остаются отметки, вложения и закрытые объекты."""
     item = db.get(ChecklistItem, item_id)
     if item is None:
         raise NotFound("Пункт не найден")
+    reports = lock_open_reports(db)
     item.active = False
-    removed = 0
-    for ni in db.scalars(_open_items(NightCheckItem.item_id == item.id, NightCheckItem.answer == "")):
-        db.delete(ni)
-        removed += 1
+    removed = _remove_unused_items(db, reports, "area", item.id)
     audit(db, principal, "night_item_delete", f"item:{item_id}", {"removed_from_open": removed})
     return removed
 
@@ -410,17 +427,6 @@ def add_zone_item(db: Session, principal: Principal, zone_id: int, data: ItemIn)
     return {"id": item.id, "sections_refreshed": refreshed}
 
 
-def _remove_zone_item_from_open(db: Session, item: ZoneChecklistItem) -> int:
-    """Убрать пункт шаблона из незакрытых объектов открытых смен; отмеченные остаются."""
-    removed = 0
-    for ni in db.scalars(_open_items(NightCheckItem.zone_item_id == item.id, NightCheckItem.answer == "")):
-        ni.section.snapshot = [x for x in ni.section.snapshot
-                               if not (x.get("src") == "zone" and x.get("id") == item.id)]
-        db.delete(ni)
-        removed += 1
-    return removed
-
-
 @transactional
 def update_zone_item(db: Session, principal: Principal, item_id: int, data: ItemIn) -> int:
     """Правка пункта шаблона: текст и служба уходят в незакрытые объекты открытых смен, кроме
@@ -430,6 +436,7 @@ def update_zone_item(db: Session, principal: Principal, item_id: int, data: Item
     if item is None:
         raise NotFound("Пункт не найден")
     _check_service(db, data.service_id)
+    reports = lock_open_reports(db)
     old_text = item.text
     item.text = data.text.strip()[:300] or item.text
     item.sort_order = data.sort_order
@@ -438,7 +445,7 @@ def update_zone_item(db: Session, principal: Principal, item_id: int, data: Item
     service_name = services_map(db).get(item.service_id or 0, "")
     overrides = {o.area_id: o for o in db.scalars(select(ChecklistOverride).where(
         ChecklistOverride.zone_item_id == item.id))}
-    for ni in db.scalars(_open_items(NightCheckItem.zone_item_id == item.id)):
+    for ni in db.scalars(_open_items(NightAreaSection.report_id.in_(reports), NightCheckItem.zone_item_id == item.id)):
         ov = overrides.get(ni.section.area_id)
         if ov is None or not ov.text:
             ni.text = item.text
@@ -446,7 +453,7 @@ def update_zone_item(db: Session, principal: Principal, item_id: int, data: Item
         if ov is None or not ov.service_id:
             ni.service_id = item.service_id
             ni.service_name = service_name
-    removed = _remove_zone_item_from_open(db, item) if not item.active else 0
+    removed = _remove_unused_items(db, reports, "zone", item.id) if not item.active else 0
     audit(db, principal, "night_zone_item_update", f"zone_item:{item.id}",
           {"old_text": old_text, **data.model_dump(), "removed_from_open": removed})
     return removed
@@ -454,13 +461,13 @@ def update_zone_item(db: Session, principal: Principal, item_id: int, data: Item
 
 @transactional
 def delete_zone_item(db: Session, principal: Principal, item_id: int) -> int:
-    """Выключить пункт шаблона: из незакрытых объектов открытых смен он исчезает, если не
-    отмечен. Возвращает число убранных пунктов отчётов."""
+    """Выключить пункт шаблона. В отчёте остаются отметки, вложения и закрытые объекты."""
     item = db.get(ZoneChecklistItem, item_id)
     if item is None:
         raise NotFound("Пункт не найден")
+    reports = lock_open_reports(db)
     item.active = False
-    removed = _remove_zone_item_from_open(db, item)
+    removed = _remove_unused_items(db, reports, "zone", item.id)
     audit(db, principal, "night_zone_item_delete", f"zone_item:{item_id}", {"removed_from_open": removed})
     return removed
 
