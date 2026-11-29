@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import transaction
 
+from ..adapters.orm import FAILED, QUEUED
 from . import queue
 
 log = logging.getLogger("uvicorn.error")
@@ -48,16 +49,17 @@ def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, H
                 break
             handler = handlers.get(job.name)
             if handler is None:
-                queue.fail(control, job.id, f"нет обработчика задачи «{job.name}»", now=clock(), permanent=True)
-                report.failed += 1
-                continue
-            error = _run(session_factory, handler, job.payload, job.name)
-            if error is None:
-                queue.finish(control, job.id, now=clock())
-                report.done += 1
-            elif queue.fail(control, job.id, error, now=clock()) == "failed":
-                report.failed += 1
+                error: Optional[str] = f"нет обработчика задачи «{job.name}»"
             else:
+                error = _run(session_factory, handler, job.payload, job.name)
+            if error is None:
+                if queue.finish(control, job, now=clock()):
+                    report.done += 1
+                continue
+            status = queue.fail(control, job, error, now=clock(), permanent=handler is None)
+            if status == FAILED:
+                report.failed += 1
+            elif status == QUEUED:
                 report.retried += 1
     return report
 

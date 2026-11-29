@@ -78,31 +78,33 @@ def test_two_sessions_never_take_the_same_job(db):
 
 def test_finish_marks_done(db):
     job_id = queue.enqueue(db, "a", run_at=at(-1))
-    queue.claim_next(db, now=at(0))
-    queue.finish(db, job_id, now=at(5))
+    taken = queue.claim_next(db, now=at(0), lease_seconds=5)
+    assert queue.finish(db, taken, now=at(5))
+    assert not queue.finish(db, taken, now=at(6))
     job = _job(db, job_id)
     assert job.status == DONE and job.finished_at == at(5) and job.locked_until is None
 
 
 def test_failed_attempt_returns_job_to_queue_with_pause_until_attempts_run_out(db):
     job_id = queue.enqueue(db, "a", run_at=at(-1), max_attempts=3)
-    queue.claim_next(db, now=at(0))
-    assert queue.fail(db, job_id, "сбой 1", now=at(0), base_delay=30) == QUEUED
+    taken = queue.claim_next(db, now=at(0))
+    assert queue.fail(db, taken, "сбой 1", now=at(0), base_delay=30) == QUEUED
+    assert queue.fail(db, taken, "повтор записи", now=at(1)) is None
     job = _job(db, job_id)
     assert job.run_at == at(30) and job.last_error == "сбой 1" and job.attempts == 1
     assert queue.claim_next(db, now=at(10)) is None                 # пауза ещё идёт
-    queue.claim_next(db, now=at(31))
-    assert queue.fail(db, job_id, "сбой 2", now=at(31), base_delay=30) == QUEUED
+    taken = queue.claim_next(db, now=at(31))
+    assert queue.fail(db, taken, "сбой 2", now=at(31), base_delay=30) == QUEUED
     assert _job(db, job_id).run_at == at(31 + 60)                  # пауза удвоилась
-    queue.claim_next(db, now=at(100))
-    assert queue.fail(db, job_id, "сбой 3", now=at(100)) == FAILED
+    taken = queue.claim_next(db, now=at(100))
+    assert queue.fail(db, taken, "сбой 3", now=at(100)) == FAILED
     assert _job(db, job_id).finished_at == at(100)
 
 
 def test_permanent_failure_skips_remaining_attempts(db):
-    job_id = queue.enqueue(db, "a", run_at=at(-1), max_attempts=5)
-    queue.claim_next(db, now=at(0))
-    assert queue.fail(db, job_id, "нет обработчика", now=at(0), permanent=True) == FAILED
+    queue.enqueue(db, "a", run_at=at(-1), max_attempts=5)
+    taken = queue.claim_next(db, now=at(0))
+    assert queue.fail(db, taken, "нет обработчика", now=at(0), permanent=True) == FAILED
 
 
 def test_stale_running_jobs_return_to_queue_or_fail(db):
@@ -150,7 +152,7 @@ def test_unfinished_schedule_job_is_not_duplicated(db):
     assert schedule.tick(db, SPECS, now=at(61)) == 0                 # прошлая ещё в очереди
     assert len(list(db.scalars(select(Job)))) == 1
     taken = queue.claim_next(db, now=at(62))
-    queue.finish(db, taken.id, now=at(63))
+    queue.finish(db, taken, now=at(63))
     assert schedule.tick(db, SPECS, now=at(125)) == 1                # прошлая закончена — новая можно
     assert len(list(db.scalars(select(Job)))) == 2
 
@@ -188,6 +190,38 @@ def test_runner_retries_a_failing_handler_with_pause(db):
     assert (report.done, report.retried, report.failed) == (0, 1, 0)
     assert _job(db, job_id).status == QUEUED and _job(db, job_id).run_at == at(30)
     assert runner.run_pending(SessionLocal, {"flaky": flaky}, now=lambda: at(10)).ran == 0     # пауза
+
+
+@pytest.mark.parametrize("handler_fails", [False, True], ids=["finish", "fail"])
+@pytest.mark.parametrize("recovery", ["expired", "queued", "claimed"])
+def test_runner_ignores_a_result_after_its_lease_expires(db, handler_fails, recovery):
+    job_id = queue.enqueue(db, "slow", run_at=at(-1))
+    moment = at(0)
+    successor = None
+
+    def slow(_db, _payload):
+        nonlocal moment, successor
+        moment = at(2)
+        with SessionLocal() as second_worker:
+            if recovery != "expired":
+                queue.requeue_stale(second_worker, now=moment)
+            if recovery == "claimed":
+                successor = queue.claim_next(second_worker, now=moment, lease_seconds=30)
+        if handler_fails:
+            raise RuntimeError("ошибка прежнего воркера")
+
+    report = runner.run_pending(SessionLocal, {"slow": slow}, now=lambda: moment, limit=1, lease_seconds=1)
+    job = _job(db, job_id)
+    if recovery == "expired":
+        expected = (RUNNING, 1, at(1), at(-1), "")
+    elif recovery == "queued":
+        expected = (QUEUED, 1, None, at(2), queue.STALE_ERROR)
+    else:
+        assert (successor.id, successor.attempts) == (job_id, 2)
+        expected = (RUNNING, 2, at(32), at(2), queue.STALE_ERROR)
+    assert (job.status, job.attempts, job.locked_until, job.run_at, job.last_error) == expected
+    assert job.finished_at is None
+    assert report.ran == 0
 
 
 def test_failed_handler_rolls_back_its_own_writes(db):
