@@ -58,12 +58,6 @@ test('после сохранения из брони фокус возвращ�
   await login(page, 'ivanov');
   const data = await currentCards(page);
   const reservation = data.reservations[0], id = reservation.reservation_id;
-  await page.route('**/api/stays/mine/today', route => route.fulfill({ json: data }));
-  await page.route(`**/api/stays/reservations/${id}`, route => {
-    if (route.request().method() !== 'PUT') return route.continue();
-    reservation.note = route.request().postDataJSON().note;
-    return route.fulfill({ json: { ok: true } });
-  });
   await go(page);
   const card = cardFor(page, id);
   const action = card.getByRole('button', { name: 'Открыть бронь' });
@@ -74,6 +68,8 @@ test('после сохранения из брони фокус возвращ�
   await form.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(card).toContainText('Проверено после открытия брони');
   await expect(action).toBeFocused();
+  const lease = await page.request.get(`/api/stays/reservations/${id}/edit-lease`);
+  expect(await lease.json()).toEqual({ editor: null });
 });
 
 async function delayResponse(page, url) {
@@ -129,4 +125,5 @@ test('запоздалая форма брони оставляет палитр
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(palette).not.toHaveAttribute('inert');
   await expect(page.locator('#rf-note')).toHaveCount(0);
+  await expect.poll(async () => (await (await page.request.get(url + '/edit-lease')).json()).editor).toBeNull();
 });
