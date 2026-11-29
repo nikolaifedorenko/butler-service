@@ -1,9 +1,7 @@
 """Закрытие и пересчёт периода — «всё или ничего» по штату.
 
-Период закрывается сразу у всего штата. Раньше «Закрыть месяц» закрывал каждого своей
-транзакцией и пропускал тех, у кого ошибка: месяц оказывался закрыт у части людей, а
-индикатор настроек считал его закрытым. Теперь сначала предпроверка всех; хоть одна
-ошибка — не закрываем никого и отдаём полный список. Выбрать сотрудников нельзя.
+Сначала предпроверка всех, затем единая транзакция. При ошибке на любой стадии
+результаты всего запуска откатываются. Выбрать сотрудников нельзя.
 
 «Штат периода» в тестах — три своих сотрудника (подмена period_employees): тестовая база
 общая на прогон, и сотрудники других тестов заблокировали бы закрытие.
@@ -19,9 +17,11 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.time import local_date
 
@@ -118,6 +118,133 @@ def test_recalculate_all_or_nothing(admin_client, staff):
     assert [e["employee_id"] for e in out["errors"]] == [staff["bad"]]
     revisions = admin_client.get("/api/mgmt", params={**BODY, "employee_id": staff["ok1"]}).json()
     assert revisions["rows"][0]["revision"] == 1               # пересчёта не было
+
+
+@pytest.mark.parametrize("kind", ["close", "recalculate"])
+def test_write_failure_rolls_back_entire_staff(admin_client, staff, db, monkeypatch, kind):
+    from app.core.audit import AuditLog
+    from app.modules.timesheet.adapters.orm import PeriodClosing
+    from app.modules.timesheet.adapters.sql_closings import SqlSettlementStore
+    from tests.period_ops import period_action
+
+    _fill(admin_client, staff["bad"])
+    ids = list(staff.values())
+    if kind == "recalculate":
+        for eid in ids:
+            assert period_action("close", eid, PREV.year, PREV.month)["errors"] == []
+
+    closing_rows = select(PeriodClosing.employee_id, PeriodClosing.revision, PeriodClosing.result,
+                          PeriodClosing.flags, PeriodClosing.closing_bank_minutes, PeriodClosing.deferred_in
+                          ).where(PeriodClosing.period_start == PREV, PeriodClosing.employee_id.in_(ids)
+                                  ).order_by(PeriodClosing.employee_id)
+    action = "period_close" if kind == "close" else "period_recalculate"
+    person_audits = select(AuditLog.id).where(AuditLog.action == action,
+                                             AuditLog.target.in_([f"employee:{eid}" for eid in ids]))
+    before = db.execute(closing_rows).all()
+    audits_before = set(db.scalars(person_audits))
+    real_save = SqlSettlementStore.save_result
+    attempted = []
+
+    def fail_after_second_write(store, employee_id, *args, **kwargs):
+        real_save(store, employee_id, *args, **kwargs)
+        attempted.append(int(employee_id))
+        if int(employee_id) == ids[1]:
+            raise ValueError("Сбой записи результата")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SqlSettlementStore, "save_result", fail_after_second_write)
+        response = admin_client.post(f"/api/mgmt/{kind}", json=BODY)
+    assert response.status_code == 200, response.text
+    assert attempted == ids
+    assert db.execute(closing_rows).all() == before
+    assert set(db.scalars(person_audits)) == audits_before
+    out = response.json()
+    assert out["ok"] is False and out["stage"] == "save" and out["done"] == []
+    assert [error["employee_id"] for error in out["errors"]] == [ids[1]]
+    summaries = db.scalars(select(AuditLog).where(AuditLog.action == action,
+                           AuditLog.target == f"{PREV.year}-{PREV.month:02d}").order_by(AuditLog.id.desc()))
+    assert summaries.first().payload["employees"] == []
+
+    retry = admin_client.post(f"/api/mgmt/{kind}", json=BODY)
+    assert retry.status_code == 200 and retry.json()["ok"], retry.text
+    assert sorted(row["employee_id"] for row in retry.json()["done"]) == sorted(ids)
+    expected_revision = 1 if kind == "close" else 2
+    assert [row.revision for row in db.execute(closing_rows)] == [expected_revision] * len(ids)
+
+
+def test_failed_summary_audit_rolls_back_successful_closings(admin_client, staff, monkeypatch):
+    from app.modules.timesheet.application import mgmt_screen
+
+    _fill(admin_client, staff["bad"])
+    real_audit = mgmt_screen._audit_batch
+
+    def fail_summary(*args, **kwargs):
+        real_audit(*args, **kwargs)
+        raise RuntimeError("Сбой журнала итогов")
+
+    monkeypatch.setattr(mgmt_screen, "_audit_batch", fail_summary)
+    with pytest.raises(RuntimeError, match="Сбой журнала итогов"):
+        admin_client.post("/api/mgmt/close", json=BODY)
+    assert not any(_closed(admin_client, eid) for eid in staff.values())
+
+
+def test_concurrent_close_reuses_committed_results(admin_client, staff, app_stack, monkeypatch):
+    from app.modules.timesheet.application import mgmt_screen
+    from tests.conftest import _login
+
+    _fill(admin_client, staff["bad"])
+    other = _login(app_stack["app"], "admin")
+    gate = Barrier(2)
+    real_check = mgmt_screen.check_close
+
+    def check_in_both_requests(employee_id, *args, **kwargs):
+        view = real_check(employee_id, *args, **kwargs)
+        if int(employee_id) == staff["bad"]:
+            gate.wait(timeout=15)
+        return view
+
+    monkeypatch.setattr(mgmt_screen, "check_close", check_in_both_requests)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(client.post, "/api/mgmt/close", json=BODY) for client in (admin_client, other)]
+        responses = [request.result(timeout=40) for request in requests]
+    assert all(response.status_code == 200 for response in responses)
+    first, second = sorted((response.json() for response in responses), key=lambda out: out["skipped_closed"])
+    assert first["ok"] and first["skipped_closed"] == 0 and len(first["done"]) == 3
+    assert second["ok"] and second["skipped_closed"] == 3 and second["done"] == []
+
+
+def test_close_skips_employee_closed_between_precheck_reads(admin_client, staff, monkeypatch):
+    from app.modules.timesheet.application import mgmt_screen
+    from tests.period_ops import period_action
+
+    _fill(admin_client, staff["bad"])
+    eid = staff["ok1"]
+    real_check = mgmt_screen.check_close
+
+    def another_close_before_validation(employee_id, *args, **kwargs):
+        if int(employee_id) == eid:
+            assert period_action("close", eid, PREV.year, PREV.month)["errors"] == []
+        return real_check(employee_id, *args, **kwargs)
+
+    monkeypatch.setattr(mgmt_screen, "check_close", another_close_before_validation)
+    response = admin_client.post("/api/mgmt/close", json=BODY)
+    assert response.status_code == 200, response.text
+    out = response.json()
+    assert out["ok"] and out["skipped_closed"] == 1
+    assert [row["employee_id"] for row in out["done"]] == [staff["ok2"], staff["bad"]]
+
+
+def test_legacy_employment_dates_are_read_without_creating_history(admin_client, staff, db):
+    from app.modules.people.application import EmploymentPeriod
+
+    _fill(admin_client, staff["bad"])
+    ids = list(staff.values())
+    db.execute(delete(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(ids)))
+    db.commit()
+    response = admin_client.post("/api/mgmt/close", json=BODY)
+    assert response.status_code == 200 and response.json()["ok"], response.text
+    assert len(response.json()["done"]) == len(ids)
+    assert not list(db.scalars(select(EmploymentPeriod.id).where(EmploymentPeriod.employee_id.in_(ids))))
 
 
 def test_employee_ids_are_rejected(admin_client):

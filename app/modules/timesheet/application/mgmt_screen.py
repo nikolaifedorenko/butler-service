@@ -13,7 +13,9 @@ close_period; «Пересчитать» → recalculate (только посл�
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
@@ -29,12 +31,14 @@ from ..domain.settings.types import GRANULARITY_HALF_MONTH
 from ..domain.time.local_midnight import next_midnight
 from ..domain.types.entities import Employment, Period
 from ..domain.types.errors import DomainError
+from ..ports.engine import EnginePorts
 from . import exports
 from .close_period import check_close, close_period
-from .engine_common import emp_brief, engine_ports, now_utc, period_employees
+from .engine_common import emp_brief, engine_ports, lock_employee_inputs, now_utc, period_employees
 from .errors import ApplicationError, PreviousPeriodNotClosedError
 from .months import half_month_period, month_period, period_containing
 from .period_params import ensure_period
+from .period_view import PeriodView
 from .recalculate import check_recalculate, recalculate
 from .texts import error_text
 from .view_period import view_period
@@ -162,67 +166,123 @@ class PeriodAction(BaseModel):
     half: int | None = None
 
 
-def _error_row(emp, exc: Exception) -> dict:
-    return {"employee_id": emp.id, "name": emp.display_name, "error": error_text(exc)}
+@dataclass(frozen=True, slots=True)
+class _PeriodEmployee:
+    id: int
+    name: str
 
 
-def _run_all(db: Session, principal: Principal, payload: PeriodAction, check, action,
-             audit_action: str, *, skip_closed: bool) -> dict:
-    """Предпроверка всех → действие для всех. skip_closed (закрытие): у кого период уже
-    закрыт — пропускаем; так докрывается период, закрытый частично прежними правилами
-    или прерванный сбоем."""
+class _PeriodDone(TypedDict):
+    employee_id: int
+    bank_closed: float
+    deferred: int
+
+
+class _PeriodError(TypedDict):
+    employee_id: int
+    name: str
+    error: str
+
+
+class PeriodActionResult(TypedDict):
+    period: dict[str, str]
+    total: int
+    skipped_closed: int
+    stage: Literal["check", "save"]
+    done: list[_PeriodDone]
+    errors: list[_PeriodError]
+    ok: bool
+
+
+type _PeriodOperation = Callable[[str, Period, dt.datetime, EnginePorts], PeriodView]
+
+
+class _BatchRejected(Exception):
+    """После проверки возникли ошибки записи. Внешняя транзакция откатывается."""
+
+
+def _error_row(emp: _PeriodEmployee, exc: Exception) -> _PeriodError:
+    return {"employee_id": emp.id, "name": emp.name, "error": error_text(exc)}
+
+
+def _audit_batch(db: Session, principal: Principal, action: str, target: str, out: PeriodActionResult) -> None:
+    audit(db, principal, action, target, {"employees": [d["employee_id"] for d in out["done"]],
+                                          "stage": out["stage"], "errors": out["errors"]})
+
+
+def _run_all(db: Session, principal: Principal, payload: PeriodAction, check: _PeriodOperation,
+             action: _PeriodOperation, audit_action: str, *, skip_closed: bool) -> PeriodActionResult:
+    """Предпроверка всех, затем атомарное сохранение результатов всего штата."""
     now, ports, _granularity, period, emps = _context(db, principal, payload.year, payload.month,
                                                       payload.half, None)
-    out: dict[str, Any] = {"period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
-                           "total": len(emps), "skipped_closed": 0, "stage": "check", "done": [], "errors": []}
+    out: PeriodActionResult = {"period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
+                               "total": len(emps), "skipped_closed": 0, "stage": "check",
+                               "done": [], "errors": [], "ok": False}
     todo = []
     for emp in emps:
-        if skip_closed and ports.store.period_state(str(emp.id), period).closed:
+        eid = str(emp.id)
+        if skip_closed and ports.store.period_state(eid, period).closed:
             out["skipped_closed"] += 1
             continue
+        employee = _PeriodEmployee(emp.id, emp.display_name)
         try:
-            check(str(emp.id), period, now, ports)
-            todo.append(emp)
+            check(eid, period, now, ports)
+            todo.append(employee)
         except (DomainError, ApplicationError, ValueError) as exc:
-            out["errors"].append(_error_row(emp, exc))
-    db.rollback()       # предпроверка только читала — снимок сессии не нужен
+            if skip_closed and ports.store.period_state(eid, period).closed:
+                out["skipped_closed"] += 1
+            else:
+                out["errors"].append(_error_row(employee, exc))
+    db.rollback()  # предпроверка только читала
+    target = f"{payload.year}-{payload.month:02d}"
     if not out["errors"]:
-        _save_all(db, principal, period, now, ports, todo, action, audit_action, out)
-    out = {**out, "ok": not out["errors"]}
-    # итог операции — отдельной записью журнала: закрытия сотрудников уже зафиксированы
+        try:
+            with transaction(db):
+                _save_all(db, principal, period, now, engine_ports(db, principal, now), todo, action, audit_action, out,
+                          skip_closed=skip_closed)
+                _audit_batch(db, principal, audit_action, target, out)
+        except _BatchRejected:
+            pass  # ошибка сотрудника уже сохранена в ответе, записи штата откачены
+        else:
+            out["ok"] = True
+            return out
     with transaction(db):
-        audit(db, principal, audit_action, f"{payload.year}-{payload.month:02d}",
-              {"employees": [d["employee_id"] for d in out["done"]], "stage": out["stage"],
-               "errors": out["errors"]})
+        _audit_batch(db, principal, audit_action, target, out)
     return out
 
 
-def _save_all(db: Session, principal: Principal, period: Period, now: dt.datetime, ports, todo: list,
-              action, audit_action: str, out: dict) -> None:
-    """Действие для каждого сотрудника — своей транзакцией (UnitOfWork внутри use case)."""
+def _save_all(db: Session, principal: Principal, period: Period, now: dt.datetime, ports: EnginePorts,
+              todo: list[_PeriodEmployee], action: _PeriodOperation, audit_action: str,
+              out: PeriodActionResult, *, skip_closed: bool) -> None:
+    """Порядок блокировок совпадает с массовыми правками входных данных."""
     out["stage"] = "save"
+    lock_employee_inputs(db, (emp.id for emp in todo))
+    done: list[_PeriodDone] = []
     for emp in todo:
-        # у каждого сотрудника своя транзакция (UnitOfWork внутри use case); запись
-        # аудита кладём в сессию ДО неё — UoW закоммитит её вместе с закрытием (ARCH-01)
+        eid = str(emp.id)
+        try:
+            view = action(eid, period, now, ports)
+        except (DomainError, ApplicationError, ValueError) as exc:
+            if skip_closed and ports.store.period_state(eid, period).closed:
+                out["skipped_closed"] += 1  # другое закрытие завершилось до получения блокировки
+            else:
+                out["errors"].append(_error_row(emp, exc))
+            continue
         audit(db, principal, audit_action, f"employee:{emp.id}",
               {"period": f"{period.start.isoformat()}..{period.end.isoformat()}"})
-        try:
-            view = action(str(emp.id), period, now, ports)
-            out["done"].append({"employee_id": emp.id,
-                                "bank_closed": round(view.settle.bank_closed_minutes / 60, 2),
-                                "deferred": len(view.settle.deferred_blocks)})
-        except (DomainError, ApplicationError, ValueError) as exc:
-            # редкость: правка между предпроверкой и записью; повторное «Закрыть» докроет
-            db.rollback()
-            out["errors"].append(_error_row(emp, exc))
+        done.append({"employee_id": emp.id, "bank_closed": round(view.settle.bank_closed_minutes / 60, 2),
+                     "deferred": len(view.settle.deferred_blocks)})
+    if out["errors"]:
+        raise _BatchRejected
+    out["done"] = done
 
 
-def close(db: Session, principal: Principal, payload: PeriodAction) -> dict:
+def close(db: Session, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
     """Закрыть период у всего штата; у кого он уже закрыт — пропустить."""
     return _run_all(db, principal, payload, check_close, close_period, "period_close", skip_closed=True)
 
 
-def recalc(db: Session, principal: Principal, payload: PeriodAction) -> dict:
+def recalc(db: Session, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
     """Пересчитать последний закрытый период у всего штата."""
     return _run_all(db, principal, payload, check_recalculate, recalculate, "period_recalculate",
                     skip_closed=False)

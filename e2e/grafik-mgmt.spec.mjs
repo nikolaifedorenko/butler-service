@@ -71,8 +71,20 @@ test('Управленческий Табель: таблица, период, �
   // подтверждение закрытия: сервер проверяет всех и возвращает перечень — период не закрывается ни у кого
   await view.locator('#ut-close').click();
   await page.locator('#modal [data-yes]').click();
-  await expect(page.locator('#modal .modal-head h3')).toHaveText('Период не закрыт ни у кого');
+  await expect(page.locator('#modal .modal-head h3')).toHaveText('Проверка выявила ошибки');
   expect(await page.locator('#modal tbody tr[data-emp]').count()).toBeGreaterThan(0);
+  await page.locator('#modal [data-cancel]').click();
+  await expect(page.locator('#modal-backdrop')).toHaveClass(/hidden/);
+  // Сервер откатил сохранение после предпроверки, в том числе результаты уже обработанных сотрудников.
+  await page.route('**/api/mgmt/close', route => route.fulfill({
+    json: { ok: false, stage: 'save', total: 2, skipped_closed: 0, done: [],
+      errors: [{ employee_id: 42, name: 'Тестовый сотрудник', error: 'Сбой записи результата' }] },
+  }));
+  await view.locator('#ut-close').click();
+  await page.locator('#modal [data-yes]').click();
+  await expect(page.locator('#modal .modal-head h3')).toHaveText('Сохранение результатов отменено');
+  await expect(page.getByText('Изменения этого запуска отменены у всех сотрудников.', { exact: false })).toBeVisible();
+  await expect(page.locator('#modal')).toContainText('Сбой записи результата');
   await page.locator('#modal [data-cancel]').click();
   await expect(page.locator('#modal-backdrop')).toHaveClass(/hidden/);
   // листание периода меняет подпись и перерисовывает таблицу

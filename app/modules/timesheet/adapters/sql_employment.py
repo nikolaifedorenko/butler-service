@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.modules.people.application import Employee, EmploymentPeriod, ensure_periods
+from app.modules.people.application import Employee, EmploymentPeriod, legacy_period
 
 from ..domain.types.entities import Employment, Period
 from ._db import emp_pk
@@ -39,7 +39,7 @@ class SqlEmploymentAdapter:
         employee = self.db.get(Employee, emp)
         if employee is None:
             return []
-        return ensure_periods(self.db, employee)
+        return [legacy_period(employee)]
 
     def employment(self, employee_id: str, period: Period) -> Employment:
         emp = emp_pk(employee_id)
