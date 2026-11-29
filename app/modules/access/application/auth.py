@@ -28,7 +28,7 @@ from app.core.security import (
     verify_password,
 )
 from app.core.sessions import open_session, revoke_session, revoke_user_sessions
-from app.core.time import local_date, local_iso, now, to_local
+from app.core.time import local_iso, local_now, now, to_local
 from app.modules.people.application import Employee
 from app.modules.timesheet.application.punch_plan import plan_for_date
 
@@ -150,14 +150,16 @@ def stop_impersonation(db: Session, principal: Principal) -> tuple[Principal, st
 
 def me(db: Session, principal: Principal) -> dict:
     """Текущий пользователь: права, роли, меню и экраны по правам, план на сегодня."""
+    clock = local_now()
     perms = set(principal_permissions(db, principal))
     data = {"user": principal.to_dict(), "auth_context": principal.auth_context,
+            "server_time_local": local_iso(clock),
             "today": None, "permissions": sorted(perms),
             "roles": [{"code": r.code, "title": r.title} for r in roles_catalog(db)],
             "assignable_roles": assignable_roles(db, principal),
             **manifest.ui_for(perms, has_employee=principal.employee is not None)}
     if principal.employee:
-        today = local_date()
+        today = clock.date()
         shift, planned_start, planned_end, _plan_date, parts = plan_for_date(db, principal.employee.id, today)
         data["today"] = {
             "date": today.isoformat(),
