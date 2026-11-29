@@ -256,6 +256,11 @@ def test_r6_fk_are_strings_and_relationships_allowlisted():
         f"список обязан быть пустым): {found_cross}")
 
 
+def test_family_does_not_import_the_public_profile_writer():
+    family = _mod_root("guests") / "application" / "family.py"
+    assert "app.modules.guests.application.guests" not in _imports(family)
+
+
 # ── R4: публичная граница notify сохраняет поверхность бывшей app/notify ─────
 
 def test_notify_public_init_keeps_legacy_surface():
