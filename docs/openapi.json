@@ -6392,6 +6392,21 @@
         "title": "EngineVersionOut",
         "type": "object"
       },
+      "ErrorOut": {
+        "additionalProperties": false,
+        "description": "Сообщение прикладной ошибки.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorOut",
+        "type": "object"
+      },
       "EscortChangedOut": {
         "additionalProperties": false,
         "properties": {
@@ -10039,56 +10054,6 @@
           "text"
         ],
         "title": "HealthCheckOut",
-        "type": "object"
-      },
-      "HealthOut": {
-        "additionalProperties": false,
-        "properties": {
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/HealthCheckOut"
-            },
-            "title": "Checks",
-            "type": "array"
-          },
-          "on": {
-            "title": "On",
-            "type": "string"
-          },
-          "periods": {
-            "$ref": "#/components/schemas/HealthPeriodsOut"
-          },
-          "recent": {
-            "items": {
-              "$ref": "#/components/schemas/HealthRecentOut"
-            },
-            "title": "Recent",
-            "type": "array"
-          },
-          "stats": {
-            "$ref": "#/components/schemas/HealthStatsOut"
-          },
-          "upcoming": {
-            "items": {
-              "$ref": "#/components/schemas/HealthUpcomingOut"
-            },
-            "title": "Upcoming",
-            "type": "array"
-          },
-          "version": {
-            "$ref": "#/components/schemas/HealthVersionOut"
-          }
-        },
-        "required": [
-          "on",
-          "periods",
-          "version",
-          "stats",
-          "checks",
-          "upcoming",
-          "recent"
-        ],
-        "title": "HealthOut",
         "type": "object"
       },
       "HealthPeriodsOut": {
@@ -15995,6 +15960,40 @@
         "title": "ReportsOut",
         "type": "object"
       },
+      "RequestIssue": {
+        "description": "Поля ошибки, которые FastAPI возвращает для некорректного запроса.",
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "loc",
+          "msg"
+        ],
+        "title": "RequestIssue",
+        "type": "object"
+      },
       "ReservationCardOut": {
         "additionalProperties": false,
         "description": "Карточка брони; состав полей по уровню видимости, остальное — как в документе брони.",
@@ -21259,6 +21258,31 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValidationErrorOut": {
+        "additionalProperties": false,
+        "description": "Ответ 422 от прикладного правила или проверки полей запроса.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RequestIssue"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ValidationErrorOut",
+        "type": "object"
+      },
       "VipAddedOut": {
         "additionalProperties": false,
         "properties": {
@@ -21833,6 +21857,50 @@
         "title": "ZonesOut",
         "type": "object"
       },
+      "app__main__HealthOut": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "db": {
+            "title": "Db",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "server_time_local": {
+            "title": "Server Time Local",
+            "type": "string"
+          },
+          "server_time_utc": {
+            "title": "Server Time Utc",
+            "type": "string"
+          },
+          "tz": {
+            "title": "Tz",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "app",
+          "version",
+          "db",
+          "tz",
+          "server_time_local",
+          "server_time_utc"
+        ],
+        "title": "HealthOut",
+        "type": "object"
+      },
       "app__modules__access__application__rights__GroupIn": {
         "properties": {
           "description": {
@@ -22392,6 +22460,56 @@
           "payload"
         ],
         "title": "SettingsIn",
+        "type": "object"
+      },
+      "app__modules__timesheet__interface__schemas__HealthOut": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "on": {
+            "title": "On",
+            "type": "string"
+          },
+          "periods": {
+            "$ref": "#/components/schemas/HealthPeriodsOut"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/HealthRecentOut"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/HealthStatsOut"
+          },
+          "upcoming": {
+            "items": {
+              "$ref": "#/components/schemas/HealthUpcomingOut"
+            },
+            "title": "Upcoming",
+            "type": "array"
+          },
+          "version": {
+            "$ref": "#/components/schemas/HealthVersionOut"
+          }
+        },
+        "required": [
+          "on",
+          "periods",
+          "version",
+          "stats",
+          "checks",
+          "upcoming",
+          "recent"
+        ],
+        "title": "HealthOut",
         "type": "object"
       },
       "app__modules__timesheet__interface__schemas__ModifierOut": {
@@ -25583,7 +25701,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HealthOut"
+                  "$ref": "#/components/schemas/app__modules__timesheet__interface__schemas__HealthOut"
                 }
               }
             },
@@ -26005,10 +26123,22 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/app__main__HealthOut"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__main__HealthOut"
+                }
+              }
+            },
+            "description": "PostgreSQL недоступен"
           }
         },
         "summary": "Health"
@@ -27375,7 +27505,45 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Нет доступа к отчётам"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Отчёт не найден"
           },
           "422": {
             "content": {
@@ -27410,17 +27578,55 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Нет доступа к отчётам"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Отчёт не найден"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Неверный номер отчёта или PDF недоступен"
           }
         },
         "summary": "Export Pdf",
@@ -37313,15 +37519,55 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Изменение запрещено"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Задача недоступна"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Ревизия задачи уже изменилась"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Некорректные поля или данные задачи"
           }
         },
         "summary": "Update Task",
