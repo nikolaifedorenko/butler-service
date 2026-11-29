@@ -1,4 +1,4 @@
-# Правила оповещений Prometheus для «Батлер Сервис» (регламент — docs/10-regulament-operatora.md).
+# Правила оповещений Prometheus для «Батлер Сервис» (регламент — docs/10-operator-runbook.md).
 # Подключите файл в prometheus.yml (rule_files) и задайте имя задачи скрейпера: job="butler" ниже —
 # то имя, под которым вы опрашиваете /metrics приложения (METRICS_ENABLED=1, доступ — только из
 # внутренней сети: nginx /metrics наружу не отдаёт).

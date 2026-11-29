@@ -2,7 +2,7 @@
 
 Референс-стек: **nginx (TLS) → приложение (uvicorn, N воркеров) → PostgreSQL 18**,
 сервис PDF (Gotenberg, внутри сети, порт наружу не публикуется) и ежедневные бэкапы. Локальный запуск и база для тестов — `docker-compose.yml`
-(docs/03-ustanovka.md).
+(docs/03-installation.md).
 
 ## 1. Подготовка
 
