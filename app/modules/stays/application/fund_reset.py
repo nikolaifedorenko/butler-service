@@ -75,6 +75,7 @@ from ..adapters.orm import (
     Occupant,
     Ooo,
     Reservation,
+    ReservationEditLease,
     StayGroup,
     StaysSettings,
 )
@@ -97,6 +98,9 @@ WIPE: tuple[Any, ...] = (CoverageGuest, CoverageLine, Occupant, Companion, Logis
         StayGroup, GuestLink, GuestPref, Guest, BlockNight, Block, Ooo, UnitLineage, UnitStateFlag, UnitState, GroupState,
         CategoryState, FundVersion, UnitFlag, Unit, Category, FundGroup)
 KEEP = (StaysSettings, Label, CustomField, Escort, CategoryKind, VipCode)
+# Временные права вкладок удаляются каскадом с бронями. Их токены не входят
+# в копию Excel, а продление права не отменяет предпросмотр замены фонда.
+DELETE_WITH_BOOKINGS = (ReservationEditLease,)
 
 # что будет удалено (предпросмотр) — тот же словарь служит отпечатком для 409 при повторе
 COUNTED: dict[str, Any] = {"units": Unit, "categories": Category, "groups": FundGroup, "flags": UnitFlag,
