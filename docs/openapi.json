@@ -5076,6 +5076,55 @@
         "title": "DraftUnitIn",
         "type": "object"
       },
+      "EditLeaseGrantedOut": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "EditLeaseGrantedOut",
+        "type": "object"
+      },
+      "EditLeaseIn": {
+        "properties": {
+          "token": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "EditLeaseIn",
+        "type": "object"
+      },
+      "EditLeaseStatusOut": {
+        "additionalProperties": false,
+        "properties": {
+          "editor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Editor"
+          }
+        },
+        "required": [
+          "editor"
+        ],
+        "title": "EditLeaseStatusOut",
+        "type": "object"
+      },
       "EffectiveItemOut": {
         "additionalProperties": false,
         "description": "Пункт итогового чек-листа объекта; id — пункта шаблона зоны или своего, по src.",
@@ -16381,6 +16430,18 @@
             "default": false,
             "title": "Early",
             "type": "boolean"
+          },
+          "edit_token": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edit Token"
           },
           "escort_mode": {
             "default": "rules",
@@ -33350,7 +33411,7 @@
     },
     "/api/stays/fund/reset": {
       "post": {
-        "description": "«Начальная загрузка (заменить всё)». ?preview=1 — что будет удалено и загружено,\nпредупреждения и fingerprint; без него — замена: нужны confirm = «ЗАМЕНИТЬ» (иначе 422) и\nfingerprint предпросмотра (данные изменились — 409). Пока «в эксплуатации» — 409.",
+        "description": "«Начальная загрузка (заменить всё)». ?preview=1 — что будет удалено и загружено,\nпредупреждения и fingerprint; без него — замена: нужны confirm = «ЗАМЕНИТЬ» (иначе 422) и\nfingerprint предпросмотра (данные, файл или план изменились — 409). Пока «в эксплуатации» — 409.",
         "operationId": "reset_fund_api_stays_fund_reset_post",
         "parameters": [
           {
@@ -35727,6 +35788,188 @@
           }
         },
         "summary": "Cohabit",
+        "tags": [
+          "stays"
+        ]
+      }
+    },
+    "/api/stays/reservations/{rid}/edit-lease": {
+      "delete": {
+        "operationId": "finish_edit_api_stays_reservations__rid__edit_lease_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "title": "Rid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditLeaseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Finish Edit",
+        "tags": [
+          "stays"
+        ]
+      },
+      "get": {
+        "operationId": "reservation_editor_api_stays_reservations__rid__edit_lease_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "title": "Rid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditLeaseStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reservation Editor",
+        "tags": [
+          "stays"
+        ]
+      },
+      "post": {
+        "operationId": "start_edit_api_stays_reservations__rid__edit_lease_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "title": "Rid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditLeaseGrantedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Edit",
+        "tags": [
+          "stays"
+        ]
+      },
+      "put": {
+        "operationId": "renew_edit_api_stays_reservations__rid__edit_lease_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "title": "Rid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditLeaseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Edit",
         "tags": [
           "stays"
         ]

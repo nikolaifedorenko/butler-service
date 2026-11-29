@@ -30,7 +30,7 @@ from app.core.permissions import has_perm, principal_permissions
 from app.core.time import local_iso, local_now
 from app.modules.people.application import Employee
 
-from ..adapters.orm import Car, CarHistory, CarLocation
+from ..adapters.orm import Car, CarHistory, CarLocation, CarNightCheck
 
 STATUS_TITLES = {
     "free": "свободен",
@@ -587,16 +587,21 @@ def car_history(db: Session, car_id: int, limit: int = 200) -> list[dict]:
 
 # ────────────────────── обход электрокаров внутри ночного отчёта ──────────────────────
 
+def _night_checks(report_id: int):
+    # У старых отчётов могут быть дубли. Текущая отметка — последняя по времени и id.
+    return (select(CarNightCheck).where(CarNightCheck.report_id == report_id)
+            .order_by(CarNightCheck.checked_at.desc(), CarNightCheck.id.desc()))
+
+
 def night_cars_state(db: Session, report) -> dict:
     """Состояние шага «Проверка электрокаров»: какие кары уже проверены в эту смену.
 
     В обход попадают ВСЕ активные кары; батлер отмечает только те, что смог взять
     (т.е. свободные на момент проверки). Отметка фиксирует фактическое время — если
     кар возьмут после проверки, супервайзер увидит это (taken_after_check)."""
-    from ..adapters.orm import CarNightCheck
-
-    checked = {c.car_id: c for c in db.scalars(
-        select(CarNightCheck).where(CarNightCheck.report_id == report.id))}
+    checked: dict[int, CarNightCheck] = {}
+    for check in db.scalars(_night_checks(report.id)):
+        checked.setdefault(check.car_id, check)
     pmap = photos_of(db, "car_check", [c.id for c in checked.values()])
     out = []
     for car in db.scalars(select(Car).where(Car.active.is_(True)).order_by(Car.number)):
@@ -644,15 +649,14 @@ def check_car_night(db: Session, report, car: Car, principal, *, found: bool, lo
     `photo_refs` — снимки с телефона (как в окне возврата кара): оригиналы
     сохраняются в хранилище фото с kind="car_check" и привязываются к отметке.
     Отметка одна на смену, поэтому повторное сохранение добавляет новый снимок
-    к прежним (старые можно удалить крестиком в окне отметки)."""
-    from ..adapters.orm import CarNightCheck
-
+    к прежним (старые можно удалить крестиком в окне отметки).
+    Вызывается под замком отчёта, чтобы первая отметка создалась только один раз."""
     if report.status == "closed":
         raise CarOpError("Смена закрыта — правки недоступны")
     if not car.active:
         raise CarOpError("Кар отключён — отмечать нельзя")
-    ch = db.scalar(select(CarNightCheck).where(CarNightCheck.report_id == report.id,
-                                               CarNightCheck.car_id == car.id))
+    ch = db.scalar(_night_checks(report.id).where(CarNightCheck.car_id == car.id)
+                   .limit(1).execution_options(populate_existing=True))
     if ch is None:
         ch = CarNightCheck(report_id=report.id, car_id=car.id, car_number=car.number)
         db.add(ch)

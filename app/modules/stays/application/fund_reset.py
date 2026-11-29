@@ -14,6 +14,7 @@ import json
 import os
 import re
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.media import BASE_DIR
-from app.core.time import local_date, local_iso, local_now
+from app.core.time import local_date, local_now
 from app.modules.exchange.application.tables import Sheet, write_xlsx
 from app.modules.fund.application import fund_drafts
 from app.modules.fund.application.catalog import (
@@ -98,7 +99,7 @@ WIPE: tuple[Any, ...] = (CoverageGuest, CoverageLine, Occupant, Companion, Logis
         CategoryState, FundVersion, UnitFlag, Unit, Category, FundGroup)
 KEEP = (StaysSettings, Label, CustomField, Escort, CategoryKind, VipCode)
 
-# что будет удалено (предпросмотр) — тот же словарь служит отпечатком для 409 при повторе
+# Счётчики удаляемых записей для предпросмотра и результата замены.
 COUNTED: dict[str, Any] = {"units": Unit, "categories": Category, "groups": FundGroup, "flags": UnitFlag,
            "versions": FundVersion, "reservations": Reservation, "guests": Guest,
            "coverage": CoverageLine, "ooo": Ooo, "blocks": Block}
@@ -109,18 +110,28 @@ def reset_counts(db: Session) -> dict[str, int]:
 
 
 def reset_state(db: Session) -> dict:
-    """Отпечаток данных для подтверждения: счётчики и монотонные метки — наибольшие id таблиц
-    шахматки и время последней версии фонда. Счётчики одни не отличили бы повторную загрузку
-    файла того же размера; id и время после каждой замены только растут."""
-    max_ids = {m.__tablename__: db.scalar(select(func.max(m.id)))
-               for m in WIPE if "id" in m.__table__.c and m.__table__.c.id.primary_key}
-    last = db.execute(select(func.max(FundVersion.created_at), func.max(FundVersion.published_at))).one()
-    return {"counts": reset_counts(db), "max_ids": max_ids,
-            "versions_at": [local_iso(x, "auto") for x in last]}
+    """Отпечаток всех удаляемых строк и справочника, от которого зависит план загрузки."""
+    digest = sha256()
+    for model in (*WIPE, CategoryKind):
+        table = model.__table__
+        digest.update(_canonical_json([table.name, list(table.columns.keys())]) + b"\n")
+        rows = select(*table.columns).order_by(*table.primary_key.columns)
+        for row in db.execute(rows.execution_options(yield_per=1000)):
+            digest.update(_canonical_json(list(row)) + b"\n")
+    return {"counts": reset_counts(db), "data_sha256": digest.hexdigest()}
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
 
 
 def fingerprint(state: dict) -> str:
-    return json.dumps(state, sort_keys=True, separators=(",", ":"), default=str)
+    return _canonical_json(state).decode("utf-8")
+
+
+def _confirmation_state(state: dict, workbook_sha256: str, plan: dict) -> dict:
+    review = sha256(_canonical_json([state, workbook_sha256, plan]))
+    return {"counts": state["counts"], "workbook_sha256": workbook_sha256, "review_sha256": review.hexdigest()}
 
 
 def parse_fingerprint(s: str) -> dict:
@@ -239,15 +250,16 @@ def _not_in_production(db: Session) -> None:
         raise FundConflict("Шахматка в эксплуатации — начальная загрузка недоступна")
 
 
-def preview(db: Session, parsed: ParsedFund) -> dict:
+def preview(db: Session, parsed: ParsedFund, workbook: bytes) -> dict:
     """Что удалит и загрузит начальная загрузка; fingerprint — для подтверждения."""
+    lock_module(db)
     _not_in_production(db)
     plan, errors = plan_load(parsed, list(db.scalars(select(CategoryKind))))
     if errors:
         raise FundFileError(errors)
     state = reset_state(db)
     return {"counts": state["counts"], "will_load": _will_load(plan), "warnings": _warnings(parsed),
-            "fingerprint": fingerprint(state)}
+            "fingerprint": fingerprint(_confirmation_state(state, sha256(workbook).hexdigest(), plan))}
 
 
 # ── копия ──────────────────────────────────────────────────────────────────
@@ -422,21 +434,24 @@ def _release_ids(db: Session, rows: list) -> None:
 
 
 def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dict, *,
-                 confirm: str, filename: str = "") -> dict:
-    """«Начальная загрузка (заменить всё)». Под замком модуля: 409 — в эксплуатации или данные
-    изменились после предпросмотра (expected_state ≠ reset_state); 422 — нет слова
-    подтверждения или ошибка в файле. Затем копия, удаление, исходная версия из файла,
-    распределение (броней нет — шахматка пустая) и аудит stays_reset."""
+                 confirm: str, workbook: bytes, filename: str = "") -> dict:
+    """«Начальная загрузка (заменить всё)». Под замком модуля: 409 — в эксплуатации или
+    данные, файл либо план изменились после предпросмотра; 422 — нет слова подтверждения
+    или ошибка в файле. Затем копия, удаление, загрузка исходной версии и аудит stays_reset."""
     lock_module(db)
     _not_in_production(db)
     if confirm != CONFIRM_WORD:
         raise FundError(f"Для замены введите слово «{CONFIRM_WORD}»")
-    state = reset_state(db)
-    if json.loads(fingerprint(state)) != expected_state:
-        raise FundConflict("Данные шахматки изменились после предпросмотра — повторите предпросмотр")
+    workbook_sha256 = sha256(workbook).hexdigest()
     plan, errors = plan_load(parsed, list(db.scalars(select(CategoryKind))))
     if errors:
+        if expected_state.get("workbook_sha256") == workbook_sha256:
+            # Тот же файл успешно прошёл проверку, но план больше не применим.
+            raise FundConflict("План загрузки изменился после предпросмотра — повторите предпросмотр")
         raise FundFileError(errors)
+    state = reset_state(db)
+    if _confirmation_state(state, workbook_sha256, plan) != expected_state:
+        raise FundConflict("Данные шахматки, файл или план изменились после предпросмотра — повторите предпросмотр")
     counts = state["counts"]
     path = backup_module(db)
     maxima = {m: db.scalar(select(func.max(m.id))) for m in _FILE_IDS}

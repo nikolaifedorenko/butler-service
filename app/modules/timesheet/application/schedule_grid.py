@@ -140,10 +140,16 @@ def _position_rank(position: Optional[str]) -> int:
     return 0 if position and "старш" in position.lower() else 1
 
 
-def visible_employees(db: Session, first: dt.date,
-                       last: dt.date) -> tuple[list[Employee], dict[int, list]]:
+def visible_employees(db: Session, first: dt.date, last: dt.date,
+                      ids: set[int] | None = None, *, for_update: bool = False
+                      ) -> tuple[list[Employee], dict[int, list]]:
     """Сотрудники месяца + их периоды работы (батч, без N+1)."""
-    candidates = db.scalars(select(Employee).where(Employee.deleted_at.is_(None))).all()
+    q = select(Employee).where(Employee.deleted_at.is_(None))
+    if ids is not None:
+        q = q.where(Employee.id.in_(ids))
+    if for_update:
+        q = q.order_by(Employee.id).with_for_update().execution_options(populate_existing=True)
+    candidates = db.scalars(q).all()
     all_periods = db.scalars(select(EmploymentPeriod).where(
         EmploymentPeriod.employee_id.in_([e.id for e in candidates]))).all() if candidates else []
     per_emp: dict[int, list] = {}

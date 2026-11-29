@@ -25,6 +25,7 @@ const AUTH_EVENT_KEY = 'butler.auth-context.v1';
 const SESSION_CHANGES = new Set(['/api/auth/login', '/api/auth/logout', '/api/auth/change-password',
   '/api/auth/impersonate', '/api/auth/impersonate/stop']);
 const authListeners = new Set();
+const beforeAuthChangeListeners = new Set();
 const rejectionListeners = new Set();
 const pendingIssuers = new Set();
 
@@ -104,6 +105,11 @@ export function requireAuthOwnership(started = auth) {
 export function subscribeAuthContext(listener) {
   authListeners.add(listener);
   return () => authListeners.delete(listener);
+}
+
+export function subscribeBeforeAuthChange(listener) {
+  beforeAuthChangeListeners.add(listener);
+  return () => beforeAuthChangeListeners.delete(listener);
 }
 
 export function subscribeSessionRejection(listener) {
@@ -318,6 +324,7 @@ export async function api(path, opts = {}) {
   const bootRead = method === 'GET' && opts.allow401 && (path === '/api/auth/me' || path === '/api/health');
   if (started.context || !(bootRead || method === 'POST' && path === '/api/auth/login')) requireAuthOwnership(started);
   const init = { method: opts.method || 'GET', credentials: 'same-origin', headers: {} };
+  if (opts.keepalive) init.keepalive = true;
   if (opts.body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opts.body);
@@ -337,6 +344,10 @@ export async function api(path, opts = {}) {
   }
   const finishIssuer = () => { if (pendingIssuers.delete(issuer)) settle(); };
   try {
+    if (issuer && beforeAuthChangeListeners.size) {
+      await Promise.allSettled([...beforeAuthChangeListeners].map(listener => listener()));
+      requireAuthOwnership(started);
+    }
     let res;
     try {
       res = await fetch(path, init);
@@ -549,10 +560,19 @@ function overlayFocusReturn(preventScroll = false, findTarget = null) {
   return restore;
 }
 
-export function openModal({ title, subtitle, body, footer, wide = false, onMount, background = null, returnFocusTo = null }) {
+let modalOnClose;
+function disposeModal() {
+  const onClose = modalOnClose;
+  modalOnClose = undefined;
+  onClose?.();
+}
+
+export function openModal({ title, subtitle, body, footer, wide = false, onMount, onClose, background = null, returnFocusTo = null }) {
   if (!state.user) return;
   const returnFocus = overlayFocusReturn(!!background, returnFocusTo);
   const m = $('#modal');
+  disposeModal();
+  modalOnClose = onClose;
   m.className = 'modal' + (wide ? ' wide' : '');
   m.replaceChildren();                       // каждое окно — новое дерево, без остатков прежнего
   const root = document.createElement('div');
@@ -576,6 +596,7 @@ export function openModal({ title, subtitle, body, footer, wide = false, onMount
   return m;
 }
 export function closeModal() {
+  disposeModal();
   $('#modal-backdrop').classList.add('hidden');
   $('#modal').replaceChildren();
   removeOverlay('modal');

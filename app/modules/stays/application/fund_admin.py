@@ -21,23 +21,23 @@ from .previewed import discarded
 
 
 def reset_preview(db: Session, data: bytes) -> dict:
-    """Что будет удалено и загружено, предупреждения и отпечаток данных; ничего не меняет."""
+    """Что будет удалено и загружено, предупреждения и отпечаток данных, файла и плана; ничего не меняет."""
     parsed, errors = fx.parse_fund(data)
     if parsed is None:
         raise fd.FundFileError(errors)
-    return discarded(db, lambda: fr.preview(db, parsed))
+    return discarded(db, lambda: fr.preview(db, parsed, data))
 
 
 @transactional
 def reset(db: Session, principal: Principal, data: bytes, filename: str | None, confirm: str,
           fingerprint: str) -> dict:
-    """Замена: нужны ``confirm`` = «ЗАМЕНИТЬ» (иначе 422) и отпечаток предпросмотра (данные
+    """Замена: нужны ``confirm`` = «ЗАМЕНИТЬ» (иначе 422) и отпечаток предпросмотра (данные, файл или план
     изменились — 409). Пока «в эксплуатации» — 409. Ответ — имя копии и адрес её скачивания."""
     parsed, errors = fx.parse_fund(data)
     if parsed is None:
         raise fd.FundFileError(errors)
     out = fr.initial_load(db, parsed, principal, fr.parse_fingerprint(fingerprint),
-                          confirm=confirm, filename=filename or "")
+                          confirm=confirm, workbook=data, filename=filename or "")
     return {**out, "backup_url": f"/api/stays/fund/backups/{out['backup']}"}
 
 

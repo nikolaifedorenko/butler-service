@@ -31,7 +31,6 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.db import lock_employee
 from app.core.time import now
 from app.modules.people.application import Employee, employed_on, periods_of
 
@@ -39,6 +38,7 @@ from ..adapters.orm import TabelDay
 from ..adapters.sql_settings import SqlSettingsAdapter
 from ..domain.settings.types import Settings
 from .base_schedule import BlockIndex, load_base_config, pattern_for_date, working_flag
+from .engine_common import lock_employee_inputs
 from .months import month_period
 
 OFF_CODE = "В"
@@ -84,6 +84,7 @@ def fill_timesheet_from_cycles(db: Session, employees: list[Employee], first: dt
                                last: dt.date, st: Settings | None = None,
                                overwrite: bool = False,
                                actor_id: Optional[int] = None) -> dict:
+    lock_employee_inputs(db, (e.id for e in employees))
     st = st or SqlSettingsAdapter(db).load(month_period(first.year, first.month))
     cfg = load_base_config(db)
     index = BlockIndex.load(db, [e.id for e in employees])
@@ -93,9 +94,7 @@ def fill_timesheet_from_cycles(db: Session, employees: list[Employee], first: dt
         TabelDay.date <= last))} if employees else {}
     written, skipped, warnings = 0, 0, []
 
-    # по возрастанию id — один порядок блокировок у всех массовых записей (без взаимных)
     for emp in sorted(employees, key=lambda e: e.id):
-        lock_employee(db, emp.id)        # Табель — вход закрытия периода (TOCTOU)
         day = first
         while day <= last:
             if not employed_on(periods.get(emp.id, []), day):

@@ -24,7 +24,7 @@ import datetime as dt
 from typing import Any, Optional
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.media import photos_of
 from app.core.time import TZ, local_iso, local_now, to_local
@@ -192,6 +192,14 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> O
     return report
 
 
+def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> Optional[NightReport]:
+    """Взять общий замок операций смены до commit и перечитать состояние отчёта."""
+    options = (selectinload(NightReport.areas).selectinload(NightAreaSection.items),) if with_areas else ()
+    # FOR NO KEY UPDATE сериализует правки, оставляя доступными проверки внешних ключей.
+    return db.get(NightReport, report_id, options=options, populate_existing=True,
+                  with_for_update={"key_share": True})
+
+
 # sync_reports() — обслуживание раздела: раньше он выполнялся прямо в GET /today и
 # GET /reports (на каждый тик поллинга), теперь GET-запросы
 # читают базу без побочных записей, а синхронизация работает:
@@ -230,13 +238,16 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
                 created.append(d.isoformat())
         d += dt.timedelta(days=1)
     now = local_now()
-    for rep in db.scalars(select(NightReport).where(NightReport.status == "open")):
-        if rep.reopened_at is not None:
-            continue            # переоткрыт вручную — автозакрытие выключено
-        if now >= close_deadline(rep.date):
+    candidates = db.execute(select(NightReport.id, NightReport.date)
+                            .where(NightReport.status == "open", NightReport.reopened_at.is_(None))
+                            .order_by(NightReport.id))
+    due = [report_id for report_id, date in candidates if now >= close_deadline(date)]
+    for report_id in due:
+        rep = lock_report(db, report_id, with_areas=True)
+        if rep is not None and rep.status == "open" and rep.reopened_at is None:
             finalize_report(rep)
             closed.append(rep.date.isoformat())
-    if created or closed:
+    if created or due:
         db.commit()
     _last_sync["ts"] = now_ts
     return {"created": created, "closed": closed}
@@ -522,16 +533,19 @@ def photo_delete_blocker(db: Session, photo) -> Optional[str]:
     сначала переоткрыть отчёт; фото закрытой области — сначала взять её в работу.
     None — удалять можно (core/media.delete_photo)."""
     report_id = None
+    sec = None
     if photo.kind == "night_item":
         item = db.get(NightCheckItem, photo.ref_id)
         sec = db.get(NightAreaSection, item.section_id) if item else None
         report_id = sec.report_id if sec else None
-        if sec is not None and sec.status == "done":
-            return f"Область «{sec.name}» закрыта — переоткройте её, чтобы удалить фото"
     elif photo.kind == "car_check":
         check = db.get(CarNightCheck, photo.ref_id)
         report_id = check.report_id if check else None
-    rep = db.get(NightReport, report_id) if report_id else None
+    rep = lock_report(db, report_id) if report_id is not None else None
+    if sec is not None:
+        sec = db.get(NightAreaSection, sec.id, populate_existing=True)
+        if sec is not None and sec.status == "done":
+            return f"Область «{sec.name}» закрыта — переоткройте её, чтобы удалить фото"
     if rep is not None and rep.status == "closed":
         return f"Отчёт за {rep.date:%d.%m.%Y} закрыт — переоткройте его, чтобы удалить фото"
     return None
