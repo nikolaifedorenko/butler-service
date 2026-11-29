@@ -1560,8 +1560,10 @@ test.describe('review regressions', () => {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     release.resolve();
     await second.promise;
+    // Independent session reconciliation reloads the page after the stale print frame is retired.
+    const reloaded = page.waitForEvent('load');
     try { await expect(frames(page)).toHaveCount(1); } finally { decline.resolve(); }
-    await expect(frames(page)).toHaveCount(0);
+    await Promise.all([expect(frames(page)).toHaveCount(0), reloaded]);
   });
 
   test('a common 401 releases local jobs while checking whether the cookie is still valid', async ({ page, context }) => {
