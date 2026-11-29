@@ -54,11 +54,16 @@ def create_guest(payload: GuestIn, principal: Principal = Depends(require_perm("
     return guest_edit.create(db, principal, payload)
 
 
-@router.put("/guests/{gid}", response_model=GuestUpdatedOut)
+@router.put("/guests/{gid}", response_model=GuestUpdatedOut,
+            responses={409: {"description": "Профиль гостя изменился или правка требует права на овербукинг"}})
 def update_guest(gid: int, payload: GuestUpdateIn, preview_flag: bool = PREVIEW,
                  principal: Principal = Depends(require_perm("stays.edit", "stays.mine_guest_edit")),
                  db: Session = Depends(get_db)):
-    """Правка профиля; смена кода переходит в текущие и будущие брони, где гость главный."""
+    """Обновляет переданные поля профиля. Пустые коллекции очищают соответствующие поля.
+
+    Передавайте revision из карточки. Если профиль изменился, сервер вернёт 409.
+    Смена VIP-кода переходит в текущие и будущие брони, где гость главный.
+    """
     return guest_edit.update(db, principal, gid, payload, preview_only=preview_flag, duty=TimesheetDuty(db))
 
 

@@ -21,6 +21,15 @@ class FundConflict(FundError):
     status_code = 409
 
 
+class StaleFundDraft(FundConflict):
+    def __init__(self) -> None:
+        super().__init__("Черновик изменился или закрыт. Откройте актуальный черновик и проверьте свои изменения.")
+
+    @property
+    def detail(self) -> dict:
+        return {"message": self.message, "code": "stale_fund_draft"}
+
+
 def plain(v: Any) -> Any:
     return float(v) if isinstance(v, Decimal) else v
 

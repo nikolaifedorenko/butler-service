@@ -7,7 +7,6 @@
 """
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
@@ -50,7 +49,7 @@ def discarded[T](db: Session, action: Callable[[], T]) -> T:
 
 
 def run_previewed(db: Session, operation: Callable[[], Any], *, preview_only: bool, may_overbook: bool,
-                  window: tuple[dt.date, dt.date] | None = None, duty: DutyPort | None = None) -> dict:
+                  window: preview.WindowInput | None = None, duty: DutyPort | None = None) -> dict:
     """``{"preview", "result", "diff", "overbook_refused"}`` (последнее — ``None``, если отказа нет). ``operation`` пишет и журнал
     аудита и возвращает сериализованный результат."""
     refused: str | None = None

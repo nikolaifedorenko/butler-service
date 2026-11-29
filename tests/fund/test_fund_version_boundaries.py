@@ -10,15 +10,16 @@ from tests.stays.helpers import API, create_res, make_category, make_guest
 def _version(setup_client, valid_from: str, *edits) -> None:
     r = setup_client.post(f"{API}/fund/draft", json={"valid_from": valid_from})
     assert r.status_code == 200, r.text
+    draft_id = r.json()["id"]
     rev = r.json()["rev"]
     for method, path, body in edits:
         if method == "DELETE":
-            resp = setup_client.delete(f"{API}/fund/draft/{path}", params={"rev": rev})
+            resp = setup_client.delete(f"{API}/fund/draft/{path}", params={"draft_id": draft_id, "rev": rev})
         else:
-            resp = setup_client.request(method, f"{API}/fund/draft/{path}", json={"rev": rev, **body})
+            resp = setup_client.request(method, f"{API}/fund/draft/{path}", json={"draft_id": draft_id, "rev": rev, **body})
         assert resp.status_code == 200, resp.text
         rev = resp.json()["rev"]
-    resp = setup_client.post(f"{API}/fund/draft/publish", json={"rev": rev})
+    resp = setup_client.post(f"{API}/fund/draft/publish", json={"draft_id": draft_id, "rev": rev})
     assert resp.status_code == 200, resp.text
 
 

@@ -10,4 +10,5 @@ from . import reservations
 
 
 def card(db: Session, g: Guest) -> dict:
-    return {**guests.guest_dict(g), **reservations.guest_profile_extra(db, g), "links": guests.links_of(db, g.id)}
+    return {**guests.guest_dict(g, with_revision=True), **reservations.guest_profile_extra(db, g),
+            "links": guests.links_of(db, g.id)}

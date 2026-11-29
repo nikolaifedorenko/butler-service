@@ -4796,6 +4796,11 @@
             "title": "Code",
             "type": "string"
           },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "escorted": {
             "default": false,
             "title": "Escorted",
@@ -4806,6 +4811,7 @@
             "type": "integer"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -4830,11 +4836,12 @@
           }
         },
         "required": [
+          "draft_id",
+          "rev",
           "code",
           "title",
           "kind_id",
-          "weight",
-          "rev"
+          "weight"
         ],
         "title": "DraftCategoryIn",
         "type": "object"
@@ -4867,6 +4874,11 @@
       },
       "DraftGroupIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "escorted": {
             "default": false,
             "title": "Escorted",
@@ -4884,6 +4896,7 @@
             "title": "Parent Id"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -4902,6 +4915,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "title"
         ],
@@ -4930,7 +4944,13 @@
       },
       "DraftMoveIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -4941,6 +4961,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "valid_from"
         ],
@@ -5060,6 +5081,11 @@
             "title": "Category Id",
             "type": "integer"
           },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "flags": {
             "default": [],
             "items": {
@@ -5092,14 +5118,16 @@
             "type": "string"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           }
         },
         "required": [
+          "draft_id",
+          "rev",
           "label",
-          "category_id",
-          "rev"
+          "category_id"
         ],
         "title": "DraftUnitIn",
         "type": "object"
@@ -6364,6 +6392,21 @@
         "title": "EngineVersionOut",
         "type": "object"
       },
+      "ErrorOut": {
+        "additionalProperties": false,
+        "description": "Сообщение прикладной ошибки.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorOut",
+        "type": "object"
+      },
       "EscortChangedOut": {
         "additionalProperties": false,
         "properties": {
@@ -7560,11 +7603,17 @@
       },
       "FlagValueIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "flag_id": {
             "title": "Flag Id",
             "type": "integer"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -7582,6 +7631,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "flag_id",
           "unit_ids",
@@ -8749,6 +8799,10 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "special": {
             "title": "Special",
             "type": "boolean"
@@ -8784,6 +8838,7 @@
         },
         "required": [
           "id",
+          "revision",
           "last_name",
           "first_name",
           "middle_name",
@@ -9091,6 +9146,10 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "special": {
             "title": "Special",
             "type": "boolean"
@@ -9133,6 +9192,7 @@
         },
         "required": [
           "id",
+          "revision",
           "last_name",
           "first_name",
           "middle_name",
@@ -9747,7 +9807,7 @@
         "type": "object"
       },
       "GuestUpdateIn": {
-        "description": "Правка профиля: сменился код — update_reservations переносит его в текущие и будущие\nброни, где гость главный (§3.1); по умолчанию — да.",
+        "description": "Правка переданных полей профиля. Редакция защищает изменения из открытой формы.",
         "properties": {
           "birth_date": {
             "anyOf": [
@@ -9821,6 +9881,18 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
           "special": {
             "default": false,
             "title": "Special",
@@ -9851,9 +9923,6 @@
             "title": "Vip Code Id"
           }
         },
-        "required": [
-          "last_name"
-        ],
         "title": "GuestUpdateIn",
         "type": "object"
       },
@@ -10004,56 +10073,6 @@
           "text"
         ],
         "title": "HealthCheckOut",
-        "type": "object"
-      },
-      "HealthOut": {
-        "additionalProperties": false,
-        "properties": {
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/HealthCheckOut"
-            },
-            "title": "Checks",
-            "type": "array"
-          },
-          "on": {
-            "title": "On",
-            "type": "string"
-          },
-          "periods": {
-            "$ref": "#/components/schemas/HealthPeriodsOut"
-          },
-          "recent": {
-            "items": {
-              "$ref": "#/components/schemas/HealthRecentOut"
-            },
-            "title": "Recent",
-            "type": "array"
-          },
-          "stats": {
-            "$ref": "#/components/schemas/HealthStatsOut"
-          },
-          "upcoming": {
-            "items": {
-              "$ref": "#/components/schemas/HealthUpcomingOut"
-            },
-            "title": "Upcoming",
-            "type": "array"
-          },
-          "version": {
-            "$ref": "#/components/schemas/HealthVersionOut"
-          }
-        },
-        "required": [
-          "on",
-          "periods",
-          "version",
-          "stats",
-          "checks",
-          "upcoming",
-          "recent"
-        ],
-        "title": "HealthOut",
         "type": "object"
       },
       "HealthPeriodsOut": {
@@ -12396,6 +12415,10 @@
             "title": "Preferences",
             "type": "object"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
           "special": {
             "title": "Special",
             "type": "boolean"
@@ -12431,6 +12454,7 @@
         },
         "required": [
           "id",
+          "revision",
           "last_name",
           "first_name",
           "middle_name",
@@ -14710,12 +14734,18 @@
       },
       "PublishIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "propagate": {
             "default": true,
             "title": "Propagate",
             "type": "boolean"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -14730,6 +14760,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev"
         ],
         "title": "PublishIn",
@@ -15951,6 +15982,40 @@
           "reports"
         ],
         "title": "ReportsOut",
+        "type": "object"
+      },
+      "RequestIssue": {
+        "description": "Поля ошибки, которые FastAPI возвращает для некорректного запроса.",
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "loc",
+          "msg"
+        ],
+        "title": "RequestIssue",
         "type": "object"
       },
       "ReservationCardOut": {
@@ -19029,6 +19094,11 @@
       },
       "SplitIn": {
         "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "parts": {
             "items": {
               "$ref": "#/components/schemas/PartIn"
@@ -19039,11 +19109,13 @@
             "type": "array"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "parts"
         ],
@@ -21210,6 +21282,31 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValidationErrorOut": {
+        "additionalProperties": false,
+        "description": "Ответ 422 от прикладного правила или проверки полей запроса.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RequestIssue"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ValidationErrorOut",
+        "type": "object"
+      },
       "VipAddedOut": {
         "additionalProperties": false,
         "properties": {
@@ -21784,6 +21881,50 @@
         "title": "ZonesOut",
         "type": "object"
       },
+      "app__main__HealthOut": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "db": {
+            "title": "Db",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "server_time_local": {
+            "title": "Server Time Local",
+            "type": "string"
+          },
+          "server_time_utc": {
+            "title": "Server Time Utc",
+            "type": "string"
+          },
+          "tz": {
+            "title": "Tz",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "app",
+          "version",
+          "db",
+          "tz",
+          "server_time_local",
+          "server_time_utc"
+        ],
+        "title": "HealthOut",
+        "type": "object"
+      },
       "app__modules__access__application__rights__GroupIn": {
         "properties": {
           "description": {
@@ -21883,6 +22024,11 @@
             ],
             "title": "Category Id"
           },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
           "floor": {
             "default": "",
             "maxLength": 8,
@@ -21907,6 +22053,7 @@
             "type": "string"
           },
           "rev": {
+            "exclusiveMinimum": 0.0,
             "title": "Rev",
             "type": "integer"
           },
@@ -21921,6 +22068,7 @@
           }
         },
         "required": [
+          "draft_id",
           "rev",
           "unit_ids",
           "label"
@@ -22336,6 +22484,56 @@
           "payload"
         ],
         "title": "SettingsIn",
+        "type": "object"
+      },
+      "app__modules__timesheet__interface__schemas__HealthOut": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "on": {
+            "title": "On",
+            "type": "string"
+          },
+          "periods": {
+            "$ref": "#/components/schemas/HealthPeriodsOut"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/HealthRecentOut"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/HealthStatsOut"
+          },
+          "upcoming": {
+            "items": {
+              "$ref": "#/components/schemas/HealthUpcomingOut"
+            },
+            "title": "Upcoming",
+            "type": "array"
+          },
+          "version": {
+            "$ref": "#/components/schemas/HealthVersionOut"
+          }
+        },
+        "required": [
+          "on",
+          "periods",
+          "version",
+          "stats",
+          "checks",
+          "upcoming",
+          "recent"
+        ],
+        "title": "HealthOut",
         "type": "object"
       },
       "app__modules__timesheet__interface__schemas__ModifierOut": {
@@ -25527,7 +25725,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HealthOut"
+                  "$ref": "#/components/schemas/app__modules__timesheet__interface__schemas__HealthOut"
                 }
               }
             },
@@ -25949,10 +26147,22 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/app__main__HealthOut"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__main__HealthOut"
+                }
+              }
+            },
+            "description": "PostgreSQL недоступен"
           }
         },
         "summary": "Health"
@@ -27319,7 +27529,45 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Нет доступа к отчётам"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Отчёт не найден"
           },
           "422": {
             "content": {
@@ -27354,17 +27602,55 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Нет доступа к отчётам"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Отчёт не найден"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Неверный номер отчёта или PDF недоступен"
           }
         },
         "summary": "Export Pdf",
@@ -32458,9 +32744,20 @@
           },
           {
             "in": "query",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Draft Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
               "title": "Rev",
               "type": "integer"
             }
@@ -32662,9 +32959,20 @@
           },
           {
             "in": "query",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Draft Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
               "title": "Rev",
               "type": "integer"
             }
@@ -32901,9 +33209,20 @@
           },
           {
             "in": "query",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Draft Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
+              "exclusiveMinimum": 0,
               "title": "Rev",
               "type": "integer"
             }
@@ -33690,7 +34009,7 @@
     },
     "/api/stays/fund/versions/{vid}": {
       "delete": {
-        "description": "Удаление черновика или будущей версии и его предпросмотр (?preview=1).",
+        "description": "Удаление черновика (rev) или будущей версии (published=1), с предпросмотром (?preview=1).",
         "operationId": "remove_version_api_stays_fund_versions__vid__delete",
         "parameters": [
           {
@@ -33700,6 +34019,37 @@
             "schema": {
               "title": "Vid",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Ревизия удаляемого черновика",
+            "in": "query",
+            "name": "rev",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ревизия удаляемого черновика",
+              "title": "Rev"
+            }
+          },
+          {
+            "description": "Удалить будущую опубликованную версию",
+            "in": "query",
+            "name": "published",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Удалить будущую опубликованную версию",
+              "title": "Published",
+              "type": "boolean"
             }
           },
           {
@@ -34475,7 +34825,7 @@
         ]
       },
       "put": {
-        "description": "Правка профиля; смена кода переходит в текущие и будущие брони, где гость главный.",
+        "description": "Обновляет переданные поля профиля. Пустые коллекции очищают соответствующие поля.\n\nПередавайте revision из карточки. Если профиль изменился, сервер вернёт 409.\nСмена VIP-кода переходит в текущие и будущие брони, где гость главный.",
         "operationId": "update_guest_api_stays_guests__gid__put",
         "parameters": [
           {
@@ -34520,6 +34870,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "Профиль гостя изменился или правка требует права на овербукинг"
           },
           "422": {
             "content": {
@@ -37193,15 +37546,55 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Изменение запрещено"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Задача недоступна"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Ревизия задачи уже изменилась"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Некорректные поля или данные задачи"
           }
         },
         "summary": "Update Task",

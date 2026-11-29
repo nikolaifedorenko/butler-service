@@ -41,6 +41,7 @@ class Snapshot:
 
 
 Window = tuple[dt.date, dt.date]
+WindowInput = Window | Callable[[], Window]
 CHANGE_DAYS = 62
 
 
@@ -199,7 +200,7 @@ def _coverage_changes(before: Snapshot, after: Snapshot) -> list[dict]:
             for (d, e), v in sorted(acc.items(), key=lambda x: (x[0][0], x[0][1]))]
 
 
-def run_operation[T](db: Session, op: Callable[[], T], window: Window | None = None,
+def run_operation[T](db: Session, op: Callable[[], T], window: WindowInput | None = None,
                      duty: DutyPort | None = None, *, may_overbook: bool) -> tuple[T, dict]:
     """Выполнить op и снять разницу. op пишет и журнал аудита, и возвращает уже
     сериализованный результат: после отката ORM-объекты просрочены. Фиксирует или
@@ -210,6 +211,8 @@ def run_operation[T](db: Session, op: Callable[[], T], window: Window | None = N
     существующий овербукинг не мешает. Импорт из Fidelio передаёт may_overbook=True (§7)."""
     lock_module(db)                              # до первого чтения состояния
     db.info.pop(allocation.CACHE_KEY, None)
+    if callable(window):                          # окно по существующей записи читается под замком
+        window = window()
     before = take_snapshot(db, window, duty)
     result = op()
     after = take_snapshot(db, window, duty)

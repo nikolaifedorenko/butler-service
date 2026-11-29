@@ -3,8 +3,8 @@
    docs/superpowers/specs/2026-10-26-stays-fund-versions-design.md §4, §10).
    Фонд хранится версиями с даты: экран показывает действующую версию, черновик
    или любую версию из истории; менять можно только черновик «с даты D».
-   Каждая запись черновика отправляет rev и получает новый; 409 «черновик изменён
-   другим пользователем» — тост и перезагрузка снимка.
+   Каждая запись отправляет ID и ревизию открытого черновика. При конфликте фоновый
+   снимок обновляется, а введённые данные остаются в форме.
    Файл фонда (§9): «Выгрузить фонд» — Excel на дату экрана; «Загрузить фонд» — черновиком
    с даты или, администратору (stays.reset) и пока шахматка не «в эксплуатации», начальной
    загрузкой «заменить всё» с предпросмотром и словом «ЗАМЕНИТЬ».
@@ -27,7 +27,7 @@ const FUND_STATUS = { draft: 'черновик', future: 'будущая', curre
 const FUND_ENTITY = { unit: 'объект', group: 'узел', category: 'категория' };
 const FUND_TABS = [['units', 'Объекты'], ['flags', 'Флаги объектов'], ['cats', 'Категории'], ['kinds', 'Виды']];
 /* что открыто на экране: view — 'current' | 'draft' | id версии; node — узел дерева */
-const fundUI = { view: null, node: null, tab: 'units', picked: new Set(), rev: null, host: null, data: null, drag: null };
+const fundUI = { view: null, node: null, tab: 'units', picked: new Set(), host: null, data: null, drag: null };
 
 /* ─────────────── данные ─────────────── */
 function fundVersionStatus(v, versions, today) {
@@ -53,38 +53,46 @@ async function fundLoad() {
     draft && fundUI.view !== 'draft' ? api('/api/stays/fund/snapshot?version_id=' + draft.id, { silent: true }) : null,
     draft ? api('/api/stays/fund/draft/diff', { silent: true }) : null,
   ]);
-  return { versions, draft, dicts, snap, draftSnap: draftSnap || (draft ? snap : null), diff };
+  const loadedDraft = draftSnap || (draft ? snap : null);
+  if (draft && loadedDraft.version.status === 'draft') Object.assign(draft, loadedDraft.version);
+  return { versions, draft, dicts, snap, draftSnap: loadedDraft, diff };
 }
 
-/* запись черновика: всегда с rev; ответ несёт новый rev */
-async function fundWrite(method, url, body = {}) {
-  try {
-    const r = method === 'DELETE'
-      ? await api(`${url}${url.includes('?') ? '&' : '?'}rev=${fundUI.rev}`, { method })
-      : await api(url, { method, body: { ...body, rev: fundUI.rev } });
-    if (r && r.rev != null) fundUI.rev = r.rev;
-    return r;
-  } catch (e) {
-    if (/изменён другим пользователем/.test(e.message)) {
-      closeModal();
-      toast('Черновик изменил другой пользователь', 'err');
-      e.handled = true;
-      fundRerender();
-    }
-    throw e;
+/* Форма сохраняет привязку к снимку, с которым была открыта. */
+function fundWrite(draft, method, url, body = {}) {
+  const target = { draft_id: draft.id, rev: draft.rev };
+  return method === 'DELETE'
+    ? api(`${url}?${new URLSearchParams(target)}`, { method })
+    : api(url, { method, body: { ...body, ...target } });
+}
+function staleDraft(error) { return error.payload?.code === 'stale_fund_draft'; }
+function fundFail(e) {
+  if (e.handled) return;
+  toast(e.message, 'err');
+  if (staleDraft(e)) {
+    e.handled = true;
+    if (fundUI.host?.isConnected) renderStaysFund(fundUI.host);
   }
 }
-function fundFail(e) { if (!e.handled) toast(e.message, 'err'); }
-function fundRerender() { if (fundUI.host) renderStaysFund(fundUI.host); }
 
 /* форма-модалка экрана: save(m) пишет; после записи — закрыть и onSaved */
 function fundForm(title, body, save, onSaved, mountForm) {
   openModal({
-    title, body,
+    title, body: html`${body}<p class="sp-warn" data-fund-conflict role="alert" hidden></p>`,
     footer: html`<button class="btn btn-ghost" data-close @click=${closeModal}>Отмена</button><button class="btn btn-primary" data-save>Сохранить</button>`,
     onMount(m) {
-      $('[data-save]', m).onclick = async () => {
-        try { await save(m); closeModal(); if (onSaved) onSaved(); } catch (e) { fundFail(e); }
+      const saveButton = $('[data-save]', m);
+      saveButton.onclick = async () => {
+        try { await save(m); closeModal(); if (onSaved) onSaved(); }
+        catch (e) {
+          if (staleDraft(e)) {
+            saveButton.disabled = true;
+            const message = $('[data-fund-conflict]', m);
+            message.textContent = e.message;
+            message.hidden = false;
+          }
+          fundFail(e);
+        }
       };
       if (mountForm) mountForm(m);
     },
@@ -157,7 +165,8 @@ function fundDropEvents(editable, act, rerender) {
       const id = fundUI.drag;
       fundUI.drag = null;
       if (id == null) return;
-      try { await act(id); toast('Дерево изменено'); rerender(); } catch (err) { fundFail(err); if (!err.handled) rerender(); }
+      try { await act(id); await rerender(); toast('Дерево изменено'); }
+      catch (err) { fundFail(err); if (!err.handled) rerender(); }
     },
   };
 }
@@ -219,8 +228,10 @@ async function fundMoveGroup(snapshot, id, parent, before) {
   }
   /* сначала сам узел: если сервер отклонит (цикл), соседей не трогаем */
   writes.sort((a, b) => (b.g.id === id) - (a.g.id === id));
+  const draft = { ...snapshot.version };
   for (const w of writes) {
-    await fundWrite('PUT', `/api/stays/fund/draft/groups/${w.g.id}`, { title: w.g.title, parent_id: w.parent, sort_order: w.sort });
+    const result = await fundWrite(draft, 'PUT', `/api/stays/fund/draft/groups/${w.g.id}`, { title: w.g.title, parent_id: w.parent, sort_order: w.sort });
+    draft.rev = result.rev;
   }
 }
 
@@ -233,7 +244,7 @@ async function renderStaysFund(host) {
   fundUI.data = data;
   const { versions, draft, snap, diff } = data;
   const editing = fundUI.view === 'draft';
-  if (draft) fundUI.rev = data.draftSnap.version.rev;
+  const draftVersion = data.draftSnap?.version;
   if (fundUI.node != null && !snap.groups.some(g => g.id === fundUI.node)) fundUI.node = null;
   const today = staysToday();
   const rerender = () => renderStaysFund(host);
@@ -251,11 +262,15 @@ async function renderStaysFund(host) {
     rerender();
   };
   const openVersion = id => { fundUI.view = draft && draft.id === id ? 'draft' : id; rerender(); };
-  const deleteVersion = v => (v && v.status === 'published' ? openFundVersionDelete(v, rerender)
-    : confirmDialog('Удалить версию фонда?', 'Удалить можно черновик и версию, чья дата ещё не наступила.', async () => {
-      try { await api(`/api/stays/fund/versions/${v.id}`, { method: 'DELETE' }); toast('Версия удалена'); fundUI.view = null; rerender(); }
-      catch (e) { toast(e.message, 'err'); }
-    }, 'Удалить'));
+  const deleteDraft = () => confirmDialog('Удалить черновик фонда?', 'Все изменения черновика пропадут.', async () => {
+    try {
+      await api(`/api/stays/fund/versions/${draftVersion.id}?rev=${draftVersion.rev}`, { method: 'DELETE' });
+      toast('Черновик удалён');
+      fundUI.view = null;
+      rerender();
+    } catch (e) { fundFail(e); }
+  }, 'Удалить');
+  const deleteVersion = v => v.status === 'draft' ? deleteDraft() : openFundVersionDelete(v, rerender);
   const exportFund = () => {
     const v = typeof fundUI.view === 'number' ? versions.find(x => x.id === fundUI.view) : null;
     const day = v ? v.valid_from : staysToday();
@@ -285,16 +300,19 @@ async function renderStaysFund(host) {
     }, rerender);
   const draftDate = () => fundForm('Дата черновика',
     fieldRow('С даты', textInput('fd-date', draft.valid_from, 'date')),
-    async m => { await fundWrite('PATCH', '/api/stays/fund/draft', { valid_from: $('#fd-date', m).value }); toast('Дата черновика изменена'); },
+    async m => { await fundWrite(draftVersion, 'PATCH', '/api/stays/fund/draft', { valid_from: $('#fd-date', m).value }); toast('Дата черновика изменена'); },
     rerender);
-  const deleteDraft = () => confirmDialog('Удалить черновик фонда?', 'Все изменения черновика пропадут.', async () => {
-    try { await api(`/api/stays/fund/versions/${draft.id}`, { method: 'DELETE' }); toast('Черновик удалён'); fundUI.view = null; rerender(); }
-    catch (e) { toast(e.message, 'err'); }
-  }, 'Удалить');
-  const retireNode = () => confirmDialog('Вывести узел из фонда?', 'Нельзя, пока в узле есть объекты или подузлы.', async () => {
-    try { await fundWrite('DELETE', `/api/stays/fund/draft/groups/${fundUI.node}`); fundUI.node = null; toast('Узел выведен'); rerender(); }
-    catch (e) { fundFail(e); }
-  }, 'Вывести');
+  const retireNode = () => {
+    const node = fundUI.node;
+    confirmDialog('Вывести узел из фонда?', 'Нельзя, пока в узле есть объекты или подузлы.', async () => {
+      try {
+        await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/groups/${node}`);
+        if (fundUI.node === node) fundUI.node = null;
+        toast('Узел выведен');
+        rerender();
+      } catch (e) { fundFail(e); }
+    }, 'Вывести');
+  };
 
   render(html`
     ${settingsHeadView('Фонд и категории', 'Категории, дерево узлов, объекты и их флаги — версиями с даты. Менять фонд можно черновиком «с даты».',
@@ -310,8 +328,8 @@ async function renderStaysFund(host) {
       <div class="fund-draft-actions">
         ${editing ? nothing : html`<button class="btn btn-sm" id="fund-draft-open" @click=${() => { fundUI.view = 'draft'; rerender(); }}>Открыть черновик</button>`}
         <button class="btn btn-sm btn-ghost" id="fund-draft-date" @click=${draftDate}>Сменить дату…</button>
-        <button class="btn btn-sm" id="fund-preview" @click=${() => openFundPublish(rerender)}>Предпросмотр</button>
-        <button class="btn btn-sm btn-primary" id="fund-publish" @click=${() => openFundPublish(rerender)}>Опубликовать</button>
+        <button class="btn btn-sm" id="fund-preview" @click=${() => openFundPublish(data, rerender)}>Предпросмотр</button>
+        <button class="btn btn-sm btn-primary" id="fund-publish" @click=${() => openFundPublish(data, rerender)}>Опубликовать</button>
         <button class="btn btn-sm btn-ghost" id="fund-draft-del" @click=${deleteDraft}>Удалить</button></div></div>`
     : html`<div class="dict-banner"><span>ℹ</span><span>Фонд только показывается; чтобы изменить его — «Изменить с даты…»</span></div>`}
     <div class="fund-layout">
@@ -385,7 +403,7 @@ function fundUnitsTab(data, editing, rerender) {
   const unitOf = id => snap.units.find(u => u.id === id);
   const pick = (e, id) => { (e.target.checked ? fundUI.picked.add(id) : fundUI.picked.delete(id)); rerender(); };
   const retire = u => confirmDialog(`Вывести объект ${u.label || ''}?`, 'Объект уйдёт из фонда с даты черновика.', async () => {
-    try { await fundWrite('DELETE', `/api/stays/fund/draft/units/${u.id}`); toast('Объект выведен'); rerender(); }
+    try { await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/units/${u.id}`); toast('Объект выведен'); rerender(); }
     catch (e) { fundFail(e); }
   }, 'Вывести');
   return html`${editing ? html`<div class="sb-toolbar">
@@ -403,7 +421,7 @@ function fundUnitsTab(data, editing, rerender) {
         <td title=${fundGroupTitle(snap, u.group_id)}>${snap.groups.find(g => g.id === u.group_id)?.title || '—'}</td><td>${u.floor || ''}</td>
         <td>${(u.flags || []).map(id => (flags[id] ? html`${fundSwatch(flags[id])} ` : nothing))}</td>
         <td class="num fund-acts">${editing && !u.retired ? html`<button class="btn btn-sm btn-ghost" data-fund-edit=${u.id} @click=${() => openFundUnitForm(u, snap, rerender)}>Изменить</button>
-          <button class="btn btn-sm btn-ghost" data-fund-relabel=${u.id} @click=${() => fundRelabelForm(u, rerender)}>Сменить номер</button>
+          <button class="btn btn-sm btn-ghost" data-fund-relabel=${u.id} @click=${() => fundRelabelForm(u, snap.version, rerender)}>Сменить номер</button>
           <button class="btn btn-sm btn-ghost" data-fund-split=${u.id} @click=${() => openFundSplitForm(u, snap, rerender)}>Разделить</button>
           <button class="btn btn-sm btn-ghost" data-fund-retire=${u.id} @click=${() => retire(u)}>Вывести</button>` : nothing}</td>
       </tr>`) : html`<tr><td colspan=${editing ? 7 : 6} class="empty">Объектов в узле нет</td></tr>`}</tbody></table></div>`;
@@ -417,7 +435,7 @@ function fundFlagsTab(data, editing, rerender) {
   /* флаг: одна галочка или все объекты узла; при отказе сервера галочка возвращается */
   const setFlag = async (cb, flagId, unitIds) => {
     const value = cb.checked;
-    try { await fundWrite('PUT', '/api/stays/fund/draft/flags', { flag_id: flagId, unit_ids: unitIds, value }); rerender(); }
+    try { await fundWrite(snap.version, 'PUT', '/api/stays/fund/draft/flags', { flag_id: flagId, unit_ids: unitIds, value }); rerender(); }
     catch (e) { cb.checked = !value; fundFail(e); }
   };
   return html`<p class="hint">${editing ? '«Все в узле» отмечает флаг у всех объектов выбранного узла.' : 'Только просмотр — менять флаги можно в черновике.'}</p>
@@ -437,7 +455,7 @@ function fundCatsTab(data, editing, rerender) {
   if (editing && data.diff) data.diff.categories.forEach(e => { marks[e.id] = e; });
   const since = data.draft ? dateRu(data.draft.valid_from).slice(0, 5) : '';
   const retire = c => confirmDialog('Вывести категорию?', 'Нельзя, пока в черновике есть её объекты.', async () => {
-    try { await fundWrite('DELETE', `/api/stays/fund/draft/categories/${c.id}`); toast('Категория выведена'); rerender(); }
+    try { await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/categories/${c.id}`); toast('Категория выведена'); rerender(); }
     catch (e) { fundFail(e); }
   }, 'Вывести');
   return html`${editing ? html`<div class="sb-toolbar"><button class="btn btn-sm btn-primary" id="fund-cat-add" @click=${() => fundCategoryForm(null, data, rerender)}>+ Категория</button></div>` : nothing}
@@ -512,14 +530,14 @@ function openFundUnitForm(unit, snapshot, onSaved) {
     const body = { label: $('#fu-label', m).value, category_id: Number($('#fu-cat', m).value),
       group_id: fundNum($('#fu-group', m).value), floor: $('#fu-floor', m).value,
       flags: $$('[data-fu-flag]', m).filter(cb => cb.checked).map(cb => Number(cb.dataset.fuFlag)) };
-    await fundWrite(unit ? 'PUT' : 'POST', unit ? `/api/stays/fund/draft/units/${unit.id}` : '/api/stays/fund/draft/units', body);
+    await fundWrite(snapshot.version, unit ? 'PUT' : 'POST', unit ? `/api/stays/fund/draft/units/${unit.id}` : '/api/stays/fund/draft/units', body);
     toast('Объект сохранён');
   }, onSaved);
 }
 
-function fundRelabelForm(unit, onSaved) {
+function fundRelabelForm(unit, draft, onSaved) {
   fundForm(`Сменить номер ${unit.label}`, fieldRow('Новое обозначение', textInput('fu-label', unit.label)), async m => {
-    await fundWrite('PUT', `/api/stays/fund/draft/units/${unit.id}`, { ...fundUnitBody(unit), label: $('#fu-label', m).value });
+    await fundWrite(draft, 'PUT', `/api/stays/fund/draft/units/${unit.id}`, { ...fundUnitBody(unit), label: $('#fu-label', m).value });
     toast('Номер изменён');
   }, onSaved);
 }
@@ -527,7 +545,11 @@ function fundRelabelForm(unit, onSaved) {
 function fundMoveForm(units, snapshot, onSaved) {
   fundForm(`Сменить узел: ${units.length} объект.`, fieldRow('Новый узел', selectField('fu-group', fundGroupOptions(snapshot), fundUI.node ?? '')), async m => {
     const gid = fundNum($('#fu-group', m).value);
-    for (const u of units) await fundWrite('PUT', `/api/stays/fund/draft/units/${u.id}`, { ...fundUnitBody(u), group_id: gid });
+    const draft = { ...snapshot.version };
+    for (const u of units) {
+      const result = await fundWrite(draft, 'PUT', `/api/stays/fund/draft/units/${u.id}`, { ...fundUnitBody(u), group_id: gid });
+      draft.rev = result.rev;
+    }
     fundUI.picked.clear();
     toast('Узел изменён');
   }, onSaved);
@@ -550,7 +572,7 @@ function openFundSplitForm(unit, snapshot, onSaved) {
   fundForm(`Разделить ${unit.label}`, html`<p class="hint">Объект выводится из фонда с даты черновика, вместо него — новые.</p>
     <div id="sp-parts"></div><button class="btn btn-sm btn-ghost" id="sp-add">+ Часть</button>`,
   async () => {
-    const r = await fundWrite('POST', `/api/stays/fund/draft/units/${unit.id}/split`, { parts });
+    const r = await fundWrite(snapshot.version, 'POST', `/api/stays/fund/draft/units/${unit.id}/split`, { parts });
     toast(`Разделено на ${r.ids.length}`);
   }, onSaved, m => {
     draw(m);
@@ -573,7 +595,7 @@ function openFundMergeForm(unitIds, snapshot, onSaved) {
       ${fieldRow('Этаж', textInput('fm-floor', units[0].floor))}
     </div>`,
   async m => {
-    await fundWrite('POST', '/api/stays/fund/draft/units/merge', { unit_ids: units.map(u => u.id), label: $('#fm-label', m).value,
+    await fundWrite(snapshot.version, 'POST', '/api/stays/fund/draft/units/merge', { unit_ids: units.map(u => u.id), label: $('#fm-label', m).value,
       category_id: Number($('#fm-cat', m).value), group_id: fundNum($('#fm-group', m).value), floor: $('#fm-floor', m).value });
     fundUI.picked.clear();
     toast('Объекты объединены');
@@ -590,7 +612,7 @@ function openFundGroupForm(group, snapshot, onSaved) {
   async m => {
     const body = { title: $('#fg-title', m).value, parent_id: fundNum($('#fg-parent', m).value), sort_order: Number($('#fg-sort', m).value),
       escorted: $('#fg-escorted', m).checked };
-    await fundWrite(group ? 'PUT' : 'POST', group ? `/api/stays/fund/draft/groups/${group.id}` : '/api/stays/fund/draft/groups', body);
+    await fundWrite(snapshot.version, group ? 'PUT' : 'POST', group ? `/api/stays/fund/draft/groups/${group.id}` : '/api/stays/fund/draft/groups', body);
     toast('Узел сохранён');
   }, onSaved);
 }
@@ -616,7 +638,7 @@ function fundCategoryForm(cat, data, onSaved) {
   async m => {
     const body = { code: $('#fc-code', m).value, title: $('#fc-title', m).value, kind_id: fundNum($('#fc-kind', m).value),
       weight: Number($('#fc-weight', m).value), sort_order: Number($('#fc-sort', m).value), escorted: $('#fc-escorted', m).checked };
-    await fundWrite(cat ? 'PUT' : 'POST', cat ? `/api/stays/fund/draft/categories/${cat.id}` : '/api/stays/fund/draft/categories', body);
+    await fundWrite(data.snap.version, cat ? 'PUT' : 'POST', cat ? `/api/stays/fund/draft/categories/${cat.id}` : '/api/stays/fund/draft/categories', body);
     toast('Категория сохранена');
   }, onSaved);
 }
@@ -632,8 +654,8 @@ function fundPropagationLines(result) {
   ];
 }
 
-async function openFundPublish(onDone) {
-  const { versions, draft, draftSnap } = fundUI.data;
+function openFundPublish({ versions, draftSnap }, onDone) {
+  const draft = draftSnap?.version;
   if (!draft) return;
   const later = versions.filter(v => v.status === 'published' && v.valid_from > draft.valid_from);
   /* брони без объекта и в категории без объектов — кандидаты на перевод; список копится
@@ -662,8 +684,17 @@ async function openFundPublish(onDone) {
       })}<p class="hint">Перевод входит в публикацию; «Проверить» покажет размещение с переводом.</p>` : nothing}`, mount($('#fp-out', m)));
     renderPreview(r.diff, $('#fp-alloc', m), r.overbook_refused);
   };
+  const report = (m, e) => {
+    render(html`<div class="sp-warn" role="alert">${e.message}</div>`, mount($('#fp-out', m)));
+    if (staleDraft(e)) {
+      $('#fp-check', m).disabled = true;
+      $('#fp-publish', m).disabled = true;
+    }
+    fundFail(e);
+  };
   const check = async m => {
-    try { draw(m, await fundWrite('POST', '/api/stays/fund/draft/publish?preview=1', body(m))); } catch (e) { fundFail(e); }
+    try { draw(m, await fundWrite(draft, 'POST', '/api/stays/fund/draft/publish?preview=1', body(m))); }
+    catch (e) { report(m, e); }
   };
   openModal({
     title: `Публикация фонда с ${dateRu(draft.valid_from)}`, wide: true,
@@ -676,13 +707,13 @@ async function openFundPublish(onDone) {
       $('#fp-check', m).onclick = () => check(m);
       $('#fp-publish', m).onclick = async () => {
         try {
-          const r = await fundWrite('POST', '/api/stays/fund/draft/publish', body(m));
+          const r = await fundWrite(draft, 'POST', '/api/stays/fund/draft/publish', body(m));
           closeModal();
           const moved = r.result.transfers.length;
           toast(`Фонд опубликован с ${dateRu(r.result.version.valid_from)}${moved ? ` · переведено броней: ${moved}` : ''}`);
           fundUI.view = null;
           if (onDone) onDone();
-        } catch (e) { fundFail(e); }
+        } catch (e) { report(m, e); }
       };
       check(m);
     },
@@ -693,7 +724,7 @@ async function openFundPublish(onDone) {
    предпросмотр (что изменится), «Удалить» недоступно, пока появляется овербукинг без права
    «Овербукинг» (сервер ответит 409 с тем же текстом) */
 function openFundVersionDelete(v, onDone) {
-  const url = `/api/stays/fund/versions/${v.id}`;
+  const url = `/api/stays/fund/versions/${v.id}?published=1`;
   const out = m => mount($('#fvd-out', m));
   openModal({
     title: `Удалить версию фонда с ${dateRu(v.valid_from)}`, wide: true,
@@ -703,7 +734,7 @@ function openFundVersionDelete(v, onDone) {
     onMount(m) {
       const flow = {
         async preview() {
-          const r = await api(`${url}?preview=1`, { method: 'DELETE' });
+          const r = await api(`${url}&preview=1`, { method: 'DELETE' });
           renderPreview(r.diff, out(m), r.overbook_refused);
           return r;
         },
