@@ -95,3 +95,160 @@ def test_resend_twice_second_is_409(admin_client, db, rows, calls):
     assert len(calls) == 1
     queued = rows("queued")
     assert admin_client.post(f"/api/notify/dispatches/{queued}/resend").status_code == 409
+
+
+def test_telegram_delivers_complete_long_unicode_text(db, rows, monkeypatch):
+    from app.modules.notify.application.config import NotifyConfig
+    from app.modules.notify.application.dispatch import run_outbox
+
+    chunks = []
+
+    def send(url, payload, files, timeout):
+        chunks.append(payload["text"])
+        return {"ok": True, "result": {"message_id": 70 + len(chunks)}}
+
+    monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", send)
+    text = "а" * 4095 + "🛎" + "б" * 4096 + "\nПоследняя строка"
+    rid = rows("queued")
+    row = _row(db, rid)
+    row.message = text
+    db.commit()
+
+    run_outbox(db, ids=[rid], cfg=NotifyConfig(telegram_token="test"))
+
+    assert "".join(chunks) == text
+    assert all(0 < len(chunk.encode("utf-16-le")) // 2 <= 4096 for chunk in chunks)
+    assert _row(db, rid).status == "sent"
+    assert _row(db, rid).external_id == "71"
+
+
+def test_telegram_resend_skips_committed_text_and_media(db, rows, admin_client, monkeypatch, tmp_path):
+    from app.core.db import SessionLocal
+    from app.core.media import Photo
+    from app.modules.notify.adapters.orm import NotifyDispatch
+    from app.modules.notify.application.config import NotifyConfig
+    from app.modules.notify.application.dispatch import run_outbox
+
+    conf = NotifyConfig(telegram_token="test")
+    calls = []
+    rid = rows("queued")
+    photo_ids = []
+    for name in ("door.png", "window.png"):
+        (tmp_path / name).write_bytes(b"image")
+        photo = Photo(kind=DOMAIN, ref_id=rid, path=name)
+        db.add(photo)
+        db.flush()
+        photo_ids.append(photo.id)
+    row = _row(db, rid)
+    row.media = photo_ids
+    row.message = "а" * 4096 + "Последняя строка"
+    db.commit()
+    reject_window = True
+
+    def send(url, payload, files, timeout):
+        if not files:
+            calls.append(payload["text"])
+        else:
+            name = files["photo"][0]
+            calls.append(name)
+            if reject_window and name == "window.png":
+                with SessionLocal() as observer:
+                    observed = observer.get(NotifyDispatch, rid)
+                    assert observed.status == "sending"
+                    assert observed.external_id == "81"
+                    assert observed.media_count == 1
+                    assert observed.telegram_progress["receipts"] == {"text:0": 81, "text:1": 82, "media:0": 83}
+                return {"ok": False, "error_code": 400, "description": "file is too big"}
+        return {"ok": True, "result": {"message_id": 80 + len(calls)}}
+
+    monkeypatch.setattr("app.modules.notify.application.dispatch.BASE_DIR", tmp_path)
+    monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", send)
+    monkeypatch.setattr("app.modules.notify.application.settings.load_config", lambda db: conf)
+    try:
+        run_outbox(db, ids=[rid], cfg=conf)
+        failed = _row(db, rid)
+        assert failed.status == "failed" and "50 МБ" in failed.error
+        assert failed.media_count == 1
+        # A previously confirmed file may go away before a manual retry.
+        (tmp_path / "door.png").unlink()
+        reject_window = False
+        window = tmp_path / "window.png"
+        window.unlink()
+
+        missing = admin_client.post(f"/api/notify/dispatches/{rid}/resend")
+        assert missing.status_code == 200, missing.text
+        absent = missing.json()["dispatch"]
+        assert absent["status"] == "failed" and absent["can_retry"]
+        assert "Вложение" in absent["error"] and "недоступно" in absent["error"]
+        assert absent["media_count"] == 1 and absent["external_id"] == "81"
+        assert len(calls) == 4
+
+        window.write_bytes(b"image")
+        retry = admin_client.post(f"/api/notify/dispatches/{rid}/resend")
+        assert retry.status_code == 200, retry.text
+        assert calls == ["а" * 4096, "Последняя строка", "door.png", "window.png", "window.png"]
+        dispatch = retry.json()["dispatch"]
+        assert dispatch["status"] == "sent" and dispatch["attempts"] == 3
+        assert dispatch["media_count"] == 2 and dispatch["external_id"] == "81"
+    finally:
+        db.rollback()
+        db.execute(delete(Photo).where(Photo.id.in_(photo_ids)))
+        db.commit()
+
+
+def test_telegram_read_timeout_reports_unknown_outcome(db, rows, monkeypatch):
+    import httpx
+
+    from app.modules.notify.application.config import NotifyConfig
+    from app.modules.notify.application.dispatch import dispatch_dict, run_outbox
+
+    calls = []
+
+    def send(url, **kwargs):
+        calls.append(kwargs["json"]["text"])
+        raise httpx.ReadTimeout("response lost after acceptance")
+
+    monkeypatch.setattr(httpx, "post", send)
+    rid = rows("queued")
+    cfg = NotifyConfig(telegram_token="test")
+    run_outbox(db, ids=[rid], cfg=cfg)
+    run_outbox(db, ids=[rid], cfg=cfg)
+
+    journal = dispatch_dict(_row(db, rid))
+    assert calls == ["Текст"]
+    assert journal["status"] == "failed" and journal["status_title"] == "итог неизвестен"
+    assert "неизвестен" in journal["error"] and "Проверьте у получателя" in journal["error"]
+    assert journal["external_id"] == ""
+
+
+def test_telegram_worker_expiry_preserves_receipts_without_replaying(db, rows, monkeypatch):
+    from app.core.db import SessionLocal
+    from app.core.time import now
+    from app.modules.notify.application.config import NotifyConfig
+    from app.modules.notify.application.dispatch import fail_stale_sending, run_outbox
+
+    # The cleanup worker expires the attempt while the sender still awaits a reply.
+    sent = []
+
+    def send(url, payload, files, timeout):
+        sent.append(payload["text"])
+        if len(sent) == 2:
+            with SessionLocal() as cleanup:
+                row = _row(cleanup, rid)
+                row.sending_at = now() - dt.timedelta(hours=1)
+                cleanup.commit()
+                fail_stale_sending(cleanup)
+        return {"ok": True, "result": {"message_id": 90 + len(sent)}}
+
+    monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", send)
+    rid = rows("queued")
+    _row(db, rid).message = "а" * 4096 + "б" * 4096 + "Последняя строка"
+    db.commit()
+    conf = NotifyConfig(telegram_token="test")
+    run_outbox(db, ids=[rid], cfg=conf)
+    run_outbox(db, ids=[rid], cfg=conf)
+
+    assert sent == ["а" * 4096, "б" * 4096]
+    row = _row(db, rid)
+    assert row.status == "failed" and "неизвестен" in row.error
+    assert row.attempts == 1 and row.external_id == "91"
