@@ -14,10 +14,11 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transactional
 from app.core.errors import NotFound, Validation
+from app.modules.fund.application.locking import lock_module
 
 from ..adapters.orm import Reservation, StayGroup
 from ..ports.duty import DutyPort
-from . import allocation, coverage, mine, reservations
+from . import allocation, coverage, edit_lease, mine, reservations
 from .guest_access import butler_id
 from .previewed import run_previewed
 from .reservation_forms import GroupIn, JoinIn, LeaveIn, ReservationIn, StatusIn
@@ -33,7 +34,7 @@ def mine_mode(db: Session, principal: Principal, rid: int) -> bool:
 
 
 def _doc(payload: ReservationIn) -> dict:
-    return payload.model_dump(exclude={"version"})
+    return payload.model_dump(exclude={"version", "edit_token"})
 
 
 def _result(db: Session, r: Reservation) -> dict:
@@ -62,12 +63,40 @@ def _may_overbook(principal: Principal) -> bool:
     return "stays.overbook" in principal.gate_permissions
 
 
-def get(db: Session, principal: Principal, rid: int) -> dict:
+def _editable_reservation(db: Session, principal: Principal, rid: int) -> Reservation:
     r = db.get(Reservation, rid)
     if r is None:
         raise NotFound("Бронь не найдена")
     mine_mode(db, principal, rid)
-    return reservations.reservation_dict(db, r)
+    return r
+
+
+def get(db: Session, principal: Principal, rid: int) -> dict:
+    return reservations.reservation_dict(db, _editable_reservation(db, principal, rid))
+
+
+def editor(db: Session, principal: Principal, rid: int) -> dict:
+    r = _editable_reservation(db, principal, rid)
+    leases = edit_lease.active(db, [rid], [r.group_id])
+    return {"editor": leases[0].editor if leases else None}
+
+
+@transactional
+def start_edit(db: Session, principal: Principal, rid: int) -> dict:
+    lock_module(db)
+    return {"token": edit_lease.reserve(db, principal, _editable_reservation(db, principal, rid))}
+
+
+@transactional
+def renew_edit(db: Session, principal: Principal, rid: int, token: str) -> None:
+    lock_module(db)
+    edit_lease.renew(db, principal, _editable_reservation(db, principal, rid), token)
+
+
+@transactional
+def finish_edit(db: Session, principal: Principal, rid: int, token: str) -> None:
+    lock_module(db)
+    edit_lease.release(db, principal, rid, token)
 
 
 def create(db: Session, principal: Principal, payload: ReservationIn, *, preview_only: bool,
@@ -75,6 +104,8 @@ def create(db: Session, principal: Principal, payload: ReservationIn, *, preview
     doc = _doc(payload)
 
     def operation():
+        if payload.group_id is not None:
+            edit_lease.guard(db, principal, [], [payload.group_id])
         r, before = reservations.save_reservation(db, doc, None, None)
         audit(db, principal, "stays_reservation", f"reservation:{r.id}",
               {"diff": reservations.diff_of(before, db, r)})
@@ -88,16 +119,22 @@ def update(db: Session, principal: Principal, rid: int, payload: ReservationIn, 
     if payload.version is None:
         raise Validation("Не указана версия брони")
     doc = _doc(payload)
+    lock_module(db)
     r0 = db.get(Reservation, rid)
+    if r0 is None:
+        raise reservations.ReservationInvalid("Бронь не найдена")
+    mine_mode(db, principal, rid)
     butler: int | None = None             # батлер правит свою бронь (часть 4 §4)
     had: set[int] = set()
-    if r0 is not None and mine_mode(db, principal, rid):
+    if "stays.edit" not in principal.gate_permissions:
         butler = butler_id(principal)
         current = reservations.reservation_dict(db, r0, with_escort=False)
         had = {o["guest_id"] for o in current["occupants"]}
         mine.check_reservation_change(db, current, doc)
+    lease = edit_lease.guard(db, principal, [rid], [r0.group_id, payload.group_id],
+                             editing_id=rid, token=payload.edit_token)
     window = _window(r0, doc)
-    old_group = r0.group_id if r0 else None
+    old_group = r0.group_id
 
     def operation():
         owned_before = mine.owned_among(db, butler, had) if butler is not None else set()
@@ -107,6 +144,8 @@ def update(db: Session, principal: Principal, rid: int, payload: ReservationIn, 
         _cleanup(db, principal, r, old_group)
         if butler is not None:
             mine.check_no_gained_guests(db, butler, had, owned_before)       # решение 9 — 403
+        if lease is not None and not preview_only:
+            db.delete(lease)
         return _result(db, r)
     return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
@@ -114,7 +153,9 @@ def update(db: Session, principal: Principal, rid: int, payload: ReservationIn, 
 
 def change_status(db: Session, principal: Principal, rid: int, payload: StatusIn, *, preview_only: bool,
                   duty: DutyPort | None = None) -> dict:
+    lock_module(db)
     r0 = db.get(Reservation, rid)
+    edit_lease.guard(db, principal, [rid], [r0.group_id] if r0 else [])
     window = _window(r0) if r0 else None
 
     def operation():
@@ -138,7 +179,9 @@ def cohabit(db: Session, rid: int) -> list[dict]:
 def join_group(db: Session, principal: Principal, payload: JoinIn, *, preview_only: bool,
                duty: DutyPort | None = None) -> dict:
     """Совместное проживание (§3.3): брони — в одну группу, с предпросмотром размещения."""
+    lock_module(db)
     found = [r for r in (db.get(Reservation, i) for i in payload.reservation_ids) if r is not None]
+    edit_lease.guard(db, principal, payload.reservation_ids, [r.group_id for r in found])
 
     def operation():
         gid, saved = reservations.join_group(db, payload.reservation_ids)
@@ -152,7 +195,9 @@ def join_group(db: Session, principal: Principal, payload: JoinIn, *, preview_on
 
 def leave_group(db: Session, principal: Principal, payload: LeaveIn, *, preview_only: bool,
                 duty: DutyPort | None = None) -> dict:
+    lock_module(db)
     r0 = db.get(Reservation, payload.reservation_id)
+    edit_lease.guard(db, principal, [payload.reservation_id], [r0.group_id] if r0 else [])
 
     def operation():
         r, before, old = reservations.leave_group(db, payload.reservation_id)

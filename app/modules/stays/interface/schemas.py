@@ -262,6 +262,14 @@ class ReservationVipCodeOut(ApiModel):
     archived: bool
 
 
+class EditLeaseStatusOut(ApiModel):
+    editor: str | None
+
+
+class EditLeaseGrantedOut(ApiModel):
+    token: str
+
+
 class ReservationDocOut(ApiModel):
     """Документ брони для формы правки."""
 

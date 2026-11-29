@@ -152,19 +152,76 @@ PYTHON
 deploy/restore_check.sh timetrack-2026-10-21-030000.sql.gz.age butler-backup-key.txt
 ```
 
-Скрипт поднимает временный PostgreSQL, восстанавливает копию и показывает число
-пользователей, сотрудников, отметок и ревизию схемы.
+Скрипт поднимает временный PostgreSQL 18 без доступа к сети, восстанавливает копию
+и показывает число пользователей, сотрудников, отметок и ревизию схемы. Для базы с
+именем, отличным от `timetrack`, задайте `RESTORE_DB` с её исходным именем. Команда
+`bash tools/restore_smoke.sh` проверяет тот же сценарий на синтетических данных.
 
-**Восстановление боевой базы** (копию и ключ принести на сервер временно, ключ потом удалить):
+**Проверка полного восстановления**
+
+1. Для контрольной копии на время снимка остановите приложение и воркер, дождитесь
+   завершения активных операций. Сохраните SQL-копию и снимки обоих томов
+   `app_data` (вложения в `data/uploads`) и `app_templates` (бланки). Сгруппируйте
+   эти три копии по одной дате и времени. Снимки томов средствами хоста должны
+   сохранять владельцев и права файлов. Храните их зашифрованными.
+2. Разверните копии в новом изолированном проекте Compose или на отдельном хосте
+   с новыми томами. Сначала восстановите SQL, затем оба файловых тома. Используйте
+   конфигурацию, соответствующую этой установке, в том числе сохранённый
+   `NOTIFY_SECRET_KEY`, если требуется прочитать настройки уведомлений. На тестовой
+   установке оставьте воркер остановленным и отключите внешнюю отправку.
+3. Проверьте вход, откройте известную запись с фотографией и сформируйте заявление
+   по загруженному бланку. Сопоставьте результаты с копией. Проверка SQL-дампа
+   командой выше охватывает только базу.
+
+Для импорта на отдельном хосте создайте новые тома проекта `butler-recovery` и
+запустите PostgreSQL в контейнере без сети. Проверьте, что проект и тома с такими
+именами ещё не существуют. В примере архивы томов содержат файлы относительно корня
+тома, а все три архива уже лежат в текущем каталоге.
 
 ```bash
-age -d -i butler-backup-key.txt timetrack-2026-10-21-030000.sql.gz.age | gunzip | \
-  docker compose -f docker-compose.prod.yml exec -T db psql -U timetrack -d postgres
-docker compose -f docker-compose.prod.yml restart app
+set -euo pipefail
+for volume in pg_data app_data app_templates; do
+  if docker volume inspect "butler-recovery_${volume}" >/dev/null 2>&1; then
+    echo "Том butler-recovery_${volume} уже существует" >&2
+    exit 1
+  fi
+done
+restore_admin="restore_admin_${RANDOM}_$$"
+docker run -d --rm --network none --name butler-recovery-db \
+  -e POSTGRES_USER="$restore_admin" -e POSTGRES_DB=postgres \
+  -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" \
+  -v butler-recovery_pg_data:/var/lib/postgresql postgres:18-alpine
+trap 'docker stop butler-recovery-db >/dev/null 2>&1 || true' EXIT
+for attempt in {1..60}; do
+  if docker exec butler-recovery-db pg_isready -h 127.0.0.1 -t 1 -U "$restore_admin"; then
+    break
+  fi
+  sleep 1
+done
+docker exec butler-recovery-db pg_isready -h 127.0.0.1 -U "$restore_admin"
+age -d -i backup-key.txt database.sql.gz.age | gunzip | \
+  docker exec -i butler-recovery-db psql -X -v ON_ERROR_STOP=1 -U "$restore_admin" -d postgres
+docker stop butler-recovery-db
+trap - EXIT
+for volume in app_data app_templates; do
+  age -d -i backup-key.txt "${volume}.tar.gz.age" | \
+    docker run --rm -i --network none --user 0 -v "butler-recovery_${volume}:/restore" \
+      --entrypoint tar postgres:18-alpine -xzpf - -C /restore
+done
 ```
 
-Загруженные бланки заявлений и фото живут в томах `app_templates`/`app_data` —
-их резервное копирование настройте средствами хоста (docker run --rm -v …  tar).
+Подключите эти тома к проекту Compose с именем `butler-recovery`. Для подключения
+приложения нужны учётные данные роли из исходной копии, а не временная роль
+`restore_admin_…`. Изолируйте исходящую сеть тестовой установки от рабочих сервисов.
+На общем хосте также задайте отдельные порты для nginx.
+
+**Переключение рабочей установки после сбоя**
+
+Сохраните текущие тома и конфигурацию для отката. Успешно проверенный комплект
+восстанавливайте в новом кластере, затем переключайте приложение и воркер на него
+вместе. До переключения остановите процессы, которые пишут в старую базу или тома.
+После запуска проверьте здоровье приложения и воркера, вход, чтение вложений и
+формирование документа. Возобновите доставку уведомлений после проверки очереди.
 
 ## 5. Обновление версии
 
