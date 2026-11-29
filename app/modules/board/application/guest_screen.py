@@ -15,6 +15,7 @@ from app.core.errors import Forbidden, NotFound
 from app.modules.guests.application import family as family_graph
 from app.modules.guests.application import guests, vip_codes
 from app.modules.guests.application.catalog import Guest
+from app.modules.guests.application.family_view import FamilyView
 from app.modules.stays.application import guests_list, history, mine
 from app.modules.stays.application.guest_access import own_guest, require_full
 from app.modules.stays.application.guest_card import card
@@ -79,7 +80,7 @@ def prefs(db: Session, principal: Principal, gid: int) -> list[dict]:
     return guests.prefs_of(db, gid)
 
 
-def family(db: Session, principal: Principal, gid: int, *, focus_id: int | None = None) -> dict:
+def family(db: Session, principal: Principal, gid: int, *, focus_id: int | None = None) -> FamilyView:
     """Семейное дерево (§4): уровень «с фамилиями» и выше; телефоны и даты рождения — только
     полный уровень. Граф — до 3 поколений вверх и вниз и через брак."""
     level: Level | None
@@ -101,8 +102,6 @@ def family(db: Session, principal: Principal, gid: int, *, focus_id: int | None 
     owned = (mine.owned_among(db, principal.employee.id, {p["id"] for p in out["people"]})
              if principal.employee is not None and (mine_edit or "stays.mine" in perms) else set())
     for person in out["people"]:
-        person.setdefault("phone", None)
-        person.setdefault("birth_date", None)
         person["can_open_card"] = full_card or (person["id"] in owned)
         person["editable"] = full_edit or (mine_edit and person["id"] in owned)
     for link in out["links"]:
