@@ -186,21 +186,25 @@ def test_reset_wrong_confirm_422(admin_client, db):
 
 
 def test_reset_checks_under_module_lock(admin_client, db, monkeypatch):
-    """Слово и отпечаток сверяются после захвата замка модуля: две вкладки не проскочат вместе."""
+    """Состояние для отпечатка читается под замком и в предпросмотре, и при замене."""
     calls: list[str] = []
     state = fr.reset_state(db)
-    real_lock, real_counts = fr.lock_module, fr.reset_counts
+    real_lock, real_state = fr.lock_module, fr.reset_state
     monkeypatch.setattr(fr, "lock_module", lambda s: (calls.append("lock"), real_lock(s)))
-    monkeypatch.setattr(fr, "reset_counts", lambda s: (calls.append("counts"), real_counts(s))[1])
-    parsed, errors = fx.parse_fund(_export(admin_client))
+    monkeypatch.setattr(fr, "reset_state", lambda s: (calls.append("state"), real_state(s))[1])
+    data = _export(admin_client)
+    assert _preview(admin_client, data).status_code == 200
+    assert calls == ["lock", "state"]
+    calls.clear()
+    parsed, errors = fx.parse_fund(data)
     assert not errors
     with pytest.raises(fr.FundError, match="ЗАМЕНИТЬ"):
-        fr.initial_load(db, parsed, None, state, confirm="нет")
+        fr.initial_load(db, parsed, None, state, confirm="нет", workbook=data)
     assert calls == ["lock"]
     calls.clear()
     with pytest.raises(fr.FundConflict):
-        fr.initial_load(db, parsed, None, {"units": -1}, confirm=fr.CONFIRM_WORD)
-    assert calls == ["lock", "counts"]
+        fr.initial_load(db, parsed, None, {"units": -1}, confirm=fr.CONFIRM_WORD, workbook=data)
+    assert calls == ["lock", "state"]
     db.rollback()
 
 
@@ -232,13 +236,13 @@ def test_reset_bad_file_deletes_nothing(admin_client, db):
 def test_reset_plan_rejects_unknown_refs_without_keyerror(admin_client, db):
     """Разобранный файл, собранный не parse_fund: неизвестные категория, узел и флаг объекта —
     ошибки файла (FileError), а не KeyError в seed_initial; ничего не удалено."""
-    parsed, _ = fx.parse_fund(_export(admin_client))
+    data = _export(admin_client)
+    parsed, _ = fx.parse_fund(data)
     u = parsed.units[0]
     u.category_code, u.group_path, u.flags = "НЕТ", ("Нет", "узла"), frozenset({"нет-флага"})
     before = _counts(db)
     with pytest.raises(FundFileError) as e:
-        fr.initial_load(db, parsed, None, json.loads(fr.fingerprint(fr.reset_state(db))),
-                        confirm=fr.CONFIRM_WORD)
+        fr.initial_load(db, parsed, None, fr.reset_state(db), confirm=fr.CONFIRM_WORD, workbook=data)
     msgs = " ".join(x.message for x in e.value.errors)
     assert "категория «НЕТ»" in msgs and "узел «Нет / узла»" in msgs and "флаг «нет-флага»" in msgs
     db.rollback()
@@ -392,6 +396,80 @@ def test_reset_keeps_employees_schedule_tabel_audit_and_module_settings(admin_cl
     assert _preview(c, _export(c)).json()["will_load"]["units"] == len(parsed.units)
 
 
+@pytest.mark.parametrize("model,column,value", [
+    (fr.Guest, "note", "правка гостя после проверки"),
+    (fr.Reservation, "note", "правка брони после проверки"),
+    (UnitState, "floor", "2026"),
+])
+def test_reset_rejects_in_place_edits_after_preview(admin_client, db, model, column, value):
+    data = _export(admin_client)
+    preview = _preview(admin_client, data)
+    assert preview.status_code == 200, preview.text
+    before = _counts(db)
+    row = db.scalars(select(model).limit(1)).one()
+    assert getattr(row, column) != value
+    setattr(row, column, value)
+    db.commit()
+
+    r = _reset(admin_client, data, preview.json()["fingerprint"])
+
+    assert r.status_code == 409, r.text
+    assert "предпросмотр" in r.json()["detail"]
+    assert _counts(db) == before and _backups() == []
+    assert getattr(row, column) == value
+
+
+def test_reset_rejects_preview_when_category_kind_is_archived(admin_client, db):
+    data = _export(admin_client)
+    preview = _preview(admin_client, data)
+    assert preview.status_code == 200, preview.text
+    parsed, errors = fx.parse_fund(data)
+    assert not errors
+    kind = db.scalars(select(fr.CategoryKind).where(fr.CategoryKind.title == parsed.categories[0].kind)).one()
+    assert not kind.archived
+    before = _counts(db)
+    kind.archived = True
+    db.commit()
+    try:
+        r = _reset(admin_client, data, preview.json()["fingerprint"])
+
+        assert r.status_code == 409, r.text
+        assert "предпросмотр" in r.json()["detail"]
+        assert _counts(db) == before and _backups() == []
+    finally:
+        kind.archived = False
+        db.commit()
+
+
+def test_reset_rejects_another_valid_workbook_of_same_size(admin_client, db):
+    data = _export(admin_client)
+    replacement = _edit(data, lambda wb: wb[fx.SHEET_UNITS].cell(2, 2, "новый-объект"))
+    reviewed = _preview(admin_client, data)
+    alternate = _preview(admin_client, replacement)
+    assert reviewed.status_code == alternate.status_code == 200, alternate.text
+    assert reviewed.json()["will_load"] == alternate.json()["will_load"]
+    before = _counts(db)
+
+    r = _reset(admin_client, replacement, reviewed.json()["fingerprint"])
+
+    assert r.status_code == 409, r.text
+    assert "предпросмотр" in r.json()["detail"]
+    assert _counts(db) == before and _backups() == []
+
+
+def test_reset_rejects_changed_workbook_even_when_import_plan_is_identical(admin_client, db):
+    data = _export(admin_client)
+    replacement = _edit(data, lambda wb: setattr(wb.properties, "title", "Другая копия"))
+    reviewed = _preview(admin_client, data)
+    assert reviewed.status_code == 200, reviewed.text
+    before = _counts(db)
+
+    r = _reset(admin_client, replacement, reviewed.json()["fingerprint"])
+
+    assert r.status_code == 409, r.text
+    assert _counts(db) == before and _backups() == []
+
+
 def test_reset_twice_second_conflicts(admin_client, db):
     """Повторное «Заменить всё» с отпечатком того же предпросмотра (вторая вкладка) — 409."""
     c = admin_client
@@ -407,7 +485,7 @@ def test_reset_twice_second_conflicts(admin_client, db):
 
 def test_reset_twice_same_size_second_conflicts(admin_client, db, monkeypatch):
     """Две вкладки с одним предпросмотром после загрузки того же файла: счётчики совпадают,
-    но отпечаток (наибольшие id, время версии) — нет, вторая замена — 409. Часы сдвигаются на
+    но отпечаток строк — нет, вторая замена — 409. Часы сдвигаются на
     минуту за вызов: иначе три замены за секунду упёрлись бы в имя копии, а не в отпечаток."""
     import datetime as dt
     import itertools
