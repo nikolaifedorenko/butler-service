@@ -13,6 +13,7 @@ from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from .db import Base, Json, plain_json
+from .request_trace import request_id
 from .time import Moment, now
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ class AuditLog(Base):
     actor_name: Mapped[str] = mapped_column(String(120), default="")
     action: Mapped[str] = mapped_column(String(64))
     target: Mapped[str] = mapped_column(String(200), default="")
+    request_id: Mapped[str | None] = mapped_column(String(64))
     payload: Mapped[dict] = mapped_column(Json, default=dict)
 
     actor: Mapped[Optional[User]] = relationship()  # noqa: F821 — разрешается реестром (User в core.identity)
@@ -44,5 +46,5 @@ def audit(db: Session, principal: Optional[Principal], action: str, target: str 
         # «как сотрудник»: в журнал — кто вошёл на самом деле (actor_id — его же), AUTHZ-01
         actor_name=principal.actor_label if principal else "system",
         action=action, target=target, payload=plain_json(payload or {}),
-        ts=now(),
+        ts=now(), request_id=request_id.get(),
     ))

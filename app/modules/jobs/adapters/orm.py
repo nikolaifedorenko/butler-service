@@ -23,6 +23,7 @@ class Job(Base):
     __table_args__ = (
         CheckConstraint("status IN ('queued', 'running', 'done', 'failed')", name="ck_jobs_queue_status"),
         Index("ix_jobs_queue_due", "status", "run_at"),
+        Index("ix_jobs_queue_request_id", "request_id", postgresql_where=text("request_id IS NOT NULL")),
         Index("uq_jobs_queue_schedule_open", "schedule_name", unique=True,
               postgresql_where=text("schedule_name IS NOT NULL AND status IN ('queued', 'running')")),
     )
@@ -30,6 +31,8 @@ class Job(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80))
     payload: Mapped[dict] = mapped_column(Json, default=dict)
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    subject_id: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(8), default=QUEUED)
     run_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
