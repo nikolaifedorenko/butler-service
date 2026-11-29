@@ -26,8 +26,11 @@ python -m uvicorn app.main:app --port 8000
 
 ## 4.2 Тесты
 
-Поднимите PostgreSQL в отдельном проекте Compose. Pytest и Playwright пересоздают свои
-базы. Адрес через `TEST_DATABASE_SERVER` направляет обе команды в тестовый контейнер.
+Из корня репозитория поднимите PostgreSQL в отдельном проекте Compose.
+Pytest и Playwright пересоздают используемые ими базы. В том же терминале задайте
+`TEST_DATABASE_SERVER` с адресом тестового контейнера. Перед запуском сверьте порт,
+особенно если рядом открыто демо-приложение. Успешная проверка завершается с кодом 0
+и выводит число пройденных тестов. Сводку пропусков проверьте отдельно.
 
 ```bash
 DB_PORT=55429 docker compose -p butler-tests up -d --wait db
@@ -68,7 +71,7 @@ PostgreSQL из предыдущего блока должен работать 
 | `npm run lint` | ESLint: `no-undef`, неиспользуемое, запрет `innerHTML` / `insertAdjacentHTML` / `unsafeHTML` |
 | `npx playwright test` | сценарии в настоящем браузере (`e2e/`); три сервера на свежих демо-базах (`tools/e2e_server.sh`): основной, «сценарии» (длинные пути с изменением данных: настройки, фонд, норматив Табеля и Графика, «График = 4 слоя», шахматка под четырьмя ролями — `e2e/scenarios/`) и «ночной» (пояс подобран так, что идёт ночная смена: ночной обход, электрокары). Один проект: `--project=scenarios` |
 | `npx playwright test e2e/a11y.spec.mjs` | доступность: axe (WCAG 2.1 A и AA) по всем разделам и экранам «Настроек», светлая и тёмная тема (входит в `npx playwright test`) |
-| `npm run screenshots` | снимки всех разделов под тремя ролями, десктоп и телефон, в `ui-screenshots/` (для документации и ревью) |
+| `npm run screenshots` | снимки разделов под демо-ролями в `ui-screenshots/`. Использует тестовую базу Playwright из раздела 4.2. |
 | `python tools/bump_version.py <версия> / --check` | версия статики в `index.html` и `sw.js` |
 | `python tools/check_api_contract.py --verbose` | интерфейс не вызывает несуществующих маршрутов |
 
