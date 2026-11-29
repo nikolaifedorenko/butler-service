@@ -39,7 +39,7 @@ def board_filters(dims: dict = Depends(fund_filters), escorted: bool = False, sp
                               employee_id=employee_id, q=q)
 
 
-@router.get("/board/units", response_model=UnitsBoardOut)
+@router.get("/board/units", response_model=UnitsBoardOut, response_model_exclude_unset=True)
 def board_units(first: dt.date, last: dt.date, filters: views.BoardFilters = Depends(board_filters),
                 principal: Principal = Depends(SEE), db: Session = Depends(get_db)):
     return view_screen.units_board(db, principal, first, last, filters)

@@ -13,6 +13,13 @@ from app.core.schemas import ApiModel
 from app.modules.fund.application.fund_schemas import FundDiffOut
 from app.modules.guests.application.guest_schemas import GuestCardOut, GuestPrefOut
 
+from ..application.reservation_read_schemas import (
+    ReservationCompanionOut,
+    ReservationEscortOut,
+    ReservationLogisticsOut,
+    ReservationVipCodeOut,
+)
+
 JsonDict = dict[str, Any]     # данные, которые интерфейс показывает как есть
 
 class IdOut(ApiModel):
@@ -236,32 +243,6 @@ class ReservationSegmentOut(ApiModel):
 class ReservationMoveOut(ApiModel):
     move_date: str
     category_id: int
-
-
-class ReservationCompanionOut(ApiModel):
-    kind: str
-    description: str
-
-
-class ReservationLogisticsOut(ApiModel):
-    kind: str
-    date: Optional[str]
-    time: str
-    description: str
-
-
-class ReservationEscortOut(ApiModel):
-    declined: bool
-    reasons: list[str]
-    required_nights: int
-    rule_reasons: list[str]
-
-
-class ReservationVipCodeOut(ApiModel):
-    id: int
-    code: str
-    title: str
-    archived: bool
 
 
 class EditLeaseStatusOut(ApiModel):
