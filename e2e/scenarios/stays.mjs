@@ -314,11 +314,12 @@ const $ = s => window.document.querySelector(s);
     text('#rf-preview-out'));
   
     const cur = (await apiJson('GET', '/api/stays/reservations/' + a.reservation_id)).body;
-    await apiJson('PUT', '/api/stays/reservations/' + a.reservation_id, { ...cur, note: 'параллельная правка',
-      version: cur.version });
-    click($('[data-save]'));
-    check('устаревшая версия — понятное сообщение', await waitFor(() =>
-      text('#toast-host').includes('Бронь изменилась — обновите')), text('#toast-host'));
+    const parallel = await apiJson('PUT', '/api/stays/reservations/' + a.reservation_id,
+      { ...cur, note: 'параллельная правка' });
+    check('сохранение из другого запроса отклонено, пока форма правки открыта',
+      parallel.status === 409 && parallel.body.detail?.edit_lease === true, JSON.stringify(parallel));
+    const unchanged = (await apiJson('GET', '/api/stays/reservations/' + a.reservation_id)).body;
+    check('отклонённый запрос не изменил бронь', unchanged.version === cur.version && unchanged.note === cur.note);
     click($('[data-close]'));
   
     /* «Перенести» на полосе: выбор объекта → предпросмотр → сохранение (§6, §4.6) */
