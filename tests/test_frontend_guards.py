@@ -21,8 +21,8 @@
 * **P1-fe-3** — ``double_title`` в title ячейки Графика экранируется (``esc``);
 * **P1-fe-4** — ошибка HTTP-ответа собирается ``httpError``: 422-массив
   pydantic не попадает в тост сырым JSON;
-* **P1-fe-5** — ``loadMyHistory()`` вызывается с ``.catch`` (сбой истории —
-  локальная плашка, а не unhandledrejection с общим тостом);
+* **P1-fe-5** — ``loadMyHistory`` обрабатывает ошибки запроса локально
+  и показывает плашку в истории;
 * **P1-fe-6** — ``settingsRenderScreen`` под стражей поколения рендера
   (``settingsRenderGen``) и рендерит в свежий узел (``cloneNode`` +
   ``replaceWith``): запоздалый рендер прежнего экрана не перезаписывает новый.
@@ -138,7 +138,8 @@ def _body(src: str, fn_name: str) -> str:
 # ── P1-fe-1: resetUserViewState — полный сброс ────────────────────────────────
 
 def test_fe1_reset_clears_caches_modules_and_dom():
-    body = _body(_src("app.js"), "function resetUserViewState()")
+    app = _src("app.js")
+    body = _body(app, "function resetUserViewState(")
     # кэши справочников и данных
     for needle in ("state.employees = []", "state.shiftTypes = []",
                    "state.departments = []", "state.subdivisions = []",
@@ -148,9 +149,12 @@ def test_fe1_reset_clears_caches_modules_and_dom():
         assert needle in body, f"resetUserViewState не сбрасывает {needle!r}"
     # фильтры и позиция UI — на «сегодня» по часам объекта
     for needle in ("state.filterDept = 'all'", "state.filterText = ''",
-                   "state.expanded = new Set()", "state.attDate = todayISO()",
-                   "serverShiftMs"):
+                   "state.expanded = new Set()", "resetUserCalendar(localTime)"):
         assert needle in body, f"resetUserViewState не сбрасывает {needle!r}"
+    calendar = _body(app, "function resetUserCalendar(")
+    for needle in ("syncServerClock(localTime)", "const today = todayISO()",
+                   "state.year = year", "state.month = month", "state.attDate = today", "state.dpYear = year"):
+        assert needle in calendar, f"resetUserCalendar не выставляет {needle!r}"
     # состояния модулей (ADR-0008 — глобалы разделов)
     for needle in ("carsState", "nightState", "settingsUI"):
         assert needle in body, f"resetUserViewState не сбрасывает {needle}"
@@ -161,7 +165,7 @@ def test_fe1_reset_clears_caches_modules_and_dom():
 def test_fe1_reset_keeps_search_bound_flag():
     """searchBound — флаг ОДНОРАЗОВОЙ привязки document-листнера ⌘K (не снимается):
     сброс флага удвоил бы обработчик при следующем входе в настройки."""
-    body = _body(_src("app.js"), "function resetUserViewState()")
+    body = _body(_src("app.js"), "function resetUserViewState(")
     assert not re.search(r"searchBound\s*[:=]", body)
 
 
@@ -231,13 +235,11 @@ process.exit(0);
 
 def test_fe5_load_my_history_has_catch():
     src = _src("modules/me.js")
-    calls = [m for m in re.finditer(r"loadMyHistory\(\)", src)
-             if not src[max(0, m.start() - 9):m.start()].endswith("function ")]
-    assert calls, "loadMyHistory() не вызывается — раздел «Я» без истории?"
-    for m in calls:
-        tail = src[m.end():m.end() + 20]
-        assert tail.startswith(".catch("), \
-            f"вызов loadMyHistory() без .catch: …{src[m.start():m.end() + 20]}"
+    assert "loadMyHistory(s.today)" in _body(src, "function renderMe(")
+    body = _body(src, "async function loadMyHistory(")
+    attempt, error, recovery = body.partition("catch (e)")
+    assert error and "try {" in attempt and "await api(" in attempt
+    assert "if (current()) render" in recovery and "Историю отметок не загрузить" in recovery
 
 
 # ── P1-fe-6: гонка settingsRenderScreen ───────────────────────────────────────
