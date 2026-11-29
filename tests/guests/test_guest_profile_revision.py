@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
 from sqlalchemy import func, select
 
 from app.core.audit import AuditLog
@@ -83,3 +84,22 @@ def test_guest_preview_does_not_consume_revision(manager_client):
     assert saved.status_code == 200, saved.text
     assert saved.json()["guest"]["revision"] != revision
     assert manager_client.put(path, params={"preview": 1}, json=payload).status_code == 409
+
+
+@pytest.mark.parametrize(("payload", "field"), [
+    ({"note": "Не должна сохраниться", "email_address": "wrong@example.test"}, "email_address"),
+    ({"special_dates": [{"date": "2026-06-01", "what": "Событие", "display": "wrong"}]}, "display"),
+    ({"phone": None}, "phone"),
+    ({"preferences": None}, "preferences"),
+])
+def test_invalid_guest_patch_changes_neither_profile_nor_audit(manager_client, db, payload, field):
+    guest = _guest(manager_client, email="guest@example.test", note="До правки")
+    path = f"{API}/guests/{guest['id']}"
+    response = manager_client.put(path, json={**payload, "revision": guest["revision"]})
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"][-1] == field
+    assert manager_client.get(path).json() == guest
+    assert db.scalar(select(func.count()).select_from(AuditLog).where(
+        AuditLog.action == "stays_guest", AuditLog.target == f"guest:{guest['id']}",
+    )) == 1

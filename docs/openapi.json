@@ -9807,7 +9807,8 @@
         "type": "object"
       },
       "GuestUpdateIn": {
-        "description": "Правка переданных полей профиля. Редакция защищает изменения из открытой формы.",
+        "additionalProperties": false,
+        "description": "Меняет только переданные поля. Редакция защищает открытую форму.",
         "properties": {
           "birth_date": {
             "anyOf": [
@@ -9828,7 +9829,9 @@
             "type": "string"
           },
           "fields": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
             "default": {},
             "title": "Fields",
             "type": "object"
@@ -9901,7 +9904,7 @@
           "special_dates": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/SpecialDate"
+              "$ref": "#/components/schemas/SpecialDateUpdate"
             },
             "title": "Special Dates",
             "type": "array"
@@ -10710,6 +10713,7 @@
         "title": "JoinIn",
         "type": "object"
       },
+      "JsonValue": {},
       "KindDeletedOut": {
         "additionalProperties": false,
         "properties": {
@@ -19100,6 +19104,27 @@
           "what"
         ],
         "title": "SpecialDateOut",
+        "type": "object"
+      },
+      "SpecialDateUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "what": {
+            "maxLength": 120,
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "what"
+        ],
+        "title": "SpecialDateUpdate",
         "type": "object"
       },
       "SplitIn": {
@@ -34835,7 +34860,7 @@
         ]
       },
       "put": {
-        "description": "Обновляет переданные поля профиля. Пустые коллекции очищают соответствующие поля.\n\nПередавайте revision из карточки. Если профиль изменился, сервер вернёт 409.\nСмена VIP-кода переходит в текущие и будущие брони, где гость главный.",
+        "description": "Обновляет только переданные поля. Неизвестное поле возвращает 422.\n\nnull очищает дату рождения или VIP-код. Для строк и коллекций передавайте\nпустую строку или пустую коллекцию. Фамилия остаётся непустой.\n\nПередавайте revision из карточки. Если профиль изменился, сервер вернёт 409.\nСмена VIP-кода переходит в текущие и будущие брони, где гость главный.",
         "operationId": "update_guest_api_stays_guests__gid__put",
         "parameters": [
           {
