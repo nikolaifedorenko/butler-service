@@ -1345,6 +1345,24 @@ test('the tab switching identity clears its previous screen before loading permi
 });
 
 test.describe('review regressions', () => {
+  test('opening the first screen does not wait for schema diagnostics', async ({ page }) => {
+    const login = await page.request.post('/api/auth/login', { data: { username: 'ivanov', password: DEMO_PASSWORD } });
+    expect(login.ok()).toBe(true);
+    const requested = Promise.withResolvers(), release = Promise.withResolvers();
+    await page.route('**/api/selfcheck', async route => {
+      requested.resolve();
+      await release.promise;
+      await route.fulfill({ json: { ok: false } });
+    });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    try {
+      await requested.promise;
+      await expect(page.locator('#view-today.active')).toBeVisible();
+      await expect(page.locator('#schema-banner')).toBeHidden();
+    } finally { release.resolve(); }
+    await expect(page.locator('#schema-banner')).toBeVisible();
+  });
+
   test('boot keeps the shell inactive until preparation completes', async ({ page }) => {
     const login = await page.request.post('/api/auth/login', { data: { username: 'ivanov', password: DEMO_PASSWORD } });
     expect(login.ok()).toBe(true);

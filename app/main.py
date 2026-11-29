@@ -180,19 +180,26 @@ def schema_report() -> dict:
 
     from .core.db import Base
 
-    insp = inspect(engine)
-    db_tables = set(insp.get_table_names())
+    tables = Base.metadata.sorted_tables
+    with engine.connect() as connection:
+        insp = inspect(connection)
+        db_tables = set(insp.get_table_names())
+        checked_tables = [table for table in tables if table.name in db_tables]
+        columns = insp.get_multi_columns(filter_names=[table.name for table in checked_tables])
+        indexes = insp.get_multi_indexes(filter_names=[
+            table.name for table in checked_tables if any(index.unique and index.name for index in table.indexes)
+        ])
     missing: list[str] = []
     missing_indexes: list[str] = []
-    for table in Base.metadata.sorted_tables:
+    for table in tables:
         if table.name not in db_tables:
             missing.append(f"таблица {table.name}")
             continue
-        have = {c["name"] for c in insp.get_columns(table.name)}
+        have = {column["name"] for column in columns.get((None, table.name), [])}
         for column in table.columns:
             if column.name not in have:
                 missing.append(f"{table.name}.{column.name}")
-        have_idx = {i["name"] for i in insp.get_indexes(table.name)}
+        have_idx = {index["name"] for index in indexes.get((None, table.name), [])}
         for index in sorted((i for i in table.indexes if i.unique and i.name), key=lambda i: str(i.name)):
             if index.name not in have_idx:
                 sql = str(CreateIndex(index).compile(dialect=engine.dialect)).strip()
@@ -203,8 +210,8 @@ def schema_report() -> dict:
         "ok": not missing and not missing_indexes,
         "missing": missing + missing_indexes,
         "missing_indexes": len(missing_indexes),
-        "tables_expected": len(Base.metadata.sorted_tables),
-        "tables_found": len(db_tables & {t.name for t in Base.metadata.sorted_tables}),
+        "tables_expected": len(tables),
+        "tables_found": len(checked_tables),
         "app": settings.app_name,
         "hint": hint,
     }

@@ -90,3 +90,21 @@ test('Табель и Факт: стирание раздела снаружи �
   await expect(page.locator('#view-fact #fm-body .fg-wrap svg')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('Табель: клавиатура фокусирует ячейку дня и открывает редактор', async ({ page }) => {
+  await login(page, 'admin');
+  await open(page, 'timesheet');
+  const grid = page.locator('#tb-body .v4-grid-wrap');
+  const firstCell = grid.locator('td.v4-cell.edit').first();
+  await expect(firstCell).toBeVisible();
+  await grid.focus();
+  await page.keyboard.press('Tab');
+  const day = firstCell.getByRole('button', { name: /Изменить код дня/ });
+  await expect(day).toBeFocused({ timeout: 5000 });
+  for (const key of ['Enter', 'Space']) {
+    await page.keyboard.press(key);
+    await expect(page.getByRole('dialog').getByRole('heading', { name: /^Табель ·/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(day).toBeFocused();
+  }
+});
