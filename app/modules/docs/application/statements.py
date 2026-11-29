@@ -5,8 +5,8 @@
 графика печатается документ. Фирменный бланк ``<код>.docx`` перекрывает текст вида:
 оформление бланка сохраняется, плейсхолдеры подставляются в него.
 
-Бланк — файл на диске: он не откатывается вместе с транзакцией. Поэтому файл удаляется
-после записи в базу, а загружается после всех проверок.
+При изменении бланка приложение хранит предыдущую версию до завершения транзакции
+и восстанавливает её при откате. Чтение ждёт завершения этой операции.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from app.core.auth import Principal
 from app.core.db import transaction, transactional
 from app.core.errors import Conflict, NotFound, NotSupported, PayloadTooLarge, Validation
 from app.core.format import hours_text
-from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE, docx_to_pdf
+from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE, docx_to_pdf, edit_template, read_template
 from app.modules.people.application import Employee
 from app.modules.timesheet.application.catalog import ShiftType
 
@@ -38,7 +38,6 @@ from .doc_render import (
     render_docx,
     save_template,
     scan_placeholders,
-    template_path,
 )
 from .doc_templates import load_doc_templates
 
@@ -93,12 +92,12 @@ def _kind_by_id(db: Session, kind_id: int) -> StatementKind:
 
 
 def kind_dict(kind: StatementKind) -> dict:
-    path = template_path(kind.code)
-    return {"id": kind.id, "code": kind.code, "name": kind.name, "text": kind.text,
-            "builtin": bool(kind.builtin), "active": bool(kind.active), "sort_order": kind.sort_order,
-            "template": {"uploaded": path is not None, "filename": path.name if path else None,
-                         "size": path.stat().st_size if path else 0,
-                         "placeholders": sorted(scan_placeholders(path)) if path else []}}
+    with read_template(kind.code) as path:
+        return {"id": kind.id, "code": kind.code, "name": kind.name, "text": kind.text,
+                "builtin": bool(kind.builtin), "active": bool(kind.active), "sort_order": kind.sort_order,
+                "template": {"uploaded": path is not None, "filename": path.name if path else None,
+                             "size": path.stat().st_size if path else 0,
+                             "placeholders": sorted(scan_placeholders(path)) if path else []}}
 
 
 # ─────────────────────────── виды заявлений ───────────────────────────
@@ -140,19 +139,22 @@ def update_kind(db: Session, principal: Principal, kind_id: int, data: KindUpdat
     return kind_dict(kind)
 
 
-@transactional
 def delete_kind(db: Session, principal: Principal, kind_id: int) -> int:
     """Удалить вид заявления: у смен словаря, привязанных к нему, привязка очищается, бланк
     удаляется. Возвращает число очищенных смен."""
-    kind = _kind_by_id(db, kind_id)
-    shifts = db.scalars(select(ShiftType).where(ShiftType.doc_type == kind.code)).all()
-    for shift in shifts:
-        shift.doc_type = ""
-    db.delete(kind)
-    audit(db, principal, "statement_kind_delete", kind.code,
-          {"name": kind.name, "shifts_cleared": [s.code for s in shifts]})
-    db.flush()
-    delete_template(kind.code)
+    code = db.scalar(select(StatementKind.code).where(StatementKind.id == kind_id))
+    if code is None:
+        raise NotFound("Вид заявления не найден")
+    with edit_template(code), transaction(db):
+        kind = _kind_by_id(db, kind_id)
+        shifts = db.scalars(select(ShiftType).where(ShiftType.doc_type == code)).all()
+        for shift in shifts:
+            shift.doc_type = ""
+        db.delete(kind)
+        audit(db, principal, "statement_kind_delete", code,
+              {"name": kind.name, "shifts_cleared": [s.code for s in shifts]})
+        db.flush()
+        delete_template(code)
     return len(shifts)
 
 
@@ -164,27 +166,31 @@ def sample(db: Session, code: str) -> tuple[bytes, str]:
     return build_sample_docx(kind.code, kind.text), f"sample_{kind.code}.docx"
 
 
-@transactional
 def upload_template(db: Session, principal: Principal, code: str, data: bytes, filename: Optional[str]) -> dict:
     """Загрузить фирменный бланк вида — файл .docx не больше 5 МБ."""
-    _kind(db, code)
-    if len(data) > TEMPLATE_MAX_BYTES:
-        raise PayloadTooLarge("Файл больше 5 МБ")
-    try:
-        meta = save_template(code, data)         # проверяет, что это .docx, и только потом пишет файл
-    except ValueError as exc:
-        raise Validation(str(exc)) from exc
-    audit(db, principal, "doc_template_upload", code, {"filename": filename})
+    if not CODE_RE.fullmatch(code):
+        raise Validation(f"Неизвестный вид заявления: {code}")
+    with edit_template(code), transaction(db):
+        _kind(db, code)
+        if len(data) > TEMPLATE_MAX_BYTES:
+            raise PayloadTooLarge("Файл больше 5 МБ")
+        try:
+            meta = save_template(code, data)
+        except ValueError as exc:
+            raise Validation(str(exc)) from exc
+        audit(db, principal, "doc_template_upload", code, {"filename": filename})
     return meta
 
 
-@transactional
 def remove_template(db: Session, principal: Principal, code: str) -> bool:
     """Удалить бланк вида; вид снова печатается своим текстом. Возвращает, был ли бланк."""
-    _kind(db, code)
-    audit(db, principal, "doc_template_delete", code, {})
-    db.flush()
-    return delete_template(code)
+    if not CODE_RE.fullmatch(code):
+        raise Validation(f"Неизвестный вид заявления: {code}")
+    with edit_template(code), transaction(db):
+        _kind(db, code)
+        audit(db, principal, "doc_template_delete", code, {})
+        db.flush()
+        return delete_template(code)
 
 
 # ─────────────────────────── формирование заявления ───────────────────────────

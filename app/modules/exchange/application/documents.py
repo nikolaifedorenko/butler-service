@@ -5,11 +5,16 @@
 """
 from __future__ import annotations
 
+import fcntl
+import logging
 import os
 import re
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from app.core.config import settings
 from app.core.media import BASE_DIR
@@ -36,6 +41,7 @@ PDF_MEDIA_TYPE = "application/pdf"
 TEMPLATES_DIR = BASE_DIR / "templates"
 TEMPLATES_DIR.mkdir(exist_ok=True)
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+log = logging.getLogger(__name__)
 
 
 def write_docx(document: Document) -> bytes:
@@ -53,6 +59,54 @@ def template_path(name: str) -> Path | None:
     """Файл загруженного шаблона или None."""
     p = TEMPLATES_DIR / f"{name}.docx"
     return p if p.exists() else None
+
+
+@contextmanager
+def _template_lock(mode: int) -> Iterator[None]:
+    # Блокировка каталога общая для процессов, работающих с одним томом.
+    fd = os.open(TEMPLATES_DIR, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, mode)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def read_template(name: str) -> Iterator[Path | None]:
+    """Удерживать файл неизменным на время чтения."""
+    with _template_lock(fcntl.LOCK_SH):
+        yield template_path(name)
+
+
+def _discard_previous(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        log.warning("Не удалось удалить резервный файл бланка %s", path, exc_info=True)
+
+
+@contextmanager
+def edit_template(name: str) -> Iterator[None]:
+    """Удерживать прежний бланк до завершения внешней транзакции."""
+    path = _template_file(name)
+    with _template_lock(fcntl.LOCK_EX):
+        previous = None
+        if path.exists():
+            previous = path.with_name(f".{path.name}-{uuid4().hex}.previous")
+            previous.hardlink_to(path)
+        try:
+            yield
+        except BaseException:
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                previous.replace(path)
+                _discard_previous(previous)
+            raise
+        else:
+            if previous is not None:
+                _discard_previous(previous)
 
 
 def save_template(name: str, data: bytes) -> Path:
@@ -90,7 +144,8 @@ def template_placeholders(path: Path) -> set[str]:
 def fill_template(name: str, values: dict, fallback_text: str) -> bytes:
     """DOCX по шаблону name с подставленными значениями: шрифты, стили, колонтитулы и подложка
     шаблона сохраняются. Шаблон не загружен — документ из fallback_text (строка — абзац)."""
-    return docx.fill(template_path(name), values, fallback_text)
+    with read_template(name) as path:
+        return docx.fill(path, values, fallback_text)
 
 
 # ─────────────────────────── PDF ───────────────────────────
