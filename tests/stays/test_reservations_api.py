@@ -140,6 +140,56 @@ def test_no_show_frees_unit_and_return_with_new_date(manager_role_client, manage
     assert res["check_in"] == "2027-05-11" and units_of(res) == [cat["units"][0]["id"]]
 
 
+def test_late_arrival_rolls_back_roster_on_preview_and_failure(
+        today, admin_client, manager_role_client, monkeypatch):
+    from app.core.errors import Validation
+    from app.modules.stays.application import reservation_edit
+
+    cat = make_category(manager_role_client)
+    main, departed, future = (make_guest(admin_client) for _ in range(3))
+    res = create_res(admin_client, cat, "2042-05-05", "2042-05-12", [
+        (main["id"], "main", None, None),
+        (departed["id"], "guest", None, "2042-05-07"),
+        (future["id"], "guest", "2042-05-09", None),
+    ])
+    today("2042-05-06")
+    missing = _status(admin_client, res, "no_show")
+    assert missing.status_code == 200, missing.text
+    before = missing.json()["result"]
+    path = f"{API}/reservations/{res['id']}"
+    payload = {"status": "confirmed", "version": before["version"], "new_check_in": "2042-05-07"}
+    expected_roster = [
+        {**o, "date_from": "2042-05-07"} if o["guest_id"] == main["id"] else o
+        for o in before["occupants"] if o["guest_id"] != departed["id"]
+    ]
+
+    preview = admin_client.post(path + "/status?preview=1", json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["result"]["occupants"] == expected_roster
+    assert manager_role_client.get(path).json() == before
+
+    real_result = reservation_edit._result
+
+    def fail_after_writes(db, row):
+        assert real_result(db, row)["occupants"] == expected_roster
+        raise Validation("Сбой после записи состава")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reservation_edit, "_result", fail_after_writes)
+        failed = admin_client.post(path + "/status", json=payload)
+    assert failed.status_code == 422, failed.text
+    assert failed.json()["detail"] == "Сбой после записи состава"
+    assert manager_role_client.get(path).json() == before
+
+    saved = admin_client.post(path + "/status", json=payload)
+    assert saved.status_code == 200, saved.text
+    current = manager_role_client.get(path).json()
+    assert current["status"] == "confirmed" and current["check_in"] == "2042-05-07"
+    assert current["version"] == before["version"] + 1
+    assert current["occupants"] == expected_roster
+    assert manager_role_client.post(path + "/status", json=payload).status_code == 409
+
+
 def test_group_one_unit(manager_role_client, manager_client):
     cat = make_category(manager_role_client)
     gid = manager_client.post(f"{API}/groups", json={"title": "Семья"}).json()["id"]

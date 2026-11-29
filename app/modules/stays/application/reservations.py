@@ -26,28 +26,20 @@ from app.modules.guests.application.vip_codes import check_selectable
 
 from ..adapters.orm import Assignment, Companion, Label, Logistics, Move, Occupant, Reservation, StayGroup
 from ..adapters.reservation_children import replace_children
+from ..domain import reservation_status
 from ..domain.halfday import AM, PIECE_BASE, pieces, pos, segments, validate_dates
 from ..domain.reservation_document import (
     GroupSchedule,
     ReservationDocument,
-    StayOccupancy,
     normalize_schedule,
     occupancy_error,
     valid_group_moves,
 )
+from ..domain.reservation_status import STATUS_TITLES as STATUS_TITLES
+from ..ports.reservation_status import StatusRosterStore
 from . import allocation
 from .context import reservation_escort
 
-STATUS_TITLES = {"tentative": "предварительная", "confirmed": "подтверждена", "in_house": "заселён",
-                 "checked_out": "выехал", "cancelled": "отменена", "no_show": "не заехал"}
-TRANSITIONS = {
-    "tentative": {"confirmed", "cancelled", "no_show"},
-    "confirmed": {"tentative", "in_house", "cancelled", "no_show"},
-    "in_house": {"checked_out", "confirmed"},
-    "checked_out": {"in_house"},
-    "cancelled": {"confirmed"},
-    "no_show": {"confirmed"},
-}
 SCALARS = ("number", "check_in", "check_out", "early", "late", "category_id", "paid_category_id", "label_id",
            "customer", "note", "escort_mode", "vip_code_id", "group_id")
 COMPANION_KINDS = {"security", "driver", "nanny", "pet", "other"}
@@ -351,39 +343,24 @@ def _apply_pins(db: Session, r: Reservation, pins: dict | None, versioned: set[i
 
 
 def set_status(db: Session, rid: int, status: str, expected_version: int,
-               new_check_in: dt.date | None = None) -> tuple[Reservation, dict]:
+               new_check_in: dt.date | None = None, *, roster: StatusRosterStore) -> tuple[Reservation, dict]:
     r = db.get(Reservation, rid)
     if r is None:
         raise ReservationInvalid("Бронь не найдена")
     if r.version != expected_version:
         raise ReservationConflict()
-    if status not in STATUS_TITLES:
-        raise ReservationInvalid("Неизвестный статус")
-    if status not in TRANSITIONS[r.status]:
-        raise ReservationInvalid(f"Нельзя перевести бронь из «{STATUS_TITLES[r.status]}» "
-                                 f"в «{STATUS_TITLES[status]}»")
-    if status == "no_show" and local_date() < r.check_in:
-        raise ReservationInvalid("Отметить «не заехал» можно с даты заезда")
-    before = reservation_snapshot(db, r)
-    if r.status == "no_show" and status == "confirmed":
-        # гость приехал позже: новая дата заезда, состав сдвигается вместе с ней (§4.7)
-        if new_check_in is None:
-            raise ReservationInvalid("Укажите новую дату заезда")
-        if new_check_in < r.check_in:
-            raise ReservationInvalid("Новая дата заезда — не раньше прежней")
-        errors = validate_dates(new_check_in, r.check_out, [d for d, _ in _moves_of(db, r.id)])
-        if errors:
-            raise ReservationInvalid(errors[0])
-        kept: list[StayOccupancy] = []
-        for o in db.scalars(select(Occupant).where(Occupant.reservation_id == r.id)):
-            if o.date_to <= new_check_in:
-                db.delete(o)                     # у гостя не осталось ночей
-                continue
-            o.date_from = max(o.date_from, new_check_in)
-            kept.append({"date_from": o.date_from, "date_to": o.date_to, "role": o.role})
-        if error := occupancy_error(new_check_in, r.check_out, kept):
-            raise ReservationInvalid(error)
-        r.check_in = new_check_in
+    try:
+        late = reservation_status.check_transition(r.status, status, check_in=r.check_in, today=local_date())
+        before = reservation_snapshot(db, r)
+        if late:
+            arrival = reservation_status.late_arrival_date(r.check_in, new_check_in)
+            if errors := validate_dates(arrival, r.check_out, roster.move_dates(rid)):
+                raise ReservationInvalid(errors[0])
+            plan = reservation_status.plan_arrival_roster(arrival, r.check_out, roster.occupants(rid))
+            roster.apply(rid, plan)
+            r.check_in = arrival
+    except reservation_status.StatusRuleError as error:
+        raise ReservationInvalid(str(error)) from error
     r.status = status
     r.version += 1
     db.flush()
