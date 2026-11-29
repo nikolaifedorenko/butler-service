@@ -425,6 +425,13 @@ export function renderSchemaBanner(chk) {
   el.classList.remove('hidden');
 }
 
+async function refreshSchemaBanner(auth) {
+  try {
+    const check = await api('/api/selfcheck', { silent: true, allow401: true });
+    if (authContextIsCurrent(auth)) renderSchemaBanner(check);
+  } catch { /* самодиагностика недоступна — не критично */ }
+}
+
 async function enterApp(me, view = startView()) {
   resetUserViewState();
   applyMe(me);
@@ -432,9 +439,8 @@ async function enterApp(me, view = startView()) {
   $('#login-screen').classList.add('hidden');
   $('#app').classList.remove('hidden');
   renderUserChip();
-  try {
-    renderSchemaBanner(await api('/api/selfcheck', { silent: true, allow401: true }));
-  } catch { /* самодиагностика недоступна — не критично */ }
+  renderSchemaBanner(null);
+  void refreshSchemaBanner(authContextSnapshot());
   if (can('employees.view')) {        // справочник — по праву, а не по роли (UI-02)
     try {
       await loadDirectory();

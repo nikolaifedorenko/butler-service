@@ -5,7 +5,7 @@
 Приложение, воркер, база и сервис PDF (Gotenberg) запускаются в Docker. Образ Gotenberg большой
 (~2,4 ГБ с LibreOffice): при первом запуске нужен интернет.
 
-* Нужны Docker Desktop (или Docker Engine с плагином compose) и ~4 ГБ под образы.
+* Нужны Docker Desktop (или Docker Engine с плагином Compose v2) и ~4 ГБ под образы.
 
 ```bash
 cd butler-service
@@ -21,12 +21,24 @@ docker compose up -d --build
 | `docker compose up -d --build` | собрать и запустить (после обновления кода — то же самое) |
 | `docker compose logs -f app` | журнал приложения |
 | `docker compose down` | остановить, данные сохранить |
-| `docker compose down -v` | остановить и удалить данные (сброс демо-базы) |
 | `PORT=9000 docker compose up -d` | другой порт |
 | `DEMO_SEED=0 ADMIN_PASSWORD=… docker compose up -d` | пустая база с одним администратором |
 
-Проверка схемы: http://127.0.0.1:8000/api/selfcheck. Swagger: http://127.0.0.1:8000/api/docs.
+Готовность приложения проверяется через http://127.0.0.1:8000/api/health (HTTP 200 и `"ok":true`).
+Схема базы проверяется через http://127.0.0.1:8000/api/selfcheck. Swagger доступен по
+http://127.0.0.1:8000/api/docs.
 Для проверки с телефона в той же сети замените в `docker-compose.yml` публикацию порта на `"8000:8000"`.
+
+### Обновление базы и сброс локальных демо-данных
+
+При обычном обновлении приложение применяет следующие ревизии Alembic к существующей базе.
+Записанную ревизию можно проверить командой
+`docker compose exec db psql -U postgres -d postgres -Atc 'SELECT version_num FROM alembic_version;'`.
+Для баз из истории до перехода на текущую начальную схему используется чистый демо-старт.
+Если в такой базе нужны данные, сначала сохраните их копию.
+
+Команда `docker compose down -v` предназначена для сброса локального демо. Она удаляет базу,
+загруженные файлы и шаблоны этого проекта Compose. Для обычной остановки используйте `docker compose down`.
 
 ### Если приложение не стартует
 
