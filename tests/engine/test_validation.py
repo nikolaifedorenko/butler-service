@@ -295,7 +295,7 @@ def test_chk_deferred_in_violations():
 
 def test_chk_opening_bad_previous_step():
     with pytest.raises(InvalidInputDataError) as exc:
-        _run([day(1, "В"), day(2, "В")], prev_step=0)
+        _run([day(1, "В"), day(2, "В")], prev_step=0, deferred=[DeferredBlock(d(1), "ДЯ", 60)])
     assert exc.value.code == "CHK-OPENING"
     with pytest.raises(InvalidInputDataError) as exc:
         _run([day(1, "В"), day(2, "В")], prev_step=45)

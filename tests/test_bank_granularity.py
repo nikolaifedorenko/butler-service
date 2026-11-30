@@ -22,12 +22,17 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.modules.people.application import Employee
-from app.modules.timesheet.adapters.orm import PeriodClosing
+from app.modules.timesheet.adapters.orm import EngineSettingsVersion, PeriodClosing, TabelDay
+from app.modules.timesheet.adapters.settings_codec import to_payload
 from app.modules.timesheet.adapters.sql_bank import SqlBankAdapter
 from app.modules.timesheet.adapters.sql_closings import SqlSettlementStore
+from app.modules.timesheet.application.close_period import close_period
+from app.modules.timesheet.application.engine_common import engine_ports
 from app.modules.timesheet.application.months import half_month_period, month_period
+from app.modules.timesheet.application.view_period import view_period
 from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.settings.types import GRANULARITY_HALF_MONTH, GRANULARITY_MONTH
+from app.modules.timesheet.domain.types.entities import OpeningBank
 
 SEP, OCT = month_period(2028, 9), month_period(2028, 10)
 NOTE = "granularity guard"
@@ -63,7 +68,7 @@ def _closed(db, emp, period, bank_minutes: int) -> None:
 def test_month_to_half_month_carries_september_bank(db, emp):
     _closed(db, emp, SEP, 120)
     first_half = half_month_period(2028, 10, 1)
-    assert SqlBankAdapter(db, _Settings(GRANULARITY_HALF_MONTH)).opening(str(emp.id), first_half) == 120
+    assert SqlBankAdapter(db).opening(str(emp.id), first_half) == OpeningBank(minutes=120, step_minutes=60)
     state = SqlSettlementStore(db, _Settings(GRANULARITY_HALF_MONTH), "test").period_state(
         str(emp.id), first_half)
     assert state.previous_closed
@@ -72,7 +77,36 @@ def test_month_to_half_month_carries_september_bank(db, emp):
 def test_half_month_to_month_carries_second_half_bank(db, emp):
     _closed(db, emp, half_month_period(2028, 9, 1), 180)
     _closed(db, emp, half_month_period(2028, 9, 2), 480)
-    assert SqlBankAdapter(db, _Settings(GRANULARITY_MONTH)).opening(str(emp.id), OCT) == 480
+    assert SqlBankAdapter(db).opening(str(emp.id), OCT) == OpeningBank(minutes=480, step_minutes=60)
+
+
+def test_half_month_to_month_rounds_bank_using_step_of_adjacent_closing(db, emp):
+    previous = half_month_period(2028, 9, 2)
+    payload = to_payload(default_settings())
+    versions = [
+        EngineSettingsVersion(valid_from=start, payload=payload | {"period_granularity": mode, "step_minutes": step})
+        for start, mode, step in ((SEP.start, GRANULARITY_HALF_MONTH, 60),
+                                  (previous.start, GRANULARITY_HALF_MONTH, 15),
+                                  (OCT.start, GRANULARITY_MONTH, 60))
+    ]
+    days = [TabelDay(employee_id=emp.id, date=OCT.start.replace(day=day), code="В")
+            for day in range(1, OCT.end.day + 1)]
+    db.add_all([*versions, *days, PeriodClosing(employee_id=emp.id, period_start=previous.start,
+                                               period_end=previous.end, closing_bank_minutes=75, step_minutes=15)])
+    db.commit()
+    try:
+        now = dt.datetime(2028, 11, 1, tzinfo=dt.UTC)
+        ports = engine_ports(db, None, now)
+        for operation in (view_period, close_period):
+            result = operation(str(emp.id), OCT, now, ports).settle
+            assert result.bank_open_minutes == 75
+            assert result.bank_open_normalized_minutes == 60
+        snapshot = ports.store.closing_inputs(str(emp.id), OCT)
+        assert snapshot is not None and snapshot.previous_step_minutes == 15
+    finally:
+        for row in (*versions, *days):
+            db.delete(row)
+        db.commit()
 
 
 def test_open_second_half_blocks_october(db, emp):
@@ -80,7 +114,7 @@ def test_open_second_half_blocks_october(db, emp):
     _closed(db, emp, half_month_period(2028, 9, 1), 180)
     state = SqlSettlementStore(db, _Settings(GRANULARITY_MONTH), "test").period_state(str(emp.id), OCT)
     assert not state.previous_closed
-    assert SqlBankAdapter(db, _Settings(GRANULARITY_MONTH)).opening(str(emp.id), OCT) == 0
+    assert SqlBankAdapter(db).opening(str(emp.id), OCT) is None
 
 
 def test_granularity_change_only_from_first_of_month(admin_client, db):

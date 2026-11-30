@@ -14,6 +14,7 @@ from app.modules.timesheet.domain.types.entities import (
     Day,
     Employment,
     Mark,
+    OpeningBank,
     Period,
     PeriodState,
     ShiftEntry,
@@ -181,11 +182,13 @@ class FakeBank:
     def __init__(self, db: FakeDb):
         self.db = db
 
-    def opening(self, employee_id, period):
+    def opening(self, employee_id: str, period: Period) -> OpeningBank | None:
         self.db.queries.append("bank.opening")
-        prev = previous_period(period, self.db.settings_for(period).period_granularity)
-        row = self.db.closings.get((employee_id, prev.start))
-        return row["result"].bank_closed_minutes if row else 0
+        previous_end = period.start - dt.timedelta(days=1)
+        rows = (row for (emp, _), row in self.db.closings.items()
+                if emp == employee_id and row["period"].end == previous_end)
+        row = max(rows, key=lambda item: item["period"].start, default=None)
+        return OpeningBank(row["result"].bank_closed_minutes, row["step"]) if row is not None else None
 
     def adjustments(self, employee_id, period):
         """Контракт адаптера: только корректировки своего периода; Adjustment.period —

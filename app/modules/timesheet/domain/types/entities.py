@@ -145,6 +145,14 @@ class Employment:
 
 
 @dataclass(frozen=True)
+class OpeningBank:
+    """Остаток и шаг расчёта из одного закрытия предшественника."""
+
+    minutes: Minutes
+    step_minutes: StepMinutes
+
+
+@dataclass(frozen=True)
 class ClosingInputs:
     """Входной снимок закрытия — основа пересчёта (7.3). Контрактный dataclass."""
 
