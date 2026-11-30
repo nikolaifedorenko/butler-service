@@ -33,9 +33,10 @@ from ..domain.types.entities import Employment, Period
 from ..domain.types.errors import DomainError
 from ..ports.engine import EnginePorts
 from . import exports
+from .calendar_periods import period_granularity
 from .close_period import check_close, close_period
 from .engine_common import emp_brief, engine_ports, lock_employee_inputs, now_utc, period_employees
-from .errors import ApplicationError, PreviousPeriodNotClosedError
+from .errors import ApplicationError, PeriodConfigurationMismatchError, PreviousPeriodNotClosedError
 from .months import half_month_period, month_period, period_containing
 from .period_params import ensure_period
 from .period_view import PeriodView
@@ -58,11 +59,13 @@ _ROW_KEYS = ("revision", "closed_by", "closed_at", "versions", "effective_period
 _NOT_SAVED = {"revision": None, "closed_by": None, "closed_at": None, "versions": None}
 
 
-def _row(db: Session, ports, emp, period: Period, now: dt.datetime, detail: bool) -> dict:
+def _row(db: Session, ports, emp, period: Period, now: dt.datetime, detail: bool, settings_match: bool) -> dict:
     eid = str(emp.id)
     base = {**dict.fromkeys(_ROW_KEYS), "employee": emp_brief(emp), "error": None, "error_code": None}
     try:
         state = ports.store.period_state(eid, period)
+        if not state.closed and not settings_match:
+            raise PeriodConfigurationMismatchError
         view = view_period(eid, period, now, ports)
         employment = view.employment
         effective_end = _effective_end(period, employment)
@@ -76,7 +79,7 @@ def _row(db: Session, ports, emp, period: Period, now: dt.datetime, detail: bool
                           "opening_bank_set": state.opening_bank_set,
                           "can_close": (not state.closed)
                           and (state.previous_closed or state.opening_bank_set) and can_close_now,
-                          "can_recalculate": state.closed and not state.next_closed},
+                          "can_recalculate": state.closed and not state.next_closed and settings_match},
                 "source": "saved" if state.closed else "view"}
     except PreviousPeriodNotClosedError as exc:
         if exc.reason == "opening_bank":
@@ -94,13 +97,14 @@ def _effective_end(period: Period, employment: Employment) -> dt.date:
     return period.end if employment.end is None else min(period.end, employment.end)
 
 
-def _blocking_predecessor(period: Period, settings) -> dict | None:
+def _blocking_predecessor(period: Period, ports: EnginePorts) -> dict | None:
     if period.start == dt.date.min:
         return None
     day = period.start - dt.timedelta(days=1)
     try:
-        granularity = settings.load(month_period(day.year, day.month)).period_granularity
-    except (DomainError, ValueError):
+        calendar_month = month_period(day.year, day.month)
+        granularity = _saved_granularity(ports, calendar_month) or ports.settings.load(calendar_month).period_granularity
+    except (Conflict, DomainError, ValueError):
         return None
     previous = period_containing(day, granularity)
     half = (1 if day.day <= 15 else 2) if granularity == GRANULARITY_HALF_MONTH else None
@@ -108,8 +112,16 @@ def _blocking_predecessor(period: Period, settings) -> dict | None:
             "start": previous.start.isoformat(), "end": previous.end.isoformat()}
 
 
+def _saved_granularity(ports: EnginePorts, month: Period) -> str | None:
+    modes = {period_granularity(period) for period in ports.store.closed_periods(month)}
+    if len(modes) > 1 or None in modes:
+        raise Conflict("Сохранённые закрытия за этот месяц имеют несовместимые границы. "
+                       "Обратитесь к администратору.")
+    return next(iter(modes), None)
+
+
 def _context(db: Session, principal: Principal | None, year: int, month: int,
-             half: int | None, ids: list[int] | None):
+             half: int | None, ids: list[int] | None, *, write: bool = False):
     """Контекст вкладки: порты, гранулярность, период, сотрудники.
 
     Повреждённые настройки — отказ 409 с человеческим текстом: вкладка должна показать,
@@ -118,36 +130,42 @@ def _context(db: Session, principal: Principal | None, year: int, month: int,
     ensure_period(year, month)
     now = now_utc()
     ports = engine_ports(db, principal, now)
+    calendar_month = month_period(year, month)
     try:
-        granularity = ports.settings.load(month_period(year, month)).period_granularity
+        configured = ports.settings.load(calendar_month).period_granularity
+        granularity = _saved_granularity(ports, calendar_month) or configured
+        period = _period(year, month, half, granularity)
+        settings_match = granularity == ports.settings.load(period).period_granularity == configured
     except ValueError as exc:
         raise Conflict(str(exc)) from exc
-    period = _period(year, month, half, granularity)
+    if write and not settings_match:
+        raise Conflict(str(PeriodConfigurationMismatchError()))
     emps = period_employees(db, period.start, period.end, ids)
-    return now, ports, granularity, period, emps
+    return now, ports, granularity, period, emps, settings_match
 
 
 def table(db: Session, principal: Principal, year: int, month: int, half: int | None = None,
           employee_id: int | None = None, detail: bool = False) -> dict:
     """Управленческий табель периода: по строке на сотрудника."""
-    now, ports, granularity, period, emps = _context(db, principal, year, month, half,
-                                                     [employee_id] if employee_id else None)
+    now, ports, granularity, period, emps, settings_match = _context(
+        db, principal, year, month, half, [employee_id] if employee_id else None)
     if employee_id and not emps:
         raise NotFound("Сотрудник не трудоустроен в этом периоде")
     try:
         st = ports.settings.load(period)
     except ValueError as exc:
         raise Conflict(str(exc)) from exc
-    rows = [_row(db, ports, e, period, now, detail or bool(employee_id)) for e in emps]
+    rows = [_row(db, ports, e, period, now, detail or bool(employee_id), settings_match) for e in emps]
     result_tariffs = {tariff for row in rows for tariff in (row["totals"] or {})}
     tariffs = [*st.placement_order, *sorted(result_tariffs.difference(st.placement_order))]
     perms = principal_permissions(db, principal)
     previous_needed = any(r["error_code"] == PreviousPeriodNotClosedError.code for r in rows)
     blocking = {
-        "previous_period": _blocking_predecessor(period, ports.settings) if previous_needed else None,
+        "previous_period": _blocking_predecessor(period, ports) if previous_needed else None,
         "opening_bank_missing": sum(r["error_code"] == "OPENING_BANK_REQUIRED" for r in rows),
     }
-    return {"year": year, "month": month, "half": half, "granularity": granularity,
+    selected_half = None if granularity != GRANULARITY_HALF_MONTH else (1 if period.start.day == 1 else 2)
+    return {"year": year, "month": month, "half": selected_half, "granularity": granularity,
             "period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
             "days": [(period.start + dt.timedelta(days=i)).isoformat()
                      for i in range((period.end - period.start).days + 1)],
@@ -215,8 +233,8 @@ def _audit_batch(db: Session, principal: Principal, action: str, target: str, ou
 def _run_all(db: Session, principal: Principal, payload: PeriodAction, check: _PeriodOperation,
              action: _PeriodOperation, audit_action: str, *, skip_closed: bool) -> PeriodActionResult:
     """Предпроверка всех, затем атомарное сохранение результатов всего штата."""
-    now, ports, _granularity, period, emps = _context(db, principal, payload.year, payload.month,
-                                                      payload.half, None)
+    now, ports, _granularity, period, emps, _match = _context(
+        db, principal, payload.year, payload.month, payload.half, None, write=True)
     out: PeriodActionResult = {"period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
                                "total": len(emps), "skipped_closed": 0, "stage": "check",
                                "done": [], "errors": [], "ok": False}
@@ -258,6 +276,7 @@ def _save_all(db: Session, principal: Principal, period: Period, now: dt.datetim
               out: PeriodActionResult, *, skip_closed: bool) -> None:
     """Порядок блокировок совпадает с массовыми правками входных данных."""
     out["stage"] = "save"
+    ports.store.lock_period_settings()
     lock_employee_inputs(db, (emp.id for emp in todo))
     done: list[_PeriodDone] = []
     for emp in todo:
@@ -294,5 +313,6 @@ def export_xlsx(db: Session, principal: Principal, year: int, month: int,
                 half: int | None = None) -> tuple[bytes, str]:
     """УТ в Excel — форма ``exports.mgmt_sheet``. Возвращает (файл, имя файла)."""
     data = table(db, principal, year, month, half)
+    half = data["half"]
     name = f"upr_tabel_{year}_{month:02d}{'_h' + str(half) if half else ''}.xlsx"
     return write_xlsx([exports.mgmt_sheet(data, year, month)]), name

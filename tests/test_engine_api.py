@@ -151,11 +151,12 @@ def test_blocking_period_uses_settings_for_the_previous_date(current, granularit
     from app.modules.timesheet.domain.types.entities import Period
 
     start = dt.date.fromisoformat(current)
-    settings = Mock()
-    settings.load.return_value = SimpleNamespace(period_granularity=granularity)
-    previous = _blocking_predecessor(Period(start, start), settings)
+    ports = Mock()
+    ports.store.closed_periods.return_value = ()
+    ports.settings.load.return_value = SimpleNamespace(period_granularity=granularity)
+    previous = _blocking_predecessor(Period(start, start), ports)
     assert tuple(previous[key] for key in ("year", "month", "half", "start", "end")) == expected
-    assert settings.load.call_args.args[0].start == (start - dt.timedelta(days=1)).replace(day=1)
+    assert ports.settings.load.call_args.args[0].start == (start - dt.timedelta(days=1)).replace(day=1)
 
 
 def test_invalid_historical_settings_do_not_interrupt_current_table():
@@ -165,10 +166,25 @@ def test_invalid_historical_settings_do_not_interrupt_current_table():
     from app.modules.timesheet.domain.types.entities import Period
     from app.modules.timesheet.domain.types.errors import ConfigError
 
-    settings = Mock()
-    settings.load.side_effect = ConfigError([("INVALID_SETTING", {})])
+    ports = Mock()
+    ports.store.closed_periods.return_value = ()
+    ports.settings.load.side_effect = ConfigError([("INVALID_SETTING", {})])
     day = dt.date(2026, 1, 1)
-    assert _blocking_predecessor(Period(day, day), settings) is None
+    assert _blocking_predecessor(Period(day, day), ports) is None
+
+
+def test_blocking_period_uses_saved_half_before_configured_month():
+    from unittest.mock import Mock
+
+    from app.modules.timesheet.application.mgmt_screen import _blocking_predecessor
+    from app.modules.timesheet.application.months import half_month_period, month_period
+
+    ports = Mock()
+    ports.store.closed_periods.return_value = (half_month_period(2026, 12, 1),)
+    previous = _blocking_predecessor(month_period(2027, 1), ports)
+
+    assert previous == {"year": 2026, "month": 12, "half": 2, "start": "2026-12-16", "end": "2026-12-31"}
+    ports.settings.load.assert_not_called()
 
 
 def test_seed_only_first_period(admin, emp):

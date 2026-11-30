@@ -48,6 +48,14 @@ class RecalculationForbiddenError(ApplicationError):
     code = "RECALCULATION_FORBIDDEN"
 
 
+class PeriodConfigurationMismatchError(ApplicationError):
+    code = "PERIOD_CONFIGURATION_MISMATCH"
+
+    def __init__(self) -> None:
+        super().__init__("Режим расчёта не совпадает с границами периода. "
+                         "Проверьте настройки расчётного периода для этого месяца.")
+
+
 class ScheduleDayNotEditableError(ApplicationError):
     """День Графика редактируем ⇔ accepts_ut(D) = Да по дню-якорю (16.3)."""
 

@@ -4,8 +4,9 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 
-from ..domain.settings.types import GRANULARITY_HALF_MONTH
+from ..domain.settings.types import GRANULARITY_HALF_MONTH, GRANULARITY_MONTH
 from ..domain.types.entities import Employment, Period
+from .errors import PeriodConfigurationMismatchError
 
 
 def month_period(year: int, month: int) -> Period:
@@ -24,6 +25,20 @@ def period_containing(day: dt.date, granularity: str, half: int | None = None) -
     if granularity != GRANULARITY_HALF_MONTH:
         return month_period(day.year, day.month)
     return half_month_period(day.year, day.month, 1 if day.day <= 15 else 2)
+
+
+def period_granularity(period: Period) -> str | None:
+    if period == period_containing(period.start, GRANULARITY_MONTH):
+        return GRANULARITY_MONTH
+    if period == period_containing(period.start, GRANULARITY_HALF_MONTH):
+        return GRANULARITY_HALF_MONTH
+    return None
+
+
+def require_matching_granularity(period: Period, configured: str) -> None:
+    saved = period_granularity(period)
+    if saved is not None and saved != configured:
+        raise PeriodConfigurationMismatchError
 
 
 def next_period(period: Period, granularity: str) -> Period:

@@ -8,10 +8,15 @@ import datetime as dt
 
 from ..domain.types.entities import Period
 from ..ports.engine import EnginePorts
-from ..ports.settlement_store import SnapshotDecodeError
+from ..ports.settlement_store import ClosingBoundsMismatchError, SnapshotDecodeError
 from ._pipeline import run_pipeline
 from .employment import require_effective
-from .errors import PreviousPeriodNotClosedError, PreviousPeriodReason, StoredResultCorruptError
+from .errors import (
+    PeriodConfigurationMismatchError,
+    PreviousPeriodNotClosedError,
+    PreviousPeriodReason,
+    StoredResultCorruptError,
+)
 from .load_inputs import load_inputs
 from .period_view import PeriodView
 
@@ -25,6 +30,8 @@ def view_period(employee_id: str, period: Period, now: dt.datetime,
     if state.closed:
         try:
             saved = ports.store.load_result(employee_id, period)
+        except ClosingBoundsMismatchError as exc:
+            raise PeriodConfigurationMismatchError from exc
         except SnapshotDecodeError as exc:
             raise StoredResultCorruptError(str(exc)) from exc
         if saved is None:

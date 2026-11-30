@@ -34,10 +34,12 @@ from ..adapters.orm import (
     VipDoublePay,
 )
 from ..adapters.settings_codec import from_payload, to_payload
+from ..adapters.sql_closings import closed_periods, lock_period_settings
 from ..adapters.sql_settings import SCOPE_GROUPS, SqlSettingsAdapter, base_version
 from ..domain.settings.defaults import default_settings
 from ..domain.settings.resolve_modifier import resolve_modifier_trace
 from ..domain.settings.types import (
+    GRANULARITY_HALF_MONTH,
     MOD_COUNTS_IN_UT,
     MOD_DOUBLE,
     MOD_PLAN_EQUALS_FACT,
@@ -47,6 +49,7 @@ from ..domain.settings.validate import validate_settings
 from ..domain.types.entities import Day, Period
 from ..domain.types.errors import ConfigError
 from .base_schedule import load_base_config, pattern_for_date
+from .calendar_periods import month_period, period_granularity
 from .engine_common import period_employees
 from .months import next_period, period_containing
 from .period_params import ensure_period
@@ -172,16 +175,11 @@ def publish(db: Session, principal: Principal, data: SettingsIn) -> dict:
             f"Часовой пояс расчёта — только пояс объекта {app_settings.app_tz} (задаётся APP_TZ "
             f"при установке), а не {data.payload['tz']}")
     data.payload["tz"] = app_settings.app_tz
-    # RUL-PERIOD-GRANULARITY: смена гранулярности — только на границе цепочки. 1-е число —
-    # граница и месяца, и половины; с 16-го новая цепочка начиналась бы внутри месяца
-    # старой (половина 16–31 при открытом месяце 1–31)
-    if st.period_granularity != _granularity(db, data.valid_from) and data.valid_from.day != 1:
-        raise Validation(
-            "Гранулярность периода меняется только с 1-го числа месяца — иначе новая "
-            "цепочка периодов начнётся посреди периода прежней")
+    lock_period_settings(db, exclusive=True)
     guard_removed_day_codes(data.payload, db, data.valid_from)
     _guard_deferred_tariffs(st, applies_from(data.valid_from, st.period_granularity), db)
     lock_and_check_base_version(db, data.base_version_id)
+    _guard_granularity_change(db, data.valid_from, st.period_granularity)
     v = EngineSettingsVersion(valid_from=data.valid_from, payload=data.payload,
                               note=data.note[:255], created_by_name=principal.name)
     db.add(v)
@@ -324,6 +322,30 @@ def _granularity(db: Session, on: dt.date) -> str:
         return ver.payload.get("period_granularity", "month")
     except (ValueError, TypeError):
         return "month"
+
+
+def _guard_granularity_change(db: Session, valid_from: dt.date, granularity: str) -> None:
+    if granularity == _granularity(db, valid_from):
+        return
+    if valid_from.day != 1:
+        raise Validation(
+            "Гранулярность периода меняется только с 1-го числа месяца — иначе новая "
+            "цепочка периодов начнётся посреди периода прежней")
+    boundary = db.scalar(select(func.min(EngineSettingsVersion.valid_from))
+                         .where(EngineSettingsVersion.valid_from > valid_from))
+    last_date = dt.date.max
+    if boundary is not None:
+        last_date = (boundary - dt.timedelta(days=1) if boundary.day == 1
+                     else month_period(boundary.year, boundary.month).end)
+        if granularity == GRANULARITY_HALF_MONTH and 1 < boundary.day <= 16:
+            second_half = boundary.replace(day=16)
+            if _granularity(db, second_half) != granularity:
+                raise Validation(f"На {second_half:%d.%m.%Y} уже запланирован другой режим. "
+                                 "Выберите дату перехода, при которой обе половины месяца доступны.")
+    for closed in closed_periods(db, Period(valid_from, last_date)):
+        if period_granularity(closed) != granularity:
+            raise Validation(f"Период {closed.start:%d.%m.%Y}–{closed.end:%d.%m.%Y} уже закрыт. "
+                             "Выберите дату начала нового режима после закрытых периодов.")
 
 
 def _period_end_of(start: dt.date, granularity: str) -> dt.date:

@@ -14,11 +14,12 @@ import datetime as dt
 from ..domain.types.entities import Period
 from ..domain.validation.check_close_allowed import check_close_allowed
 from ..ports.engine import EnginePorts
+from ..ports.settlement_store import ClosingBoundsMismatchError
 from ..ports.unit_of_work import StorageConflictError
 from ._pipeline import run_pipeline
-from .calendar_periods import next_period
+from .calendar_periods import next_period, require_matching_granularity
 from .employment import require_effective
-from .errors import PeriodAlreadyClosedError, PreviousPeriodNotClosedError
+from .errors import PeriodAlreadyClosedError, PeriodConfigurationMismatchError, PreviousPeriodNotClosedError
 from .load_inputs import load_inputs
 from .period_view import PeriodView
 
@@ -35,6 +36,7 @@ def _compute(employee_id: str, period: Period, effective: Period, now: dt.dateti
              ports: EnginePorts):
     _require_right(employee_id, period, ports)
     inp = load_inputs(employee_id, period, ports)
+    require_matching_granularity(period, inp.st.period_granularity)
     check_close_allowed(effective, now, "close", inp.st)      # домен не вызывается (7.2)
     return inp, run_pipeline(inp, now, "close")
 
@@ -57,6 +59,7 @@ def close_period(employee_id: str, period: Period, now: dt.datetime,
             # вход читается и результат пишется под одной блокировкой сотрудника: правка
             # отметок/Табеля/Графика/банка ждёт закрытия и не теряется между чтением и
             # сохранением
+            ports.store.lock_period_settings()
             ports.store.lock_employee(employee_id)
             # повторная проверка права внутри — конкурентное закрытие
             inp, view = _compute(employee_id, period, effective, now, ports)
@@ -66,6 +69,8 @@ def close_period(employee_id: str, period: Period, now: dt.datetime,
             ports.carry_over.save_deferred(
                 employee_id, next_period(period, inp.st.period_granularity),
                 view.settle.deferred_blocks)
+    except ClosingBoundsMismatchError as exc:
+        raise PeriodConfigurationMismatchError from exc
     except StorageConflictError as exc:
         # Оптимистическая конкурентность (7.3): повторная проверка права — check-then-act,
         # настоящую гонку закрывает уникальный ключ (сотрудник, период). Соперник успел

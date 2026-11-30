@@ -256,9 +256,17 @@ class FakeStore:
     def lock_employee(self, employee_id):
         self.db.queries.append("store.lock_employee")
 
+    def lock_period_settings(self):
+        self.db.queries.append("store.lock_period_settings")
+
     def lock_marks(self, employee_ids, period):
         return {e: (s.closed, s.next_closed)
                 for e in employee_ids for s in [self.period_state(e, period)]}
+
+    def closed_periods(self, window):
+        periods = {row["period"] for row in self.db.closings.values()
+                   if window.start <= row["period"].start <= window.end}
+        return tuple(sorted(periods, key=lambda period: (period.start, period.end)))
 
     def period_state(self, employee_id, period):
         self.db.queries.append("store.period_state")

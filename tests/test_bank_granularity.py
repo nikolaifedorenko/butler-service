@@ -105,3 +105,27 @@ def test_granularity_change_only_from_first_of_month(admin_client, db):
     finally:
         db.execute(delete(EngineSettingsVersion).where(EngineSettingsVersion.note == NOTE))
         db.commit()
+
+
+@pytest.mark.parametrize(("day", "status"), [(16, 422), (20, 200)])
+def test_publication_preserves_mode_across_planned_midmonth_version(admin_client, db, day, status):
+    from app.modules.timesheet.application.catalog import EngineSettingsVersion
+
+    first = (dt.date.today().replace(day=1) + dt.timedelta(days=500)).replace(day=1)
+    midmonth = first.replace(day=day)
+    payload = admin_client.get("/api/engine-settings").json()["active"]["payload"]
+    other = GRANULARITY_MONTH if payload["period_granularity"] == GRANULARITY_HALF_MONTH else GRANULARITY_HALF_MONTH
+    try:
+        planned = admin_client.put("/api/engine-settings", json={
+            "valid_from": midmonth.isoformat(), "payload": payload, "note": NOTE,
+        })
+        assert planned.is_success, planned.text
+        change = admin_client.put("/api/engine-settings", json={
+            "valid_from": first.isoformat(), "payload": payload | {"period_granularity": other}, "note": NOTE,
+        })
+        assert change.status_code == status, change.text
+        if status == 422:
+            assert midmonth.strftime("%d.%m.%Y") in change.json()["detail"]
+    finally:
+        db.execute(delete(EngineSettingsVersion).where(EngineSettingsVersion.note == NOTE))
+        db.commit()

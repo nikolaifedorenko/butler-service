@@ -14,6 +14,10 @@ class SnapshotDecodeError(Exception):
     """Сохранённый снимок закрытия не удалось восстановить."""
 
 
+class ClosingBoundsMismatchError(Exception):
+    """Границы запроса конфликтуют с сохранённым закрытием."""
+
+
 class SettlementStorePort(Protocol):
     def save_result(self, employee_id: str, period: Period, result: SettleResult,
                     flags: FlagsResult, inputs_snapshot: ClosingInputs,
@@ -23,9 +27,15 @@ class SettlementStorePort(Protocol):
         ...
     def load_result(self, employee_id: str,
                     period: Period) -> tuple[SettleResult, FlagsResult] | None:
-        """Результат закрытия, None при отсутствии записи или SnapshotDecodeError при повреждении."""
+        """Результат закрытия или None. Ошибки: повреждение снимка или несовпадение границ."""
         ...
     def period_state(self, employee_id: str, period: Period) -> PeriodState: ...
+    def closed_periods(self, window: Period) -> tuple[Period, ...]:
+        """Сохранённые границы без повторов по сотрудникам, начало в пределах window."""
+        ...
+    def lock_period_settings(self) -> None:
+        """Публикация настроек ждёт окончания транзакции. Взять до замков сотрудников."""
+        ...
     def lock_marks(self, employee_ids: Sequence[str],
                    period: Period) -> dict[str, tuple[bool, bool]]:
         """(closed, next_closed) из period_state для многих сотрудников сразу — экранам
