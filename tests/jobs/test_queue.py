@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import signal
+from threading import Event
 
 import pytest
 from sqlalchemy import delete, event, select
@@ -295,3 +297,61 @@ def test_scheduled_job_runs_through_worker_cycle(db):
     schedule.sync(db, manifest.jobs, now=dt.datetime.now(dt.UTC))
     counts = run_once([manifest])
     assert counts["scheduled"] == 1 and counts["done"] == 1 and calls == [1]
+
+
+@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
+def test_worker_finishes_current_job_before_stopping(db, monkeypatch, stop_signal):
+    from app.bootstrap import jobs_worker, modules, registry, schema_version
+    from app.core.manifest import ModuleManifest
+    from tests.jobs import handlers
+
+    due = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1)
+    first = queue.enqueue(db, "work", {"number": 1}, run_at=due)
+    second = queue.enqueue(db, "work", {"number": 2}, run_at=due)
+    manifest = ModuleManifest(name="t", title="t", order=1,
+                              jobs=(JobSpec("work", "tests.jobs.handlers:record"),))
+    signal_handlers = {}
+    seen = []
+
+    def receive_stop(_db, payload):
+        if payload["number"] == 1:
+            signal_handlers[stop_signal](stop_signal, None)
+        seen.append(payload["number"])
+
+    monkeypatch.setattr(registry, "wire", lambda: None)
+    monkeypatch.setattr(schema_version, "ensure_current", lambda: None)
+    monkeypatch.setattr(modules, "discover", lambda: [manifest])
+    monkeypatch.setattr(jobs_worker.signal, "signal", signal_handlers.__setitem__)
+    monkeypatch.setattr(handlers, "record", receive_stop)
+
+    jobs_worker.main()
+
+    assert seen == [1]
+    assert (_job(db, first).status, _job(db, first).attempts) == (DONE, 1)
+    assert (_job(db, second).status, _job(db, second).attempts) == (QUEUED, 0)
+
+    assert jobs_worker.run_once([manifest])["done"] == 1
+    assert seen == [1, 2]
+    assert (_job(db, second).status, _job(db, second).attempts) == (DONE, 1)
+
+
+def test_worker_leaves_job_queued_when_stopped_during_claim_query(db):
+    job_id = queue.enqueue(db, "work", run_at=at(-1))
+    stop = Event()
+    seen = []
+
+    def stop_after_claim_query(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if "FOR UPDATE SKIP LOCKED" in statement:
+            stop.set()
+
+    event.listen(db.bind, "after_cursor_execute", stop_after_claim_query)
+    try:
+        report = runner.run_pending(SessionLocal, {"work": lambda *_: seen.append(job_id)},
+                                    now=lambda: at(0), stop_requested=stop.is_set)
+    finally:
+        event.remove(db.bind, "after_cursor_execute", stop_after_claim_query)
+
+    assert stop.is_set()
+    assert seen == [] and report.ran == 0
+    job = _job(db, job_id)
+    assert (job.status, job.attempts, job.locked_until) == (QUEUED, 0, None)

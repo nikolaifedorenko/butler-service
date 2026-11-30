@@ -15,11 +15,17 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.core.manifest import ModuleManifest
 
 log = logging.getLogger("uvicorn.error")
 
 
-def run_once(manifests, *, limit: int = 100) -> dict:
+def run_once(manifests: list[ModuleManifest], *, limit: int = 100,
+             stop_requested: Callable[[], bool] | None = None) -> dict[str, int]:
     """Один оборот цикла: расписание → зависшие → готовые задачи. Возвращает счётчики."""
     from app.core.config import settings
     from app.core.db import SessionLocal
@@ -32,7 +38,7 @@ def run_once(manifests, *, limit: int = 100) -> dict:
         scheduled = schedule.tick(db, specs)
         stale = queue.requeue_stale(db)
     report = runner.run_pending(SessionLocal, modules.job_handlers(manifests), limit=limit,
-                                lease_seconds=settings.jobs_lease_seconds)
+                                lease_seconds=settings.jobs_lease_seconds, stop_requested=stop_requested)
     return {"scheduled": scheduled, "requeued": stale, "done": report.done, "retried": report.retried,
             "failed": report.failed}
 
@@ -56,7 +62,7 @@ def main() -> None:
     log.info("jobs: воркер очереди запущен, опрос каждые %d с", settings.jobs_poll_seconds)
     while not stop.is_set():
         try:
-            counts = run_once(manifests)
+            counts = run_once(manifests, stop_requested=stop.is_set)
         except Exception:                                # оборот не должен ронять воркер
             log.exception("jobs: оборот цикла завершился ошибкой")
             counts = {}

@@ -35,14 +35,17 @@ class Report:
 
 def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, Handler], *,
                 now: Callable[[], dt.datetime] | None = None, limit: int = 100,
-                lease_seconds: int = queue.DEFAULT_LEASE_SECONDS) -> Report:
+                lease_seconds: int = queue.DEFAULT_LEASE_SECONDS,
+                stop_requested: Callable[[], bool] | None = None) -> Report:
     """Выполнить готовые задачи, не больше ``limit`` за раз. Задача с неизвестным именем — отказ
-    без повторов: повтор её не починит."""
+    без повторов. Запрос остановки проверяется перед взятием каждой задачи."""
     report = Report()
     clock = now or queue.now_moment
     for _ in range(limit):
+        if stop_requested is not None and stop_requested():
+            break
         with session_factory() as control:
-            job = queue.claim_next(control, now=clock(), lease_seconds=lease_seconds)
+            job = queue.claim_next(control, now=clock(), lease_seconds=lease_seconds, stop_requested=stop_requested)
             if job is None:
                 break
             handler = handlers.get(job.name)

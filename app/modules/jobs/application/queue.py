@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -59,13 +60,14 @@ def enqueue(db: Session, name: str, payload: dict[str, Any] | None = None, *, ru
 
 
 def claim_next(db: Session, *, now: dt.datetime | None = None, lease_seconds: int = DEFAULT_LEASE_SECONDS,
-               commit: bool = True) -> Claimed | None:
+               commit: bool = True, stop_requested: Callable[[], bool] | None = None) -> Claimed | None:
     """Взять самую раннюю готовую задачу (``queued`` и ``run_at`` наступил) на срок ``lease_seconds``;
-    нет готовых — None. ``commit=False`` оставляет взятие в открытой транзакции (для проверки замков)."""
+    нет готовых или запрошена остановка — None. ``commit=False`` оставляет взятие в открытой
+    транзакции (для проверки замков)."""
     moment = now or _now()
     job = db.scalars(select(Job).where(Job.status == QUEUED, Job.run_at <= moment)
                      .order_by(Job.run_at, Job.id).limit(1).with_for_update(skip_locked=True)).first()
-    if job is None:
+    if job is None or (stop_requested is not None and stop_requested()):
         db.rollback()
         return None
     job.status = RUNNING
