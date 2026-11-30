@@ -26,6 +26,7 @@ from typing import Any
 from sqlalchemy import Exists, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.db import transactional
 from app.core.media import Photo, photos_of
 from app.core.time import TZ, local_iso, local_now, to_local
 from app.modules.cars.application.catalog import Car, CarNightCheck
@@ -142,6 +143,7 @@ def effective_items(db: Session, area: NightArea) -> list[dict]:
     return out
 
 
+@transactional
 def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> NightReport | None:
     """Создать отчёт за смену, если его ещё нет (идемпотентно).
 
@@ -188,7 +190,6 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> N
     if cars_step:
         db.add(NightAreaSection(report_id=report.id, area_id=None, name=CAR_AREA_NAME,
                                 category="cars", snapshot=[], sort_order=order))
-    db.commit()
     return report
 
 
@@ -234,6 +235,13 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
     now_ts = time.monotonic()
     if not force and now_ts - _last_sync["ts"] < SYNC_INTERVAL_SECONDS:
         return {"created": [], "closed": [], "skipped": True}
+    result = _sync_reports_in_transaction(db)
+    _last_sync["ts"] = now_ts
+    return result
+
+
+@transactional
+def _sync_reports_in_transaction(db: Session) -> dict[str, list[str]]:
     created: list[str] = []
     closed: list[str] = []
     today = current_shift_date()
@@ -257,9 +265,6 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
         if rep is not None and rep.status == "open" and rep.reopened_at is None:
             finalize_report(rep)
             closed.append(rep.date.isoformat())
-    if created or due:
-        db.commit()
-    _last_sync["ts"] = now_ts
     return {"created": created, "closed": closed}
 
 
