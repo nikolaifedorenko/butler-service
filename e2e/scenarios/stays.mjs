@@ -470,14 +470,14 @@ const $ = s => window.document.querySelector(s);
       { title: room.title, sort_order: room.sort_order, expanded });
     check('вид «номер» по умолчанию не раскрывается', room && room.expanded === false, JSON.stringify(room));
     check('вид «номер»: «раскрывать» включено', (await setRoom(true)).status === 200);
-    MODS.stays.staysState.fund = null; MODS.stays.staysState.collapsed = {};
+    MODS.stays.invalidateStaysFund(); MODS.stays.staysState.collapsed = {};
     await openMonth(today);
     await resetFilters();
     await setCheck(`[data-sf-group="${korpus.id}"]`, true);
     check('expanded у вида — раздел «Корпус» развёрнут сразу', await waitFor(() => rowsOf(korpus.id) > 0),
       String(rowsOf(korpus.id)));
     await setRoom(false);
-    MODS.stays.staysState.fund = null; MODS.stays.staysState.collapsed = {};
+    MODS.stays.invalidateStaysFund(); MODS.stays.staysState.collapsed = {};
     await openMonth(today);
     await resetFilters();
     await setCheck(`[data-sf-group="${korpus.id}"]`, true);
@@ -585,7 +585,7 @@ const $ = s => window.document.querySelector(s);
     check('admin: свой набор на месте, поиск пуст', $$('#sf-saved option').some(o => o.value === name)
       && ($('#sf-q')?.value ?? '') === '');
     /* «перезагрузка»: память раздела сброшена, набор читается из хранилища */
-    MODS.stays.staysState.filters = MODS.stays.staysEmptyFilters(); MODS.stays.staysState.fund = null;
+    MODS.stays.staysState.filters = MODS.stays.staysEmptyFilters(); MODS.stays.invalidateStaysFund();
     window.navigate('stays');
     await idle();
     await waitFor(() => $('.sf-panel') && $(`[data-sf-group="${villas.id}"]`));
@@ -909,7 +909,7 @@ const $ = s => window.document.querySelector(s);
     const res = (await apiJson('GET', `/api/stays/reservations/${own.reservation_id}`)).body;
     await MODS.forms.openGuestCard(gid);
     await waitFor(() => !!$('#gc-prefs [data-pref-kind]'));
-    const fund = (MODS.stays.staysState.fund);
+    const fund = await MODS.stays.staysFund();
     const now = new Set(res.segments.map(sg => sg.unit_id));
     const target = fund.units.find(u => u.category_id === res.category_id && !now.has(u.id)) || fund.units.find(u => !now.has(u.id));
     check('есть объект для пожелания', !!target);
@@ -1635,7 +1635,7 @@ const $ = s => window.document.querySelector(s);
     const first40 = await book(40, 42);
     check('без пожеланий бронь — по порядку объектов', first40.segments[0].unit_id === far.id);
   
-    MODS.stays.staysState.fund = null;          // фонд в кэше интерфейса — до новой категории
+    MODS.stays.invalidateStaysFund();          // фонд в кэше интерфейса — до новой категории
     window.navigate('stays');
     await waitFor(() => $$('#view-stays [data-stab]').length > 0);
     MODS.forms.openGuestCard(guest.id);

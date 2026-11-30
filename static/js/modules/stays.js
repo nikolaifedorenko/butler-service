@@ -53,7 +53,7 @@ export const staysCodeTagView = code => (code ? html` <span class="badge muted" 
 /* месяц видов — общий state.year / state.month (как Табель и График, §6); фильтры — одна
    панель на все виды (§7); collapsed — разделы дерева, свёрнутые / развёрнутые пользователем */
 export const staysState = {
-  tab: 'units', fund: null, filters: staysEmptyFilters(),
+  tab: 'units', filters: staysEmptyFilters(),
   nextDayBoard: false, shortcutReturn: null, familyReturnFocus: null,
   sort: { by: 'tree', dir: 'asc', grouped: true }, collapsed: {},
   ocOpen: {}, ocMode: 'pct', focusDay: null,
@@ -147,16 +147,36 @@ export const staysFilterView = (fund, rerender, opts) => filterPanelTemplate(fun
   f => { staysState.filters = f; rerender(); }, opts);
 
 /* Справочники модуля + фонд на сегодня (категории, узлы, объекты — версиями с даты, GET /fund/snapshot) */
+let fundRefresh = null;
+let cachedFund = null;
+
+export function invalidateStaysFund() {
+  fundRefresh = null;
+  cachedFund = null;
+}
+
 export async function staysFund(force = false) {
-  if (!staysState.fund || force) {
-    const [dicts, snap] = await Promise.all([api('/api/stays/fund', { silent: true }),
-      api('/api/stays/fund/snapshot?date=' + staysToday(), { silent: true })]);
-    const groups = Object.fromEntries(snap.groups.map(g => [g.id, g]));
-    staysState.fund = { ...dicts, categories: snap.categories, groups: snap.groups, flags: snap.flags, kinds: snap.kinds,
-      /* объект снимка есть в фонде дня — «активен»; путь узла названиями — для подписи */
-      units: snap.units.map(u => ({ ...u, active: true, group: u.path.map(id => groups[id]?.title || '').join(' / ') })) };
+  if (!force && fundRefresh && authContextIsCurrent(fundRefresh.auth)) return fundRefresh.promise;
+  if (!force && cachedFund && authContextIsCurrent(cachedFund.auth)) return cachedFund.data;
+
+  const refresh = {
+    auth: authContextSnapshot(),
+    promise: Promise.all([api('/api/stays/fund', { silent: true }),
+      api('/api/stays/fund/snapshot?date=' + staysToday(), { silent: true })]).then(([dicts, snap]) => {
+      const groups = Object.fromEntries(snap.groups.map(g => [g.id, g]));
+      return { ...dicts, categories: snap.categories, groups: snap.groups, flags: snap.flags, kinds: snap.kinds,
+        /* объект снимка есть в фонде дня — «активен»; путь узла названиями — для подписи */
+        units: snap.units.map(u => ({ ...u, active: true, group: u.path.map(id => groups[id]?.title || '').join(' / ') })) };
+    }),
+  };
+  fundRefresh = refresh;
+  try {
+    const fund = await refresh.promise;
+    if (fundRefresh === refresh && authContextIsCurrent(refresh.auth)) cachedFund = { auth: refresh.auth, data: fund };
+    return fund;
+  } finally {
+    if (fundRefresh === refresh) fundRefresh = null;
   }
-  return staysState.fund;
 }
 
 export function openTodayDayBoard() {
@@ -226,6 +246,10 @@ export async function loadStays() {
   const tab = staysState.tab;
   render(dataState('loading', 'Загружаем шахматку…'), mount(body));
   try {
+    if (tab === 'units') {
+      await renderUnitsBoard(body, { refreshFund: true });
+      return;
+    }
     await staysFund(true);          // фонд меняют в Настройках — при каждом открытии раздела заново
     if (!fresh() || tab !== staysState.tab) return;
     await staysTabRender(tab)(body);
@@ -450,7 +474,7 @@ function showBoardFeedback(body, status, hideData = false) {
   render(status, mount(feedback || body));
 }
 
-async function renderUnitsBoard(body, retry = false) {
+async function renderUnitsBoard(body, { retry = false, refreshFund = false } = {}) {
   /* ◀ ▶ и фильтры меняются подряд: запоздавший ответ перерисовал бы экран прежним месяцем
      (как Табель, PR #95) — поколение у контейнера вкладки (core.js) */
   const fresh = loadGenerationFor(body);
@@ -469,11 +493,11 @@ async function renderUnitsBoard(body, retry = false) {
   const retryState = waiting => dataState('error', waiting ? 'Загружаем шахматку…'
     : `Шахматка не загрузилась за ${monthLabel}. Проверьте связь и повторите.`,
   html`<button class="btn btn-sm" id="sb-retry" aria-disabled=${waiting}
-    @click=${() => { if (!waiting) renderUnitsBoard(body, true); }}>Повторить</button>`);
+    @click=${() => { if (!waiting) renderUnitsBoard(body, { retry: true, refreshFund }); }}>Повторить</button>`);
   showBoardFeedback(body, retry ? retryState(true) : dataState('loading', 'Загружаем шахматку…'));
   let fund, data;
   try {
-    [fund, data] = await Promise.all([staysFund(), api('/api/stays/board/units?' + boardParams, { silent: true })]);
+    [fund, data] = await Promise.all([staysFund(refreshFund), api('/api/stays/board/units?' + boardParams, { silent: true })]);
     if (!data?.days?.length || !['days', 'units', 'bars', 'holds', 'blocks', 'warnings'].every(key => Array.isArray(data[key]))) {
       throw new Error('Не удалось прочитать данные шахматки');
     }

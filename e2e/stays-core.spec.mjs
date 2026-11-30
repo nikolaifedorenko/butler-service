@@ -181,6 +181,80 @@ test.describe('печать шахматки', () => {
     }
   });
 
+  test('при открытии шахматка запрашивает сетку, пока загружается фонд', async ({ page }) => {
+    await login(page, 'admin');
+    const view = page.locator('#view-stays');
+    let releaseSnapshot, markSnapshotStarted;
+    const snapshotGate = new Promise(resolve => { releaseSnapshot = resolve; });
+    const snapshotStarted = new Promise(resolve => { markSnapshotStarted = resolve; });
+    await page.route('**/api/stays/fund/snapshot?**', async route => {
+      markSnapshotStarted();
+      await snapshotGate;
+      await route.continue();
+    });
+    try {
+      await Promise.all([
+        page.waitForRequest(request => new URL(request.url()).pathname === '/api/stays/board/units', { timeout: 5000 }),
+        snapshotStarted,
+        open(page, 'stays'),
+      ]);
+      await expect(view.locator('.sb-grid')).toHaveCount(0);
+    } finally {
+      releaseSnapshot();
+    }
+    await expect(view.locator('.sb-grid')).toBeVisible();
+  });
+
+  test('повтор открытия обновляет фонд и сохраняет его при запоздавшем ответе', async ({ page }) => {
+    await login(page, 'admin');
+    await open(page, 'stays');
+    const view = page.locator('#view-stays');
+    await expect(view.locator('.sb-grid')).toBeVisible();
+    await open(page, 'today');
+
+    let releaseSnapshot;
+    const snapshotGate = new Promise(resolve => { releaseSnapshot = resolve; });
+    let snapshots = 0;
+    await page.route('**/api/stays/fund/snapshot?**', async route => {
+      if (++snapshots === 1) {
+        await snapshotGate;
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const data = await response.json();
+      data.categories[0].code = 'СВЕЖИЙ ФОНД';
+      await route.fulfill({ response, json: data });
+    });
+    await page.route('**/api/stays/board/units?**', route => route.fulfill({ status: 503 }), { times: 1 });
+    try {
+      await open(page, 'stays');
+      const retry = view.locator('#sb-retry');
+      await expect(retry).toBeVisible();
+      const receivedCachedFund = await page.evaluate(async () => {
+        const { staysFund } = await import('/static/js/modules/stays.js');
+        window.pendingFundRead = staysFund();
+        let completed = false;
+        window.pendingFundRead.then(() => { completed = true; });
+        await Promise.resolve();
+        return completed;
+      });
+      expect(receivedCachedFund).toBe(false);
+      await retry.click();
+      const categories = view.locator('[data-sf-dd=cat]');
+      await expect(categories).toContainText('СВЕЖИЙ ФОНД');
+
+      releaseSnapshot();
+      await page.evaluate(() => window.pendingFundRead);
+      await view.locator('#sm-next').click();
+      await expect(view.locator('#sb-print')).toBeEnabled();
+      await expect(categories).toContainText('СВЕЖИЙ ФОНД');
+      expect(snapshots).toBe(2);
+    } finally {
+      releaseSnapshot();
+    }
+  });
+
   test('запоздавшая шахматка не возвращает печать поверх новой вкладки', async ({ page }) => {
     await login(page, 'admin');
     await open(page, 'stays');

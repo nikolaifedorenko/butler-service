@@ -10,7 +10,7 @@ import { $, api, closeModal, confirmDialog, openModal, toast } from '../core.js'
 import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, selectField, textInput } from '../ui/form.js';
 import { settingsHeadView, settingsOpen, settingsPanelView } from './settings.js';
-import { staysState, staysToday } from './stays.js';
+import { invalidateStaysFund, staysToday } from './stays.js';
 
 registerModule({ screens: {
   stays_escort: { render: renderStaysEscort, icon: 'people' },
@@ -60,7 +60,7 @@ async function renderStaysEscort(host) {
   const codes = fund.vip_codes || [];
   const escCats = snap ? snap.categories.filter(c => c.escorted) : [];
   const escGroups = snap ? snap.groups.filter(g => g.escorted) : [];
-  const refresh = () => { staysState.fund = null; rerender(); };
+  const refresh = () => { invalidateStaysFund(); rerender(); };
 
   const toggleEscort = async (e, id) => {
     const cb = e.target;
@@ -95,7 +95,7 @@ async function renderStaysEscort(host) {
     const body = { code: $('#vc-code', m).value, title: $('#vc-title', m).value, escorted: $('#vc-escorted', m).checked,
       factor: Number($('#vc-factor', m).value), sort_order: Number($('#vc-sort', m).value) };   // PUT — объект целиком
     await api(c ? `/api/stays/vip-codes/${c.id}` : '/api/stays/vip-codes', { method: c ? 'PUT' : 'POST', body });
-    staysState.fund = null; toast('Код сохранён'); rerender();
+    invalidateStaysFund(); toast('Код сохранён'); rerender();
   });
 
   render(html`
