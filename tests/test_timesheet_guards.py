@@ -424,7 +424,8 @@ def test_ts6_deserialize_typed_error_under_python_o():
     assert proc.returncode == 0, proc.stderr
 
 
-@pytest.mark.parametrize("damage", ["unknown-step", "missing-cards", "bank-minutes", "tariff-minutes"])
+@pytest.mark.parametrize("damage", ["unknown-step", "missing-cards", "bank-minutes", "tariff-minutes",
+                                    "exception-minutes"])
 def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db, damage):
     """Вкладка «Управленческий табель»: битый сохранённый результат — ошибка в
     payload строки (200 + error, семантика _row), а не 500 на весь период."""
@@ -439,6 +440,10 @@ def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db, da
         result["bank_closed_minutes"] = "120"
     elif damage == "tariff-minutes":
         result["mgmt_timesheet"] = {start.isoformat(): {"ДН": None}}
+    elif damage == "exception-minutes":
+        result["exceptions"] = [{"step": "deferred", "code": "NO_RECEIVER", "data": {
+            "source_day": start.isoformat(), "tariff": "ДН", "minutes": "90",
+        }}]
     row = PeriodClosing(employee_id=emp.id, period_start=start, period_end=end, revision=1,
                         result=result, flags={"flags": []})
     db.add(row)
@@ -450,7 +455,7 @@ def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db, da
         error = r.json()["rows"][0]["error"]
         assert error and "повреждён" in error
         assert "Пересчитать" in error               # текст подсказывает выход
-        if damage in {"bank-minutes", "tariff-minutes"}:
+        if damage.endswith("-minutes"):
             export = manager_client.get("/api/mgmt/xlsx", params={"year": start.year, "month": start.month})
             assert export.status_code == 200, export.text
             with BytesIO(export.content) as stream:

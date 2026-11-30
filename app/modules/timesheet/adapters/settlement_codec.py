@@ -4,10 +4,21 @@ from __future__ import annotations
 
 import datetime as dt
 
-from ..domain.codes_registry.reason_codes import ALL_STEPS
+from ..domain.codes_registry import reason_codes as R
 from ..domain.types.entities import DeferredBlock
 from ..domain.types.results import Cut, DayCard, Flag, FlagsResult, Reason, SettleResult
 from ..ports.settlement_store import SnapshotDecodeError
+
+_REASON_MINUTE_FIELDS = {
+    R.OPENING_ROUNDED: ("before_minutes", "after_minutes", "delta_minutes", "old_step_minutes", "new_step_minutes"),
+    R.PLAN_EQUALS_FACT: ("plan_before", "plan_after"),
+    R.UNPAID_CREDITED: ("taken_minutes", "credited_minutes"),
+    R.CODE_PLACED: ("minutes",),
+    R.NO_RECEIVER: ("minutes",),
+    R.BANK_APPLIED: ("before", "used", "after", "debt_before", "debt_after"),
+    R.CODE_CUT: ("taken_minutes", "paid_minutes"),
+    R.RESIDUAL_CARRIED: ("residual_minutes", "bank_before", "bank_after"),
+}
 
 
 def _date(value: str) -> dt.date:
@@ -30,13 +41,15 @@ def _tariff_minutes(row: dict[str, object]) -> dict[str, int]:
 
 def _reason(d: dict) -> Reason:
     data = dict(d["data"])
+    for key in _REASON_MINUTE_FIELDS.get(d["code"], ()):
+        _minutes(data[key])
     for key in ("day", "source_day", "placed_day"):
         if isinstance(data.get(key), str):
             data[key] = _date(data[key])
     for key in ("expected_at", "actual_at", "first_presence_at"):
         if isinstance(data.get(key), str):
             data[key] = _dt(data[key])
-    if d["step"] not in ALL_STEPS:
+    if d["step"] not in R.ALL_STEPS:
         # Не assert: он исчезает под python -O (битые данные молча проходят), а без -O
         # даёт AssertionError → 500. Путь горячий — каждое чтение закрытого периода
         # (7.2, RUL-CLOSED-PERIOD-IMMUTABLE). Типизированный отказ состояния → 409.
