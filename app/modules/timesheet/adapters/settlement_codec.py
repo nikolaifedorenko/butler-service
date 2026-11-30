@@ -18,6 +18,16 @@ def _dt(value: str) -> dt.datetime:
     return dt.datetime.fromisoformat(value)
 
 
+def _minutes(value: object) -> int:
+    if type(value) is not int:
+        raise SnapshotDecodeError("повреждён: минуты расчёта должны быть целыми числами")
+    return value
+
+
+def _tariff_minutes(row: dict[str, object]) -> dict[str, int]:
+    return {tariff: _minutes(minutes) for tariff, minutes in row.items()}
+
+
 def _reason(d: dict) -> Reason:
     data = dict(d["data"])
     for key in ("day", "source_day", "placed_day"):
@@ -35,34 +45,34 @@ def _reason(d: dict) -> Reason:
 
 
 def _card(d: dict) -> DayCard:
-    return DayCard(_date(d["day"]), d["timesheet_value"], d["plan_minutes"],
-                   d["full_fact_minutes"], d["work_minutes"], d["overtime_minutes"],
-                   d["debt_minutes"], d["codes"], d["pays_overtime"],
+    return DayCard(_date(d["day"]), d["timesheet_value"], _minutes(d["plan_minutes"]),
+                   _minutes(d["full_fact_minutes"]), _minutes(d["work_minutes"]), _minutes(d["overtime_minutes"]),
+                   _minutes(d["debt_minutes"]), _tariff_minutes(d["codes"]), d["pays_overtime"],
                    d["plan_equals_fact_applied"])
 
 
 def _cut(d: dict) -> Cut:
     return Cut(_date(d["source_day"]),
                _date(d["placed_day"]) if d["placed_day"] else None,
-               d["tariff"], d["taken_minutes"], d["paid_minutes"])
+               d["tariff"], _minutes(d["taken_minutes"]), _minutes(d["paid_minutes"]))
 
 
 def _deferred(d: dict) -> DeferredBlock:
-    return DeferredBlock(_date(d["source_day"]), d["tariff"], d["minutes"])
+    return DeferredBlock(_date(d["source_day"]), d["tariff"], _minutes(d["minutes"]))
 
 
 def result_from_dict(d: dict) -> SettleResult:
     return SettleResult(
         cards=tuple(_card(c) for c in d["cards"]),
-        mgmt_timesheet={_date(day): dict(row) for day, row in d["mgmt_timesheet"].items()},
-        bank_open_minutes=d["bank_open_minutes"],
-        bank_open_normalized_minutes=d["bank_open_normalized_minutes"],
-        bank_adjustments_minutes=d["bank_adjustments_minutes"],
-        bank_closed_minutes=d["bank_closed_minutes"],
-        credited_to_bank_minutes=d["credited_to_bank_minutes"],
-        paid_with_bank_minutes=d["paid_with_bank_minutes"],
-        total_debt_minutes=d["total_debt_minutes"],
-        residual_debt_minutes=d["residual_debt_minutes"],
+        mgmt_timesheet={_date(day): _tariff_minutes(row) for day, row in d["mgmt_timesheet"].items()},
+        bank_open_minutes=_minutes(d["bank_open_minutes"]),
+        bank_open_normalized_minutes=_minutes(d["bank_open_normalized_minutes"]),
+        bank_adjustments_minutes=_minutes(d["bank_adjustments_minutes"]),
+        bank_closed_minutes=_minutes(d["bank_closed_minutes"]),
+        credited_to_bank_minutes=_minutes(d["credited_to_bank_minutes"]),
+        paid_with_bank_minutes=_minutes(d["paid_with_bank_minutes"]),
+        total_debt_minutes=_minutes(d["total_debt_minutes"]),
+        residual_debt_minutes=_minutes(d["residual_debt_minutes"]),
         cuts=tuple(_cut(c) for c in d["cuts"]),
         deferred_blocks=tuple(_deferred(b) for b in d["deferred_blocks"]),
         exceptions=tuple(_reason(r) for r in d["exceptions"]),

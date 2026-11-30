@@ -42,9 +42,11 @@ import os
 import pathlib
 import subprocess
 import sys
+from io import BytesIO
 from zoneinfo import ZoneInfo
 
 import pytest
+from openpyxl import load_workbook
 from sqlalchemy import delete, event, select
 
 from app.core.db import engine as db_engine
@@ -422,15 +424,21 @@ def test_ts6_deserialize_typed_error_under_python_o():
     assert proc.returncode == 0, proc.stderr
 
 
-@pytest.mark.parametrize("missing_cards", [False, True], ids=["unknown-step", "missing-cards"])
-def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db, missing_cards):
+@pytest.mark.parametrize("damage", ["unknown-step", "missing-cards", "bank-minutes", "tariff-minutes"])
+def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db, damage):
     """Вкладка «Управленческий табель»: битый сохранённый результат — ошибка в
     payload строки (200 + error, семантика _row), а не 500 на весь период."""
     emp = _ivanov(db)
     start, end = dt.date(2027, 2, 1), dt.date(2027, 2, 28)
     result = json.loads(_corrupt_result_json("НЕСУЩЕСТВУЮЩИЙ"))
-    if missing_cards:
+    if damage != "unknown-step":
+        result["trace"] = []
+    if damage == "missing-cards":
         del result["cards"]
+    elif damage == "bank-minutes":
+        result["bank_closed_minutes"] = "120"
+    elif damage == "tariff-minutes":
+        result["mgmt_timesheet"] = {start.isoformat(): {"ДН": None}}
     row = PeriodClosing(employee_id=emp.id, period_start=start, period_end=end, revision=1,
                         result=result, flags={"flags": []})
     db.add(row)
@@ -442,10 +450,56 @@ def test_ts6_http_corrupt_saved_result_shown_in_row_error(manager_client, db, mi
         error = r.json()["rows"][0]["error"]
         assert error and "повреждён" in error
         assert "Пересчитать" in error               # текст подсказывает выход
+        if damage in {"bank-minutes", "tariff-minutes"}:
+            export = manager_client.get("/api/mgmt/xlsx", params={"year": start.year, "month": start.month})
+            assert export.status_code == 200, export.text
+            with BytesIO(export.content) as stream:
+                book = load_workbook(stream, read_only=True)
+                try:
+                    employee_row = next(row for row in book.active.values if row[0] == emp.full_name)
+                    assert employee_row[2] == error
+                finally:
+                    book.close()
     finally:
         db.expire_all()
         db.execute(delete(PeriodClosing).where(
             PeriodClosing.employee_id == emp.id, PeriodClosing.period_start == start))
+        db.commit()
+
+
+def test_saved_tariff_remains_in_table_and_export(manager_client, db):
+    emp = _ivanov(db)
+    start, end = dt.date(2027, 2, 1), dt.date(2027, 2, 28)
+    tariff = "Архивный тариф"
+    result = json.loads(_corrupt_result_json("closing"))
+    result["mgmt_timesheet"] = {start.isoformat(): {tariff: 90}}
+    row = PeriodClosing(employee_id=emp.id, period_start=start, period_end=end, revision=1,
+                        result=result, flags={}, settings_versions="legacy")
+    db.add(row)
+    db.commit()
+    params = {"year": start.year, "month": start.month}
+    try:
+        response = manager_client.get("/api/mgmt", params={**params, "employee_id": emp.id})
+        assert response.status_code == 200, response.text
+        table = response.json()
+        saved, = table["rows"]
+        assert saved["source"] == "saved"
+        assert saved["versions"] == ["legacy"]
+        assert saved["totals"] == {tariff: 90}
+        assert table["tariffs"][-1] == tariff
+
+        export = manager_client.get("/api/mgmt/xlsx", params=params)
+        assert export.status_code == 200, export.text
+        with BytesIO(export.content) as stream:
+            book = load_workbook(stream, read_only=True)
+            try:
+                header, *rows = book.active.values
+                employee_row = next(row for row in rows if row[0] == emp.full_name)
+                assert employee_row[header.index(tariff)] == 1.5
+            finally:
+                book.close()
+    finally:
+        db.execute(delete(PeriodClosing).where(PeriodClosing.id == row.id))
         db.commit()
 
 
