@@ -239,6 +239,91 @@ def test_failed_handler_rolls_back_its_own_writes(db):
     assert db.scalars(select(Job).where(Job.name == "side-effect")).first() is None
 
 
+def test_expired_attempt_rolls_back_writes_after_another_worker_finishes(db):
+    job_id = queue.enqueue(db, "work", run_at=at(-1))
+    moment = at(0)
+
+    def save_effect(session, _payload):
+        session.add(Job(name="effect", payload={}, run_at=at(100)))
+
+    def expired_worker(session, payload):
+        nonlocal moment
+        save_effect(session, payload)
+        session.flush()
+        moment = at(2)
+        with SessionLocal() as second_worker:
+            assert queue.requeue_stale(second_worker, now=moment) == 1
+        retry = runner.run_pending(SessionLocal, {"work": save_effect}, now=lambda: moment, limit=1)
+        assert retry.done == 1
+
+    report = runner.run_pending(SessionLocal, {"work": expired_worker}, now=lambda: moment,
+                                lease_seconds=1, limit=1)
+    assert report.ran == 0
+    job = _job(db, job_id)
+    assert (job.status, job.attempts) == (DONE, 2)
+    assert len(list(db.scalars(select(Job).where(Job.name == "effect")))) == 1
+
+
+def test_worker_retries_if_commit_of_result_and_job_fails(db, caplog):
+    job_id = queue.enqueue(db, "work", run_at=at(-1))
+
+    def save_effect(session, _payload):
+        session.add(Job(name="effect", payload={}, run_at=at(100)))
+
+        def fail_completion_commit(handler_session):
+            status = handler_session.scalar(select(Job.status).where(Job.id == job_id))
+            if status == DONE:
+                raise RuntimeError("сбой фиксации результата")
+
+        event.listen(session, "before_commit", fail_completion_commit, once=True)
+
+    caplog.set_level("INFO", logger="uvicorn.error")
+    report = runner.run_pending(SessionLocal, {"work": save_effect}, now=lambda: at(0))
+    assert (report.done, report.retried, report.failed) == (0, 1, 0)
+    job = _job(db, job_id)
+    assert (job.status, job.attempts, job.run_at) == (QUEUED, 1, at(30))
+    assert "сбой фиксации результата" in job.last_error
+    assert db.scalar(select(Job).where(Job.name == "effect")) is None
+    results = [json.loads(entry.message) for entry in caplog.records if entry.message.startswith("{")]
+    assert not any(result.get("status") == DONE for result in results)
+
+
+def test_expired_night_sync_rolls_back_report_creation_and_closure(db, monkeypatch):
+    from app.modules.night.application import jobs, night
+    from app.modules.night.application.catalog import NightReport
+
+    current = dt.date(2030, 1, 1)
+    previous = current - dt.timedelta(days=1)
+    monkeypatch.setattr(night, "current_shift_date", lambda: current)
+    monkeypatch.setattr(night, "local_now", lambda: night.shift_start(current) + dt.timedelta(hours=1))
+    monkeypatch.setattr(night, "BACKFILL_DAYS", 0)
+    report = NightReport(date=previous)
+    db.add(report)
+    db.commit()
+    report_id = report.id
+    queue.enqueue(db, "night_sync", run_at=at(-1))
+    moment = at(0)
+
+    def expired_sync(session, payload):
+        nonlocal moment
+        result = jobs.sync_reports_job(session, payload)
+        assert current.isoformat() in result["created"]
+        assert previous.isoformat() in result["closed"]
+        moment = at(2)
+
+    try:
+        counts = runner.run_pending(SessionLocal, {"night_sync": expired_sync}, now=lambda: moment,
+                                    limit=1, lease_seconds=1)
+        assert counts.ran == 0
+        db.expire_all()
+        assert db.scalar(select(NightReport).where(NightReport.date == current)) is None
+        assert db.get(NightReport, report_id).status == "open"
+    finally:
+        for saved in db.scalars(select(NightReport).where(NightReport.date.in_([previous, current]))):
+            db.delete(saved)
+        db.commit()
+
+
 def test_worker_log_distinguishes_timed_out_attempt_from_persisted_result(db, caplog):
     job_id = queue.enqueue(db, "slow", {"secret": "excluded-from-log"}, run_at=at(-1))
     moment = at(0)

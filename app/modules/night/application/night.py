@@ -26,6 +26,7 @@ from typing import Any
 from sqlalchemy import Exists, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.db import transaction, transactional
 from app.core.media import Photo, photos_of
 from app.core.time import TZ, local_iso, local_now, to_local
 from app.modules.cars.application.catalog import Car, CarNightCheck
@@ -142,6 +143,7 @@ def effective_items(db: Session, area: NightArea) -> list[dict]:
     return out
 
 
+@transactional
 def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> NightReport | None:
     """Создать отчёт за смену, если его ещё нет (идемпотентно).
 
@@ -188,7 +190,6 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> N
     if cars_step:
         db.add(NightAreaSection(report_id=report.id, area_id=None, name=CAR_AREA_NAME,
                                 category="cars", snapshot=[], sort_order=order))
-    db.commit()
     return report
 
 
@@ -236,29 +237,27 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
         return {"created": [], "closed": [], "skipped": True}
     created: list[str] = []
     closed: list[str] = []
-    today = current_shift_date()
-    have = {d for (d,) in db.execute(select(NightReport.date).where(NightReport.date <= today))}
-    # «задним числом» досоздаём максимум последних BACKFILL_DAYS смен
-    start = today - dt.timedelta(days=BACKFILL_DAYS)
-    d = start
-    while d <= today:
-        if d not in have:
-            r = ensure_report(db, d)
-            if r is not None:
-                created.append(d.isoformat())
-        d += dt.timedelta(days=1)
-    now = local_now()
-    candidates = db.execute(select(NightReport.id, NightReport.date)
-                            .where(NightReport.status == "open", NightReport.reopened_at.is_(None))
-                            .order_by(NightReport.id))
-    due = [report_id for report_id, date in candidates if now >= close_deadline(date)]
-    for report_id in due:
-        rep = lock_report(db, report_id, with_areas=True)
-        if rep is not None and rep.status == "open" and rep.reopened_at is None:
-            finalize_report(rep)
-            closed.append(rep.date.isoformat())
-    if created or due:
-        db.commit()
+    with transaction(db):
+        today = current_shift_date()
+        have = {d for (d,) in db.execute(select(NightReport.date).where(NightReport.date <= today))}
+        # «задним числом» досоздаём максимум последних BACKFILL_DAYS смен
+        d = today - dt.timedelta(days=BACKFILL_DAYS)
+        while d <= today:
+            if d not in have:
+                r = ensure_report(db, d)
+                if r is not None:
+                    created.append(d.isoformat())
+            d += dt.timedelta(days=1)
+        now = local_now()
+        candidates = db.execute(select(NightReport.id, NightReport.date)
+                                .where(NightReport.status == "open", NightReport.reopened_at.is_(None))
+                                .order_by(NightReport.id))
+        due = [report_id for report_id, date in candidates if now >= close_deadline(date)]
+        for report_id in due:
+            rep = lock_report(db, report_id, with_areas=True)
+            if rep is not None and rep.status == "open" and rep.reopened_at is None:
+                finalize_report(rep)
+                closed.append(rep.date.isoformat())
     _last_sync["ts"] = now_ts
     return {"created": created, "closed": closed}
 

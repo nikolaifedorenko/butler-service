@@ -89,15 +89,24 @@ def _update_active_attempt(job: Claimed, moment: dt.datetime) -> Update:
                              Job.attempts == job.attempts, Job.locked_until >= moment)
 
 
+def finish_in_transaction(db: Session, job: Claimed, *, now: dt.datetime) -> bool:
+    """Отметить действующую попытку в транзакции вызывающего без фиксации и журналирования."""
+    return db.scalar(_update_active_attempt(job, now).values(
+        status=DONE, finished_at=now, locked_until=None).returning(Job.id)) is not None
+
+
+def trace_result(job: Claimed, status: str | None) -> None:
+    """Записать результат после фиксации или отката транзакции."""
+    trace_event("job_finished" if status is not None else "job_result_ignored",
+                status=status, **_trace_fields(job))
+
+
 def finish(db: Session, job: Claimed, *, now: dt.datetime | None = None) -> bool:
     """Завершить действующую попытку. False, если воркер уже потерял захват."""
-    moment = now or _now()
-    completed = db.scalar(_update_active_attempt(job, moment).values(
-        status=DONE, finished_at=moment, locked_until=None).returning(Job.id))
+    completed = finish_in_transaction(db, job, now=now or _now())
     db.commit()
-    trace_event("job_finished" if completed is not None else "job_result_ignored",
-                status=DONE if completed is not None else None, **_trace_fields(job))
-    return completed is not None
+    trace_result(job, DONE if completed else None)
+    return completed
 
 
 def fail(db: Session, job: Claimed, error: str, *, now: dt.datetime | None = None, base_delay: int = 30,
@@ -112,7 +121,7 @@ def fail(db: Session, job: Claimed, error: str, *, now: dt.datetime | None = Non
         change = change.values(status=FAILED, finished_at=moment)
     status = db.scalar(change.returning(Job.status))
     db.commit()
-    trace_event("job_finished" if status else "job_result_ignored", status=status, **_trace_fields(job))
+    trace_result(job, status)
     return status
 
 
