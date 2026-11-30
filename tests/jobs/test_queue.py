@@ -239,6 +239,55 @@ def test_failed_handler_rolls_back_its_own_writes(db):
     assert db.scalars(select(Job).where(Job.name == "side-effect")).first() is None
 
 
+def test_expired_attempt_rolls_back_writes_after_another_worker_finishes(db):
+    job_id = queue.enqueue(db, "work", run_at=at(-1))
+    moment = at(0)
+
+    def save_effect(session, _payload):
+        session.add(Job(name="effect", payload={}, run_at=at(100)))
+
+    def expired_worker(session, payload):
+        nonlocal moment
+        save_effect(session, payload)
+        session.flush()
+        moment = at(2)
+        with SessionLocal() as second_worker:
+            assert queue.requeue_stale(second_worker, now=moment) == 1
+        retry = runner.run_pending(SessionLocal, {"work": save_effect}, now=lambda: moment, limit=1)
+        assert retry.done == 1
+
+    report = runner.run_pending(SessionLocal, {"work": expired_worker}, now=lambda: moment,
+                                lease_seconds=1, limit=1)
+    assert report.ran == 0
+    job = _job(db, job_id)
+    assert (job.status, job.attempts) == (DONE, 2)
+    assert len(list(db.scalars(select(Job).where(Job.name == "effect")))) == 1
+
+
+def test_worker_retries_if_commit_of_result_and_job_fails(db, caplog):
+    job_id = queue.enqueue(db, "work", run_at=at(-1))
+
+    def save_effect(session, _payload):
+        session.add(Job(name="effect", payload={}, run_at=at(100)))
+
+        def fail_completion_commit(handler_session):
+            status = handler_session.scalar(select(Job.status).where(Job.id == job_id))
+            if status == DONE:
+                raise RuntimeError("сбой фиксации результата")
+
+        event.listen(session, "before_commit", fail_completion_commit, once=True)
+
+    caplog.set_level("INFO", logger="uvicorn.error")
+    report = runner.run_pending(SessionLocal, {"work": save_effect}, now=lambda: at(0))
+    assert (report.done, report.retried, report.failed) == (0, 1, 0)
+    job = _job(db, job_id)
+    assert (job.status, job.attempts, job.run_at) == (QUEUED, 1, at(30))
+    assert "сбой фиксации результата" in job.last_error
+    assert db.scalar(select(Job).where(Job.name == "effect")) is None
+    results = [json.loads(entry.message) for entry in caplog.records if entry.message.startswith("{")]
+    assert not any(result.get("status") == DONE for result in results)
+
+
 def test_worker_log_distinguishes_timed_out_attempt_from_persisted_result(db, caplog):
     job_id = queue.enqueue(db, "slow", {"secret": "excluded-from-log"}, run_at=at(-1))
     moment = at(0)
