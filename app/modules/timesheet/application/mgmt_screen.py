@@ -139,6 +139,8 @@ def table(db: Session, principal: Principal, year: int, month: int, half: int | 
     except ValueError as exc:
         raise Conflict(str(exc)) from exc
     rows = [_row(db, ports, e, period, now, detail or bool(employee_id)) for e in emps]
+    result_tariffs = {tariff for row in rows for tariff in (row["totals"] or {})}
+    tariffs = [*st.placement_order, *sorted(result_tariffs.difference(st.placement_order))]
     perms = principal_permissions(db, principal)
     previous_needed = any(r["error_code"] == PreviousPeriodNotClosedError.code for r in rows)
     blocking = {
@@ -149,7 +151,7 @@ def table(db: Session, principal: Principal, year: int, month: int, half: int | 
             "period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
             "days": [(period.start + dt.timedelta(days=i)).isoformat()
                      for i in range((period.end - period.start).days + 1)],
-            "tariffs": list(st.placement_order), "step_minutes": st.step_minutes,
+            "tariffs": tariffs, "step_minutes": st.step_minutes,
             "settings_versions": list(st.versions), "now": now.isoformat(),
             "can_close": "mgmt.close" in perms, "can_recalculate": "mgmt.recalculate" in perms,
             "blocking": blocking, "rows": rows}
