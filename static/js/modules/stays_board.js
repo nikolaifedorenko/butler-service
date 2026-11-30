@@ -257,7 +257,7 @@ export async function renderOccupancyGrid(body) {
       return;
     }
     const cell = e.target.closest('[data-oc-living]');
-    if (cell) staysOpenNodeDay(cell.dataset.ocNode, cell.dataset.day);
+    if (cell) staysOpenNodeDay(cell.dataset.ocNode, cell.dataset.day, fund.groups);
   };
   draw();
   staysFocusDay(body);
@@ -295,12 +295,13 @@ function ocGrid(data) {
 }
 
 /* клик по «Проживают» (§6.1): шахматка объектов узла, раздел узла развёрнут, докрутка к дню */
-function staysOpenNodeDay(node, day) {
+function staysOpenNodeDay(node, day, groups) {
   if (node) {
     const gid = Number(node);
     staysState.filters = { ...staysState.filters, group_ids: [gid] };
-    (staysState.fund?.groups || []).forEach(g => {
-      if (g.path.includes(gid) || (staysState.fund.groups.find(x => x.id === gid)?.path || []).includes(g.id)) {
+    const ancestors = groups.find(group => group.id === gid)?.path || [];
+    groups.forEach(g => {
+      if (g.path.includes(gid) || ancestors.includes(g.id)) {
         staysState.collapsed[String(g.id)] = false;
       }
     });
