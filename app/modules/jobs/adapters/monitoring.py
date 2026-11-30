@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..domain.monitoring import ScheduleTiming
-from .orm import DONE, FAILED, QUEUED, RUNNING, Job, Schedule
+from .orm import FAILED, QUEUED, RUNNING, Job, Schedule
 
 
 def enabled_schedules(db: Session) -> list[ScheduleTiming]:
@@ -15,10 +15,14 @@ def enabled_schedules(db: Session) -> list[ScheduleTiming]:
     return [ScheduleTiming(name, every, next_run) for name, every, next_run in rows]
 
 
-def queue_counts(db: Session) -> dict[str, int]:
-    counts = dict.fromkeys((QUEUED, RUNNING, DONE, FAILED), 0)
-    counts.update(dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all()))
-    return counts
+def active_queue(db: Session) -> tuple[int, int, dt.datetime | None]:
+    queued, running, earliest_run_at = db.execute(
+        select(func.count().filter(Job.status == QUEUED),
+               func.count().filter(Job.status == RUNNING),
+               func.min(Job.run_at).filter(Job.status == QUEUED))
+        .where(Job.status.in_((QUEUED, RUNNING)))
+    ).one()
+    return queued, running, earliest_run_at
 
 
 def failed_since(db: Session, since: dt.datetime) -> int:

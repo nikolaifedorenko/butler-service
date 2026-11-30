@@ -22,6 +22,7 @@ class Job(Base):
     __table_args__ = (
         CheckConstraint("status IN ('queued', 'running', 'done', 'failed')", name="ck_jobs_queue_status"),
         Index("ix_jobs_queue_due", "status", "run_at"),
+        Index("ix_jobs_queue_failed_at", "finished_at", postgresql_where=text("status = 'failed'")),
         Index("ix_jobs_queue_request_id", "request_id", postgresql_where=text("request_id IS NOT NULL")),
         Index("uq_jobs_queue_schedule_open", "schedule_name", unique=True,
               postgresql_where=text("schedule_name IS NOT NULL AND status IN ('queued', 'running')")),

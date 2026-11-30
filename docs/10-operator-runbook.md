@@ -48,9 +48,18 @@ docker compose -f docker-compose.prod.yml ps
 | `tt_http_requests_total{method,route,status}`, `tt_http_request_duration_seconds` | запросы и время ответа по маршрутам |
 | `tt_jobs_schedule_lag_seconds{job}` | на сколько секунд просрочено расписание задачи; 0 — в срок |
 | `tt_jobs_overdue` | сколько расписаний просрочено больше чем на три периода — воркер, вероятно, стоит |
-| `tt_jobs_queue{status}` | задач в очереди по статусам (`queued`, `running`, `done`, `failed`) |
+| `tt_jobs_queue{status}` | число незавершённых задач по статусам (`queued`, `running`), включая отложенные запуски |
+| `tt_jobs_oldest_ready_wait_seconds` | сколько секунд самая старая готовая задача ждёт запуска с момента `run_at`. Если все ожидающие задачи отложены или очередь пуста, значение равно 0 |
 | `tt_jobs_failed_24h` | окончательно проваленных задач за сутки |
 | `tt_pdf_available` | 1 — сервис PDF отвечает, 0 — нет |
+
+В старых панелях уберите запросы к `tt_jobs_queue{status="done"}` и `tt_jobs_queue{status="failed"}`.
+Для сбоев за сутки используйте `tt_jobs_failed_24h`. Полная история по-прежнему хранится в `jobs_queue`.
+Если нужен итог по всем статусам за всё время, выполните отдельный запрос к базе вне регулярного опроса метрик:
+
+```sql
+SELECT status, count(*) FROM jobs_queue GROUP BY status;
+```
 
 Готовые правила — [`deploy/prometheus-alerts.yml`](../deploy/prometheus-alerts.yml): приложение не отвечает,
 **воркер остановлен**, задачи проваливаются, очередь копится, PDF недоступен, больше 5 % ошибок сервера,

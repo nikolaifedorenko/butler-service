@@ -1,9 +1,10 @@
-"""Состояние очереди для наблюдения: насколько опаздывают расписания, сколько задач в каждом статусе,
+"""Состояние очереди для наблюдения: насколько опаздывают расписания, сколько активных задач,
 сколько провалилось. По запаздыванию расписания видно, что воркер не работает: пока он жив, срок
 следующего запуска каждой периодической задачи лежит в будущем."""
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
@@ -29,9 +30,19 @@ def overdue(db: Session, *, now: dt.datetime | None = None) -> list[str]:
     return schedule_health(db, now=now).overdue
 
 
-def queue_counts(db: Session) -> dict[str, int]:
-    """Число задач в каждом статусе (queued, running, done, failed)."""
-    return monitoring.queue_counts(db)
+@dataclass(frozen=True)
+class ActiveQueue:
+    queued: int
+    running: int
+    oldest_ready_wait_seconds: float
+
+
+def active_queue(db: Session, *, now: dt.datetime | None = None) -> ActiveQueue:
+    """Размер очереди и время ожидания с момента готовности к запуску."""
+    moment = now or _now()
+    queued, running, earliest_run_at = monitoring.active_queue(db)
+    wait = 0.0 if earliest_run_at is None else max(0.0, (moment - earliest_run_at).total_seconds())
+    return ActiveQueue(queued, running, wait)
 
 
 def failed_since(db: Session, hours: int = 24, *, now: dt.datetime | None = None) -> int:
