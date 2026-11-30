@@ -18,10 +18,15 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from contextlib import closing
+from io import BytesIO
+from queue import Queue
+from threading import Barrier, Event
+from time import monotonic, sleep
 
 import pytest
-from sqlalchemy import delete, select
+from openpyxl import load_workbook
+from sqlalchemy import delete, func, select
 
 from app.core.time import local_date
 
@@ -75,6 +80,143 @@ def _closed(admin, eid: int) -> bool:
     r = admin.get("/api/mgmt", params={**BODY, "employee_id": eid})
     assert r.status_code == 200, r.text
     return r.json()["rows"][0]["state"]["closed"]
+
+
+def test_cannot_apply_half_month_settings_to_closed_month(admin_client, staff, db):
+    from app.modules.timesheet.adapters.orm import EngineSettingsVersion
+
+    _fill(admin_client, staff["bad"])
+    close = admin_client.post("/api/mgmt/close", json=BODY)
+    assert close.is_success and close.json()["ok"], close.text
+
+    payload = admin_client.get("/api/engine-settings").json()["active"]["payload"]
+    payload["period_granularity"] = "half_month"
+    publish = admin_client.put("/api/engine-settings", json={
+        "valid_from": PREV.isoformat(), "payload": payload, "note": "Проверка закрытого месяца",
+    })
+    if publish.is_success:
+        db.execute(delete(EngineSettingsVersion).where(EngineSettingsVersion.id == publish.json()["id"]))
+        db.commit()
+
+    assert publish.status_code == 422, publish.text
+    assert "закрыт" in publish.json()["detail"].lower()
+
+
+def test_old_period_configuration_cannot_hide_or_overwrite_closed_month(admin_client, staff, db):
+    from app.modules.timesheet.adapters.orm import EngineSettingsVersion, PeriodClosing
+
+    _fill(admin_client, staff["bad"])
+    close = admin_client.post("/api/mgmt/close", json=BODY)
+    assert close.is_success and close.json()["ok"], close.text
+    payload = admin_client.get("/api/engine-settings").json()["active"]["payload"]
+    payload["period_granularity"] = "half_month"
+    version = EngineSettingsVersion(valid_from=PREV, payload=payload, note="Прежняя несовместимая настройка")
+    db.add(version)
+    db.commit()
+
+    try:
+        table = admin_client.get("/api/mgmt", params={**BODY, "half": 2})
+        assert table.is_success, table.text
+        data = table.json()
+        assert data["granularity"] == "month" and data["half"] is None
+        assert data["days"] == DAYS
+        assert {row["source"] for row in data["rows"]} == {"saved"}
+
+        export = admin_client.get("/api/mgmt/xlsx", params={**BODY, "half": 2})
+        assert export.is_success, export.text
+        with closing(load_workbook(BytesIO(export.content), read_only=True)) as book:
+            assert next(book.active.values)[2:2 + len(DAYS)] == tuple(day[-2:] for day in DAYS)
+
+        refused = admin_client.post("/api/mgmt/recalculate", json={**BODY, "half": 1})
+        assert refused.status_code == 409, refused.text
+        rows = db.scalars(select(PeriodClosing).where(PeriodClosing.employee_id.in_(staff.values()))).all()
+        assert len(rows) == len(staff)
+        assert {row.revision for row in rows} == {1}
+        assert {row.period_end.isoformat() for row in rows} == {DAYS[-1]}
+
+        # Частичное закрытие встречалось в прежних версиях. Остаток штата
+        # нельзя рассчитывать по несовместимому режиму рядом со снимками месяца.
+        db.delete(rows[-1])
+        db.commit()
+        partial = admin_client.get("/api/mgmt", params=BODY)
+        assert partial.is_success, partial.text
+        partial_rows = partial.json()["rows"]
+        assert sum(row["source"] == "saved" for row in partial_rows) == len(staff) - 1
+        error, = [row["error"] for row in partial_rows if row["error"]]
+        assert "Проверьте настройки расчётного периода" in error
+    finally:
+        db.delete(version)
+        db.commit()
+
+
+def test_direct_read_and_recalculate_require_saved_period_end(admin_client, staff, db):
+    from app.modules.timesheet.application.engine_common import engine_ports, now_utc
+    from app.modules.timesheet.application.errors import PeriodConfigurationMismatchError
+    from app.modules.timesheet.application.months import half_month_period
+    from app.modules.timesheet.application.recalculate import recalculate
+    from app.modules.timesheet.application.view_period import view_period
+
+    _fill(admin_client, staff["bad"])
+    close = admin_client.post("/api/mgmt/close", json=BODY)
+    assert close.is_success and close.json()["ok"], close.text
+    now = now_utc()
+    eid = staff["ok1"]
+
+    for operation in (view_period, recalculate):
+        with pytest.raises(PeriodConfigurationMismatchError):
+            operation(str(eid), half_month_period(PREV.year, PREV.month, 1), now, engine_ports(db, None, now))
+
+    rows = admin_client.get("/api/mgmt", params={**BODY, "employee_id": eid}).json()["rows"]
+    row = next(row for row in rows if row["employee"]["id"] == eid)
+    assert row["revision"] == 1
+    assert row["effective_period"]["end"] == DAYS[-1]
+
+
+def test_publish_checks_bounds_after_concurrent_close_commits(admin_client, staff, app_stack, db, monkeypatch):
+    from app.modules.timesheet.adapters.sql_closings import SqlSettlementStore
+    from app.modules.timesheet.application import engine_settings
+    from tests.conftest import _login
+
+    _fill(admin_client, staff["bad"])
+    other = _login(app_stack["app"], "admin")
+    payload = other.get("/api/engine-settings").json()["active"]["payload"]
+    payload["period_granularity"] = "half_month"
+    ready = Event()
+    release = Event()
+    backend: Queue[int] = Queue()
+    save_result = SqlSettlementStore.save_result
+    lock_period_settings = engine_settings.lock_period_settings
+
+    def wait_before_save(store, *args, **kwargs):
+        ready.set()
+        assert release.wait(timeout=15)
+        return save_result(store, *args, **kwargs)
+
+    def trace_publish_lock(session, *, exclusive):
+        backend.put(session.scalar(select(func.pg_backend_pid())))
+        return lock_period_settings(session, exclusive=exclusive)
+
+    monkeypatch.setattr(SqlSettlementStore, "save_result", wait_before_save)
+    monkeypatch.setattr(engine_settings, "lock_period_settings", trace_publish_lock)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        closing_request = pool.submit(admin_client.post, "/api/mgmt/close", json=BODY)
+        try:
+            assert ready.wait(timeout=10)
+            publishing_request = pool.submit(other.put, "/api/engine-settings", json={
+                "valid_from": PREV.isoformat(), "payload": payload, "note": "Настройки в момент закрытия",
+            })
+            pid = backend.get(timeout=10)
+            deadline = monotonic() + 5
+            while not db.scalar(select(func.pg_blocking_pids(pid))):
+                assert monotonic() < deadline, "Публикация не ждёт транзакцию закрытия"
+                sleep(0.02)
+        finally:
+            release.set()
+        close = closing_request.result(timeout=20)
+        publish = publishing_request.result(timeout=20)
+
+    assert close.is_success and close.json()["ok"], close.text
+    assert publish.status_code == 422 and "закрыт" in publish.json()["detail"].lower(), publish.text
 
 
 def test_one_error_blocks_everyone(admin_client, staff):

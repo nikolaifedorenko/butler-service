@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Sequence
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,12 +18,14 @@ from app.core.time import now, utc_iso
 
 from ..domain.types.entities import ClosingInputs, DeferredBlock, Period, PeriodState
 from ..domain.types.results import FlagsResult, SettleResult
-from ..ports.settlement_store import SnapshotDecodeError
+from ..ports.settlement_store import ClosingBoundsMismatchError, SnapshotDecodeError
 from ..ports.unit_of_work import StorageConflictError
 from ._db import emp_pk
 from .orm import DeferredCarry, PeriodClosing
 from .settlement_codec import flags_from_dict, result_from_dict
 from .sql_bank import opening_seed_set, previous_closing
+
+_PERIOD_SETTINGS_LOCK = 0x42535453
 
 
 def _block_dict(b: DeferredBlock) -> dict:
@@ -32,6 +34,24 @@ def _block_dict(b: DeferredBlock) -> dict:
 
 def _block(d: dict) -> DeferredBlock:
     return DeferredBlock(dt.date.fromisoformat(d["source_day"]), d["tariff"], int(d["minutes"]))
+
+
+def closed_periods(db: Session, window: Period) -> tuple[Period, ...]:
+    rows = db.execute(select(PeriodClosing.period_start, PeriodClosing.period_end)
+                      .where(PeriodClosing.period_start.between(window.start, window.end))
+                      .distinct().order_by(PeriodClosing.period_start, PeriodClosing.period_end))
+    return tuple(Period(start, end) for start, end in rows)
+
+
+def lock_period_settings(db: Session, *, exclusive: bool) -> None:
+    """Публикация настроек и сохранение закрытий используют общий замок до коммита."""
+    lock = func.pg_advisory_xact_lock if exclusive else func.pg_advisory_xact_lock_shared
+    db.execute(select(lock(_PERIOD_SETTINGS_LOCK, 1)))
+
+
+def _require_matching_end(row: PeriodClosing, period: Period) -> None:
+    if row.period_end != period.end:
+        raise ClosingBoundsMismatchError
 
 
 class SqlSettlementStore:
@@ -60,6 +80,12 @@ class SqlSettlementStore:
             opening_bank_set=first and opening_seed_set(self.db, employee_id, period),
             has_earlier_closing=not first)
 
+    def closed_periods(self, window: Period) -> tuple[Period, ...]:
+        return closed_periods(self.db, window)
+
+    def lock_period_settings(self) -> None:
+        lock_period_settings(self.db, exclusive=False)
+
     def lock_marks(self, employee_ids: Sequence[str],
                    period: Period) -> dict[str, tuple[bool, bool]]:
         """closed и next_closed как в period_state, но одним запросом на всех."""
@@ -80,6 +106,7 @@ class SqlSettlementStore:
         row = self._row(employee_id, period)
         if row is None:
             return None
+        _require_matching_end(row, period)
         blocks = tuple(_block(d) for d in row.deferred_in)
         return ClosingInputs(row.bank_open_minutes, blocks, row.previous_step_minutes)
 
@@ -88,10 +115,17 @@ class SqlSettlementStore:
                     settings_versions: Sequence[str], step_minutes: int = 60) -> None:
         row = self._row(employee_id, period)
         if row is None:
-            row = PeriodClosing(employee_id=emp_pk(employee_id), period_start=period.start,
-                                revision=0)
+            emp = emp_pk(employee_id)
+            overlapping = self.db.scalar(select(PeriodClosing.id).where(
+                PeriodClosing.employee_id == emp, PeriodClosing.period_start <= period.end,
+                PeriodClosing.period_end >= period.start, PeriodClosing.period_start != period.start).limit(1))
+            if overlapping is not None:
+                raise ClosingBoundsMismatchError
+            row = PeriodClosing(employee_id=emp, period_start=period.start,
+                                period_end=period.end, revision=0)
             self.db.add(row)
-        row.period_end = period.end
+        else:
+            _require_matching_end(row, period)
         row.step_minutes = step_minutes
         row.previous_step_minutes = inputs_snapshot.previous_step_minutes
         row.bank_open_minutes = inputs_snapshot.bank_open
@@ -114,6 +148,7 @@ class SqlSettlementStore:
         row = self._row(employee_id, period)
         if row is None:
             return None
+        _require_matching_end(row, period)
         try:
             flags = flags_from_dict(row.flags) if row.flags else FlagsResult(())
             return result_from_dict(row.result), flags
