@@ -108,6 +108,39 @@ def test_migrate_preserves_distinct_deferred_carry_blocks(fresh_database):
     ]
 
 
+def test_job_failure_index_migration_preserves_queue_history(fresh_database, monkeypatch):
+    from alembic import command
+
+    from app.bootstrap.schema_version import config
+    from app.core import db as core_db
+    from app.modules.jobs.adapters.orm import FAILED, Job
+
+    index = "SELECT to_regclass('ix_jobs_queue_failed_at')::text"
+    previous = "0009_job_correlation"
+    engine = create_engine(fresh_database)
+    monkeypatch.setattr(core_db, "engine", engine)
+    try:
+        cfg = config()
+        command.upgrade(cfg, previous)
+        with engine.begin() as con:
+            con.execute(insert(Job.__table__).values(name="previous_failure", status=FAILED,
+                                                    finished_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC),
+                                                    last_error="previous error"))
+        assert rows(fresh_database, index) == [(None,)]
+
+        for migrate, revision, expected_index in (
+            (command.upgrade, "head", "ix_jobs_queue_failed_at"),
+            (command.downgrade, previous, None),
+            (command.upgrade, "head", "ix_jobs_queue_failed_at"),
+        ):
+            migrate(cfg, revision)
+            assert rows(fresh_database, index) == [(expected_index,)]
+            assert rows(fresh_database, "SELECT name, status, last_error FROM jobs_queue") == [
+                ("previous_failure", FAILED, "previous error")]
+    finally:
+        engine.dispose()
+
+
 def test_worker_without_migrate_stops_on_stale_schema(fresh_database):
     """MIGRATE_ON_START=0: воркер не мигрирует, а на неготовой схеме останавливается с
     подсказкой про шаг migrate; после migrate молчит."""
