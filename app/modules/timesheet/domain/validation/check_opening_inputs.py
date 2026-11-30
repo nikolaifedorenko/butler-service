@@ -33,14 +33,14 @@ def _adjustment_violations(adjustments: Sequence[Adjustment], period: Period) ->
 def check_opening_inputs(deferred_in: Sequence[DeferredBlock], adjustments: Sequence[Adjustment],
                          period: Period, previous_step_minutes: int,
                          tariffs: Collection[str]) -> None:
+    if previous_step_minutes <= 0 or 60 % previous_step_minutes:
+        raise InvalidInputDataError("CHK-OPENING",
+                                    {"previous_step_minutes": previous_step_minutes})
     violations = _deferred_violations(deferred_in, period, previous_step_minutes, tariffs)
     if violations:
         unknown = sorted({v["tariff"] for v in violations if v["tariff"] not in tariffs})
         raise InvalidInputDataError("CHK-DEFERRED-IN", {"violations": violations,
                                                         "unknown_tariffs": tuple(unknown)})
-    if previous_step_minutes <= 0 or 60 % previous_step_minutes:
-        raise InvalidInputDataError("CHK-OPENING",
-                                    {"previous_step_minutes": previous_step_minutes})
     violations = _adjustment_violations(adjustments, period)
     if violations:
         raise InvalidInputDataError("CHK-OPENING", {"adjustments": violations})

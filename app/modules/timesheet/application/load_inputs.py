@@ -18,7 +18,6 @@ from ..domain.types.entities import (
     Shift,
 )
 from ..ports.engine import EnginePorts
-from .calendar_periods import is_first_period, previous_period
 from .employment import require_effective
 
 
@@ -52,15 +51,6 @@ def punch_window(period: Period, st: Settings) -> tuple[dt.datetime, dt.datetime
     return lo.astimezone(dt.UTC), hi.astimezone(dt.UTC)
 
 
-def _previous_step(effective: Period, employment: Employment, st: Settings,
-                   ports: EnginePorts) -> int:
-    """7.4: шаг предыдущего периода цепочки; для первого периода — текущий шаг (2.6)."""
-    if is_first_period(effective, employment, st.period_granularity):
-        return st.step_minutes
-    prev = previous_period(effective, st.period_granularity)
-    return ports.settings.load(prev).step_minutes
-
-
 def load_inputs(employee_id: str, period: Period, ports: EnginePorts,
                 frozen: ClosingInputs | None = None) -> Inputs:
     """Отметки, Табель и корректировки — всегда свежие из портов (v7/R28);
@@ -70,10 +60,13 @@ def load_inputs(employee_id: str, period: Period, ports: EnginePorts,
     effective = require_effective(employee_id, period, employment)
     days = tuple(ports.timesheet.days(employee_id, period))
     from_utc, to_utc = punch_window(effective, st)
-    snapshot = frozen or ClosingInputs(
-        ports.bank.opening(employee_id, effective),
-        tuple(ports.carry_over.load_deferred(employee_id, effective)),
-        _previous_step(effective, employment, st, ports))
+    snapshot = frozen
+    if snapshot is None:
+        bank = ports.bank.opening(employee_id, effective)
+        snapshot = ClosingInputs(
+            bank.minutes if bank is not None else 0,
+            tuple(ports.carry_over.load_deferred(employee_id, effective)),
+            bank.step_minutes if bank is not None else st.step_minutes)
     return Inputs(
         requested=period, period=effective, days=days,
         marks=tuple(ports.punch.marks_between(employee_id, from_utc, to_utc)),

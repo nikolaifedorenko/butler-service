@@ -1,6 +1,6 @@
-"""BankPort (2.6, v7.1/R37): opening(P) = закрывающий банк предыдущего периода цепочки
-(RUL-BANK-CONTINUITY); для первого периода — 0, начальное значение задаётся посевающей
-корректировкой OPENING_SEED (конвенция адаптера — ядро маркер не интерпретирует).
+"""BankPort (2.6, v7.1/R37): остаток и шаг из закрытия предыдущего периода цепочки.
+При отсутствии закрытия opening(P) возвращает None. Начальное значение для первого
+периода задаётся корректировкой OPENING_SEED (ядро маркер не интерпретирует).
 adjustments(P) — только корректировки своего периода (Adjustment.period = P).
 
 Предыдущий период цепочки — закрытие, которое кончается накануне P.start, а не
@@ -14,7 +14,7 @@ import datetime as dt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..domain.types.entities import Adjustment, Period
+from ..domain.types.entities import Adjustment, OpeningBank, Period
 from ._db import emp_pk
 from .orm import BankAdjustment, PeriodClosing
 
@@ -26,12 +26,12 @@ def _minutes(hours: float) -> int:
 
 
 class SqlBankAdapter:
-    def __init__(self, db: Session, settings_port):
-        self.db, self.settings = db, settings_port
+    def __init__(self, db: Session) -> None:
+        self.db = db
 
-    def opening(self, employee_id: str, period: Period) -> int:
+    def opening(self, employee_id: str, period: Period) -> OpeningBank | None:
         row = previous_closing(self.db, emp_pk(employee_id), period)
-        return row.closing_bank_minutes if row is not None else 0
+        return OpeningBank(row.closing_bank_minutes, row.step_minutes) if row is not None else None
 
     def adjustments(self, employee_id: str, period: Period) -> list[Adjustment]:
         rows = self.db.scalars(select(BankAdjustment).where(

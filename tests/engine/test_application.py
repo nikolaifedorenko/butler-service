@@ -401,14 +401,15 @@ def test_mark_exactly_at_from_utc_in_selection_not_opening():
     assert inp.opening_mark is None
 
 
-# ── previous_step из настроек предыдущего периода (7.4) ───────────────────────
+# ── previous_step из сохранённого закрытия предыдущего периода (7.4) ──────────
 
-def test_previous_step_from_previous_period_settings():
+def test_previous_step_from_previous_closing_after_settings_change():
     db, ports = _stand(rows=_rows_full_month("В", month=9) + _rows_full_month("В"),
                        employment=Employment(dt.date(2020, 1, 1), None), seed=False)
     db.adjustments.append((EMP, SEP.start, 0, "OPENING_SEED"))
     db.settings_by_period[(SEP.start, SEP.end)] = dataclasses.replace(_st(), step_minutes=15)
     close_period(EMP, SEP, at(1, 0), ports)            # сентябрь с шагом 15
+    db.settings_by_period[(SEP.start, SEP.end)] = dataclasses.replace(_st(), step_minutes=30)
     db.adjustments.append((EMP, dt.date(2026, 10, 5), 45, "manual"))
     inp = load_inputs(EMP, OCT, ports)
     assert inp.previous_step == 15
