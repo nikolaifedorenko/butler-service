@@ -273,10 +273,18 @@ const $ = s => window.document.querySelector(s);
     check('подсказка про единую сущность', /Единая сущность/.test(text('#rg-mode-hint')),
       text('#rg-mode-hint'));
   
-    /* цель: другой сотрудник, рабочий день по Табелю (код несёт часы) */
+    /* цель: другой сотрудник, рабочий день по Табелю (код несёт часы) — без уже
+       назначенных отсутствий: сид ставит Иванову интервал на ближайший рабочий день
+       не позже today−3, и в первые дни месяца это тот же dayW — чужой интервал в дне
+       ломал «вся смена» (whole_shift=false, документ смешанный; падение 04.12.2026) */
     const row2 = tabel.rows.find(r => r.employee.id !== empId && r.lock !== 'locked'
       && tabel.days.some(d => (r.cells[d]?.hours || 0) > 0));
-    const dayW = tabel.days.find(d => row2 && (row2.cells[d]?.hours || 0) > 0 && d >= dayA);
+    const grid5 = await jget(`/api/schedule?year=${Y}&month=${M}`);
+    const busyW = new Set(Object.entries(
+      (grid5.rows || []).find(r => row2 && r.employee.id === row2.employee.id)?.cells || {})
+      .filter(([, c]) => (c.absences || []).length).map(([d]) => d));
+    const dayW = tabel.days.find(d => row2 && (row2.cells[d]?.hours || 0) > 0 && d >= dayA
+      && !busyW.has(d));
     check('цель для «на всю смену» найдена', !!(row2 && dayW));
     const cb = $(`#rg-emps input[value="${row2.employee.id}"]`);
     if (cb) cb.checked = true;

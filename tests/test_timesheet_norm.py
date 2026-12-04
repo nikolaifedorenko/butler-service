@@ -33,10 +33,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from app.core.db import SessionLocal  # noqa: E402
-from app.core.time import local_date, local_midnight  # noqa: E402
+from app.core.time import TZ, local_date, local_midnight  # noqa: E402
 from app.main import app, init_db  # noqa: E402
 from app.modules.timesheet.application.catalog import (  # noqa: E402
     EngineSettingsVersion,
+    ScheduleAbsence,
     ShiftType,
     TabelDay,  # noqa: E402,
 )
@@ -345,12 +346,25 @@ class TestTimeoffHours(unittest.TestCase):
             "year": first.year, "month": first.month, "overwrite": True})
         db = SessionLocal()
         try:
-            work_day = db.scalar(select(TabelDay).where(
+            # сид ставит Иванову интервал «Отпросился» на ближайший рабочий день
+            # не позже today−3 (seed.py): в первые дни месяца это и есть первый
+            # рабочий день — чужой интервал дал бы hours_source «combined»,
+            # поэтому такие дни пропускаем (падение 04.12.2026)
+            busy = set()
+            for a in db.scalars(select(ScheduleAbsence).where(
+                    ScheduleAbsence.employee_id == eid)):
+                start = a.start_utc.astimezone(TZ).date()
+                end = (a.end_utc.astimezone(TZ) - dt.timedelta(seconds=1)).date()
+                busy.update(start + dt.timedelta(days=i)
+                            for i in range((end - start).days + 1))
+            work_day = next((r for r in db.scalars(select(TabelDay).where(
                 TabelDay.employee_id == eid, TabelDay.date >= first,
                 TabelDay.plan_minutes > 0).order_by(TabelDay.date))
+                if r.date not in busy), None)
             kind = db.scalar(select(ShiftType).where(ShiftType.code == "TIMEOFF_HOURS"))
         finally:
             db.close()
+        self.assertIsNotNone(work_day, "у сотрудника есть рабочий день без отсутствий")
         day = work_day.date.isoformat()
         r = client.post("/api/schedule/range-absence", json={
             "employee_ids": [eid], "first": day, "last": day,
