@@ -123,9 +123,16 @@ def test_save_template_default_text_is_not_stored(db):
     from app.modules.notify.adapters.orm import NotifyTemplate
 
     domain = next(iter(templates.DOMAIN_TITLES))
-    row = templates.save_template(db, domain, templates.DEFAULT_TEMPLATES[domain])
-    assert row.text == ""
-    assert db.scalar(select(NotifyTemplate).where(NotifyTemplate.domain == domain)) is None
+    # строку раздела мог оставить соседний тест этого воркера: убираем её в СВОЕЙ транзакции,
+    # откат в конце вернёт чужую строку на место
+    db.execute(delete(NotifyTemplate).where(NotifyTemplate.domain == domain))
+    db.flush()
+    try:
+        row = templates.save_template(db, domain, templates.DEFAULT_TEMPLATES[domain])
+        assert row.text == ""
+        assert db.scalar(select(NotifyTemplate).where(NotifyTemplate.domain == domain)) is None
+    finally:
+        db.rollback()
 
 
 def test_save_template_text_wraps_value_error(db, admin, monkeypatch):
