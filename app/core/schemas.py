@@ -1,6 +1,8 @@
 """Модели ответов API (ADR-0013, раздел 4)."""
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -41,6 +43,7 @@ class RequestIssue(BaseModel):
     type: str
     loc: list[str | int]
     msg: str
+    input: Any                    # отклонённое значение (url FastAPI обрезает: errors(include_url=False))
 
 
 class ValidationErrorOut(ApiModel):

@@ -66,3 +66,26 @@ def test_night_export_documents_binary_and_pdf_failure(app_stack, employee_clien
         failure = employee_client.get(routes["pdf"].format(report_id=report.id))
         assert failure.status_code == 422 and failure.json() == {"detail": "PDF недоступен"}
         assert "application/json" in paths[routes["pdf"]]["get"]["responses"]["422"]["content"]
+
+
+def test_field_error_items_match_documented_request_issue(app_stack, employee_client):
+    """Тело 422 валидации полей — ровно те ключи, что описаны в RequestIssue (включая input и url)."""
+    response = employee_client.patch("/api/tasks/1", json={"revision": "bad"})
+    assert response.status_code == 422, response.text
+    item = response.json()["detail"][0]
+    schemas = app_stack["app"].openapi()["components"]["schemas"]
+    documented = set(schemas["RequestIssue"]["properties"])
+    assert set(item) == documented
+
+
+def test_selfcheck_documents_both_access_variants(app_stack, client, admin_client):
+    """У /api/selfcheck два описанных варианта ответа: краткий без прав администратора и полный ему."""
+    operation = app_stack["app"].openapi()["paths"]["/api/selfcheck"]["get"]
+    variants = operation["responses"]["200"]["content"]["application/json"]["schema"]["anyOf"]
+    assert len(variants) == 2
+    schemas = app_stack["app"].openapi()["components"]["schemas"]
+    documented = [set(schemas[v["$ref"].rsplit("/", 1)[1]]["properties"]) for v in variants]
+    anon = client.get("/api/selfcheck").json()
+    admin = admin_client.get("/api/selfcheck").json()
+    assert set(anon) != set(admin)
+    assert set(anon) in documented and set(admin) in documented

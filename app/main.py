@@ -217,7 +217,28 @@ def schema_report() -> dict:
     }
 
 
-@app.get("/api/selfcheck")
+class SelfcheckOut(ApiModel):
+    """Итог самодиагностики без прав администратора: перечень расхождений схемы скрыт."""
+
+    ok: bool
+    app: str
+    hint: str
+    details: str
+
+
+class SelfcheckAdminOut(ApiModel):
+    """Полный отчёт о расхождении схемы БД с моделями — администратору."""
+
+    ok: bool
+    missing: list[str]
+    missing_indexes: int
+    tables_expected: int
+    tables_found: int
+    app: str
+    hint: str
+
+
+@app.get("/api/selfcheck", response_model=SelfcheckAdminOut | SelfcheckOut)
 def selfcheck(principal: Principal | None = Depends(optional_principal)):
     """Самодиагностика: соответствует ли схема БД моделям текущего кода.
 
