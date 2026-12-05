@@ -80,7 +80,7 @@ function renderShiftList(host, shiftList, loadError) {
           ${s.kind !== 'work' && (s.punch_in_allowed === false || s.punch_out_allowed === false)
             ? html`<span class="badge warn" title="Отмечаться во время этого отсутствия нельзя">без отметок</span>` : nothing}
           ${s.archived ? html`<span class="badge muted" title=${`В архиве${s.archived_at ? ' с ' + dateRu(s.archived_at) : ''}`}>архив</span>` : nothing}
-          ${s.revisions ? html`<span class="badge" title="Есть история значений: прошлые даты считаются по прежним часам">${s.revisions} изм.</span>` : nothing}</td>
+          ${s.revisions ? html`<span class="badge" title="История правок словаря: значения смены менялись, прежние сохранены">${s.revisions} изм.</span>` : nothing}</td>
         <td class="num" style="white-space:nowrap">
           ${edit ? html`<button class="btn btn-sm btn-ghost" data-shift=${s.id} @click=${() => shiftModal(s)}>Изменить</button>
           ${s.archived ? html`<button class="btn btn-sm" data-restore=${s.id} @click=${() => restore(s)}>Вернуть</button>`
