@@ -17192,6 +17192,9 @@
       "RequestIssue": {
         "description": "Поля ошибки, которые FastAPI возвращает для некорректного запроса.",
         "properties": {
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
@@ -17218,7 +17221,8 @@
         "required": [
           "type",
           "loc",
-          "msg"
+          "msg",
+          "input"
         ],
         "title": "RequestIssue",
         "type": "object"
@@ -19313,6 +19317,84 @@
           }
         },
         "title": "SeedIn",
+        "type": "object"
+      },
+      "SelfcheckAdminOut": {
+        "additionalProperties": false,
+        "description": "Полный отчёт о расхождении схемы БД с моделями — администратору.",
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "missing_indexes": {
+            "title": "Missing Indexes",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "tables_expected": {
+            "title": "Tables Expected",
+            "type": "integer"
+          },
+          "tables_found": {
+            "title": "Tables Found",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "missing",
+          "missing_indexes",
+          "tables_expected",
+          "tables_found",
+          "app",
+          "hint"
+        ],
+        "title": "SelfcheckAdminOut",
+        "type": "object"
+      },
+      "SelfcheckOut": {
+        "additionalProperties": false,
+        "description": "Итог самодиагностики без прав администратора: перечень расхождений схемы скрыт.",
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "details": {
+            "title": "Details",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "app",
+          "hint",
+          "details"
+        ],
+        "title": "SelfcheckOut",
         "type": "object"
       },
       "ServiceCreatedOut": {
@@ -30952,7 +31034,17 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SelfcheckAdminOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SelfcheckOut"
+                    }
+                  ],
+                  "title": "Response Selfcheck Api Selfcheck Get"
+                }
               }
             },
             "description": "Successful Response"
