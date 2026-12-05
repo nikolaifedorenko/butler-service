@@ -1320,6 +1320,20 @@ const $ = s => window.document.querySelector(s);
     check('бронь и предпочтения перешли оставленному', card.stays.some(x => x.number === `GS${uniq}`)
       && card.preferences.food === 'без лактозы', JSON.stringify(card.stays));
     check('дубль удалён', (await apiJson('GET', `/api/stays/guests/${drop.id}`)).status === 404);
+    /* как после перезагрузки страницы: состояние модуля с нуля, раздел рендерится заново с сервера */
+    window.navigate('stays');
+    await waitFor(() => !!$('.sb-grid'));
+    Object.assign(MODS.guests.staysGuests, MODS.guests.staysGuestsEmpty());
+    window.navigate('guests');
+    await waitFor(() => !!$('#gl-q'));
+    await rerendered('#gl-total', () => input($('#gl-q'), `дублёв${uniq}`));
+    check('после перезагрузки в списке один гость', $$('[data-gl-row]').length === 1
+      && !!$(`[data-gl-row="${keep.id}"]`), text('#gl-total'));
+    click($(`[data-gl-row="${keep.id}"] td:nth-child(2)`));
+    check('карточка после перезагрузки показывает перенесённое', await waitFor(() => text('#drawer').includes('История проживаний')
+      && text('#drawer').includes(`GS${uniq}`) && text('#drawer').includes('без лактозы')), text('#drawer'));
+    click($('#drawer [data-close]'));
+    await sleep(200);
     Object.assign(MODS.guests.staysGuests, MODS.guests.staysGuestsEmpty());
     check('нет мусора в DOM', !/undefined|NaN|\[object Object\]/.test($('#view-guests').innerHTML));
   }

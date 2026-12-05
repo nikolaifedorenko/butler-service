@@ -38,8 +38,9 @@ def wire() -> None:
     from app.modules.night.application.night import photo_delete_blocker
     from app.modules.night.application.night_notify import register_dispatch_hooks
     from app.modules.people.adapters.orm import Employee
+    from app.modules.stays.application import guest_merge
     from app.modules.stays.application.fund_reset import set_task_links_provider
-    from app.modules.tasks.application.sources import stay_links
+    from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     media.set_rules_provider(schedule_helpers.load_rules)
     media.set_delete_guard(photo_delete_blocker)
@@ -47,3 +48,4 @@ def wire() -> None:
     core_auth.set_employee_loader(lambda db, pk: db.get(Employee, pk))
     statement_kinds.set_lookup(statement_kind_exists)
     set_task_links_provider(stay_links)
+    guest_merge.set_task_guest_repoint(repoint_guest_sources)

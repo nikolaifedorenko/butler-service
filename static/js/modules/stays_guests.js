@@ -265,7 +265,8 @@ function staysMergeMoves(m) {
     ${list('Особые даты', m.special_dates.map(d => html`<div>${dateRu(d.date)} — ${d.what}</div>`))}
     ${list('Профиль: заполнится из дубля', m.profile.map(k => html`<div>${STAYS_MERGE_PROFILE[k] || k}</div>`))}
     ${m.fields.length ? list('Настраиваемые поля', m.fields.map(k => html`<div>${k}</div>`)) : nothing}
-    ${m.coverage ? html`<div class="muted">Строк покрытия с выбранным гостем: ${m.coverage}</div>` : nothing}`;
+    ${m.coverage ? html`<div class="muted">Строк покрытия с выбранным гостем: ${m.coverage}</div>` : nothing}
+    ${m.tasks ? html`<div class="muted">Задач со ссылкой на гостя: ${m.tasks}</div>` : nothing}`;
 }
 
 function openGuestMerge(a, b, onDone) {
