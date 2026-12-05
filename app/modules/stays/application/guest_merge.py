@@ -1,11 +1,19 @@
 """Объединение дублей гостей (addendum §3): профиль, связи и пожелания сливает ``guests``, а то, что
 лежит в бронях — проживания и строки покрытия — и пересчёт размещения делают брони.
 
+Связанные данные карточек и их обработчики (полноту сверяет тест
+``test_every_guest_fk_is_handled_by_merge`` по внешним ключам на guests.id):
+проживания — ``merge_occupants``; строки покрытия — ``merge_coverage``; связи «кто кому» —
+``guests.plan_links``/``apply_links``; пожелания — ``guests.merge_prefs``; поля профиля, включая
+внешний идентификатор, особые даты и заметки, — ``guests.merge_profile``; источники задач —
+провайдер модуля задач (``set_task_guest_repoint``): слой задач выше, импорта нет.
+
 Предпросмотр — этот же код с откатом (``previewed.run_previewed``). Ничего не коммитит.
 """
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
@@ -16,6 +24,21 @@ from app.modules.guests.application.catalog import Guest
 
 from ..adapters.orm import CoverageGuest, Occupant, Reservation
 from . import allocation
+
+# Перенос источников задач дубля оставляемому; подключает bootstrap (модуль задач — слоем выше).
+_task_guest_repoint: Callable[[Session, int, int], int] | None = None
+
+
+def set_task_guest_repoint(provider: Callable[[Session, int, int], int]) -> None:
+    """Подключить перенос источников задач из модуля задач при сборке приложения."""
+    global _task_guest_repoint
+    _task_guest_repoint = provider
+
+
+def _repoint_tasks(db: Session, keep_id: int, drop_id: int) -> int:
+    if _task_guest_repoint is None:
+        raise RuntimeError("Перенос источников задач не подключён")
+    return _task_guest_repoint(db, keep_id, drop_id)
 
 
 def _nights_runs(rows: list[Occupant]) -> list[tuple[dt.date, dt.date, str]]:
@@ -97,6 +120,7 @@ def merge_guests(db: Session, keep_id: int, drop_id: int) -> dict:
     links = guests.apply_links(db, plan, keep_id)
     prefs = guests.merge_prefs(db, keep_id, drop_id)
     merged = guests.merge_profile(db, keep, drop)
+    tasks = _repoint_tasks(db, keep_id, drop_id)
     if keep.created_by_employee_id != drop.created_by_employee_id:
         # автор профиля делает гостя «своим» батлеру (часть 4 §3): у слитого профиля — история
         # обоих, автор остаётся, только если он у обоих один (решение 10)
@@ -107,4 +131,5 @@ def merge_guests(db: Session, keep_id: int, drop_id: int) -> dict:
     db.flush()
     allocation.run_allocation(db)               # пожелания keep теперь действуют на перенесённые брони
     return {"keep_id": keep_id, "drop_id": drop_id, "not_carried": guests.not_carried(dropped, guests.guest_dict(keep)),
-            "moves": {"reservations": moved, "links": links, "coverage": covered, "prefs": prefs, **merged}}
+            "moves": {"reservations": moved, "links": links, "coverage": covered, "prefs": prefs,
+                      "tasks": tasks, **merged}}

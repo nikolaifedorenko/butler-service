@@ -8,7 +8,6 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import Any
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
@@ -22,6 +21,7 @@ from app.modules.fund.application.fund_versions import fund_for
 from app.modules.fund.application.locking import lock_module
 
 from ..adapters.orm import CustomField, Guest, GuestLink, GuestPref
+from ..domain import merge as merge_domain
 from ..domain import profile
 from ..domain.contacts import format_phone as format_phone
 from ..domain.kinship import (
@@ -446,17 +446,7 @@ def search_guests(db: Session, q: str, limit: int = 30, within=None, full: bool 
 
 
 # ── Объединение дублей (addendum §3) ──────────────────────────────────────
-
-# поля профиля, которые у оставляемого гостя заполняются из дубля, если у него пусто
-MERGE_PROFILE = ("first_name", "middle_name", "phone", "email", "birth_date", "gender")
-FAMILY_KINDS = ("parent", "spouse")
-
-
-def _symmetric(kind: str) -> bool:
-    """Связь без направления (супруги, родственники, коллеги): A–B и B–A — одна связь."""
-    a, b = LINK_KINDS.get(kind, ("", "-"))
-    return a == b
-
+# Правила — в domain/merge.py (чистые функции); здесь — загрузка строк и запись решений.
 
 Plan = list[tuple[GuestLink, str, int, int, GuestLink | None]]
 
@@ -468,53 +458,26 @@ def plan_links(db: Session, keep_id: int, drop_id: int) -> Plan:
     действующим, связь дубля удаляется. Семейные перенесённые связи проверяются по графу семьи
     тем же кодом, что и add_link; нарушение (третий родитель, цикл, второй действующий
     супруг) — FundConflict, до записи."""
-    from .family import family_links, graph_of
-
-    def sub(x: int) -> int:
-        return keep_id if x == drop_id else x
+    from .family import family_links
 
     rows = list(db.scalars(select(GuestLink).where(or_(GuestLink.guest_a_id == drop_id,
                                                        GuestLink.guest_b_id == drop_id)).order_by(GuestLink.id)))
-    existing = {(ln.guest_a_id, ln.guest_b_id, ln.kind): ln for ln in db.scalars(select(GuestLink).where(
-        or_(GuestLink.guest_a_id == keep_id, GuestLink.guest_b_id == keep_id)))}
+    keep_links = list(db.scalars(select(GuestLink).where(
+        or_(GuestLink.guest_a_id == keep_id, GuestLink.guest_b_id == keep_id))))
+    existing = {(ln.guest_a_id, ln.guest_b_id, ln.kind): (ln.id, ln.former) for ln in keep_links}
     family = [(ln.guest_a_id, ln.guest_b_id, ln.kind, ln.former) for ln in family_links(db, {keep_id, drop_id})
               if drop_id not in (ln.guest_a_id, ln.guest_b_id)]
-
-    def conflict(err: str) -> FundConflict:
-        return FundConflict(f"Объединение нарушит семейное дерево: {err}")
-
-    def has_current_spouse(x: int) -> bool:
-        return any(not f for _, f in graph_of(family).spouses.get(x, ()))
-
-    plan: Plan = []
-    for ln in rows:
-        a, b = sub(ln.guest_a_id), sub(ln.guest_b_id)
-        if a == b:
-            plan.append((ln, "removed", a, b, None))
-            continue
-        mine = existing.get((a, b, ln.kind)) or (existing.get((b, a, ln.kind)) if _symmetric(ln.kind) else None)
-        if mine is not None:
-            if ln.kind == "spouse" and mine.former and not ln.former:      # действующий брак важнее бывшего
-                if has_current_spouse(a) or has_current_spouse(b):
-                    raise conflict("У гостя уже есть супруг(а)")
-                family = [t for t in family if not (t[2] == "spouse" and {t[0], t[1]} == {a, b})]
-                family.append((a, b, "spouse", False))
-                plan.append((ln, "current", a, b, mine))
-            else:
-                same_marriage = ln.kind == "spouse" and mine.former == ln.former
-                plan.append((ln, "duplicate", a, b, mine if same_marriage else None))
-            continue
-        if ln.kind in FAMILY_KINDS:
-            graph = graph_of(family)
-            err = check_parent(b, a, graph) if ln.kind == "parent" else check_spouse(a, b, graph)
-            if not err and ln.kind == "spouse" and not ln.former and (has_current_spouse(a) or has_current_spouse(b)):
-                err = "У гостя уже есть супруг(а)"
-            if err:
-                raise conflict(err)
-            family.append((a, b, ln.kind, ln.former))
-        existing[(a, b, ln.kind)] = ln
-        plan.append((ln, "moved", a, b, None))
-    return plan
+    try:
+        decisions = merge_domain.plan_link_moves(
+            [(ln.id, ln.guest_a_id, ln.guest_b_id, ln.kind, ln.former) for ln in rows],
+            existing, family, keep_id, drop_id,
+            frozenset(kind for kind, labels in LINK_KINDS.items() if labels[0] == labels[1]))
+    except merge_domain.MergeConflict as e:
+        raise FundConflict(f"Объединение нарушит семейное дерево: {e}") from e
+    by_id = {ln.id: ln for ln in rows}
+    keep_by_id = {ln.id: ln for ln in keep_links}
+    return [(by_id[row_id], result, a, b, keep_by_id[keep_link_id] if keep_link_id is not None else None)
+            for row_id, result, a, b, keep_link_id in decisions]
 
 
 def apply_links(db: Session, plan: Plan, keep_id: int) -> list[dict]:
@@ -543,67 +506,31 @@ def apply_links(db: Session, plan: Plan, keep_id: int) -> list[dict]:
     return out
 
 
-def fill_missing(mine: dict, theirs: dict) -> list[str]:
-    added = [k for k, v in theirs.items() if v not in (None, "") and mine.get(k) in (None, "")]
-    mine.update({k: theirs[k] for k in added})
-    return added
-
-
 def merge_profile(db: Session, keep: Guest, drop: Guest) -> dict:
-    """Значения оставляемого побеждают; недостающее берётся у дубля. «Особый гость» — если он
-    у любого из двоих; VIP-код дубля переходит, только если у оставляемого его нет; примечания —
-    оба, через перевод строки."""
-    profile = [k for k in MERGE_PROFILE if not getattr(keep, k) and getattr(drop, k)]
-    for k in profile:
-        setattr(keep, k, getattr(drop, k))
+    """Значения оставляемого побеждают; недостающее берётся у дубля (правила — domain/merge.py).
+    Внешний идентификатор уникален: сначала он снимается с дубля (запись в базу), потом ставится
+    оставляемому — этот двухшаговый перенос остаётся здесь, в слое хранилища."""
+    ref = None
     if keep.ext_id is None and drop.ext_id is not None:
-        # внешний идентификатор уникален: сначала он снимается с дубля (запись в базу), потом ставится оставляемому
         ref = ExternalRef(system=drop.ext_system, instance=drop.ext_instance, id=drop.ext_id)
+    values = ("first_name", "middle_name", "phone", "email", "birth_date", "gender",
+              "special", "vip_code_id", "note", "preferences", "fields", "special_dates")
+    updates, report = merge_domain.merge_profile_values(
+        {k: getattr(keep, k) for k in values}, {k: getattr(drop, k) for k in values},
+        external=ref is not None)
+    if ref is not None:
         drop.ext_id = None
         db.flush()
         set_external(keep, ref)
-        profile.append("external")
-    if drop.special and not keep.special:
-        keep.special = True
-        profile.append("special")
-    if keep.vip_code_id is None and drop.vip_code_id is not None:
-        keep.vip_code_id = drop.vip_code_id
-        profile.append("vip_code_id")
-    note = (drop.note or "").strip()
-    if note and note not in (keep.note or ""):
-        keep.note = f"{keep.note.rstrip()}\n{note}" if (keep.note or "").strip() else note
-        profile.append("note")
-    prefs = dict(keep.preferences)
-    pref_added = fill_missing(prefs, drop.preferences)
-    keep.preferences = prefs
-    fields = dict(keep.fields)
-    fields_added = fill_missing(fields, drop.fields)
-    keep.fields = fields
-    dates = list(keep.special_dates)
-    dates_added = [d for d in drop.special_dates if d not in dates]
-    keep.special_dates = dates + dates_added
-    return {"profile": profile, "preferences": pref_added, "fields": fields_added, "special_dates": dates_added}
+    for k, v in updates.items():
+        setattr(keep, k, v)
+    return report
 
 
 def not_carried(dropped: dict, kept: dict) -> dict:
     """Что из профиля дубля не перешло оставляемому (значения keep победили) — только это
     пишется в журнал: персональных данных в аудите — не больше необходимого."""
-    out: dict = {}
-    lost: Any
-    for k, v in dropped.items():
-        if k in ("id", "phone_display") or v in (None, "", [], {}) or v is False:
-            continue
-        if isinstance(v, dict):
-            lost = {kk: vv for kk, vv in v.items() if vv not in (None, "") and kept[k].get(kk) != vv}
-        elif isinstance(v, list):
-            lost = [x for x in v if x not in kept[k]]
-        elif k == "note":
-            lost = v if v.strip() not in (kept[k] or "") else None
-        else:
-            lost = v if kept[k] != v else None
-        if lost:
-            out[k] = lost
-    return out
+    return merge_domain.not_carried(dropped, kept)
 
 
 MAX_PREFS = 20

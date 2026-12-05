@@ -4,10 +4,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
+from app.core.db import affected_rows
 from app.core.errors import Forbidden, NotFound
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application.catalog import Guest
@@ -87,3 +88,11 @@ def stay_links(db: Session) -> Iterable[tuple[int, int | None, int | None]]:
              .order_by(Task.id))
     for row in db.execute(query.execution_options(yield_per=1000)):
         yield row.id, row.source_guest_id, row.source_reservation_id
+
+
+def repoint_guest_sources(db: Session, keep_id: int, drop_id: int) -> int:
+    """Источники «гость» задач дубля — оставляемому при объединении карточек гостей.
+    stays (слой ниже) вызывает через провайдер, подключённый в bootstrap, — импорта нет."""
+    result = db.execute(update(Task).where(Task.source_guest_id == drop_id)
+                        .values(source_guest_id=keep_id))
+    return affected_rows(result)
