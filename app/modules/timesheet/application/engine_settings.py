@@ -158,10 +158,9 @@ def publish(db: Session, principal: Principal, data: SettingsIn) -> dict:
     # Цвета кодов Табеля попадают во фронтенде в атрибут style="…" (пилюли кодов,
     # таймлайн) — произвольная строка там означает HTML/CSS-инъекцию, поэтому формат
     # жёсткий, как для цветов должностей и смен (normalize_hex_color). Заодно
-    # канонизуем (нижний регистр) перед сохранением версии.
+    # канонизуем (нижний регистр) перед сохранением версии. Строки policy — словари:
+    # это гарантирует разбор from_payload выше.
     for code, pol in (data.payload.get("day_code_policy") or {}).items():
-        if not isinstance(pol, dict):
-            continue
         color = pol.get("color")
         if color not in (None, ""):
             try:
