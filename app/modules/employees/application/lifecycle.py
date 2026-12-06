@@ -84,21 +84,18 @@ def normalize_block_history(db: Session, emp: Employee) -> None:
             last = result[-1]
             last_end = last.end_date
             if last_end is None or last_end >= rec.start_date:
-                # последний открытый/перекрывающий период упирается в начало нового
+                # последний открытый/перекрывающий период упирается в начало нового;
+                # last_end здесь всегда None или позже new_end — обрезаем без проверки
                 new_end = rec.start_date - dt.timedelta(days=1)
-                if last_end is None or last_end > new_end:
-                    if new_end < last.start_date:
-                        db.delete(last)
-                        result.pop()
-                    else:
-                        last.end_date = new_end
+                if new_end < last.start_date:
+                    db.delete(last)
+                    result.pop()
+                else:
+                    last.end_date = new_end
         if result:
             last = result[-1]
             if last.group == rec.group and last.end_date == rec.start_date - dt.timedelta(days=1):
                 last.end_date = rec.end_date
-                db.delete(rec)
-                continue
-            if last.group == rec.group and last.end_date is None:
                 db.delete(rec)
                 continue
         result.append(rec)
@@ -148,8 +145,7 @@ def touch_block(db: Session, emp: Employee, new_group: str, since: dt.date,
             prev.pattern = dict(pattern)
         db.flush()
         return
-    if prev is not None and prev.end_date is None:
-        prev.end_date = since - dt.timedelta(days=1)
+    # открытый период раньше `since` — это straddling выше: он уже закрыт или вернул управление
     db.add(BlockAssignment(employee_id=emp.id, group=new_group, start_date=since, end_date=None,
                            pattern=dict(pattern or {})))
     db.flush()
