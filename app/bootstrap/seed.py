@@ -109,6 +109,105 @@ def accounting_start(today: dt.date) -> dt.date:
     return (prev - dt.timedelta(days=1)).replace(day=1)
 
 
+def _seed_absence_codes(db: Session, emp: Employee, d1: int, d2: int, code: str, note: str,
+                        defaults: Any, today: dt.date) -> None:
+    """Планируемые отсутствия месяца — коды Табеля. Невалидный код или код с часами
+    не пишется; дни за пределами месяца (31-е в феврале) пропускаются."""
+    policy = defaults.day_code_policy.get(code)
+    if policy is None or policy.carries_hours:
+        return
+    from app.modules.timesheet.application.catalog import TabelDay
+    for day_n in range(d1, d2 + 1):
+        try:
+            date = dt.date(today.year, today.month, day_n)
+        except ValueError:
+            continue
+        db.add(TabelDay(employee_id=emp.id, date=date, code=code, plan_minutes=0,
+                        note=note, source="manual"))
+
+
+def _find_away_day(db: Session, emp: Employee, today: dt.date) -> dt.date:
+    """Ближайший рабочий по Табелю день назад от today−3. «Отпросился» осмысленно только
+    в день со сменой и часами (в дне без смены блок отсутствия в ячейке не показывается),
+    сдвиг назад не длиннее 8 дней — дальше берём today−10 без проверки."""
+    from app.modules.timesheet.application.catalog import TabelDay
+    away_day = today - dt.timedelta(days=3)
+    for _ in range(8):
+        row = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp.id,
+                                               TabelDay.date == away_day))
+        if row is not None and row.plan_minutes > 0:
+            break
+        away_day -= dt.timedelta(days=1)
+    return away_day
+
+
+def _add_demo_punch(db: Session, emp_id: int, ts: dt.datetime, kind: str, note: str = "",
+                    *, now: dt.datetime, rnd: random.Random) -> None:
+    """Отметка в журнале; будущие не пишутся (смена ещё идёт, появится сама)."""
+    if ts > now:
+        return
+    from app.modules.timesheet.application.catalog import Punch
+    db.add(Punch(employee_id=emp_id, ts=ts.replace(second=rnd.randint(0, 59), microsecond=0),
+                 kind=kind, source="web", note=note))
+
+
+def _seed_demo_punches(db: Session, employees: list[Employee], acc_start: dt.date, today: dt.date,
+                       now: dt.datetime, base_cfg: dict, block_index: Any, absence_rows: dict,
+                       defaults: Any, rnd: random.Random, ot_descriptions: list[str]) -> None:
+    """Отметки прихода/ухода от acc_start до сегодня: по циклу Графика, с опозданиями,
+    переработками с примечаниями и демо-аномалиями (забытый уход Фёдорова, «не пришёл» Смирнов)."""
+    from app.modules.timesheet.application.base_schedule import pattern_for_date, working_flag
+    for emp in employees:
+        d = acc_start
+        while d <= today:
+            row = absence_rows.get((emp.id, d))
+            pat = pattern_for_date(db, emp, d, base_cfg, index=block_index)
+            works = pat.get("kind") != "manual"
+            window = defaults.windows.get((pat.get("value") or "").strip()) if works else None
+            if works:
+                try:
+                    works = working_flag(base_cfg, pat, d)
+                except ValueError:
+                    works = False
+            works = works and window is not None
+            if row is not None:                    # ручная строка Табеля (отсутствие/код)
+                policy = defaults.day_code_policy.get(row.code)
+                works = works and policy is not None and policy.carries_hours
+            if works and window is not None:
+                midnight = local_midnight(d)
+                shift_start = midnight + dt.timedelta(minutes=window.start_minute)
+                shift_end = midnight + dt.timedelta(minutes=window.end_minute)
+                if shift_start <= now < shift_end:          # смена идёт прямо сейчас
+                    _add_demo_punch(db, emp.id, shift_start + dt.timedelta(minutes=rnd.randint(-8, 12)),
+                                    "IN", now=now, rnd=rnd)
+                elif shift_end <= now:
+                    dice = rnd.random()
+                    late_in = rnd.randint(3, 27) if dice < 0.3 else rnd.randint(-10, 2)
+                    out_shift = rnd.choice([-95, -70, -40, -15, 0, 10, 25, 45, 80, 130])
+                    _add_demo_punch(db, emp.id, shift_start + dt.timedelta(minutes=late_in),
+                                    "IN", now=now, rnd=rnd)
+                    note = rnd.choice(ot_descriptions) if out_shift >= 45 else ""
+                    _add_demo_punch(db, emp.id, shift_end + dt.timedelta(minutes=out_shift),
+                                    "OUT", note, now=now, rnd=rnd)
+                    # аномалии для демонстрации: забытый уход и «не пришёл».
+                    # Массовое удаление видит только записанные строки (autoflush выключен).
+                    fedorov_day = emp.full_name.startswith("Фёдоров") and d == today - dt.timedelta(days=4)
+                    smirnov_day = emp.full_name.startswith("Смирнов") and d == today - dt.timedelta(days=2)
+                    if fedorov_day or smirnov_day:
+                        db.flush()
+                    if fedorov_day:
+                        db.query(Punch).filter(
+                            Punch.employee_id == emp.id, Punch.ts >= shift_end,
+                            Punch.ts <= shift_end + dt.timedelta(hours=6),
+                            Punch.kind == "OUT").delete()
+                    if smirnov_day:
+                        db.query(Punch).filter(
+                            Punch.employee_id == emp.id,
+                            Punch.ts >= shift_start - dt.timedelta(hours=2),
+                            Punch.ts <= shift_end + dt.timedelta(hours=6)).delete()
+            d += dt.timedelta(days=1)
+
+
 def seed_if_empty(db: Session) -> bool:
     if db.scalar(select(func.count(User.id))):
         for key, value in DEFAULT_RULES.items():
@@ -267,25 +366,15 @@ def _fill_empty(db: Session) -> None:
     from ..modules.timesheet.domain.settings.defaults import default_settings
     defaults = default_settings()
 
-    def set_absence_code(emp: Employee, d1: int, d2: int, code: str, note: str = "") -> None:
-        policy = defaults.day_code_policy.get(code)
-        if policy is None or policy.carries_hours:
-            return
-        for day_n in range(d1, d2 + 1):
-            try:
-                date = dt.date(today.year, today.month, day_n)
-            except ValueError:
-                continue
-            db.add(TabelDay(employee_id=emp.id, date=date, code=code, plan_minutes=0,
-                            note=note, source="manual"))
-
     by_name = {e.full_name.split()[0]: e for e, _, _ in employees}
-    set_absence_code(by_name["Кузнецова"], 7, 20, "ОТ",
-                     "Ежегодный оплачиваемый отпуск, приказ №47")
-    set_absence_code(by_name["Фёдоров"], 3, 8, "Б", "Листок нетрудоспособности №1234")
-    set_absence_code(by_name["Орлов"], 14, 15, "ДО",
-                     "Заявление: отпуск без сохранения з/п")
-    set_absence_code(by_name["Морозова"], 25, 25, "ОВ", "Донорский день, справка №88")
+    _seed_absence_codes(db, by_name["Кузнецова"], 7, 20, "ОТ",
+                        "Ежегодный оплачиваемый отпуск, приказ №47", defaults, today)
+    _seed_absence_codes(db, by_name["Фёдоров"], 3, 8, "Б", "Листок нетрудоспособности №1234",
+                        defaults, today)
+    _seed_absence_codes(db, by_name["Орлов"], 14, 15, "ДО",
+                        "Заявление: отпуск без сохранения з/п", defaults, today)
+    _seed_absence_codes(db, by_name["Морозова"], 25, 25, "ОВ", "Донорский день, справка №88",
+                        defaults, today)
     db.flush()
 
     # ───────────────────── Табель из циклов + График из Табеля (движок v7.1) ─────────────────────
@@ -301,19 +390,10 @@ def _fill_empty(db: Session) -> None:
     assert not fill_result["warnings"], fill_result["warnings"][:3]
 
     # «отпросился» — согласованное отсутствие (логический разрез Графика, v7/R17):
-    # часы не списывает, влияет только на флаги и доску
+    # часы не списывает, влияет только на флаги и доску. Демо-день — ближайший
+    # рабочий день по Табелю назад от today−3 (фиксированный сдвиг попадал бы на «В»).
     ivanov = by_name["Иванов"]
-    # «Отпросился» осмысленно только в день со сменой и часами: демо-день — ближайший
-    # рабочий день по Табелю назад от today−3. Фиксированный сдвиг раз в 4 дня попадает
-    # на «В» цикла 2/2 — а в дне без смены блок отсутствия в ячейке не показывается
-    # демо-сценарий интервала на смене становился невидим.
-    away_day = today - dt.timedelta(days=3)
-    for _ in range(8):
-        row = db.scalar(select(TabelDay).where(TabelDay.employee_id == ivanov.id,
-                                               TabelDay.date == away_day))
-        if row is not None and row.plan_minutes > 0:
-            break
-        away_day -= dt.timedelta(days=1)
+    away_day = _find_away_day(db, ivanov, today)
 
     db.add(ScheduleAbsence(employee_id=ivanov.id,
                            start_utc=from_local(dt.datetime.combine(away_day, dt.time(14, 0))),
@@ -330,7 +410,7 @@ def _fill_empty(db: Session) -> None:
 
     # ───────────────────── отметки прихода/ухода (от acc_start до сегодня) ─────────────────────
     from ..modules.timesheet.adapters.block_assignments import BlockIndex
-    from ..modules.timesheet.application.base_schedule import load_base_config, pattern_for_date, working_flag
+    from ..modules.timesheet.application.base_schedule import load_base_config
     base_cfg = load_base_config(db)
     block_index = BlockIndex.load(db, [e.id for e, _, _ in employees])
     now = local_now()
@@ -343,54 +423,8 @@ def _fill_empty(db: Session) -> None:
         "Помогал службе кейтеринга: сервировка, вынос блюд",
         "Принимал доставку оборудования, раскладка по кладовым",
     ]
-
-    def add_punch(emp_id: int, ts: dt.datetime, kind: str, note: str = "") -> None:
-        if ts > now:
-            return
-        db.add(Punch(employee_id=emp_id, ts=ts.replace(second=rnd.randint(0, 59), microsecond=0),
-                     kind=kind, source="web", note=note))
-
-    for emp, _, _ in employees:
-        d = acc_start
-        while d <= today:
-            row = absence_rows.get((emp.id, d))
-            pat = pattern_for_date(db, emp, d, base_cfg, index=block_index)
-            works = pat.get("kind") != "manual"
-            window = defaults.windows.get((pat.get("value") or "").strip()) if works else None
-            if works:
-                try:
-                    works = working_flag(base_cfg, pat, d)
-                except ValueError:
-                    works = False
-            works = works and window is not None
-            if row is not None:                    # ручная строка Табеля (отсутствие/код)
-                policy = defaults.day_code_policy.get(row.code)
-                works = works and policy is not None and policy.carries_hours
-            if works and window is not None:
-                midnight = local_midnight(d)
-                shift_start = midnight + dt.timedelta(minutes=window.start_minute)
-                shift_end = midnight + dt.timedelta(minutes=window.end_minute)
-                if shift_start <= now < shift_end:          # смена идёт прямо сейчас
-                    add_punch(emp.id, shift_start + dt.timedelta(minutes=rnd.randint(-8, 12)), "IN")
-                elif shift_end <= now:
-                    dice = rnd.random()
-                    late_in = rnd.randint(3, 27) if dice < 0.3 else rnd.randint(-10, 2)
-                    out_shift = rnd.choice([-95, -70, -40, -15, 0, 10, 25, 45, 80, 130])
-                    add_punch(emp.id, shift_start + dt.timedelta(minutes=late_in), "IN")
-                    note = rnd.choice(ot_descriptions) if out_shift >= 45 else ""
-                    add_punch(emp.id, shift_end + dt.timedelta(minutes=out_shift), "OUT", note)
-                    # аномалии для демонстрации: забытый уход и «не пришёл»
-                    if emp.full_name.startswith("Фёдоров") and d == today - dt.timedelta(days=4):
-                        db.query(Punch).filter(
-                            Punch.employee_id == emp.id, Punch.ts >= shift_end,
-                            Punch.ts <= shift_end + dt.timedelta(hours=6),
-                            Punch.kind == "OUT").delete()
-                    if emp.full_name.startswith("Смирнов") and d == today - dt.timedelta(days=2):
-                        db.query(Punch).filter(
-                            Punch.employee_id == emp.id,
-                            Punch.ts >= shift_start - dt.timedelta(hours=2),
-                            Punch.ts <= shift_end + dt.timedelta(hours=6)).delete()
-            d += dt.timedelta(days=1)
+    _seed_demo_punches(db, [e for e, _, _ in employees], acc_start, today, now, base_cfg,
+                       block_index, absence_rows, defaults, rnd, ot_descriptions)
     db.flush()
 
     # ───────────────────── ночной отчёт и электрокары (вне движка) ─────────────────────
