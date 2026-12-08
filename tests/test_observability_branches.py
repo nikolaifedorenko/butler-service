@@ -71,3 +71,90 @@ def test_request_context_reraises_and_logs_500(monkeypatch):
     with pytest.raises(RuntimeError, match="обработчик упал"):
         asyncio.run(observability.request_context(_request(), boom))
     assert seen["status"] == 500
+
+
+# ── JSON-лог доступа, метрики, сборщики ───────────────────────────────────────
+
+def test_access_log_handler_attached_when_json_logging(monkeypatch):
+    """При LOG_JSON=1 логер butler.access получает handler ещё при импорте модуля.
+    Модуль перезагружаем в том же процессе: счётчики prometheus подменены заглушками,
+    иначе повторная регистрация упадёт (дубликат имён в реестре)."""
+    import importlib
+    import logging
+
+    from app.core import observability
+
+    class _Stub:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def labels(self, *args):
+            return self
+
+        def inc(self):
+            pass
+
+        def observe(self, _value):
+            pass
+
+    monkeypatch.setattr(observability.settings, "log_json", True)
+    monkeypatch.setattr("prometheus_client.Counter", _Stub)
+    monkeypatch.setattr("prometheus_client.Histogram", _Stub)
+    observability._access_log.handlers.clear()
+    importlib.reload(observability)
+    assert observability._access_log.handlers
+    assert observability._access_log.level == logging.INFO
+    assert observability._access_log.propagate is False
+
+
+def test_observe_never_fails_on_metrics(monkeypatch):
+    """Сбой метрик (prometheus) не роняет запрос: исключение глотается."""
+    import time
+    from types import SimpleNamespace
+
+    from app.core import observability
+
+    class _Boom:
+        def labels(self, *args):
+            raise RuntimeError("prometheus упал")
+
+    monkeypatch.setattr(observability.settings, "metrics_enabled", True)
+    monkeypatch.setattr(observability, "_PROM_OK", True)
+    monkeypatch.setattr(observability, "_HTTP_COUNT", _Boom())
+    monkeypatch.setattr(observability.settings, "log_json", False)
+    request = SimpleNamespace(method="GET", scope={}, url=SimpleNamespace(path="/api/x"), client=None)
+    assert observability._observe(request, 200, time.perf_counter(), "rid") is None
+
+
+def test_observe_writes_json_access_log(monkeypatch, caplog):
+    """LOG_JSON: запрос (кроме /api/health и /metrics) — JSON-строкой в butler.access."""
+    import json as jsonlib
+    import logging
+    import time
+    from types import SimpleNamespace
+
+    from app.core import observability
+
+    monkeypatch.setattr(observability.settings, "metrics_enabled", False)
+    monkeypatch.setattr(observability.settings, "log_json", True)
+    request = SimpleNamespace(method="POST", scope={}, url=SimpleNamespace(path="/api/punches"),
+                             client=SimpleNamespace(host="10.0.0.7"))
+    with caplog.at_level(logging.INFO, logger="butler.access"):
+        observability._observe(request, 201, time.perf_counter(), "rid-1")
+    record = next(r for r in caplog.records if r.name == "butler.access")
+    entry = jsonlib.loads(record.getMessage())
+    assert (entry["method"], entry["path"], entry["status"], entry["request_id"]) == \
+           ("POST", "/api/punches", 201, "rid-1")
+
+
+def test_register_collector_with_metrics_enabled(monkeypatch):
+    """METRICS_ENABLED: сборщик регистрируется в реестре prometheus."""
+    from types import SimpleNamespace
+
+    from app.core import observability
+
+    monkeypatch.setattr(observability.settings, "metrics_enabled", True)
+    registered: list = []
+    monkeypatch.setattr("prometheus_client.REGISTRY", SimpleNamespace(register=registered.append))
+    observability.register_collector("collector")
+    assert registered == ["collector"]
