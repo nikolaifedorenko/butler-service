@@ -103,12 +103,27 @@ def test_sessions_range_limits(db, admin):
 
 
 def test_sessions_employee_reads_own_history(db):
-    """Без гранта fact.view_all своя история доступна (чужая — 403, см. test_scope_perms)."""
-    user = db.scalar(select(User).where(User.username == "ivanov"))
-    emp = db.get(Employee, user.employee_id)
-    out = fs.sessions(db, Principal(user, emp), emp.id, DAY - dt.timedelta(days=1), DAY)
-    assert out["employee"]["id"] == emp.id
-    assert out["sessions"] == []
+    """Без гранта fact.view_all своя история доступна (чужая — 403, см. test_scope_perms).
+
+    Сотрудник синтетический: демо-отметки сида заполняют окно DAY-1..DAY
+    (счетоводческий старт..сегодня) на большинстве календарных дат, и «своя
+    история пуста» по сиду зависит от дня прогона."""
+    from app.core.security import hash_password
+
+    emp = _emp(db)
+    user = User(username="fact_self_" + uuid.uuid4().hex[:8],
+                password_hash=hash_password("demo1234"), employee_id=emp.id)
+    db.add(user)
+    db.commit()
+    try:
+        out = fs.sessions(db, Principal(user, emp), emp.id, DAY - dt.timedelta(days=1), DAY)
+        assert out["employee"]["id"] == emp.id
+        assert out["sessions"] == []
+    finally:
+        db.rollback()
+        db.execute(delete(User).where(User.id == user.id))
+        db.commit()
+        _drop(db, emp)
 
 
 # ── гант «Месяц»: границы окна и отказ сопряжения ────────────────────────────
