@@ -82,3 +82,24 @@ def test_vip_code_conflicts_and_unknown(admin_client):
         assert admin_client.post(f"{API}/vip-codes", json={"code": "6"}).status_code == 409
         assert admin_client.delete(f"{API}/vip-codes/{cid}").json() == {"id": cid}
     assert admin_client.delete(f"{API}/vip-codes/99999").status_code == 422
+
+
+def test_delete_reservation_field_reindexes_reservations(db):
+    """Поле брони удаляется — пересборка поискового индекса броней (не гостей)."""
+    from sqlalchemy import select as sel
+
+    from app.core.auth import Principal
+    from app.core.identity import User
+    from app.modules.fund.application.fund_forms import FieldIn
+    from app.modules.stays.application import stays_directories
+
+    user = db.scalar(sel(User).where(User.username == "admin"))
+    field = stays_directories.save_field(db, Principal(user, None),
+                                         FieldIn(target="reservation", code="rtest", kind="text",
+                                                 title="Тестовое"), None)
+    db.flush()
+    try:
+        out = stays_directories.delete_field(db, Principal(user, None), field["id"])
+        assert out["ok"] is True
+    finally:
+        db.rollback()
