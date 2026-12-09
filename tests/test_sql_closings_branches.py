@@ -43,3 +43,12 @@ def test_save_result_rejects_overlapping_closing(db):
     finally:
         db.execute(delete(PeriodClosing).where(PeriodClosing.employee_id == emp.id))
         db.commit()
+
+
+def test_deferred_block_round_trip():
+    """Отложенный блок: словарь → домен → словарь без потерь."""
+    from app.modules.timesheet.adapters import sql_closings
+    from app.modules.timesheet.domain.types.entities import DeferredBlock
+
+    block = DeferredBlock(dt.date(2029, 3, 1), "ДЯ", 90)
+    assert sql_closings._block(sql_closings._block_dict(block)) == block
