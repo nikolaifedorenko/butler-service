@@ -2,7 +2,7 @@
 fund/interface/fund_api.py): переименование и вывод группы из состава — через API."""
 from __future__ import annotations
 
-from tests.stays.helpers import API, FundDraft, uniq
+from tests.stays.helpers import FundDraft, uniq
 
 
 def test_draft_group_update_and_retire(manager_role_client):

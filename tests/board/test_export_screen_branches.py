@@ -6,7 +6,6 @@ import datetime as dt
 import uuid
 
 import pytest
-from sqlalchemy import select
 
 from app.core.auth import Principal
 from app.core.errors import Forbidden
