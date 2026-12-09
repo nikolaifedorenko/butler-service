@@ -25,3 +25,19 @@ def test_module_entrypoint_migrates_fresh_database(fresh_database):
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr[-2000:]
     assert "migrate: схема и справочники готовы" in r.stderr + r.stdout
+
+
+def test_module_entrypoint_in_process(monkeypatch):
+    """Точка входа в процессе теста: main() выполняется. Subprocess-покрытие
+    в отчёт CI не попадает — исполнение перенесено в процесс (exec с __main__)."""
+    import pathlib
+
+    from app.bootstrap import migrate
+
+    called: dict = {}
+    monkeypatch.setattr("app.main.init_db", lambda: called.setdefault("init", True))
+    monkeypatch.setattr(sys, "argv", ["migrate"])
+    namespace = {"__name__": "__main__", "__package__": "app.bootstrap", "__file__": migrate.__file__}
+    exec(compile(pathlib.Path(migrate.__file__).read_text(encoding="utf-8"), migrate.__file__, "exec"),
+         namespace)  # noqa: S102
+    assert "init" in called

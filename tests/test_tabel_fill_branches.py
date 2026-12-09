@@ -100,3 +100,33 @@ def test_fill_keeps_manual_row_unless_overwrite(db):
         assert out["written"] >= 1 and row.source == "cycle"
     finally:
         _drop(db, emp)
+
+
+def test_fill_collects_day_warnings(db, monkeypatch):
+    """Предупреждение дня (значение вне справочника окон) попадает в ответ fill."""
+    emp = _emp_with_demo_cycle(db)
+    try:
+        day = DAY - dt.timedelta(days=20)
+        monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "cycle", "value": "ZZZ 8"})
+        monkeypatch.setattr(tf, "working_flag", lambda *a, **k: True)
+        out = tf.fill_timesheet_from_cycles(db, [emp], day, day, st=default_settings(),
+                                            overwrite=False, actor_id=_admin(db))
+        assert out["warnings"] and emp.display_name in out["warnings"][0]
+    finally:
+        _drop(db, emp)
+
+
+def test_fill_none_code_keeps_existing_row(db, monkeypatch):
+    """День без значения (ручной шаблон): строка не трогается, счётчики не растут."""
+    emp = _emp_with_demo_cycle(db)
+    try:
+        day = DAY - dt.timedelta(days=20)
+        db.add(TabelDay(employee_id=emp.id, date=day, code="ОТ", plan_minutes=0, source="manual"))
+        db.commit()
+        monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "manual"})
+        out = tf.fill_timesheet_from_cycles(db, [emp], day, day, st=default_settings(),
+                                            overwrite=False, actor_id=_admin(db))
+        row = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp.id, TabelDay.date == day))
+        assert out["written"] == 0 and out["skipped"] == 0 and row.source == "manual"
+    finally:
+        _drop(db, emp)
