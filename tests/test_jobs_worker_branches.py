@@ -8,6 +8,8 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from app.bootstrap import jobs_worker
 from app.bootstrap import modules as boot_modules
 from app.modules.jobs.application import queue, runner, schedule, stats
@@ -119,3 +121,37 @@ def test_module_entry_runs_main_against_dead_database():
     """Запуск без флага исполняет main(): воркер падает на недоступной базе (не 0)."""
     r = _run_module()
     assert r.returncode != 0
+
+
+# ── точка входа в процессе теста (subprocess-покрытие в отчёт не попадает) ────
+
+def _exec_module_entry(monkeypatch, argv: list[str]) -> None:
+    """Исполнить точку входа модуля в этом процессе: exec исходника с __name__ == "__main__".
+    runpy тут не подходит — он исполняет код в отдельном namespace, и швы на модуль не действуют."""
+    import pathlib
+
+    monkeypatch.setattr(sys, "argv", argv)
+    namespace = {"__name__": "__main__", "__package__": "app.bootstrap", "__file__": jobs_worker.__file__}
+    source = pathlib.Path(jobs_worker.__file__).read_text(encoding="utf-8")
+    exec(compile(source, jobs_worker.__file__, "exec"), namespace)  # noqa: S102
+
+
+def test_module_entrypoint_check_mode_in_process(monkeypatch, capsys):
+    """`--check` в точке входа: штатный выход с кодом живости очереди."""
+    with pytest.raises(SystemExit) as exc:
+        _exec_module_entry(monkeypatch, ["jobs_worker", "--check"])
+    assert exc.value.code in (0, 1)
+    assert "jobs:" in capsys.readouterr().out
+
+
+def test_module_entrypoint_runs_main_in_process(monkeypatch, caplog):
+    """Запуск без флага в точке входа исполняет main(): воркер стартует и останавливается."""
+    import threading as real_threading
+
+    _patch_main_init(monkeypatch)                    # wire/ensure_current/discover/sync
+    monkeypatch.setattr(real_threading, "Event", _StopAfterWait)
+    with caplog.at_level("INFO", logger="uvicorn.error"):
+        _exec_module_entry(monkeypatch, ["jobs_worker"])
+    messages = [r.message for r in caplog.records]
+    assert any("воркер очереди запущен" in m for m in messages)
+    assert any("воркер остановлен" in m for m in messages)
