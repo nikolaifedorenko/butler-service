@@ -378,8 +378,7 @@ def zones_progress(section_dicts: list[dict]) -> list[dict]:
                            "items_unanswered": 0}
             order.append(zid)
         z["areas_total"] += 1
-        if s.get("status") in ("done", "taken", "free"):
-            z[s["status"]] += 1
+        z[s["status"]] += 1     # статус секции — всегда done|taken|free (orm: free | taken | done)
         z["items_total"] += s.get("items_total", 0)
         z["items_answered"] += s.get("items_answered", 0)
         z["items_bad"] += s.get("items_bad", 0)

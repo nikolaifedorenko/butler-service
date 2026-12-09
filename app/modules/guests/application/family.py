@@ -103,7 +103,4 @@ def relatives_among(db: Session, present: set[int], candidates: set[int]) -> set
     found: set[int] = set()
     for p in present:
         found |= (set(tree_people(p, touching, exclude_former=True)) | kin(p)) & candidates
-    for c in candidates - found:
-        if kin(c) & present:
-            found.add(c)
     return found

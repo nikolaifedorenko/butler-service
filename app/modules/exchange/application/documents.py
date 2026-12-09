@@ -122,6 +122,7 @@ def save_template(name: str, data: bytes) -> Path:
             output.flush()
             os.fsync(output.fileno())
         staged.replace(path)
+        staged = None    # файл на месте — в finally не трогаем (инвариант: replace либо бросил)
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)

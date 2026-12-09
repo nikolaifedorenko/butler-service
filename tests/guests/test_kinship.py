@@ -243,3 +243,14 @@ def test_checks_terminate_on_cyclic_graph():
     assert check_spouse(1, 3, g) is None
     people = {1: Person(1, "m"), 2: Person(2, "f")}
     assert kin_of(1, people, g.parents, {})
+
+
+def test_child_former_spouse_skipped_and_loop_continues():
+    """Бывший супруг ребёнка пропускается (if not f — ложная ветвь), цикл по
+    супругам ребёнка продолжается — дуга [173,172] kinship.py."""
+    people = {X: Person(X, ""), 2: Person(2, "m"), 3: Person(3, "f"), 4: Person(4, "m")}
+    parents = {2: (X,)}
+    spouses = {2: ((3, True), (4, False)), 3: ((2, True),), 4: ((2, False),)}
+    kin = {k.person_id: k.title for k in kin_of(X, people, parents, spouses)}
+    assert 3 not in kin          # бывший супруг сына в активный состав не входит
+    assert kin[4] == "зять"      # действующий — супруг сына

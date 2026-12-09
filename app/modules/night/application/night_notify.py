@@ -126,8 +126,6 @@ def preview_messages(db: Session, principal: Principal, report_id: int, *, mode:
     rep = get_report(db, report_id)
     out = []
     for group in group_by_service(db, _selected(defects_of(db, rep), mode, item_ids, service_ids)):
-        if not [d for d in group["defects"] if d["sendable"]]:
-            continue
         out.append({"service_id": group["service_id"], "service_name": group["service_name"],
                     "channels": group["channels"], "problems": group["problems"],
                     "defects": group["counts"]["sendable"],
@@ -202,8 +200,6 @@ def _queue_defects(db: Session, rep: NightReport, principal: Principal, *, mode:
 
     for group in group_by_service(db, rows):
         sendable = [d for d in group["defects"] if d["sendable"]]
-        if not sendable:
-            continue
         if group["problems"] or not group["channels"]:
             skipped.append({"service_id": group["service_id"],
                             "service_name": group["service_name"],
@@ -214,8 +210,6 @@ def _queue_defects(db: Session, rep: NightReport, principal: Principal, *, mode:
                               actor_name=author, group=group,
                               message=preview_message(db, rep, group, author),
                               subject=f"Ночной отчёт {rep.date:%d.%m.%Y} · {group['service_name']}")
-        if not journal:
-            continue
         ids = [d["id"] for d in sendable]
         for item_id in ids:
             ni = locked[item_id]

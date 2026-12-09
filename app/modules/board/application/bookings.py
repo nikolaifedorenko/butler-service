@@ -252,7 +252,8 @@ def _attach_butlers(db: Session, items: list[_Item]) -> None:
         names[ln.employee_id] = short or full
         if ln.reservation_id is not None:
             by_res.setdefault(ln.reservation_id, []).append(ln)
-        elif ln.group_id is not None:
+        else:      # ck_stays_coverage_target: ровно один из двух id не NULL
+            assert ln.group_id is not None
             by_group.setdefault(ln.group_id, []).append(ln)
     for it in items:
         r = it.r

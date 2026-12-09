@@ -110,17 +110,16 @@ def _fixed_widths(table, widths) -> None:
         el.set(qn("w:type"), "dxa")
         mar.append(el)
     tbl_pr.append(mar)
-    for i, col in enumerate(table.columns):
-        if i < len(widths):
-            col.width = widths[i]
+    for col, width in zip(table.columns, widths, strict=True):
+        col.width = width
     _cell_widths(table, widths)
 
 
 def _cell_widths(table, widths) -> None:
+    # сетка таблицы строится из spec.widths_mm — колонок ровно len(widths)
     for row in table.rows:
-        for i, cell in enumerate(row.cells):
-            if i < len(widths):
-                cell.width = widths[i]
+        for cell, width in zip(row.cells, widths, strict=True):
+            cell.width = width
 
 
 def _table(doc, spec: Table) -> None:

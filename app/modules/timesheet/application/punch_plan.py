@@ -50,9 +50,6 @@ def plan_for_date(db: Session, emp_id: int, today: dt.date,
     if today_rows:
         item, start, end = today_rows[0]
         return item, start, end, today, subintervals(db, emp_id, today)
-    if active_yesterday:
-        item, start, end = active_yesterday[-1]
-        return item, start, end, yesterday, subintervals(db, emp_id, yesterday)
     return None, None, None, today, ()
 
 
