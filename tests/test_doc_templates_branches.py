@@ -21,6 +21,7 @@ def test_save_doc_templates_creates_missing_row_with_default(db):
         again = doc_templates.save_doc_templates(db, {KEY.replace("tpl_", ""): "текст"})
         assert again[KEY.replace("tpl_", "")] == "текст"   # строка уже есть — обновление
     finally:
+        db.rollback()          # сбросить состояние сессии до удаления/возврата строки
         db.execute(Setting.__table__.delete().where(Setting.key == KEY))
         if old is not None:
             db.add(Setting(key=KEY, value=old_value, description=old.description))
