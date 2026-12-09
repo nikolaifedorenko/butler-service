@@ -82,3 +82,9 @@ def test_manifest_served(client):
 def test_api_unknown_path_returns_json_404(client):
     r = client.get("/api/definitely-not-here")
     assert r.status_code == 404 and r.json() == {"detail": "Not found"}
+
+
+def test_spa_serves_existing_static_file(admin_client):
+    """SPA-маршрут отдаёт существующий файл из static/ напрямую (без no-store)."""
+    r = admin_client.get("/design.html")
+    assert r.status_code == 200 and "no-store" not in r.headers.get("cache-control", "")
