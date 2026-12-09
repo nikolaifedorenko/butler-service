@@ -158,3 +158,13 @@ def test_register_collector_with_metrics_enabled(monkeypatch):
     monkeypatch.setattr("prometheus_client.REGISTRY", SimpleNamespace(register=registered.append))
     observability.register_collector("collector")
     assert registered == ["collector"]
+
+
+def test_client_ip_ignores_invalid_forwarded_address(monkeypatch):
+    """X-Forwarded-For с битым адресом не подменяет peer."""
+    from app.core import net
+
+    monkeypatch.setattr(net.settings, "trust_proxy_headers", True)
+    request = _request(headers={"X-Forwarded-For": "не-ip"})
+    assert net.client_ip(request) == "127.0.0.1"
+    assert net.client_ip(_request()) == "127.0.0.1"      # заголовка нет — тоже peer
