@@ -130,8 +130,12 @@ def period_employees(db: Session, first: dt.date, last: dt.date,
         recs = periods.get(e.id)
         if not recs:
             return e.active
-        return any(employed_on(recs, first + dt.timedelta(days=i))
-                   for i in range((last - first).days + 1))
+        # Форму с any(genexpr) не используем: coverage.py не записывает вход в genexpr,
+        # ветвь «ни один день не подошёл» осталась бы непокрытой.
+        for i in range((last - first).days + 1):  # noqa: SIM110
+            if employed_on(recs, first + dt.timedelta(days=i)):
+                return True
+        return False
 
     out = [e for e in emps if visible(e)]
     out.sort(key=lambda e: (group_index(normalize_group(e.schedule_group)), e.full_name))
