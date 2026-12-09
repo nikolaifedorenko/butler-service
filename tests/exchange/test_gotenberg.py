@@ -153,3 +153,13 @@ def test_real_gotenberg_converts_cyrillic_document():
     pdf, how = documents.docx_to_pdf(docx, "probe.pdf")
     assert pdf is not None and how == "gotenberg", how
     assert "Ночной отчёт" in PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
+
+
+def test_check_reports_unavailable_on_network_error():
+    """Проверка готовности: сетевая ошибка — PdfUnavailable «не отвечает»."""
+
+    def handler(request):
+        raise httpx.ConnectError("нет сети")
+
+    with pytest.raises(PdfUnavailable, match="не отвечает"):
+        _converter(handler).check()
