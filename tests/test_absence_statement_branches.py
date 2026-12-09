@@ -153,3 +153,25 @@ def test_absence_period_code_without_statement(db):
             absence_statement.absence_period(db, emp.id, DAY)
     finally:
         _drop(db, emp)
+
+
+def test_standard_day_hours_prefers_timesheet_mode(db):
+    """Есть строки Табеля за 90 дней — режим определяется по ним (timesheet_mode)."""
+    import datetime as dt
+
+    from app.modules.people.application import Employee, EmploymentPeriod
+    from app.modules.timesheet.application.absence_statement import standard_day_hours
+    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.domain.settings.defaults import default_settings
+
+    emp = Employee(full_name="Режим Табеля")
+    db.add(emp)
+    db.flush()
+    db.add(EmploymentPeriod(employee_id=emp.id, start_date=dt.date(2029, 1, 1), end_date=None))
+    db.add(TabelDay(employee_id=emp.id, date=dt.date(2029, 2, 10), code="Я", plan_minutes=720))
+    db.flush()
+    try:
+        hours, source = standard_day_hours(db, default_settings(), emp, dt.date(2029, 3, 1))
+        assert source == "timesheet_mode" and hours == 12.0
+    finally:
+        db.rollback()
