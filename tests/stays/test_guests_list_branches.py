@@ -37,3 +37,12 @@ def test_query_rejects_bad_offset_and_limit():
         GuestQuery(limit=0)
     with pytest.raises(GuestError, match="limit"):
         GuestQuery(limit=201)
+
+
+def test_days_to_birthday_leap_day_falls_back_to_feb28():
+    """29 февраля в невисокосный год — ближайший день рождения 28 февраля."""
+    import datetime as dt
+
+    from app.modules.stays.application.guests_list import days_to_birthday
+
+    assert days_to_birthday(dt.date(2000, 2, 29), dt.date(2029, 2, 27)) == 1
