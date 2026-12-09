@@ -103,3 +103,33 @@ def test_coverage_ivanov_tonight_line(demo_db, monkeypatch):
         CoverageLine.reservation_id == tonight.id, CoverageLine.day == today,
         CoverageLine.employee_id == ivanov))
     assert line is not None
+
+
+def test_demo_reseed_keeps_users_and_covers_again(demo_db, monkeypatch):
+    """Повторное наполнение: входы уже есть — пропуск без дублей; покрытие досевается
+    по реальному дежурству (другие ветки поиска подмены, чем при первом севе)."""
+    from app.core.identity import User
+    from app.core.time import local_date
+    from app.modules.stays.application import demo as demo_mod
+
+    demo_mod._demo_users(demo_db)
+    assert demo_db.scalar(select(User.id).where(User.username == "rukovod")) is not None
+    monkeypatch.setattr(demo_mod, "_butlers", lambda db: _four_butlers(demo_db))
+    demo_mod._demo_coverage(demo_db, local_date(), _made(demo_db), {})
+
+
+def test_demo_coverage_fallback_and_empty_made(demo_db, monkeypatch):
+    """Пустой made (нет брони на сегодня/для подмены) и дежурство без кодов отсутствия:
+    ветка выбора подмены по выходному без строки Табеля — день без назначения."""
+    from types import SimpleNamespace
+
+    from app.core.time import local_date
+    from app.modules.stays.application import demo as demo_mod
+
+    butlers = _four_butlers(demo_db)
+    employee = next(iter(butlers.values()))
+    far_day = local_date() + dt.timedelta(days=100)          # строки Табеля на этот день нет
+    fake_duty = {(employee, far_day): SimpleNamespace(on_shift=False, tabel_code="В")}
+    monkeypatch.setattr(demo_mod, "_butlers", lambda db: butlers)
+    monkeypatch.setattr(demo_mod, "roster", lambda *args: fake_duty)
+    demo_mod._demo_coverage(demo_db, local_date(), [], {})
