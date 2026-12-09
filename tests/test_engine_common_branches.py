@@ -59,3 +59,12 @@ def test_day_code_rows_skips_non_dict(db, monkeypatch):
     monkeypatch.setattr("app.modules.timesheet.adapters.sql_settings.base_version", lambda db, day: ver)
     rows = ec.day_code_rows(db)
     assert "Я" in rows and "Б" not in rows
+
+
+def test_day_code_rows_without_settings_version(db, monkeypatch):
+    """Нет действующей версии справочников — пустой словарь кодов (свежая база)."""
+    from app.modules.timesheet.application import engine_common
+
+    monkeypatch.setattr("app.modules.timesheet.adapters.sql_settings.base_version",
+                        lambda db, day: None)
+    assert engine_common.day_code_rows(db) == {}
