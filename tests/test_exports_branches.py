@@ -89,3 +89,23 @@ def test_schedule_sheet_builds():
     data = _data([_row(9, **{"2029-03-01": {"tabel": {"code": "Я"}, "color": "#34a862"}})], days)
     sheet = exports.schedule_sheet(data, 2029, 3)
     assert sheet.rows and sheet.rows[0][1].value == "Я"
+
+
+def test_name_cell_without_subtitle():
+    """Должность пуста — одна строка с ФИО, без приписки."""
+    cell = exports._name_cell("Иванов И. И.", "")
+    assert len(cell.blocks) == 1
+
+
+def test_day_cell_whole_shift_badge_with_tabel_code():
+    """Плашка «Выходной за часы» переносится по строкам и при коде Табеля в ячейке."""
+    cell = exports._day_cell({"tabel": {"code": "В"}, "absences": [{"whole_shift": True}]}, {}, False)
+    assert "Выходной\nза часы" in cell.blocks[0].runs[0].text
+
+
+def test_schedule_document_skips_repeat_without_group():
+    """Повтор сотрудника в группе «Без группы» без блока этой группы — строка пропускается."""
+    days = [_day("2029-03-02")]
+    data = _data([_row(11, group=None), _row(11, group=None)], days)
+    doc = exports.schedule_document(data)
+    assert doc is not None
