@@ -138,3 +138,18 @@ def test_csv_has_bom_semicolons_and_formula_guard():
     text = data.decode("utf-8")
     assert text.startswith("﻿")
     assert text[1:].split("\r\n") == ["Время;Кто", "2026-11-12;'=cmd", "-100123;@channel", '5;"a;b"', ""]
+
+
+def test_write_xlsx_column_without_width_keeps_default():
+    """Колонка без явной ширины: ширина листа не трогается, залоченность применяется."""
+    from app.modules.exchange.application.tables import Column
+
+    data = write_xlsx([Sheet("Лист", header=["a", "b"], rows=[["x", "y"]],
+                             columns={1: Column(width=None, locked=True), 2: Column(width=25)})])
+    import io
+
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(data))
+    assert wb["Лист"].column_dimensions["A"].width != 25
+    assert wb["Лист"].column_dimensions["B"].width == 25

@@ -103,3 +103,20 @@ def test_delete_reservation_field_reindexes_reservations(db):
         assert out["ok"] is True
     finally:
         db.rollback()
+
+
+def test_update_label_route(manager_role_client, db):
+    """Маршрут обновления метки: переименование через PUT /labels/{lid}."""
+    created = manager_role_client.post(f"{API}/labels", json={"title": "Метка Маршрут", "color": "#112233"})
+    assert created.status_code == 200, created.text
+    lid = created.json()["id"]
+    updated = manager_role_client.put(f"{API}/labels/{lid}", json={"title": "Метка Переименована",
+                                                              "color": "#223344"})
+    assert updated.status_code == 200, updated.text
+    from sqlalchemy import select as sel
+
+    from app.modules.stays.application.catalog import Label
+
+    row = db.scalar(sel(Label).where(Label.id == lid))
+    assert row.title == "Метка Переименована" and row.color == "#223344"
+
