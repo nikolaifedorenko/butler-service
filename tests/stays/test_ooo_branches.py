@@ -77,3 +77,7 @@ def test_list_skips_rows_when_fund_empty(db, monkeypatch):
 def test_authors_names(db):
     uid = db.scalar(select(User.id).where(User.username == "admin"))
     assert ooo_mod._authors(db, {uid})[uid] == "admin"
+
+
+def test_authors_without_ids_is_empty(db):
+    assert ooo_mod._authors(db, set()) == {}
