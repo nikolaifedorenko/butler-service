@@ -158,3 +158,14 @@ def test_set_punch_note_guards(db, admin):
     finally:
         _drop(db, emp)
         _drop(db, other)
+
+
+def test_auto_double_tap_is_rejected(db, admin):
+    """«auto» дважды подряд: вторая отметка в окне дубля — отказ «уже принята»."""
+    emp = _emp(db)
+    try:
+        punches.punch(db, admin, punches.PunchIn(kind="auto", employee_id=emp.id))
+        with pytest.raises(punches.Conflict, match="уже принята"):
+            punches.punch(db, admin, punches.PunchIn(kind="auto", employee_id=emp.id))
+    finally:
+        _drop(db, emp)
