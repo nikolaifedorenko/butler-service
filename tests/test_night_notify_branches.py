@@ -24,8 +24,9 @@ def admin(db) -> Principal:
 
 
 def test_dispatch_rejects_unknown_mode(db, admin, open_shift, channels):  # noqa: F811
-    """Режим отправки вне all/selected — отказ валидации до очереди: журнал пуст."""
+    """Режим отправки вне all/selected — отказ валидации до очереди: журнал не меняется."""
     with open_shift() as rep:
+        before = night_notify.report_journal(db, rep.id)
         with pytest.raises(Validation, match="Режим отправки"):
             night_notify.dispatch_defects(db, admin, rep.id, mode="everything")
-        assert night_notify.report_journal(db, rep.id) == []
+        assert night_notify.report_journal(db, rep.id) == before
