@@ -2,6 +2,8 @@
 создаётся строка со значением по умолчанию."""
 from __future__ import annotations
 
+from sqlalchemy import select
+
 from app.core.settings_store import Setting
 from app.modules.docs.application import doc_templates
 
@@ -9,8 +11,12 @@ KEY = "tpl_time_off_request"
 
 
 def test_save_doc_templates_creates_missing_row_with_default(db):
-    old = db.get(Setting, KEY)
-    old_value = old.value if old is not None else None
+    # Чтение через Core: ORM-экземпляр в кэше сессии пережил бы Core-DELETE и
+    # превратил бы последующие UPDATE/чтения в призрачные (StaleDataError/
+    # ObjectDeletedError), если ключ создан соседним тестом этой же базы воркера.
+    row0 = db.execute(select(Setting.value, Setting.description)
+                      .where(Setting.key == KEY)).first()
+    old_value, old_description = row0 if row0 else (None, None)
     db.execute(Setting.__table__.delete().where(Setting.key == KEY))
     db.flush()
     try:
@@ -23,6 +29,6 @@ def test_save_doc_templates_creates_missing_row_with_default(db):
     finally:
         db.rollback()          # сбросить состояние сессии до удаления/возврата строки
         db.execute(Setting.__table__.delete().where(Setting.key == KEY))
-        if old is not None:
-            db.add(Setting(key=KEY, value=old_value, description=old.description))
+        if row0 is not None:
+            db.add(Setting(key=KEY, value=old_value, description=old_description))
         db.commit()
