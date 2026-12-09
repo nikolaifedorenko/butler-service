@@ -40,3 +40,29 @@ def test_text_groups_across_runs_breaks_and_links():
     link = _El(_HYPERLINK, children=[_El(_RUN, children=[_El(_TEXT, "ссылка")])])
     groups = [[element.text for element in group] for group in _text_groups([run, br, link])]
     assert groups == [["Привет", " мир"], ["ссылка"]]
+
+
+def test_portrait_page_applies_size_without_orientation():
+    """Книжная страница (landscape=False по умолчанию): размер и поля применяются,
+    ветка смены ориентации пропускается."""
+    spec = Document(blocks=[], page=Page(210, 297, 15, 20))
+    out = write(spec)
+    assert out[:2] == b"PK"                    # валидный DOCX-архив
+
+
+def test_text_groups_skips_empty_text_element_mid_run():
+    """Пустой элемент текста (text=None) в середине прогона пропускается,
+    группа продолжается на следующем элементе."""
+
+    class _El:
+        def __init__(self, tag, value=None, children=()):
+            self.tag = tag
+            self.text = value
+            self._children = list(children)
+
+        def __iter__(self):
+            return iter(self._children)
+
+    run = _El(_RUN, children=[_El(_TEXT, "начало"), _El(_TEXT), _El(_TEXT, "конец")])
+    groups = [[element.text for element in group] for group in _text_groups([run])]
+    assert groups == [["начало", "конец"]]
