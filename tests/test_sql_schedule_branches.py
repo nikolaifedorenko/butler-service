@@ -41,3 +41,18 @@ def test_batch_reads_with_empty_employee_list(db):
 
 def test_drop_absence_unknown_is_noop(db):
     assert ss.SqlScheduleStore(db, TZ).drop_absence(BAD_ID) is None
+
+
+def test_save_manual_rejects_inverted_shift(db):
+    """Ручная запись с началом не раньше конца — ConfigError до сохранения."""
+    from types import SimpleNamespace
+
+    store = ss.SqlScheduleStore(db, TZ)
+    bad = SimpleNamespace(start_utc=AT + dt.timedelta(hours=6), end_utc=AT)
+    with pytest.raises(ConfigError, match="CHK-SHIFT-ORDER"):
+        store.save_manual(str(BAD_ID), dt.date(2029, 3, 1), [bad])
+
+
+def test_load_entries_without_employee_reads_all(db):
+    store = ss.SqlScheduleStore(db, TZ)
+    assert isinstance(store.load_entries(None, month_period(2029, 3)), list)
