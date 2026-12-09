@@ -6,6 +6,8 @@ from __future__ import annotations
 import datetime as dt
 from types import SimpleNamespace
 
+import pytest
+
 from app.modules.stays.application import guest_events as ge
 from app.modules.stays.application.catalog import Occupant
 
@@ -67,3 +69,73 @@ def test_stays_skips_outside_days_and_keeps_best_status(db, monkeypatch):
     stays = ge._stays(db, dates, FIRST, LAST, None)
     assert stays[(7, D)].status == "arrival"        # заезд приоритетнее выезда
     assert (7, D + dt.timedelta(days=5)) not in stays
+
+
+def test_weddings_empty_guests_returns_nothing(db):
+    """Нет видимых гостей — свадебный блок пуст, к базе не обращаемся."""
+    assert ge._weddings(db, {}, None, FIRST, LAST) == []
+
+
+def test_weddings_skips_invisible_and_out_of_month(db):
+    """Связи супругов: день вне месяца/без даты и пары без видимых гостей пропускаются."""
+    from sqlalchemy import delete
+
+    from app.modules.guests.application.catalog import Guest, GuestLink
+
+    feb_first, feb_last = dt.date(2029, 2, 1), dt.date(2029, 2, 28)
+    rows = [Guest(last_name=f"Свадьба{i}", search_text=f"w{i}") for i in range(6)]
+    db.add_all(rows)
+    db.flush()
+    visible = {rows[0].id: rows[0], rows[1].id: rows[1]}
+    db.add_all([
+        GuestLink(guest_a_id=rows[0].id, guest_b_id=rows[1].id, kind="spouse",
+                  former=False, marriage_start=dt.date(2000, 2, 29)),      # 29 февраля > 28 — пропуск
+        GuestLink(guest_a_id=rows[2].id, guest_b_id=rows[3].id, kind="spouse",
+                  former=False, marriage_start=None),                       # без даты — пропуск
+        GuestLink(guest_a_id=rows[4].id, guest_b_id=rows[5].id, kind="spouse",
+                  former=False, marriage_start=dt.date(2000, 2, 10)),      # в окне, но гости невидимы
+    ])
+    db.flush()
+    try:
+        assert ge._weddings(db, visible, None, feb_first, feb_last) == []
+    finally:
+        db.rollback()
+        ids = [row.id for row in rows]
+        db.execute(delete(GuestLink).where(GuestLink.guest_a_id.in_(ids)))
+        db.execute(delete(Guest).where(Guest.id.in_(ids)))
+        db.commit()
+
+
+def test_stays_keeps_best_when_later_priority_lower(db, monkeypatch):
+    """День уже занят статусом с более высоким приоритетом — замены нет."""
+    occupants = [
+        Occupant(reservation_id=1, guest_id=7, date_from=D - dt.timedelta(days=2), date_to=D),  # выезд
+        Occupant(reservation_id=1, guest_id=7, date_from=D, date_to=D + dt.timedelta(days=2)),  # заезд
+        Occupant(reservation_id=1, guest_id=7, date_from=D - dt.timedelta(days=1), date_to=D),  # ещё выезд
+    ]
+    monkeypatch.setattr(ge, "load_context", lambda *a, **k: _Ctx(occupants))
+    stays = ge._stays(db, {7: {D}}, FIRST, LAST, None)
+    assert stays[(7, D)].status == "arrival"
+
+
+def test_calendar_forbidden_without_guests_permission(db):
+    """Календарь недоступен принципалу без права профилей и без своих гостей."""
+    import uuid
+
+    from sqlalchemy import delete
+
+    from app.core.auth import Principal
+    from app.core.errors import Forbidden
+    from app.core.identity import User
+
+    user = User(username="cal_" + uuid.uuid4().hex[:8], password_hash="x")
+    db.add(user)
+    db.flush()
+    try:
+        with pytest.raises(Forbidden, match="Календарь доступен"):
+            ge.calendar(db, Principal(user, None), None, kind=None,
+                        confirmed_only=False, vip_code_ids=[], special=False)
+    finally:
+        db.rollback()
+        db.execute(delete(User).where(User.username == user.username))
+        db.commit()
