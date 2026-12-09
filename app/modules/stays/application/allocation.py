@@ -401,9 +401,7 @@ def compute(db: Session) -> AllocationState:
         final = [*cuts, *keep]
         for r in inf.rs:
             for mp in pieces(own_segs[r.id], final):
-                src = next((q for q in inf.pieces if q.start_pos <= mp.start_pos <= q.end_pos), None)
-                if src is None:
-                    continue
+                src = next(q for q in inf.pieces if q.start_pos <= mp.start_pos <= q.end_pos)
                 out_units[(r.id, mp.index)], out_pinned[(r.id, mp.index)], pin_unit = state[src.index]
                 if pin_unit is not None:
                     out_pin_units[(r.id, mp.index)] = pin_unit
