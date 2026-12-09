@@ -41,3 +41,19 @@ def test_module_entrypoint_in_process(monkeypatch):
     exec(compile(pathlib.Path(migrate.__file__).read_text(encoding="utf-8"), migrate.__file__, "exec"),
          namespace)  # noqa: S102
     assert "init" in called
+
+
+def test_migrations_round_trip_in_process(fresh_database, monkeypatch):
+    """Все миграции alembic — вверх до head и вниз до base — в процессе теста.
+    Subprocess-прогон в отчёт покрытия не попадает, а тела миграций критичны:
+    каждая ревизия должна разворачиваться и откатываться на чистой базе."""
+    from alembic import command
+    from sqlalchemy import create_engine
+
+    import app.core.db as core_db
+    from app.bootstrap import schema_version
+
+    monkeypatch.setattr(core_db, "engine", create_engine(fresh_database))
+    cfg = schema_version.config()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "base")
