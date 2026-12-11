@@ -12,12 +12,12 @@ TOTAL = 100_000  # один шаг меньше точности процент�
 
 
 @pytest.mark.parametrize(("app", "domain", "branch_mode", "status"), [
-    ((94_500, 84_000), (100_000, 100_000), True, 0),
-    ((94_499, 84_000), (100_000, 100_000), True, 1),
-    ((94_500, 83_999), (100_000, 100_000), True, 1),
-    ((94_500, 84_000), (99_999, 100_000), True, 1),
-    ((94_500, 84_000), (100_000, 99_999), True, 1),
-    ((94_500, 84_000), (100_000, 100_000), False, 1),
+    ((TOTAL, TOTAL), (TOTAL, TOTAL), True, 0),
+    ((TOTAL - 1, TOTAL), (TOTAL, TOTAL), True, 1),
+    ((TOTAL, TOTAL - 1), (TOTAL, TOTAL), True, 1),
+    ((TOTAL, TOTAL), (TOTAL - 1, TOTAL), True, 1),
+    ((TOTAL, TOTAL), (TOTAL, TOTAL - 1), True, 1),
+    ((TOTAL, TOTAL), (TOTAL, TOTAL), False, 1),
 ])
 def test_python_coverage_gate_exit_status(tmp_path, app, domain, branch_mode, status):
     def summary(lines, branches):

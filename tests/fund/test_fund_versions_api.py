@@ -6,9 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 
 from app.modules.fund.application import fund_drafts as fd
+from app.modules.fund.application import fund_screen
 from app.modules.fund.application.catalog import (
     Category,
     CategoryState,
@@ -83,6 +85,37 @@ def test_snapshot_readable_by_occupancy(occupancy_client, manager_role_client, d
     assert unit["flags"] == [] and unit["path"] == []
     assert occupancy_client.get(f"{API}/fund/snapshot").status_code == 422        # ни date, ни version_id
     assert occupancy_client.get(f"{API}/fund/versions").status_code == 200
+
+
+def test_snapshot_on_date_returns_404_if_version_is_deleted(app_stack, manager_role_client, admin_client, monkeypatch):
+    date = (fd.local_date() + dt.timedelta(days=40)).isoformat()
+    opened = admin_client.post(f"{API}/fund/draft", json={"valid_from": date})
+    assert opened.status_code == 200, opened.text
+    draft = opened.json()
+    published = admin_client.post(f"{API}/fund/draft/publish", json={"draft_id": draft["id"], "rev": draft["rev"]})
+    assert published.status_code == 200, published.text
+    version_id = published.json()["result"]["version"]["id"]
+
+    path = f"{API}/fund/snapshot"
+    reader = TestClient(app_stack["app"], raise_server_exceptions=False)
+    reader.cookies.update(manager_role_client.cookies)
+    before = reader.get(path, params={"date": date})
+    assert before.status_code == 200, before.text
+    assert before.json()["version"]["id"] == version_id
+
+    read_fund = fund_screen.fund_at
+
+    def read_then_delete(session, requested_date):
+        snapshot = read_fund(session, requested_date)
+        # Другая HTTP-сессия удаляет версию и фиксирует транзакцию до следующего чтения.
+        removed = admin_client.delete(f"{API}/fund/versions/{version_id}", params={"published": 1})
+        assert removed.status_code == 200, removed.text
+        return snapshot
+
+    monkeypatch.setattr(fund_screen, "fund_at", read_then_delete)
+    response = reader.get(path, params={"date": date})
+    assert response.status_code == 404, response.text
+    assert response.json() == {"detail": "Версии фонда нет"}
 
 
 def test_old_crud_endpoints_gone(manager_role_client):

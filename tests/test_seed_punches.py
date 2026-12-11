@@ -84,6 +84,18 @@ def test_add_demo_punch_skips_future(db):
     db.rollback()
 
 
+def test_seed_demo_punches_during_shift(db):
+    today = dt.date(2093, 4, 6)
+    worker = _emp(db, "Дневной", {"kind": "week5", "value": "Я 12", "off_weekdays": [6]}, today)
+    defaults = default_settings()
+    start = seed.local_midnight(today) + dt.timedelta(minutes=defaults.windows["Я 12"].start_minute)
+    seed._seed_demo_punches(db, [worker], today, today, start + dt.timedelta(hours=1),
+                            {}, None, {}, defaults, _Rnd(), [])
+    db.flush()
+    marks = list(db.scalars(select(Punch).where(Punch.employee_id == worker.id)))
+    assert [mark.kind for mark in marks] == ["IN"]
+
+
 def test_seed_demo_punches_all_branches(db):
     today = dt.date(2093, 4, 6)
     acc_start = today - dt.timedelta(days=4)

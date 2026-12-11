@@ -29,16 +29,21 @@ def test_employment_without_periods_treats_active_as_permanent(db, monkeypatch):
 def test_active_employees_counts_recordless_and_multirecord(db):
     plain = Employee(full_name="БезЗаписей Трудовик")
     moved = Employee(full_name="Переведённый Трудовик")
-    db.add_all([plain, moved])
+    rehired = Employee(full_name="ПовторноНанятый Трудовик")
+    db.add_all([plain, moved, rehired])
     db.flush()
     db.add_all([
         EmploymentPeriod(employee_id=moved.id, start_date=dt.date(2020, 1, 1),
                          end_date=dt.date(2021, 1, 1)),
         EmploymentPeriod(employee_id=moved.id, start_date=dt.date(2029, 3, 5), end_date=None),
+        EmploymentPeriod(employee_id=rehired.id, start_date=dt.date(2020, 1, 1),
+                         end_date=dt.date(2021, 1, 1)),
+        EmploymentPeriod(employee_id=rehired.id, start_date=dt.date(2029, 3, 11), end_date=None),
     ])
     db.flush()
     try:
         on_board = SqlEmploymentAdapter(db).active_employees(dt.date(2029, 3, 10))
         assert str(plain.id) in on_board and str(moved.id) in on_board
+        assert str(rehired.id) not in on_board
     finally:
         db.rollback()

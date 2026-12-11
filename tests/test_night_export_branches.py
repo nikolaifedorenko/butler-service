@@ -10,6 +10,7 @@ import io
 import pytest
 from docx import Document
 
+from app.modules.night.adapters.orm import NightAreaSection, NightReport
 from app.modules.night.application.night_export import (
     build_docx,
     render_night_report_docx,
@@ -94,3 +95,13 @@ def test_interceptions_block_rendered():
 def test_render_unknown_report(db):
     with pytest.raises(KeyError, match="Отчёт не найден"):
         render_night_report_docx(db, BAD_ID)
+
+
+def test_render_report_with_unrecognized_area_status(db):
+    report = NightReport(
+        date=DAY,
+        areas=[NightAreaSection(name="Архивная область", zone_name="Зона А", status="archived")],
+    )
+    db.add(report)
+    db.flush()
+    assert "Архивная область" in _doc_text(render_night_report_docx(db, report.id))

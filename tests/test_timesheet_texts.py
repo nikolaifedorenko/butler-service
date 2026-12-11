@@ -42,6 +42,13 @@ def test_flag_text_unknown_code_is_code_itself():
     assert texts.flag_text("НЕВЕДОМЫЙ", {}, TZ) == "НЕВЕДОМЫЙ"
 
 
+def test_late_flag_text_when_employee_did_not_arrive():
+    expected = dt.datetime(2026, 12, 6, 7, 30, tzinfo=dt.UTC)
+    assert texts.flag_text(F.LATE, {"expected_at": expected, "actual_at": None}, TZ) == (
+        "Ожидался в 10:30 — не пришёл"
+    )
+
+
 def test_reason_texts_of_every_code():
     assert texts.reason_text(R.CODE_PLACED, {"tariff": "ДЯ", "minutes": 180,
                                              "source_day": "01.11", "placed_day": "02.11"}) == \

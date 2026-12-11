@@ -1,4 +1,4 @@
-"""Check CI line and branch coverage against the measured baseline."""
+"""Check CI line and branch coverage against the configured minimums."""
 
 import argparse
 import json
@@ -17,7 +17,7 @@ class Counts(TypedDict):
 
 TIMESHEET_DOMAIN = "app/modules/timesheet/domain/"
 # Percentage points × 100. Compare counts so rounding the report cannot decide the gate.
-PYTHON_MINIMUM = (9450, 8400)
+PYTHON_MINIMUM = (10_000, 10_000)
 DOMAIN_MINIMUM = (10_000, 10_000)
 BROWSER_MINIMUM = (8200, 6600)
 
