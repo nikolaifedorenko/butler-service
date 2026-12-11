@@ -128,6 +128,20 @@ def test_sessions_employee_reads_own_history(db):
 
 # ── гант «Месяц»: границы окна и отказ сопряжения ────────────────────────────
 
+def test_month_shows_open_session_inside_month(db, admin):
+    emp = _emp(db)
+    try:
+        start = dt.datetime.combine(DAY, dt.time(10), fs.TZ)
+        db.add(_punch(emp.id, start, "IN"))
+        db.commit()
+        row = _row(fs.month(db, admin, DAY.year, DAY.month), emp.id)
+        assert row["sessions"] == [
+            {"start": start.isoformat(timespec="minutes"), "end": None, "open": True}
+        ]
+    finally:
+        _drop(db, emp)
+
+
 def test_month_skips_open_session_starting_after_month_end(db, admin):
     """Открытая сессия, начавшаяся ровно на границе hi (округление 23:30 → 24:00),
     за пределами месяца не рисуется."""
