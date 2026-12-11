@@ -12,7 +12,7 @@ from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound, Validation
 from app.core.identity import User
 from app.core.security import hash_password
-from app.core.time import local_now
+from app.core.time import local_midnight, local_now
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
 from app.modules.timesheet.application import punches
 from app.modules.timesheet.application.catalog import (
@@ -47,6 +47,19 @@ def _drop(db, emp) -> None:
         db.execute(delete(model).where(model.employee_id == emp.id))
     db.execute(delete(Employee).where(Employee.id == emp.id))
     db.commit()
+
+
+def test_today_hours_skip_previous_night_checkout(db):
+    emp = Employee(full_name="Ночная смена " + uuid.uuid4().hex[:6])
+    db.add(emp)
+    db.flush()
+    day = dt.date(2026, 9, 20)
+    midnight = local_midnight(day)
+    for hour, kind in [(-4, "IN"), (8, "OUT"), (14, "IN"), (18, "OUT")]:
+        db.add(Punch(employee_id=emp.id, ts=midnight + dt.timedelta(hours=hour), kind=kind))
+    db.flush()
+    # Справочный счётчик показывает только пары внутри выбранного дня.
+    assert punches._today_punched_hours(db, emp.id, day) == 4.0
 
 
 def test_load_rules_falls_back_on_broken_settings(db, monkeypatch):
