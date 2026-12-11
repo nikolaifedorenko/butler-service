@@ -1437,6 +1437,7 @@ tr.fund-retired td .badge { text-decoration: none; }
 .ge .ge-booking, .ge .task-context-action { min-height: var(--target-compact); color: var(--brand-fg-strong); }
 .ge .ge-booking { padding-inline: 0; }
 .ge-person-meta { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block-end: var(--space-1); }
+.ge-person-meta .badge.muted { color: var(--if-light, var(--muted)) var(--if-dark, var(--text)); }
 .ge-status { color: var(--muted); font-size: var(--text-sm); }
 .ge-status[data-confirmed] { color: var(--ok-fg); }
 .ge-status[data-ge-status=tentative] { color: var(--warn-fg); }
