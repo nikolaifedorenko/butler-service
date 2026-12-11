@@ -9,6 +9,7 @@ import time
 from types import SimpleNamespace
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.modules.cars.adapters.orm import Car, CarNightCheck
 from app.modules.night.application import night
@@ -20,6 +21,20 @@ def test_ensure_report_skips_future_shift_before_start(db, freeze):
     future = dt.date.today() + dt.timedelta(days=2)
     with freeze(f"{future.isoformat()} 09:00:00"):        # 12:00 объекта — до старта
         assert night.ensure_report(db, future) is None
+
+
+def test_sync_reports_before_start_skips_todays_shift(db, freeze, monkeypatch):
+    monkeypatch.setattr(night, "_last_sync", {"ts": 0.0})
+    monkeypatch.setattr(night, "BACKFILL_DAYS", 1)
+    # Внутренняя фиксация sync_reports не должна менять отчёты других тестов.
+    with (
+        Session(bind=db.connection(), join_transaction_mode="create_savepoint") as session,
+        freeze("2093-04-06 15:00:00"),  # 18:00 объекта
+    ):
+        result = night.sync_reports(session, force=True)
+        assert result["created"] == ["2093-04-05"]
+        assert session.scalar(select(night.NightReport.id).where(
+            night.NightReport.date == dt.date(2093, 4, 6))) is None
 
 
 def test_sync_reports_throttled_within_interval(db):
