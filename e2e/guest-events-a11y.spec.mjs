@@ -15,6 +15,7 @@ for (const colorScheme of ['light', 'dark']) {
     await page.locator('#sidenav').getByRole('button', { name: 'Календарь событий', exact: true }).click();
     const view = page.locator('#view-guestevents');
     await expect(view.getByRole('grid')).toHaveAttribute('aria-busy', 'false');
+    await expect(view.getByText('VIP 03', { exact: true })).toBeVisible();
     const scan = () => new AxeBuilder({ page }).include('#view-guestevents')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect((await scan()).violations.map(v => [v.id, v.nodes[0].target])).toEqual([]);
