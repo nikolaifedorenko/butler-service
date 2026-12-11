@@ -11,11 +11,15 @@ async function nightFixture(page) {
   return report;
 }
 
+function markShiftOpen(report, reopenedAt = null) {
+  Object.assign(report, { status: 'open', readonly: false, closed_at: null, close_reason: '',
+    result: '', result_title: '—', reopened_at: reopenedAt });
+}
+
 /* Seed an open shift from the real report schema so these browser tests can run by day or night. */
 async function openShift(page, report, area, owner) {
   const zone = report.zones.find(z => z.zone_id === area.zone_id);
-  Object.assign(report, { status: 'open', readonly: false, closed_at: null, close_reason: '',
-    result: '', result_title: '—' });
+  markShiftOpen(report);
   Object.assign(area, { status: 'taken', status_title: 'в работе', taken_by: owner,
     taken_by_name: 'Дежурный', taken_at: report.deadline });
   report.progress.free -= 1;
@@ -164,6 +168,169 @@ test('закрытая смена показывает итог первой, а
   await expect(actions).toHaveAttribute('aria-expanded', 'false');
   await expect(toToday).toHaveCount(0);
 });
+
+async function showShiftActions(page, report) {
+  await page.route('**/api/night/today', route => route.fulfill({ json: { available: true, report } }));
+  const view = await openNight(page);
+  await view.getByRole('button', { name: 'Действия', exact: true }).click();
+  return view;
+}
+
+test('отмена закрытия оставляет ночную смену открытой', async ({ page }) => {
+  const report = await nightFixture(page);
+  markShiftOpen(report);
+  const requests = [];
+  await page.route(`**/api/night/reports/${report.id}/close`, route => {
+    requests.push(route.request().method());
+    return route.abort();
+  });
+  const view = await showShiftActions(page, report);
+  await view.getByRole('button', { name: 'Закрыть смену', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Закрыть ночную смену?' });
+  await dialog.getByRole('button', { name: 'Отмена' }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(view.locator('.ro-banner')).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Закрыть смену', exact: true })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+for (const incomplete of [false, true]) {
+  test(`ночная смена закрывается ${incomplete ? 'после подтверждения неполного итога' : 'с полным итогом'}`, async ({ page }) => {
+    const report = await nightFixture(page);
+    markShiftOpen(report);
+    if (!incomplete) {
+      report.cars_step_done = true;
+      for (const area of report.areas) Object.assign(area, { status: 'done', status_title: 'закрыта' });
+      for (const counts of [report.progress, ...report.zones]) {
+        Object.assign(counts, { done: counts.done + counts.free + counts.taken, free: 0, taken: 0 });
+      }
+    } else {
+      report.cars_step_done = false;
+    }
+    const resultTitle = incomplete ? 'неполный' : 'полный';
+    const warning = 'Смена будет неполной (шаг «Проверка электрокаров» не завершён). Закрыть всё равно?';
+    const requests = [];
+    await page.route(`**/api/night/reports/${report.id}/close`, route => {
+      const request = route.request();
+      const body = request.postDataJSON();
+      requests.push({ method: request.method(), body });
+      if (incomplete && body.force_unanswered === false) {
+        return route.fulfill({ status: 409, json: { detail: { message: warning, unanswered: 0 } } });
+      }
+      Object.assign(report, { status: 'closed', readonly: true, closed_at: report.deadline,
+        close_reason: 'manual', result: incomplete ? 'partial' : 'full', result_title: resultTitle });
+      return route.fulfill({ json: { report } });
+    });
+    const view = await showShiftActions(page, report);
+    await view.getByRole('button', { name: 'Закрыть смену', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Закрыть ночную смену?' })
+      .getByRole('button', { name: 'Закрыть смену', exact: true }).click();
+
+    const expected = [{ method: 'POST', body: { force_unanswered: false } }];
+    if (incomplete) {
+      const dialog = page.getByRole('dialog', { name: 'Смена будет неполной' });
+      await expect(dialog).toContainText(warning);
+      await expect(view.locator('.ro-banner')).toHaveCount(0);
+      expect(requests).toEqual(expected);
+      await dialog.getByRole('button', { name: 'Закрыть всё равно' }).click();
+      expected.push({ method: 'POST', body: { force_unanswered: true } });
+    }
+    await expect(page.locator('.toast.ok')).toContainText('Смена закрыта');
+    await expect(view.locator('.ro-banner')).toContainText(`итог: ${resultTitle}`);
+    expect(requests).toEqual(expected);
+  });
+}
+
+test('переоткрытие смены возвращает возможность закрыть её вручную', async ({ page }) => {
+  const report = await nightFixture(page);
+  const path = `**/api/night/reports/${report.id}/reopen`;
+  await page.route(path, route => {
+    markShiftOpen(report, report.deadline);
+    return route.fulfill({ json: { report } });
+  });
+  const view = await showShiftActions(page, report);
+  await expect(view.locator('.ro-banner')).toBeVisible();
+  await view.locator('#night-reopen').click();
+  const request = page.waitForRequest(path);
+  await page.getByRole('dialog', { name: 'Переоткрыть смену?' })
+    .getByRole('button', { name: 'Переоткрыть', exact: true }).click();
+
+  expect((await request).method()).toBe('POST');
+  await expect(page.locator('.toast.ok')).toContainText('Смена переоткрыта');
+  await expect(view.locator('.ro-banner')).toHaveCount(0);
+  await expect(view.locator('#night-sub')).toContainText('переоткрыта вручную — автозакрытие отключено');
+  await expect(view.getByRole('button', { name: 'Закрыть смену', exact: true })).toBeVisible();
+});
+
+for (const action of [
+  { endpoint: 'close', button: '#night-close', title: 'Закрыть ночную смену?', confirm: 'Закрыть смену',
+    detail: 'Отчёт уже закрыт' },
+  { endpoint: 'reopen', button: '#night-reopen', title: 'Переоткрыть смену?', confirm: 'Переоткрыть',
+    detail: 'Отчёт не закрыт — переоткрывать нечего' },
+]) {
+  test(`отказ «${action.confirm}» показывает ошибку и оставляет текущий экран смены`, async ({ page }) => {
+    const report = await nightFixture(page);
+    if (action.endpoint === 'close') markShiftOpen(report);
+    await page.route(`**/api/night/reports/${report.id}/${action.endpoint}`,
+      route => route.fulfill({ status: 409, json: { detail: action.detail } }));
+    const view = await showShiftActions(page, report);
+    await view.locator(action.button).click();
+    await page.getByRole('dialog', { name: action.title })
+      .getByRole('button', { name: action.confirm, exact: true }).click();
+
+    await expect(page.locator('.toast.err')).toContainText(action.detail);
+    await expect(view.locator('.ro-banner')).toHaveCount(action.endpoint === 'reopen' ? 1 : 0);
+    await expect(view.locator(action.button)).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Смена будет неполной' })).toHaveCount(0);
+  });
+}
+
+for (const media of [
+  { type: 'photo', label: 'Добавить фото', name: 'check.png', mimeType: 'image/png', toast: 'Фото добавлено',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0xkAAAAASUVORK5CYII=', 'base64') },
+  { type: 'video', label: 'Снять видео', name: 'check.mp4', mimeType: 'video/mp4', toast: 'Видео добавлено',
+    buffer: Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex') },
+]) {
+  test(`ночной чек-лист добавляет ${media.type === 'photo' ? 'фото' : 'видео'} после отказа загрузки`, async ({ page }) => {
+    const { area, report, resume, view } = await resumeFixture(page);
+    const item = area.items[0];
+    item.photos = [];
+    const path = `**/api/night/items/${item.id}/photo`;
+    const url = '/api/photos/90001/file';
+    const detail = 'Файл превышает допустимый размер';
+    const filename = `retry-${media.name}`;
+    const photo = { id: 90001, url, media_type: media.type };
+    await page.route(`**${url}`, route => route.fulfill({ contentType: media.mimeType, body: media.buffer }));
+    await page.route(path, route => {
+      if (!route.request().postDataBuffer().includes(Buffer.from(`filename="${filename}"`))) {
+        return route.fulfill({ status: 413, json: { detail } });
+      }
+      item.photos = [{ ...photo, filename, size: media.buffer.length, missing: false,
+        uploaded_by_name: 'Дежурный', created_at: report.deadline }];
+      return route.fulfill({ json: { ok: true, photo } });
+    });
+    await resume.click();
+    const row = view.locator(`[data-item="${item.id}"]`);
+    const input = row.getByLabel(media.label);
+    await input.setInputFiles({ name: media.name, mimeType: media.mimeType, buffer: media.buffer });
+    await expect(page.locator('.toast.err')).toContainText(detail);
+    await expect(row.locator('.thumb')).toHaveCount(0);
+    await expect(input).toBeEnabled();
+
+    const retry = page.waitForRequest(path);
+    await input.setInputFiles({ name: filename, mimeType: media.mimeType, buffer: media.buffer });
+    const request = await retry;
+    expect(request.method()).toBe('POST');
+    expect(request.headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
+    expect(request.postDataBuffer().includes(Buffer.from(`name="file"; filename="${filename}"`))).toBe(true);
+    expect(request.postDataBuffer().includes(media.buffer)).toBe(true);
+    await expect(page.locator('.toast.ok')).toContainText(media.toast);
+    const preview = row.getByTitle(filename, { exact: true });
+    await expect(preview).toHaveAttribute('href', url);
+    await expect(preview.locator(media.type === 'photo' ? 'img' : 'video')).toHaveAttribute('src', url);
+  });
+}
 
 test('запоздалый ответ текущей смены не заменяет открытый архив', async ({ page }) => {
   const report = await nightFixture(page);
