@@ -65,7 +65,8 @@ def snapshot(db: Session, date: dt.date | None, version_id: int | None) -> dict:
         assert date is not None         # ровно один из параметров — проверено выше
         snap = fund_at(db, date)
         version = db.get(FundVersion, snap.version_id)
-        assert version is not None    # снапшот собран из строк FundVersion этой же БД
+        if version is None:
+            raise NotFound("Версии фонда нет")
     return _snapshot_dict(db, version, snap)
 
 
