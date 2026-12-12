@@ -157,7 +157,7 @@ export function openKindModal(kind) {
           toast(`Бланк загружен · найдено плейсхолдеров: ${d.placeholders.length}`, 'ok');
           closeModal(); loadSettings();
         } catch (e) { toast(e.message, 'err'); }
-        finally { loading(false); }
+        finally { fileInp.value = ''; loading(false); }
       };
       const tplDel = m.querySelector('#k-tpl-del');
       if (tplDel) tplDel.onclick = async () => {
