@@ -11,7 +11,7 @@
    Модуль на lit-html (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
 import { can } from '../app.js';
-import { $, api, closeModal, confirmDialog, dateRu, openModal, state, toast } from '../core.js';
+import { $, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, dateRu, loadGeneration, openModal, state, toast } from '../core.js';
 import { html, nothing, render } from '../ui/html.js';
 import { fetchMarks } from './marks.js';
 
@@ -28,8 +28,6 @@ export async function loadPunchJournal() {
     const d = new Date();
     punchJournal.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
-  table.loading = true;
-  drawJournal();
   await fetchPunchJournal();
 }
 
@@ -79,13 +77,20 @@ function bodyTemplate() {
 }
 
 async function fetchPunchJournal() {
+  const fresh = loadGeneration('punch-journal'), auth = authContextSnapshot();
+  const current = () => fresh() && state.view === 'marks' && authContextIsCurrent(auth);
   const [y, m] = (punchJournal.month || '').split('-').map(Number);
   if (!y || !m) { table.loading = false; table.error = ''; table.items = null; drawJournal(); return; }
+  table.loading = true;
+  drawJournal();
   const emp = punchJournal.employeeId ? `&employee_id=${punchJournal.employeeId}` : '';
   try {
-    table.items = await api(`/api/punches?year=${y}&month=${m}${emp}`, { silent: true });
+    const items = await api(`/api/punches?year=${y}&month=${m}${emp}`, { silent: true });
+    if (!current()) return;
+    table.items = items;
     table.error = '';
   } catch (e) {
+    if (!current()) return;
     table.error = String(e.message || e);
     table.items = null;
   }
