@@ -109,3 +109,19 @@ test('отказ справочника и неверный ответ прав�
   await click(page, '#task-rules-retry');
   await expect(page.locator('#task-rules-title')).toBeVisible();
 });
+
+test('ошибка записи прав сохраняет выбор до успешного повтора', async ({ page }) => {
+  const { writes } = await fixture(page);
+  await click(page, '[data-role=test_role]');
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('summary').first().click();
+  const input = dialog.locator('select:visible').first();
+  await input.selectOption('deny');
+  await page.route('**/api/access/roles/test_role', route => fail(route, 'Изменение не принято'), { times: 1 });
+  await save(page);
+  await toast(page, 'Изменение не принято');
+  await expect(input).toHaveValue('deny');
+  await save(page);
+  await toast(page, 'Права роли сохранены');
+  expect(Object.values(writes[0][2].grants)).toContain('deny');
+});

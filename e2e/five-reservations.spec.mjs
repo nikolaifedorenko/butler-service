@@ -270,3 +270,17 @@ test('ошибки поиска, добавления и удаления свя
   await page.locator('[data-link-del="88"]').click();
   await toast(page, 'Ошибка обновления');
 });
+
+test('при неполном ответе семейных связей редакторы показывают ошибку', async ({ page }) => {
+  await mockBooking(page);
+  await page.route('**/api/stays/guests/312', r => r.fulfill({ json: { links: [] } }));
+  await page.route('**/api/stays/guests/312/family', r => r.fulfill({ json: {} }));
+  await page.evaluate(async () => (await import('/static/js/modules/stays_forms.js')).openReservationForm(874, { mine: true }));
+  await toast(page, 'Не удалось прочитать связи гостей');
+  await page.locator('#modal [data-close]').click();
+  const guest = (await (await page.request.get('/api/stays/guests/list?limit=1')).json()).rows[0];
+  await page.route('**/api/stays/guests/' + guest.id + '/family', r => r.fulfill({ json: {} }));
+  await page.evaluate(async id => (await import('/static/js/modules/stays_forms.js')).openGuestCard(id, null, { fromFamily: true }), guest.id);
+  await page.locator('[data-gc-family-edit]').click();
+  await expect(page.locator('[data-family-editor]')).toContainText('Не удалось прочитать семейное дерево');
+});

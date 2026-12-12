@@ -475,7 +475,7 @@ export async function openReservationForm(id, opts = {}) {
           html`<option value=${l.guest_id}>${l.name} · ${l.label}</option>`)}</select>
           <button class="btn btn-sm" id="rf-linked-add" @click=${() => { const l = linked.get(Number(val('#rf-linked'))); addGuest(l.guest_id, l.name); }}>+ Добавить связанного гостя</button></div>` : nothing,
         $('#rf-linked-box', m));
-      })().catch(e => toast(e.message, 'err'));
+      })().catch(() => toast('Не удалось прочитать связи гостей. Откройте бронь заново.', 'err'));
     },
   });
 }
@@ -643,8 +643,9 @@ export async function openGuestCard(gid, onChanged, options = {}) {
     body: html`<div class="ft" data-family-editor><p class="muted" role="status">Загрузка семейных связей…</p></div>`,
     footer: html`<button type="button" class="btn btn-ghost" data-close @click=${closeModal}>Закрыть редактор</button>`,
     onMount(m) {
-      renderFamilyTree($('[data-family-editor]', m), gid, { editable: edit, onChange: onFamilyChanged })
-        .catch(e => toast(e.message, 'err'));
+      const editor = $('[data-family-editor]', m);
+      renderFamilyTree(editor, gid, { editable: edit, onChange: onFamilyChanged })
+        .catch(() => render(html`<p role="alert">Не удалось прочитать семейное дерево. Откройте редактор заново.</p>`, editor));
     },
   });
   return openDrawer({
