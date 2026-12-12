@@ -8,6 +8,7 @@ async function park(page, changes = {}) {
   const data = await (await page.request.get('/api/cars')).json();
   const car = data.cars.find(item => item.status === 'free');
   Object.assign(car, { location: 'Север', has_key: true, ...changes });
+  const cars = [car];
   const locations = [{ id: 901, name: 'Север', active: true }];
   await page.route('**/api/cars**', route => {
     const req = route.request();
@@ -15,11 +16,11 @@ async function park(page, changes = {}) {
     if (req.method() !== 'GET') return route.fulfill({ status: 400, json: { detail: 'Неожиданная запись' } });
     if (path === '/api/cars/locations') return route.fulfill({ json: { locations } });
     if (path !== '/api/cars') return route.continue();
-    return route.fulfill({ json: { ...data, cars: [car], me: { held: null, assigned: null, free_recommended: null } } });
+    return route.fulfill({ json: { ...data, cars, me: { held: null, assigned: null, free_recommended: null } } });
   });
   await page.evaluate(() => window.navigate('cars'));
   await expect(page.locator('#cars-list')).toContainText('№' + car.number);
-  return { car, locations, path: '/api/cars/' + car.id };
+  return { car, cars, locations, path: '/api/cars/' + car.id };
 }
 
 async function act(page, kind) {
@@ -139,4 +140,79 @@ test('снятие закрепления и перевод на обслужи�
   await save(page, path + '/status', { status: 'maintenance', note: 'Осмотр' },
     () => Object.assign(car, { status: 'maintenance', status_title: 'Обслуживание' }), 'Статус изменён');
   await expect(page.locator('#cars-list')).toContainText('Обслуживание');
+});
+
+test('парк проверяет номер и сохраняет исправленную карточку после отказа', async ({ page }) => {
+  const { cars, car } = await park(page);
+  await page.locator('#cars-add').click();
+  await page.locator('#cd-add').click();
+  await page.locator('#ca-number').fill('   ');
+  await ok(page).click();
+  await toast(page, 'Укажите номер кара');
+  await page.locator('#ca-number').fill(' Т-91 ');
+  const added = { ...car, id: 995, number: 'Т-91', location: '' };
+  await save(page, '/api/cars', { number: 'Т-91' }, () => cars.push(added), 'добавлен');
+  const row = page.getByRole('row').filter({ hasText: '№Т-91' });
+  await row.getByRole('button', { name: 'Карточка' }).click();
+  await expect(page.locator('#ce-number')).toHaveValue('Т-91');
+  await page.locator('#ce-location').selectOption('Север');
+  await page.locator('#ce-note').fill(' Гостевой ');
+  const fields = { number: 'Т-91', location: 'Север', note: 'Гостевой', active: true };
+  await save(page, '/api/cars/995', fields, () => Object.assign(added, fields), 'Карточка обновлена', 'PUT');
+  await expect(row).toContainText('Гостевой');
+  await expect(row).toContainText('Север');
+  await page.locator('#cd-to-cars').click();
+  await expect(page.locator('#cars-list')).toContainText('Т-91');
+});
+
+test('место стоянки можно переименовать, отключить, включить и удалить с подтверждением', async ({ page }) => {
+  const { locations } = await park(page);
+  await page.locator('#cars-locations').click();
+  const add = page.locator('[data-loc-add]');
+  await add.click();
+  await toast(page, 'Введите название места');
+  const location = { id: 902, name: 'Юг', active: true };
+  await page.locator('#loc-new').fill(' Юг ');
+  const created = await retry(page, '/api/cars/locations', 'POST', () => add.click(),
+    () => locations.push(location), 'Место добавлено');
+  for (const req of created) expect(req.postDataJSON()).toEqual({ name: 'Юг' });
+  const path = '/api/cars/locations/902';
+  const rename = page.locator('[data-loc-rename="902"]');
+  const toggle = page.locator('[data-loc-toggle="902"]');
+  const remove = page.locator('[data-loc-del="902"]');
+  page.once('dialog', dialog => dialog.dismiss());
+  await rename.click();
+  const renamed = await retry(page, path, 'PUT', async () => {
+    page.once('dialog', dialog => dialog.accept(' Запад '));
+    await rename.click();
+  }, () => { location.name = 'Запад'; }, 'Переименовано');
+  for (const req of renamed) expect(req.postDataJSON()).toEqual({ name: 'Запад' });
+  await expect(page.getByText('Запад', { exact: true })).toBeVisible();
+  for (const active of [false, true]) {
+    const requests = await retry(page, path, 'PUT', () => toggle.click(), () => { location.active = active; },
+      active ? 'Место включено' : 'Место отключено');
+    for (const req of requests) expect(req.postDataJSON()).toEqual({ active });
+    await expect(toggle).toHaveText(active ? 'Отключить' : 'Включить');
+  }
+  await remove.click();
+  await page.locator('[data-no]').click();
+  await expect(remove).toBeVisible();
+  await retry(page, path, 'DELETE', async () => {
+    await remove.click();
+    await page.locator('[data-yes]').click();
+  }, () => locations.splice(locations.indexOf(location), 1), 'Место удалено');
+  await expect(remove).toHaveCount(0);
+});
+
+test('после некорректного ответа повторная загрузка возвращает список и фокус', async ({ page }) => {
+  const { car, path } = await park(page);
+  await page.route('**/api/cars', route => route.fulfill({ json: { cars: null } }), { times: 1 });
+  await page.locator('#cars-refresh').click();
+  await page.locator('#cars-retry').click();
+  await expect(page.locator('#cars-list')).toBeFocused();
+  await page.route('**' + path + '/take', route => route.fulfill({ status: 409, json: { detail: 'Кар уже занят' } }));
+  await act(page, 'take');
+  await toast(page, 'Кар уже занят');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('#cars-list')).toContainText('№' + car.number);
 });
