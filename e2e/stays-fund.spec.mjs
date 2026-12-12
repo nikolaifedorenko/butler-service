@@ -112,3 +112,123 @@ test('смена файла во время проверки отменяет п
   await expect(page.locator('#fu-go')).toHaveText('Проверить');
   await expect(page.locator('#fu-word')).toHaveCount(0);
 });
+
+// Сверяем метод, адрес и тело каждой попытки, включая ревизию черновика.
+async function retry(page, state, key, submit, body, result, success) {
+  const sent = [];
+  const error = 'Отказ операции ' + key;
+  state.actions.set(key, route => {
+    sent.push(route.request());
+    if (sent.length === 1) return route.fulfill({ status: 409, json: { detail: error } });
+    return route.fulfill({ json: typeof result === 'function' ? result() : result });
+  });
+  await submit();
+  await notice(page, error);
+  await submit();
+  if (success) await notice(page, success);
+  await expect.poll(() => sent.length).toBe(2);
+  if (body) for (const req of sent) expect(req.postDataJSON()).toEqual(body);
+}
+
+const approve = (page, selector) => async () => {
+  await click(page, selector);
+  await confirm(page);
+};
+
+test('новый объект сохраняет категорию, этаж, узел и выбранный флаг', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '#fund-unit-add');
+  await page.locator('#fu-label').fill('Б1');
+  await page.locator('#fu-cat').selectOption('32');
+  await page.locator('#fu-group').selectOption('12');
+  await page.locator('#fu-floor').fill('3');
+  await page.getByRole('dialog').locator('label').filter({ hasText: 'Балкон' }).click();
+  const fields = { label: 'Б1', category_id: 32, group_id: 12, floor: '3', flags: [51] };
+  await retry(page, state, 'POST /draft/units', () => save(page), { ...target, ...fields }, () => {
+    state.snapshot.units.push({ ...fields, id: 23, path: [12] });
+    state.diff.units.push({ id: 23, kind: 'added', before: {}, after: fields });
+    return { id: 23, rev: ++state.draft.rev };
+  }, 'Объект сохранён');
+  await expect(page.locator('[data-fund-unit="23"]')).toContainText('новый');
+  await click(page, '[data-fund-edit="23"]');
+  await expect(page.locator('[data-fu-flag="51"]')).toBeChecked();
+  await page.locator('#fu-group').selectOption('');
+  await retry(page, state, 'PUT /draft/units/23', () => save(page),
+    { ...fields, ...target, group_id: null, rev: 8 }, { rev: 9, id: 23 }, 'Объект сохранён');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('выведенный объект остаётся в списке изменений без кнопок редактирования', async ({ page }) => {
+  const state = await openFund(page);
+  await retry(page, state, 'DELETE /draft/units/21?draft_id=3&rev=7',
+    approve(page, '[data-fund-retire="21"]'), null, () => {
+      const before = state.snapshot.units.shift();
+      state.diff.units.push({ id: 21, kind: 'retired', before, after: {} });
+      return { rev: ++state.draft.rev };
+    }, 'Объект выведен');
+  const row = page.locator('[data-fund-unit="21"]');
+  await expect(row).toContainText('выведен с 01.05');
+  await expect(row.locator('button, input')).toHaveCount(0);
+  await expect(page.locator('#fund-draft-bar')).toContainText('Объект А21 — выведен');
+});
+
+test('разделение сохраняет параметры оставшихся частей после удаления средней', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '[data-fund-split="21"]');
+  await click(page, '#sp-add');
+  await page.locator('[data-sp-label="2"]').fill('Б');
+  await page.locator('#sp-cat-2').selectOption('32');
+  await page.locator('#sp-group-2').selectOption('');
+  await click(page, '[data-sp-del="1"]');
+  await expect(page.locator('.fund-part')).toHaveCount(2);
+  await expect(page.locator('[data-sp-label="1"]')).toHaveValue('Б');
+  await retry(page, state, 'POST /draft/units/21/split', () => save(page), { ...target, parts: [
+    { label: 'А21-1', category_id: 31, group_id: 11, floor: '2' },
+    { label: 'Б', category_id: 32, group_id: null, floor: '2' },
+  ] }, { ids: [24, 25], rev: 8 }, 'Разделено на 2');
+});
+
+test('объединение разных категорий показывает предупреждение и сбрасывает выбор', async ({ page }) => {
+  const state = await openFund(page);
+  Object.assign(state.snapshot.units[1], { category_id: 32, group_id: 12, path: [12] });
+  await pickBoth(page);
+  await click(page, '#fund-merge');
+  await expect(page.getByRole('dialog')).toContainText('категория, узел');
+  await page.locator('#fm-cat').selectOption('32');
+  await page.locator('#fm-group').selectOption('12');
+  await retry(page, state, 'POST /draft/units/merge', () => save(page), {
+    ...target, unit_ids: [21, 22], label: 'А21А22', category_id: 32, group_id: 12, floor: '2',
+  }, { id: 25, rev: 8 }, 'Объекты объединены');
+  await expect(page.locator('#fund-merge')).toBeDisabled();
+  await expect(page.locator('#fund-move')).toBeDisabled();
+});
+
+test('переименование не сбрасывает этаж, категорию и узел', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '[data-fund-relabel="21"]');
+  await page.locator('#fu-label').fill('А99');
+  await retry(page, state, 'PUT /draft/units/21', () => save(page), {
+    ...target, label: 'А99', category_id: 31, group_id: 11, floor: '2', flags: [],
+  }, { id: 21, rev: 8 }, 'Номер изменён');
+});
+
+test('отказ массовой установки флага возвращает галочку, повтор отмечает объекты узла', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '[data-fund-node="11"]');
+  await expect(page.locator('#fund-node-retire')).toBeVisible();
+  await click(page, '[data-fund-tab=flags]');
+  const all = page.locator('[data-fund-flag-all="51"]');
+  await retry(page, state, 'PUT /draft/flags', async () => {
+    await expect(all).not.toBeChecked();
+    await all.locator('..').click();
+  }, { ...target, flag_id: 51, unit_ids: [21, 22], value: true }, () => {
+    for (const u of state.snapshot.units) u.flags = [51];
+    state.diff.flags.push({ id: 21, before: { flags: [] }, after: { flags: [51] } });
+    return { rev: ++state.draft.rev };
+  });
+  await expect(page.locator('[data-fund-flag]:checked')).toHaveCount(2);
+  await expect(page.locator('#fund-draft-bar')).toContainText('+Балкон');
+  await page.locator('#fund-view').selectOption('current');
+  await expect(page.locator('[data-fund-flag]').first()).toBeDisabled();
+  await expect(all).toHaveCount(0);
+});
