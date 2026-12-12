@@ -543,12 +543,28 @@ function fundRelabelForm(unit, draft, onSaved) {
 }
 
 function fundMoveForm(units, snapshot, onSaved) {
+  // Каждый PUT фиксируется отдельно. При повторе учитываем только подтверждённые записи.
+  const draft = { ...snapshot.version };
+  const moved = new Map();
   fundForm(`Сменить узел: ${units.length} объект.`, fieldRow('Новый узел', selectField('fu-group', fundGroupOptions(snapshot), fundUI.node ?? '')), async m => {
     const gid = fundNum($('#fu-group', m).value);
-    const draft = { ...snapshot.version };
-    for (const u of units) {
-      const result = await fundWrite(draft, 'PUT', `/api/stays/fund/draft/units/${u.id}`, { ...fundUnitBody(u), group_id: gid });
-      draft.rev = result.rev;
+    const button = $('[data-save]', m);
+    button.disabled = true;
+    try {
+      for (const u of units) {
+        if (moved.get(u.id) === gid) continue;
+        const result = await fundWrite(draft, 'PUT', `/api/stays/fund/draft/units/${u.id}`, { ...fundUnitBody(u), group_id: gid });
+        draft.rev = result.rev;
+        moved.set(u.id, gid);
+      }
+    } catch (e) {
+      if (moved.size && !staleDraft(e)) {
+        toast(`Перенесено в выбранный узел: ${[...moved.values()].filter(id => id === gid).length} из ${units.length}`, 'warn');
+        onSaved();
+      }
+      throw e;
+    } finally {
+      button.disabled = false;
     }
     fundUI.picked.clear();
     toast('Узел изменён');
@@ -734,9 +750,16 @@ function openFundVersionDelete(v, onDone) {
     onMount(m) {
       const flow = {
         async preview() {
-          const r = await api(`${url}&preview=1`, { method: 'DELETE' });
-          renderPreview(r.diff, out(m), r.overbook_refused);
-          return r;
+          const check = $('#rf-preview', m);
+          check.disabled = true;
+          $('[data-save]', m).disabled = true;
+          try {
+            const r = await api(`${url}&preview=1`, { method: 'DELETE' });
+            renderPreview(r.diff, out(m), r.overbook_refused);
+            return r;
+          } finally {
+            check.disabled = false;
+          }
         },
         save: () => api(url, { method: 'DELETE' }),
       };
@@ -814,11 +837,13 @@ function openFundUpload(data, onDone) {
         go.className = `btn ${reset && checked ? 'btn-danger' : 'btn-primary'}`;
         go.disabled = reset ? !!checked && $('#fu-word', m)?.value !== 'ЗАМЕНИТЬ' : !!data.draft;
       };
-      const drop = () => { checked = null; render(nothing, out()); sync(); };
+      let generation = 0;
+      const drop = () => { generation++; checked = null; render(nothing, out()); sync(); };
       $('#fu-mode', m).onchange = drop;
       $('#fu-file', m).onchange = drop;
-      const preview = async () => {
+      const preview = async request => {
         const p = await fundPostFile('/api/stays/fund/reset?preview=1', { file: file() });
+        if (request !== generation || !go.isConnected) return;
         checked = p;
         const list = (pairs, counts) => pairs.map(([k, t]) => `${counts[k] ?? 0} ${t}`).join(', ');
         render(html`<div class="sp-head">Будет удалено</div><div>${list(FUND_RESET_COUNTS, p.counts)}</div>
@@ -848,13 +873,14 @@ function openFundUpload(data, onDone) {
       };
       go.onclick = async () => {
         if (!file()) { toast('Выберите файл', 'err'); return; }
+        const request = ++generation;
         try {
           if (mode() === 'draft') await draft();
           else if (checked) await replace();
-          else await preview();
+          else await preview(request);
         } catch (e) {
-          if (!go.isConnected) return;
-          if (e.status === 409 && checked) checked = null;      // данные изменились — проверить заново
+          if (!go.isConnected || request !== generation) return;
+          checked = null;  // форма подтверждения заменяется сообщением об ошибке
           render(fundFileErrors(e), out());
           sync();
         }
