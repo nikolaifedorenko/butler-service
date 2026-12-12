@@ -271,3 +271,64 @@ test('ошибка шаблона допускает повтор и перех�
   await click(page, '#nd-to-night');
   await expect(page.locator('#view-night')).toBeVisible();
 });
+
+test('служба создаётся без получателей и отключается только после подтверждения', async ({ page }) => {
+  await openDict(page);
+  await click(page, '[data-dtab="services"]');
+  await required(page, '#ns-add', 'Введите название службы');
+  await page.locator('#ns-name').fill(' Охрана ');
+  const fields = { name: 'Охрана', active: true, sort_order: 100, use_telegram: true, use_email: false, chat_ids: [] };
+  await retry(page, 'POST', 'services', () => click(page, '#ns-add'), fields,
+    { id: 42, service: { ...service, ...fields, id: 42, ready: false, ready_telegram: false } }, 'Служба добавлена');
+  await click(page, '[data-sdel="41"]');
+  await click(page, '[data-no]');
+  await expect(page.locator('[data-sdel="41"]')).toBeVisible();
+  await retry(page, 'DELETE', 'services/41', confirm(page, '[data-sdel="41"]'), null,
+    { items_total: 1 }, 'Служба отключена');
+});
+
+test('служба сохраняет выбранные чаты, адрес и копию после повторной отправки', async ({ page }) => {
+  await openDict(page);
+  await page.route('**/api/notify/chats', route => route.fulfill({ json: { chats: [
+    { chat_id: -123, title: 'Первый', kind: 'group', used_by: ['Инженеры'] },
+    { chat_id: -456, title: 'Второй', kind: 'group', used_by: ['Охрана'] },
+  ] } }));
+  await click(page, '[data-dtab="services"]');
+  await click(page, '[data-sedit="41"]');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('уже: Охрана');
+  await expect(page.locator('[data-chat="-123"]')).toBeChecked();
+  await dialog.locator('label').filter({ hasText: 'Первый' }).click();
+  await dialog.locator('label').filter({ hasText: 'Второй' }).click();
+  await dialog.locator('label').filter({ hasText: 'Письмо' }).click();
+  await page.locator('#sv-to').fill('office@example.org');
+  await page.locator('#sv-copy').fill(' duty@example.org ');
+  await page.locator('#sv-note').fill(' Ночная смена ');
+  const fields = { name: service.name, sort_order: 10, active: true, use_telegram: true, use_email: true,
+    chat_ids: [-456], email_to: 'office@example.org', email_copy: 'duty@example.org', note: 'Ночная смена' };
+  await retry(page, 'PUT', 'services/41', () => save(page), fields,
+    { service: { ...service, ...fields }, open_items_updated: 3 }, 'обновлено пунктов в открытых сменах: 3');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('прямая ссылка на службы отличает пустой каталог от ошибки и позволяет перейти к зоне', async ({ page }) => {
+  await openDict(page);
+  await page.route('**/api/notify/chats', route => route.fulfill({ json: { chats: [] } }));
+  await page.goto('/#/settings/night/services');
+  await click(page, '[data-sedit="41"]');
+  await expect(page.getByRole('dialog')).toContainText('Каталог чатов пуст');
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveCount(0);
+  await click(page, '[role=dialog] [data-cancel]');
+  await click(page, '[data-dz="12"] .dz-name');
+  await expect(page.locator('#da-zone')).toHaveValue('12');
+  await expect(host(page)).toContainText('Ворота');
+});
+
+test('из общего списка объектов открывается чек-лист выбранной зоны', async ({ page }) => {
+  await openDict(page);
+  await page.locator('#da-zone').selectOption('');
+  await expect(host(page).locator('.rule-row')).toHaveCount(3);
+  await click(page, '[data-dtab="items"]');
+  await expect(page.locator('#di-zone')).toHaveValue('11');
+  await expect(page.locator('#di-area')).toHaveValue('21');
+});
