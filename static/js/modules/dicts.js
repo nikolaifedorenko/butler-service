@@ -5,7 +5,7 @@
 
 import { can } from '../app.js';
 import {
-  $, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loading, openModal, plural, requireAuthOwnership, state, todayISO, toast,
+  $, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading, openModal, plural, requireAuthOwnership, state, todayISO, toast,
 } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { periodNav } from '../ui/period_nav.js';
@@ -18,12 +18,23 @@ import { loadSettings } from './settings.js';
 export async function renderDicts() {
   const host = $('#dicts-body');
   if (!host) return;
-  let deps = [], subs = [];
-  try { deps = await api('/api/departments', { silent: true }); } catch { /* пустой список */ }
-  try { subs = await api('/api/subdivisions', { silent: true }); } catch { /* пустой список */ }
-  state.departments = deps; state.subdivisions = subs;
+  const fresh = loadGenerationFor(host);
+  const [deps, subs] = await Promise.allSettled([
+    api('/api/departments', { silent: true }),
+    api('/api/subdivisions', { silent: true }),
+  ]);
+  if (!host.isConnected || !fresh()) return;
+  if (deps.status === 'fulfilled') state.departments = deps.value;
+  if (subs.status === 'fulfilled') state.subdivisions = subs.value;
+  const editable = can('settings.edit');
 
-  const col = (items, kind, url, title, ph) => {
+  const col = (result, kind, url, title, ph) => {
+    if (result.status === 'rejected') return html`<div>
+      <div class="opt-group-title">${title}</div>
+      <p role="alert">Не удалось загрузить справочник. ${result.reason.message}</p>
+      <button class="btn btn-sm" @click=${renderDicts}>Повторить</button>
+    </div>`;
+    const items = result.value;
     const add = async () => {
       const name = $(`#${kind}-new`, host).value.trim();
       if (!name) return toast('Введите название', 'warn');
@@ -47,12 +58,12 @@ export async function renderDicts() {
       <table class="data"><tbody>
         ${items.length ? items.map(d => html`<tr>
           <td>${d.name}</td>
-          <td class="num" style="white-space:nowrap">${ren(d)}</td></tr>`) : html`<tr><td class="empty">Пока не созданы</td></tr>`}
+          ${editable ? html`<td class="num" style="white-space:nowrap">${ren(d)}</td>` : nothing}</tr>`) : html`<tr><td class="empty">Пока не созданы</td></tr>`}
       </tbody></table>
-      <div style="display:flex;gap:8px;margin-top:8px">
+      ${editable ? html`<div style="display:flex;gap:8px;margin-top:8px">
         <input type="text" id=${`${kind}-new`} placeholder=${ph} style="flex:1" @keydown=${e => { if (e.key === 'Enter') add(); }}>
         <button class="btn btn-sm" id=${`${kind}-add`} @click=${add}>+ Добавить</button>
-      </div>
+      </div>` : nothing}
     </div>`;
   };
   render(html`${col(deps, 'dep', '/api/departments', 'Департаменты', 'Новый департамент')}${
@@ -339,7 +350,7 @@ export async function shiftModal(st) {
     } catch { state.tabelCodes = state.tabelCodes || []; }
   }
   const isNew = !st;
-  const kinds = (state.docKinds || []).filter(k => k.active !== false);
+  const kinds = (state.docKinds || []).filter(k => k.active !== false || k.code === st?.doc_type);
   const chk = (id, on, label) => html`<label style="display:flex;gap:9px;align-items:center;font-size:13.5px;color:var(--muted)">
     <input type="checkbox" id=${id} .checked=${on} style="width:17px;height:17px;accent-color:var(--primary)"> ${label}</label>`;
   openModal({
@@ -357,7 +368,7 @@ export async function shiftModal(st) {
         </select></label>
         <label class="field" id="sh-doc-wrap"><span>Заявление (печать из ячейки графика)</span><select id="sh-doc">
           <option value="">— не печатать —</option>
-          ${kinds.map(k => html`<option value=${k.code} ?selected=${st?.doc_type === k.code}>${k.name}</option>`)}
+          ${kinds.map(k => html`<option value=${k.code} ?selected=${st?.doc_type === k.code}>${k.name}${k.active === false ? ' (скрыт)' : ''}</option>`)}
           ${st?.doc_type && !(state.docKinds || []).some(k => k.code === st.doc_type)
             ? html`<option value=${st.doc_type} selected>${st.doc_type} (вид удалён — выберите другой)</option>` : nothing}
         </select></label>
@@ -387,17 +398,20 @@ export async function shiftModal(st) {
         q('#sh-doc-wrap').style.display = isWork ? 'none' : '';
       };
       q('#sh-kind').onchange = kindToggle; kindToggle();
-      const recalc = () => {
+      const recalc = (timesChanged = false) => {
         const s = q('#sh-start').value, e = q('#sh-end').value;
-        if (!s || !e) return;
+        if (!s || !e) { q('#sh-hours').textContent = ''; return; }
         const [h1, m1] = s.split(':').map(Number), [h2, m2] = e.split(':').map(Number);
         let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
-        const over = mins <= 0;
+        const overnight = q('#sh-overnight');
+        if (timesChanged || mins <= 0) overnight.checked = mins <= 0;
+        const over = overnight.checked;
         if (over) mins += 24 * 60;
         q('#sh-hours').textContent = `Длительность: ${Math.floor(mins / 60)} ч ${mins % 60 ? (mins % 60) + ' мин' : ''}${over ? ' · через полночь' : ''}`;
-        if (over) q('#sh-overnight').checked = true;
       };
-      q('#sh-start').onchange = recalc; q('#sh-end').onchange = recalc; recalc();
+      q('#sh-start').onchange = q('#sh-end').onchange = () => recalc(true);
+      q('#sh-overnight').onchange = () => recalc();
+      recalc();
 
       q('[data-cancel]').onclick = closeModal;
       q('[data-save]').onclick = async () => {
