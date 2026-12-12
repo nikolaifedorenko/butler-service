@@ -385,13 +385,24 @@ export async function openReservationForm(id, opts = {}) {
       let timer = null;
       $('#rf-guest-q', m).oninput = e => {
         clearTimeout(timer);
+        const results = $('#rf-guest-res', m);
+        const fresh = loadGenerationFor(results);
+        const q = e.target.value.trim();
+        render(nothing, results);
+        if (q.length < 2) return;
         timer = setTimeout(async () => {
-          const q = e.target.value.trim();
-          const found = q.length < 2 ? [] : await api('/api/stays/guests?details=1&q=' + encodeURIComponent(q), { silent: true });
+          let found;
+          try {
+            found = await api('/api/stays/guests?details=1&q=' + encodeURIComponent(q), { silent: true });
+          } catch (err) {
+            if (fresh() && results.isConnected) render(html`<span role="alert">${err.message}</span>`, results);
+            return;
+          }
+          if (!fresh() || !results.isConnected) return;
           render(found.length ? html`${found.map(g => html`<button class="btn btn-sm btn-ghost guest-pick-button" data-pick-guest=${g.id} data-name=${g.short} data-code=${g.vip_code_id ?? ''}
             @click=${() => { addGuest(g.id, g.short, g.vip_code_id ?? null); render(nothing, $('#rf-guest-res', m)); }}>
             ${guestPickContent(g, g.special ? STAYS_SPECIAL_MARK : '')}</button>`)}`
-            : (q.length >= 2 ? html`<span class="muted">не найдено</span>` : nothing), $('#rf-guest-res', m));
+            : html`<span class="muted">не найдено</span>`, results);
         }, 300);
       };
       $('#rf-new-add', m).onclick = async () => {
