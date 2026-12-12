@@ -269,3 +269,42 @@ test('прокрутка страницы закрывает оторвавше�
   await page.locator('#cars-refresh').scrollIntoViewIfNeeded();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('справочник без права управления показывает пустой парк без кнопок записи', async ({ page }) => {
+  const { cars, locations } = await park(page);
+  cars.length = 0;
+  locations.length = 0;
+  await page.route('**/api/cars/meta', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), can_manage: false, can_edit_park: false } });
+  });
+  await page.locator('#cars-locations').click();
+  await page.reload();
+  await expect(page.getByText('Парк пуст', { exact: true })).toBeVisible();
+  await expect(page.getByText('Мест пока нет', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Только просмотр: для правок парка/)).toBeVisible();
+  await expect(page.locator('#cd-add, #loc-new, [data-loc-add]')).toHaveCount(0);
+  await page.locator('#cd-to-cars').click();
+  await expect(page.locator('#cars-list')).toContainText('Парк пока пуст');
+});
+
+test('возврат без ключа и фото не отправляет лишних полей', async ({ page }) => {
+  const { car, path } = await park(page, {
+    status: 'busy', status_title: 'Занят', holder_name: 'Петров', has_key: false,
+    condition: 'bad', on_charge: true, clean: false, canopy: false, trash: true,
+  });
+  await act(page, 'return');
+  await expect(page.locator('#cr-key')).toHaveCount(0);
+  const requests = await retry(page, path + '/return', 'POST', () => ok(page).click(),
+    () => Object.assign(car, { status: 'maintenance', status_title: 'Обслуживание', holder_name: null }), 'возвращён');
+  for (const req of requests) {
+    const form = await new Response(req.postDataBuffer(), { headers: {
+      'content-type': req.headers()['content-type'],
+    } }).formData();
+    for (const name of ['key_returned', 'file', 'by_name', 'by_employee_id']) expect(form.has(name)).toBe(false);
+    expect(Object.fromEntries(form)).toMatchObject({
+      condition: 'bad', on_charge: 'true', clean: 'false', canopy: 'false', trash: 'true',
+    });
+  }
+  await expect(page.locator('#cars-list')).toContainText('Обслуживание');
+});
