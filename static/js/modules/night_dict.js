@@ -76,9 +76,9 @@ async function renderNightDictScreen(host, tab) {
           .map(([k, l]) => html`<button data-dtab=${k} class=${t === k ? 'active' : ''}
             @click=${() => { nightState.dictTab = k; again(); }}>${l}</button>`)}</div>
          <button class="btn btn-sm btn-ghost" id="nd-to-night" title="Открыть раздел «Ночной отчёт»" @click=${() => navigate('night')}>К обходу ↗</button>`)}
-    <div class="dict-banner"><span>🌙</span><span>Правки применяются к <b>ещё не начатым объектам</b> —
-      в текущей и следующих сменах; чек-листы начатых объектов и закрытых смен зафиксированы
-      снимком в отчёте и не изменятся.</span></div>
+    <div class="dict-banner"><span>🌙</span><span>Новые пункты и индивидуальные правки применяются к <b>ещё не начатым объектам</b>.
+      Текст, порядок и служба существующего пункта обновляются до завершения объекта.
+      Закрытые смены сохраняются без изменений.</span></div>
     ${canEdit ? nothing : html`<div class="dict-banner gold"><span>🔒</span><span>Только просмотр: для правок нужно право <b>night.edit</b> (выдаётся в «Настройки → Права доступа»).</span></div>`}
     <div class="dict-md">
       <div class="dict-zones">
@@ -137,7 +137,7 @@ function areasTab(zones, areas, canEdit, again, host) {
     } catch (e) { toast(e.message, 'err'); }
   };
   const del = a => confirmDialog('Удалить объект?',
-    `«${a.name}» будет отключён и убран из открытых (ещё не начатых) отчётов. История закрытых смен сохранится.`,
+    `Объект «${a.name}» будет отключён и удалён из всех открытых смен вместе с фото пунктов, даже если обход завершён. Закрытые смены сохранятся.`,
     async () => {
       try { const r = await api(`/api/night/areas/${a.id}`, { method: 'DELETE' });
         toast(`Объект отключён${r.sections_removed ? `, убрано из отчётов: ${r.sections_removed}` : ''}`, 'ok'); again(); }
@@ -178,8 +178,8 @@ function areasTab(zones, areas, canEdit, again, host) {
           ${canEdit ? html`<button class="btn btn-sm btn-ghost" data-aedit=${a.id} @click=${() => nightAreaEditModal(a, zones, again)}>Править</button>
           <button class="btn btn-sm btn-ghost" data-adel=${a.id} @click=${() => del(a)}>Удалить</button>` : nothing}
         </div></div>`) : html`<div class="empty">Объектов нет</div>`}</div>
-    <p class="hint">Удаление объекта мягкое: он отключается и убирается из ещё не начатых смен,
-    история закрытых смен сохраняется.</p>`;
+    <p class="hint">При удалении объект отключается и исчезает из всех открытых смен вместе с фото пунктов.
+    История закрытых смен сохраняется.</p>`;
 }
 
 function nightZoneEditModal(z, after) {
@@ -420,8 +420,7 @@ function itemsTab(items, zones, services, canEdit, again, host) {
     } catch (e) { toast(e.message, 'err'); }
   };
   const del = i => confirmDialog('Удалить пункт шаблона зоны?',
-    `«${i.text}» исчезнет из чек-листов всех объектов зоны (${zoneAreas.length}) в ещё не начатых сменах. `
-    + 'В закрытых сменах останется навсегда.',
+    `Пункт «${i.text}» будет отключён для всей зоны. В открытых сменах он исчезнет только из незавершённых объектов, где у пункта нет отметок и вложений.`,
     async () => {
       try { const r = await api(`/api/night/zone-items/${i.id}`, { method: 'DELETE' });
         toast(`Пункт удалён${r.removed_from_open ? `, убрано из смен: ${r.removed_from_open}` : ''}`, 'ok'); again(); }
@@ -467,7 +466,7 @@ function itemsTab(items, zones, services, canEdit, again, host) {
               ${i.override_service_id ? html`<span class="badge warn">своя служба</span>` : nothing}</div>
             <div class="desc">${i.override_text || i.disabled || i.override_service_id
               ? `в шаблоне зоны: ${i.text}${i.service_name ? ` · ${i.service_name}` : ''}`
-              : 'как в шаблоне зоне'}</div></div>
+              : 'как в шаблоне зоны'}</div></div>
           ${canEdit ? html`<div class="row-actions">
             <button class="btn btn-sm btn-ghost" data-ov=${i.id} @click=${() => nightOverrideModal(i, cl.area, services, again)}>Правка</button></div>` : nothing}
         </div>`) : html`<div class="empty">Шаблон зоны пуст</div>`}</div>
@@ -494,7 +493,7 @@ function nightZoneItemEditModal(i, services, after) {
       </div>
       <p class="hint">Служба — получатель недостатка по этому пункту: она действует для всех объектов
       зоны, а у отдельного объекта её можно переопределить. Правка текста и службы обновляет пункт
-      во всех объектах зоны и в незакрытых сменах; в закрытых останется снимок.</p>`,
+      в незавершённых объектах открытых смен с учётом индивидуальных настроек.</p>`,
     footer: html`<button class="btn btn-ghost" data-cancel>Отмена</button>
              <button class="btn btn-primary" data-ok>Сохранить</button>`,
     onMount(m) {
@@ -629,7 +628,7 @@ async function nightItemsModal(a, after) {
       draw();
     } catch (e) { toast(e.message, 'err'); }
   };
-  const delItem = it => confirmDialog('Удалить пункт?', `«${it.text}» исчезнет из незакрытых смен; в закрытых останется.`,
+  const delItem = it => confirmDialog('Удалить пункт?', `В открытых сменах пункт «${it.text}» исчезнет только из незавершённых объектов, где у него нет отметок и вложений.`,
     async () => { try { await api(`/api/night/items/${it.id}`, { method: 'DELETE' }); toast('Пункт удалён', 'ok'); draw(); }
                   catch (e) { toast(e.message, 'err'); } }, 'Удалить');
   await draw();
