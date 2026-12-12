@@ -86,3 +86,86 @@ test('при ошибке каталога можно изменить служ�
   expect(warning).toContain('Не удалось загрузить каталог чатов');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+// Первый ответ — отказ, второй — успех. Оба запроса должны сохранить введённые данные.
+// Записи перехватываются до сервера, в том числе удаление объектов и настройка адресатов.
+async function retry(page, method, path, submit, expected, response, success) {
+  const url = '**/api/night/' + path;
+  const attempts = [];
+  const message = 'Отказ при операции ' + method + ' ' + path;
+  const handle = route => {
+    if (route.request().method() === 'GET') return route.fallback();
+    attempts.push(route.request());
+    return attempts.length === 1
+      ? route.fulfill({ status: 409, json: { detail: message } })
+      : route.fulfill({ json: response });
+  };
+  await page.route(url, handle);
+  await submit();
+  await expect(page.locator('.toast.err').filter({ hasText: message }).last()).toBeVisible();
+  await submit();
+  await expect.poll(() => attempts.length).toBe(2);
+  if (success) await expect(page.locator('.toast.ok').filter({ hasText: success }).last()).toBeVisible();
+  await page.unroute(url, handle);
+  for (const req of attempts) {
+    expect(req.method()).toBe(method);
+    if (expected) expect(req.postDataJSON()).toEqual(expected);
+  }
+}
+
+const confirm = (page, selector) => async () => {
+  await click(page, selector);
+  await click(page, '[role=dialog] [data-yes]');
+};
+
+async function required(page, button, message) {
+  await click(page, button);
+  await expect(page.locator('.toast.warn').filter({ hasText: message }).last()).toBeVisible();
+}
+
+test('создание зоны и изменение её порядка допускают повтор после отказа', async ({ page }) => {
+  await openDict(page);
+  await required(page, '#nz-add', 'Введите название зоны');
+  await page.locator('#nz-name').fill(' Корпус ');
+  await page.locator('#nz-order').fill('15');
+  const fields = { name: 'Корпус', active: true, sort_order: 15 };
+  await retry(page, 'POST', 'zones', () => click(page, '#nz-add'), fields,
+    { ...fields, id: 13, items_total: 0, areas_total: 0 }, 'Зона «Корпус» добавлена');
+  await click(page, '[data-zedit="11"]');
+  await page.locator('#ze-order').fill('25');
+  await retry(page, 'PUT', 'zones/11', () => save(page), { ...fields, name: zone.name, sort_order: 25 },
+    { zone: { ...zone, sort_order: 25 } }, 'Зона сохранена');
+  await retry(page, 'DELETE', 'zones/11', confirm(page, '[data-zdel="11"]'), null,
+    { areas_left: 2 }, 'объектов осталось: 2');
+});
+
+test('одиночный объект и серия передают выбранные зоны и номера', async ({ page }) => {
+  await openDict(page);
+  await required(page, '#da-add', 'Введите название объекта');
+  await page.locator('#da-name').fill(' Пост ');
+  await page.locator('#da-new-zone').selectOption('12');
+  await retry(page, 'POST', 'areas', () => click(page, '#da-add'),
+    { name: 'Пост', zone_id: 12, category: 'Парк', sort_order: 100, active: true },
+    { id: 25 }, 'Объект «Пост» добавлен');
+  await page.locator('#db-prefix').fill('Вилла ');
+  await page.locator('#db-start').fill('101');
+  await page.locator('#db-count').fill('5');
+  await retry(page, 'POST', 'areas/bulk', () => click(page, '#db-add'),
+    { prefix: 'Вилла ', start: 101, count: 5, category: 'Виллы', zone_id: 11 },
+    { created: 5 }, 'Создано объектов: 5');
+});
+
+test('смена зоны подставляет категорию, удаление предупреждает о фото открытых смен', async ({ page }) => {
+  await openDict(page);
+  await click(page, '[data-aedit="21"]');
+  await page.locator('#ae-zone').selectOption('12');
+  await page.locator('#ae-cat').fill('');
+  await retry(page, 'PUT', 'areas/21', () => save(page),
+    { name: area.name, active: true, sort_order: 10, zone_id: 12, category: 'Парк' },
+    { sections_refreshed: 2 }, 'пересобрано смен: 2');
+  await click(page, '[data-adel="22"]');
+  await expect(page.getByRole('dialog')).toContainText('из всех открытых смен вместе с фото');
+  await click(page, '[data-no]');
+  await retry(page, 'DELETE', 'areas/22', confirm(page, '[data-adel="22"]'), null,
+    { sections_removed: 1 }, 'убрано из отчётов: 1');
+});
