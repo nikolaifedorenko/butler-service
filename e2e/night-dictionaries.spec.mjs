@@ -169,3 +169,105 @@ test('смена зоны подставляет категорию, удале�
   await retry(page, 'DELETE', 'areas/22', confirm(page, '[data-adel="22"]'), null,
     { sections_removed: 1 }, 'убрано из отчётов: 1');
 });
+
+test('шаблон зоны принимает новый пункт со службой и сохраняет правку после отказа', async ({ page }) => {
+  await openDict(page);
+  await click(page, '[data-dtab="items"]');
+  await required(page, '#di-add', 'Введите текст пункта');
+  await page.locator('#di-text').fill(' Двери ');
+  await page.locator('#di-service').selectOption('41');
+  await retry(page, 'POST', 'zones/11/items', () => click(page, '#di-add'),
+    { text: 'Двери', service_id: 41, sort_order: 100, active: true },
+    { id: 35, sections_refreshed: 2 }, 'Пункт добавлен в шаблон зоны');
+  await click(page, '[data-ziedit="31"]');
+  await page.locator('#zi-text').fill(' Освещение входа ');
+  await retry(page, 'PUT', 'zone-items/31', () => save(page),
+    { text: 'Освещение входа', service_id: null, sort_order: 10, active: true },
+    { removed_from_open: 0 }, 'Пункт шаблона сохранён');
+});
+
+test('отключение пункта зоны сохраняет формулировку, удаление показывает число изменений', async ({ page }) => {
+  await openDict(page);
+  await click(page, '[data-dtab="items"]');
+  await retry(page, 'PUT', 'zone-items/31', () => click(page, '[data-zitoggle="31"]'),
+    { text: item.text, service_id: null, sort_order: 10, active: false }, { removed_from_open: 0 });
+  await retry(page, 'DELETE', 'zone-items/31', confirm(page, '[data-zidel="31"]'), null,
+    { removed_from_open: 2 }, 'убрано из смен: 2');
+});
+
+test('индивидуальная правка и возврат к шаблону адресованы выбранному объекту', async ({ page }) => {
+  await openDict(page);
+  await click(page, '[data-acheck="21"]');
+  await page.locator('#di-area').selectOption('22');
+  await expect(page.locator('[data-own="22"]')).toBeVisible();
+  await click(page, '[data-ov="31"]');
+  await expect(page.getByRole('dialog')).toContainText('Вилла 2');
+  await page.locator('#ov-text').fill(' Фонарь ');
+  await page.locator('#ov-service').selectOption('41');
+  const path = 'areas/22/overrides/31';
+  await retry(page, 'PUT', path, () => save(page), { text: 'Фонарь', disabled: false, service_id: 41 },
+    { sections_refreshed: 1, effective: [] }, 'пересобрано смен: 1');
+  await click(page, '[data-ov="31"]');
+  await retry(page, 'DELETE', path, () => click(page, '[data-reset]'), null,
+    { sections_refreshed: 1 }, 'Пункт снова как в шаблоне зоны');
+  await page.locator('#di-zone').selectOption('12');
+  await expect(host(page)).toContainText('Шаблон зоны пуст');
+  await expect(page.locator('#di-area')).toHaveValue('23');
+});
+
+test('свой пункт объекта допускает отмену правки и повторное сохранение', async ({ page }) => {
+  await openDict(page);
+  await click(page, '[data-acheck="21"]');
+  await click(page, '[data-own="21"]');
+  await required(page, '#it-add', 'Введите текст пункта');
+  await page.locator('#it-text').fill(' Лестница ');
+  await retry(page, 'POST', 'areas/21/items', () => click(page, '#it-add'),
+    { text: 'Лестница', service_id: null, sort_order: 100, active: true },
+    { id: 36, added_to_open_sections: 1 }, 'попал в открытых смен: 1');
+  await click(page, '[data-it-edit="32"]');
+  await page.locator('#ie-text').fill('Не сохранять');
+  await click(page, '[role=dialog] [data-cancel]');
+  await click(page, '[data-it-edit="32"]');
+  await expect(page.locator('#ie-text')).toHaveValue(own.text);
+  await page.locator('#ie-service').selectOption('41');
+  await retry(page, 'PUT', 'items/32', () => save(page),
+    { text: own.text, service_id: 41, sort_order: 10, active: true }, { ok: true }, 'Пункт сохранён');
+  await click(page, '[data-back]');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('#di-area')).toHaveValue('21');
+});
+
+test('отключение своего пункта передаёт исходный текст и порядок', async ({ page }) => {
+  await openDict(page);
+  await click(page, '[data-aitems="21"]');
+  await retry(page, 'PUT', 'items/32', () => click(page, '[data-it-toggle="32"]'),
+    { text: own.text, service_id: null, sort_order: 10, active: false }, { ok: true });
+});
+
+test('после отказа можно заново открыть свои пункты и повторить удаление', async ({ page }) => {
+  await openDict(page);
+  await retry(page, 'DELETE', 'items/32', async () => {
+    await click(page, '[data-aitems="21"]');
+    await confirm(page, '[data-it-del="32"]')();
+  }, null, { removed_from_open: 0 }, 'Пункт удалён');
+  await expect(page.locator('#it-add')).toBeVisible();
+});
+
+test('пустой справочник предлагает создать зону', async ({ page }) => {
+  await openDict(page, { empty: true });
+  await click(page, '[data-dtab="items"]');
+  await expect(host(page)).toContainText('Сначала создайте зону');
+  await expect(page.locator('#di-add')).toHaveCount(0);
+});
+
+test('ошибка шаблона допускает повтор и переход к обходу', async ({ page }) => {
+  await openDict(page);
+  await page.route('**/api/night/zones/11/items', route =>
+    route.fulfill({ status: 503, json: { detail: 'Нет связи с сервером' } }), { times: 1 });
+  await click(page, '[data-dtab="items"]');
+  await expect(host(page)).toContainText('Нет связи с сервером');
+  await click(page, '[data-dtab="items"]');
+  await expect(host(page)).toContainText(item.text);
+  await click(page, '#nd-to-night');
+  await expect(page.locator('#view-night')).toBeVisible();
+});
