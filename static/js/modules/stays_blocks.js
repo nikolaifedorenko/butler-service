@@ -302,7 +302,7 @@ export async function openBlockCard(id, onChanged) {
         const a = st.anchor || { r, i };
         st.sel = { r0: Math.min(a.r, r), r1: Math.max(a.r, r), i0: Math.min(a.i, i), i1: Math.max(a.i, i) };
       };
-      const touch = () => foot.reset();      // правка полей и сетки снимает запрет «не сохранится»
+      const touch = () => { cancelDelete(); foot.reset(); };      // правка полей и сетки снимает запрет «не сохранится»
       /* число в выделенные клетки: 0 убирает остаток */
       const setCells = (cids, nights, qty) => {
         cids.forEach(cid => {
@@ -408,6 +408,13 @@ export async function openBlockCard(id, onChanged) {
         save: () => api(url(), { method: method(), body: body() }),
       };
       let mode = editFlow;
+      const cancelDelete = () => {
+        if (mode === editFlow) return;
+        mode = editFlow;
+        $('[data-save]', m).textContent = 'Сохранить';
+        render(nothing, out());
+      };
+      m.addEventListener('input', cancelDelete);
       /* после записи карточка остаётся открытой и показывает ответ сервера: разложено / нехватка */
       const reload = async result => {
         if (onChanged) onChanged();
@@ -441,7 +448,7 @@ export async function openBlockCard(id, onChanged) {
         if (!del) return;
         del.onclick = async () => {
           const path = `/api/stays/blocks/${st.id}?version=${st.version}`;
-          mode = {
+          const deletion = {
             async preview() {
               const r = await api(`${path}&preview=1`, { method: 'DELETE' });
               renderPreview(r.diff, out(), r.overbook_refused);
@@ -449,8 +456,17 @@ export async function openBlockCard(id, onChanged) {
             },
             save: () => api(path, { method: 'DELETE' }),
           };
-          $('[data-save]', m).textContent = 'Удалить';
-          try { await mode.preview(); } catch (e) { toast(e.message, 'err'); }
+          cancelDelete();
+          m.inert = true;
+          try {
+            const preview = await deletion.preview();
+            if (!preview.overbook_refused) {
+              mode = deletion;
+              foot.reset();
+              $('[data-save]', m).textContent = 'Удалить';
+            }
+          } catch (e) { toast(e.message, 'err'); }
+          finally { m.inert = false; }
         };
       };
       bindDelete();
