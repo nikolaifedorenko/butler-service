@@ -107,6 +107,7 @@ for (const [prefix, resource] of [['dep', 'departments'], ['sub', 'subdivisions'
     await add.click();
     await toast(page, 'Введите название');
     await input.fill('  Консьерж  ');
+    await input.press('End');
     await input.press('Enter');
     await toast(page, 'Отказ POST');
     await add.click();
@@ -141,13 +142,15 @@ test('вид заявления создаётся, скрывается и уд
   const writes = [];
   await page.route(/\/api\/docs\/kinds(\/71)?$/, route => {
     const req = route.request();
-    if (req.method() === 'GET') return route.fulfill({ json: { kinds } });
+    if (req.method() === 'GET') return route.fulfill({ json: { kinds, placeholders: { today: 'Дата печати' } } });
     writes.push([req.method(), req.postDataJSON()]);
     kinds = req.method() === 'DELETE' ? [] : [{ ...kind, ...req.postDataJSON() }];
     return route.fulfill({ json: kinds[0] || { shifts_cleared: 2 } });
   });
   await open(page, 'docs');
   await click(page, '#d-add-kind');
+  await dialog(page).locator('summary').click();
+  await expect(dialog(page)).toContainText('{today}');
   await save(page);
   await toast(page, 'Введите название');
   await page.locator('#k-code').fill(' leave ');
@@ -165,6 +168,11 @@ test('вид заявления создаётся, скрывается и уд
   await toast(page, 'Вид заявления сохранён');
   await row.click();
   await expect(page.locator('#k-active')).not.toBeChecked();
+  await page.route('**/api/docs/kinds/71', route => fail(route, 'Нельзя удалить вид'), { times: 1 });
+  await click(page, '[data-del]');
+  await click(page, '[data-yes]');
+  await toast(page, 'Нельзя удалить вид');
+  await row.click();
   await click(page, '[data-del]');
   await click(page, '[data-yes]');
   await toast(page, 'отвязано смен: 2');
@@ -191,6 +199,8 @@ test('после ошибки можно повторно выбрать тот 
   const [download] = await Promise.all([page.waitForEvent('download'), click(page, '#k-sample')]);
   expect(download.suggestedFilename()).toBe('sample_leave.docx');
   const input = page.locator('#k-file');
+  await input.setInputFiles([]);
+  await expect(dialog(page)).toBeVisible();
   await page.route('**/api/docs/templates?type=leave', route => route.fulfill({ status: 503, body: 'offline' }), { times: 1 });
   await input.setInputFiles(file);
   await toast(page, 'Ошибка 503');
@@ -203,6 +213,10 @@ test('после ошибки можно повторно выбрать тот 
   page.once('dialog', d => d.dismiss());
   await click(page, '#k-tpl-del');
   expect(uploaded).toBe(true);
+  await page.route('**/api/docs/templates?type=leave', route => fail(route, 'Бланк занят'), { times: 1 });
+  page.once('dialog', d => d.accept());
+  await click(page, '#k-tpl-del');
+  await toast(page, 'Бланк занят');
   page.once('dialog', d => d.accept());
   await click(page, '#k-tpl-del');
   await toast(page, 'Бланк удалён');
@@ -224,29 +238,31 @@ test('ошибка календаря позволяет повторить за
   await expect(label).toHaveText(String(year + 1));
 });
 
-test('поздний ответ календаря не заменяет выбранный год', async ({ page }) => {
-  await page.route(calendarUrl, route => route.fulfill({ json: calendar }));
-  await open(page, 'calendar');
-  const label = page.locator('#dp-label');
-  const year = Number(await label.textContent());
-  const late = '**/api/doublepay?year=' + (year + 1);
-  const gate = Promise.withResolvers();
-  await page.route(late, async route => {
-    await gate.promise;
-    await route.fulfill({ json: calendar });
-  });
-  try {
-    await Promise.all([page.waitForRequest(late), click(page, '#dp-next')]);
-    await click(page, '#dp-prev');
+for (const status of [200, 503]) {
+  test(`поздний ответ календаря ${status} не заменяет выбранный год`, async ({ page }) => {
+    await page.route(calendarUrl, route => route.fulfill({ json: calendar }));
+    await open(page, 'calendar');
+    const label = page.locator('#dp-label');
+    const year = Number(await label.textContent());
+    const late = '**/api/doublepay?year=' + (year + 1);
+    const gate = Promise.withResolvers();
+    await page.route(late, async route => {
+      await gate.promise;
+      await route.fulfill({ status, json: calendar });
+    });
+    try {
+      await Promise.all([page.waitForRequest(late), click(page, '#dp-next')]);
+      await click(page, '#dp-prev');
+      await expect(label).toHaveText(String(year - 1));
+    } finally {
+      const response = page.waitForResponse(late);
+      gate.resolve();
+      await (await response).finished();
+    }
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(label).toHaveText(String(year - 1));
-  } finally {
-    const response = page.waitForResponse(late);
-    gate.resolve();
-    await (await response).finished();
-  }
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(label).toHaveText(String(year - 1));
-});
+  });
+}
 
 test('план и флаги в сравнении версий справочников', async ({ page }) => {
   const formatted = await page.evaluate(async () => {
@@ -341,4 +357,102 @@ test('новая рабочая смена сохраняет часы и код
     start_time: '08:00', end_time: '17:00', overnight: false, effective_from: null,
     is_working: true, counts_as_worked: true, punch_in_allowed: true, punch_out_allowed: true, doc_type: '' });
   await toast(page, 'Словарь смен обновлён');
+});
+
+test('отказ справочника табельных кодов не блокирует открытие смены и повторную загрузку', async ({ page }) => {
+  const codes = '**/api/shift-types/tabel-codes';
+  await page.route(codes, route => fail(route, 'Коды недоступны'));
+  await Promise.all([page.waitForResponse(codes), page.reload()]);
+  await open(page, 'shifts');
+  await Promise.all([page.waitForResponse(codes), click(page, '#sh-add')]);
+  await expect(page.locator('#sh-code')).toBeVisible();
+  await click(page, '[data-cancel]');
+  await page.route(codes, route => route.fulfill({ json: { codes: [{ code: 'Я' }] } }));
+  await Promise.all([page.waitForResponse(codes), click(page, '#sh-add')]);
+  await expect(page.locator('#sh-code')).toBeVisible();
+});
+
+test('календарь без права записи показывает дни и периоды без кнопок изменения', async ({ page }) => {
+  await page.route('**/api/auth/me', async route => {
+    const response = await route.fetch();
+    const me = await response.json();
+    await route.fulfill({ response, json: { ...me, permissions: me.permissions.filter(p => p !== 'settings.doublepay') } });
+  });
+  await page.route(calendarUrl, route => route.fulfill({ json: { ...calendar,
+    days: [{ id: 10, day: 3, month: 2, weekday: 'сб', is_weekend: true, scope: 'all', scope_title: 'Все' },
+      { id: 11, day: 1, month: 1, weekday: 'пт', scope: 'week5', scope_title: 'Пятидневка' }],
+    vip: [{ id: 20, employee_name: 'Иванов', start_date: '2027-01-01', end_date: '2027-01-01', days: 1 }],
+  } }));
+  await page.reload();
+  await expect(page.locator('#app:not(.hidden)')).toBeVisible();
+  await open(page, 'calendar');
+  await expect(page.locator('.dp-chip').first()).toContainText('01.01');
+  await expect(page.locator('.dp-chip.we')).toContainText('03.02');
+  await expect(page.locator('#dp-body')).toContainText('Иванов');
+  await expect(page.locator('#dp-add, #vip-add, [data-day-del], [data-vip-del]')).toHaveCount(0);
+});
+
+test('при истечении сессии загрузка бланка возвращает к входу', async ({ page }) => {
+  await page.route('**/api/docs/kinds', route => route.fulfill({ json: { kinds: [{ ...kind, builtin: true }] } }));
+  await open(page, 'docs');
+  await click(page, '[data-kind="71"]');
+  await expect(dialog(page)).toContainText('встроенный вид');
+  await page.route('**/api/docs/templates?type=leave', route => route.fulfill({ status: 401, json: {} }));
+  await page.locator('#k-file').setInputFiles({ name: 'expired.docx', mimeType: 'application/octet-stream',
+    buffer: Buffer.from('fixture') });
+  await expect(page.locator('#login-screen')).toBeVisible();
+});
+
+test('удаление вида без привязок не сообщает об отвязанных сменах', async ({ page }) => {
+  await page.route('**/api/docs/kinds', route => route.fulfill({ json: { kinds: [kind] } }));
+  await page.route('**/api/docs/kinds/71', route => route.fulfill({ json: { shifts_cleared: 0 } }));
+  await open(page, 'docs');
+  await click(page, '[data-kind="71"]');
+  await click(page, '[data-del]');
+  await click(page, '[data-yes]');
+  await toast(page, 'Вид удалён');
+  await expect(page.locator('#toast-host')).not.toContainText('отвязано смен');
+});
+
+test('редактор сохраняет код недоступного заявления и подставляет дату при пустом поле', async ({ page }) => {
+  const shift = { id: 43, kind: 'absence', code: 'OLD', doc_type: 'archive_form', name: 'Архивное отсутствие' };
+  await page.route('**/api/shift-types?include_archived=true', route => route.fulfill({ json: [shift] }));
+  await page.route('**/api/shift-types/43', route => route.fulfill({ json: shift }));
+  await open(page, 'shifts');
+  await click(page, '[data-stab=absence]');
+  await click(page, '[data-shift="43"]');
+  await expect(page.locator('#sh-doc')).toHaveValue('archive_form');
+  const date = await page.locator('#sh-eff').inputValue();
+  await page.locator('#sh-eff').clear();
+  const [req] = await Promise.all([page.waitForRequest('**/api/shift-types/43'), save(page)]);
+  expect(req.postDataJSON()).toMatchObject({ doc_type: 'archive_form', effective_from: date });
+});
+
+test('поздний ответ справочника не заменяет новые данные, вне экрана запросы не выполняются', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { renderDicts, refreshDoublePay } = await import('/static/js/modules/dicts.js');
+    await Promise.all([renderDicts(), refreshDoublePay()]);
+  });
+  await page.route('**/api/departments', route => route.fulfill({ json: [{ id: 1, name: 'Новый список' }] }));
+  await page.route('**/api/subdivisions', route => fail(route, 'Службы недоступны'));
+  await open(page, 'docs');
+  const body = page.locator('#dicts-body');
+  await expect(body.getByRole('alert')).toContainText('Службы недоступны');
+  const gate = Promise.withResolvers();
+  await page.route('**/api/departments', async route => {
+    await gate.promise;
+    await route.fulfill({ json: [{ id: 1, name: 'Старый список' }] });
+  }, { times: 1 });
+  const refresh = () => page.evaluate(async () => (await import('/static/js/modules/dicts.js')).renderDicts());
+  const request = page.waitForRequest('**/api/departments');
+  const late = refresh();
+  try {
+    await request;
+    await refresh();
+  } finally {
+    gate.resolve();
+    await late;
+  }
+  await expect(body).toContainText('Новый список');
+  await expect(body).not.toContainText('Старый список');
 });
