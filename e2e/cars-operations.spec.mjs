@@ -216,3 +216,56 @@ test('после некорректного ответа повторная за
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#cars-list')).toContainText('№' + car.number);
 });
+
+test('история показывает недоступное видео и запрашивает подтверждение удаления фото', async ({ page }) => {
+  const { path } = await park(page);
+  const photo = { id: 9901, url: '/api/photos/9901', filename: 'car.png', media_type: 'photo' };
+  const history = [{ action: 'return', person: 'Иванов', location: 'Север', with_key: false,
+    details: { comment: 'Осмотрен' }, photos: [photo, { id: 9902, url: null, media_type: 'video' }] }];
+  await page.route('**' + path + '/history?*', route => route.fulfill({ json: { history } }));
+  const image = await page.locator('#cars-list').screenshot();
+  await page.route('**' + photo.url, route => route.request().method() === 'GET'
+    ? route.fulfill({ contentType: 'image/png', body: image })
+    : route.fulfill({ status: 405, json: { detail: 'Недопустимый запрос' } }));
+  await act(page, 'history');
+  const item = page.locator('.history-item');
+  await expect(item).toContainText('Иванов · Север · без ключа');
+  await expect(item).toContainText('Осмотрен');
+  await expect(item).toContainText('видео недоступно');
+  await expect(item.getByRole('img', { name: 'car.png' })).toBeVisible();
+  await item.locator('[data-photo-del]').click();
+  await page.locator('[data-no]').click();
+  await retry(page, photo.url, 'DELETE', async () => {
+    await act(page, 'history');
+    await item.locator('[data-photo-del]').click();
+    await page.locator('[data-yes]').click();
+  }, () => { photo.url = null; }, 'Фото удалено');
+  await act(page, 'history');
+  await expect(item).toContainText('фото недоступно');
+  await expect(item.locator('[data-photo-del]')).toHaveCount(0);
+});
+
+test('фильтр по статусу и меню строки открывают карточку нужного кара', async ({ page }) => {
+  const { cars, car } = await park(page);
+  cars.push({ ...car, id: 994, number: 'С-94', status: 'maintenance', status_title: 'Обслуживание' });
+  await page.locator('#cars-refresh').click();
+  await page.locator('#cars-filter [data-f=maintenance]').click();
+  const table = page.locator('#cars-list');
+  await expect(table.locator('tbody tr')).toHaveCount(1);
+  await expect(table).toContainText('С-94');
+  await act(page, 'edit');
+  await expect(page.locator('#ce-number')).toHaveValue('С-94');
+  await page.locator('[role=dialog] [data-cancel]').click();
+  await page.locator('#cars-filter [data-f=all]').click();
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+});
+
+test('прокрутка страницы закрывает оторвавшееся от строки меню кара', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 480 });
+  await park(page);
+  const trigger = page.locator('#cars-list [data-menu-btn]');
+  await trigger.click();
+  await expect(page.getByRole('menuitem', { name: 'История' })).toBeVisible();
+  await page.locator('#cars-refresh').scrollIntoViewIfNeeded();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
