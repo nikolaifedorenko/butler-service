@@ -46,8 +46,8 @@ async function settingsScreenNotify(host) {
   else if (ready.email && em.user && !em.password_set) emailStatus = 'Укажите пароль';
   const reenter = html`<small class="hint" style="color:var(--danger)">не расшифровывается: ключ шифрования сменился — введите заново</small>`;
   const chats = data.chats || [];
-  let tpls = [];
-  try { tpls = (await api('/api/notify/templates')).templates || []; } catch { tpls = []; }
+  let tpls = [], templateError = '';
+  try { tpls = (await api('/api/notify/templates')).templates || []; } catch (e) { templateError = e.message; }
   if (!tpls.some(t => t.domain === notifyDomain)) notifyDomain = (tpls[0] || {}).domain || 'night';
   const tpl = tpls.find(t => t.domain === notifyDomain) || { text: '', placeholders: [] };
   const again = () => settingsScreenNotify(host);
@@ -232,7 +232,9 @@ async function settingsScreenNotify(host) {
       (пользователь и пароль пустые) и SMTP AUTH. Graph/EWS добавим позже — экран и транспорт
       останутся теми же.</p>`)}
 
-    ${settingsPanelView('Шаблоны сообщений — по разделам', html`
+    ${settingsPanelView('Шаблоны сообщений — по разделам', !tpls.length ? html`
+      <p role="alert">${templateError || 'Нет доступных шаблонов'}</p>
+      <button class="btn btn-sm" @click=${again}>Повторить</button>` : html`
       <label class="field"><span>Раздел</span><select id="np-domain" @change=${e => { notifyDomain = e.target.value; again(); }}>
         ${tpls.map(t => html`<option value=${t.domain} ?selected=${t.domain === tpl.domain}>${t.title}</option>`)}
       </select></label>
