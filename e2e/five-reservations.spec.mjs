@@ -133,3 +133,140 @@ test('кандидаты для брони и группы учитывают в
   await page.locator('[data-pick-emp]').click();
   await expect(page.locator('#cf-b1')).toHaveValue(String(employee_id));
 });
+
+test('совместное проживание разделяет выход из группы и присоединение', async ({ page }) => {
+  const candidate = { group_id: 7, check_in: '2027-01-01', check_out: '2027-01-05' };
+  await page.route('**/api/stays/reservations/1/cohabit', route => route.fulfill({ json: [
+    { ...candidate, reservation_id: 2, main_guest: 'Петров' }, { ...candidate, group_id: 8, reservation_id: 3 }] }));
+  const url = '**/api/stays/groups/*?preview=1';
+  await page.route(url, route => route.fulfill({ json: { diff: {} } }));
+  await edit(page, 'openGroupForm', { id: 1, group_id: 7 });
+  await expect(page.locator('#modal')).toContainText('Петров');
+  await page.locator('[data-cohabit="3"]').check();
+  const preview = async () => {
+    const [req] = await Promise.all([page.waitForRequest(url), page.locator('#rf-preview').click()]);
+    return [new URL(req.url()).pathname, req.postDataJSON()];
+  };
+  expect(await preview()).toEqual(['/api/stays/groups/join', { reservation_ids: [1, 3] }]);
+  await page.locator('#gr-leave').check();
+  expect(await preview()).toEqual(['/api/stays/groups/leave', { reservation_id: 1 }]);
+});
+
+const booking = { id: 874, category_id: 1, version: 4, check_in: '2027-03-01', check_out: '2027-03-04',
+  occupants: [{ id: 1, guest_id: 312, name: 'Иванов', role: 'main', date_from: '2027-03-01', date_to: '2027-03-04' }],
+  segments: [{ category_id: 1, start: '2027-03-01', end: '2027-03-04' }], moves: [],
+  logistics: [{ kind: 'flight', description: 'SU52' }], companions: [{ kind: 'driver', description: 'Водитель' }] };
+const bookingPath = '**/api/stays/reservations/874';
+async function mockBooking(page) {
+  await page.route(bookingPath + '/edit-lease', r => r.fulfill({ json: { token: 'fixture' } }));
+  await page.route(bookingPath, r => r.fulfill({ json: booking }));
+}
+
+test('при ошибке чтения и исчезновении сегмента блокировка брони снимается', async ({ page }) => {
+  await mockBooking(page);
+  await page.route(bookingPath, r => fail(r, 'Нет брони'), { times: 1 });
+  for (const message of ['Нет брони', 'Сегмент брони изменился']) {
+    const released = page.waitForRequest(req => req.url().endsWith('/874/edit-lease') && req.method() === 'DELETE');
+    await expect(page.evaluate(async () => {
+      const forms = await import('/static/js/modules/stays_forms.js');
+      await forms.openTransferForm(874, 3);
+    })).rejects.toThrow(message);
+    expect((await released).postDataJSON()).toEqual({ token: 'fixture' });
+  }
+});
+
+test('перенос не отправляет отображаемое имя гостя в составе брони', async ({ page }) => {
+  await mockBooking(page);
+  await page.evaluate(async () => (await import('/static/js/modules/stays_forms.js')).openTransferForm(874, 0));
+  const path = bookingPath + '?preview=1';
+  await page.route(path, route => route.fulfill({ json: { diff: {} } }));
+  const [req] = await Promise.all([page.waitForRequest(path), page.locator('#rf-preview').click()]);
+  expect(req.postDataJSON().occupants).toEqual([{ id: 1, guest_id: 312, role: 'main', date_from: '2027-03-01', date_to: '2027-03-04' }]);
+});
+
+test('батлер добавляет родственника в свою бронь без повторения прямых связей', async ({ page }) => {
+  await mockBooking(page);
+  await page.route('**/api/stays/guests/312', route => route.fulfill({ json: { links: [{ guest_id: 313, name: 'Супруга' }] } }));
+  await page.route('**/api/stays/guests/312/family', route => route.fulfill({ json: {
+    people: [{ id: 314, name: 'Внук' }], kin: [{ person_id: 313 }, { person_id: 314, title: 'внук' }] } }));
+  await page.evaluate(async () => (await import('/static/js/modules/stays_forms.js')).openReservationForm(874, { mine: true }));
+  await expect(page.locator('[data-lg-desc]')).toHaveValue('SU52');
+  await expect(page.locator('[data-cp-desc]')).toHaveValue('Водитель');
+  await expect(page.locator('#rf-linked option')).toHaveCount(2);
+  await page.locator('#rf-linked').selectOption('314');
+  await page.locator('#rf-linked-add').click();
+  await expect(page.locator('#rf-occupants')).toContainText('Внук');
+});
+
+test('предпочтения гостя сохраняют порядок после отмены и ошибок предпросмотра и записи', async ({ page }) => {
+  const guest = (await (await page.request.get('/api/stays/guests/list?limit=1')).json()).rows[0];
+  const url = '**/api/stays/guests/' + guest.id + '/prefs';
+  const prefs = [1, 2].map(ref_id => ({ kind: 'unit', ref_id, title: 'Дом ' + ref_id }));
+  await page.route(url, route => route.request().method() === 'GET' ? route.fulfill({ json: prefs }) : fail(route, 'Ошибка записи'));
+  await page.route(url + '?preview=1', route => route.fulfill({ json: { diff: { moved: [], warnings_added: [] } } }));
+  await edit(page, 'openGuestCard', guest.id);
+  await page.route(url + '?preview=1', route => fail(route, 'Ошибка проверки'), { times: 1 });
+  await page.locator('[data-pref-del="0"]').click();
+  await toast(page, 'Ошибка проверки');
+  await page.route(url + '?preview=1', route => route.fulfill({ json: { diff: { moved: [], warnings_added: [] },
+    overbook_refused: 'Нет мест' } }), { times: 1 });
+  const [req] = await Promise.all([page.waitForRequest(url + '?preview=1'), page.locator('[data-pref-up="1"]').click()]);
+  expect(req.postDataJSON().prefs.map(x => [x.ref_id, x.priority])).toEqual([[2, 2], [1, 1]]);
+  await expect(page.locator('[data-pref-apply]')).toBeDisabled();
+  await page.locator('[data-pref-cancel]').click();
+  await page.locator('[data-pref-del="1"]').click();
+  await toast(page, 'Ошибка записи');
+  await expect(page.locator('[data-pref-row="0"]')).toContainText('Дом 1');
+  await expect(page.locator('[data-pref-row]')).toHaveCount(2);
+});
+
+test('флажки брони и гостя независимы, особую дату можно убрать', async ({ page }) => {
+  await page.route('**/api/stays/fund', async route => {
+    const response = await route.fetch();
+    const fields = ['guest', 'reservation'].map(target => ({ target, kind: 'bool', code: target, title: target }));
+    await route.fulfill({ json: { ...await response.json(), fields } });
+  });
+  await edit(page, 'openReservationForm');
+  await page.locator('[data-rf-field=reservation]').check();
+  await page.locator('#modal [data-close]').click();
+  await edit(page, 'openGuestForm');
+  await expect(page.locator('[data-gf-field=guest]')).not.toBeChecked();
+  await page.locator('#gf-sd-add').click();
+  await page.locator('[data-sd-del]').click();
+  await expect(page.locator('[data-sd-date]')).toHaveCount(0);
+});
+
+test('ошибки поиска, добавления и удаления связи сохраняют карточку гостя', async ({ page }) => {
+  const { rows } = await (await page.request.get('/api/stays/guests/list?limit=2')).json();
+  const [guest, other] = rows;
+  const path = '**/api/stays/guests/' + guest.id;
+  const url = path + '/card';
+  await page.route(url, async route => {
+    const card = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...card, links: [{ id: 88, kind: 'assistant', name: 'Помощник', label: 'ассистент' }] } });
+  });
+  await edit(page, 'openGuestCard', guest.id);
+  await page.route(path, route => fail(route, 'Ошибка профиля'));
+  await page.locator('#gc-edit').click();
+  await toast(page, 'Ошибка профиля');
+  await page.route('**/api/stays/guest-links/88', route => fail(route, 'Ошибка удаления'));
+  await page.locator('[data-link-del="88"]').click();
+  await toast(page, 'Ошибка удаления');
+  await expect(page.locator('#gc-links')).toContainText('Помощник');
+  const input = page.locator('#gc-link-q');
+  const lookup = '**/api/stays/guests?details=1&*';
+  await page.route(lookup, route => fail(route, 'Поиск связей недоступен'), { times: 1 });
+  await input.fill('Поиск');
+  await toast(page, 'Поиск связей недоступен');
+  await page.route(lookup, route => route.fulfill({ json: [{ id: other.id, short: 'Связь' }] }));
+  await input.fill('Связь');
+  await page.locator('[data-link-pick]').click();
+  await page.route(path + '/links', route => fail(route, 'Ошибка добавления'));
+  await page.locator('#gc-link-add').click();
+  await toast(page, 'Ошибка добавления');
+  await expect(page.locator('#gc-link-add')).toBeEnabled();
+  await page.route('**/api/stays/guest-links/88', route => route.fulfill({ json: {} }));
+  await page.route(url, route => fail(route, 'Ошибка обновления'));
+  await page.locator('[data-link-del="88"]').click();
+  await toast(page, 'Ошибка обновления');
+});
