@@ -332,3 +332,126 @@ test('переключение между историей и черновико
   await expect(page.locator('#fund-view')).toHaveValue('current');
   await expect(page.locator('#fund-new-draft')).toBeVisible();
 });
+
+test('после отказа из-за овербукинга удалить версию можно лишь после новой проверки', async ({ page }) => {
+  const state = await openFund(page, false);
+  const url = 'DELETE /versions/2?published=1';
+  const preview = { preview: true, result: {}, diff: {}, overbook_refused: 'Не хватает мест' };
+  state.actions.set(url + '&preview=1', route => route.fulfill({ json: preview }));
+  state.actions.set(url, route => {
+    state.versions.pop();
+    return route.fulfill({ json: { ...preview, preview: false } });
+  });
+  await click(page, '[data-fund-vdel="2"]');
+  await expect(page.locator('#fvd-out')).toContainText('Не хватает мест');
+  await expect(page.locator('[role=dialog] [data-save]')).toBeDisabled();
+  preview.overbook_refused = null;
+  await click(page, '#rf-preview');
+  await expect(page.locator('[role=dialog] [data-save]')).toBeEnabled();
+  await save(page);
+  await notice(page, 'Версия удалена');
+  await expect(page.locator('[data-fund-ver="2"]')).toHaveCount(0);
+  expect(state.writes.map(req => new URL(req.url()).search)).toEqual([
+    '?published=1&preview=1', '?published=1&preview=1', '?published=1',
+  ]);
+});
+
+test('устаревший черновик блокирует обе кнопки публикации и обновляет экран', async ({ page }) => {
+  const state = await openFund(page);
+  state.actions.set('POST /draft/publish?preview=1', route => {
+    state.versions.pop();
+    return route.fulfill({ status: 409, json: {
+      detail: { code: 'stale_fund_draft', message: 'Черновик уже закрыт' },
+    } });
+  });
+  await click(page, '#fund-preview');
+  await expect(page.locator('#fp-out [role=alert]')).toHaveText('Черновик уже закрыт');
+  await expect(page.locator('#fp-check')).toBeDisabled();
+  await expect(page.locator('#fp-publish')).toBeDisabled();
+  await expect(page.locator('#fund-new-draft')).toBeAttached();
+  expect(state.writes).toHaveLength(1);
+});
+
+test('повторная проверка публикации сохраняет перевод брони и выбор поздних версий', async ({ page }) => {
+  const state = await openFund(page);
+  const change = { entity: 'unit', id: 21, name: 'А21', field: 'label', valid_from: '2094-09-01' };
+  const result = {
+    version: { ...state.draft, status: 'published' }, transfers: [], fund_diff: state.diff,
+    affected: { unassigned: [{ reservation_id: 71, text: 'Бронь 71 без объекта' }], category_missing: [] },
+    propagated: [change], kept: [{ ...change, entity: 'category', name: 'C31', reason: 'своя правка' }],
+    skipped: [{ ...change, entity: 'group', name: 'Корпус', reason: 'нет узла' }],
+  };
+  state.actions.set('POST /draft/publish?preview=1', route => {
+    const { transfers, propagate } = route.request().postDataJSON();
+    const affected = transfers.length ? { unassigned: [], category_missing: [] } : result.affected;
+    return route.fulfill({ json: { preview: true, result: { ...result, affected, transfers,
+      propagated: propagate ? result.propagated : [] }, diff: {} } });
+  });
+  state.actions.set('POST /draft/publish', route => {
+    state.versions.pop();
+    return route.fulfill({ json: { preview: false, result: { ...result, transfers: [{ reservation_id: 71 }] }, diff: {} } });
+  });
+  await click(page, '#fund-publish');
+  const out = page.locator('#fp-out');
+  await expect(out).toContainText('оставлено её значение (своя правка)');
+  await expect(out).toContainText('не перенесено: нет узла');
+  await expect(out).toContainText('объект А21 (label) — перенесено');
+  const transfer = page.locator('[data-fp-transfer="71"]');
+  await transfer.locator('..').click();
+  await page.locator('#fp-cat-71').selectOption('32');
+  await page.locator('#fp-propagate').locator('..').click();
+  await expect(out).not.toContainText('объект А21 (label) — перенесено');
+  await expect(transfer).toBeChecked();
+  await expect(page.locator('#fp-cat-71')).toHaveValue('32');
+  await click(page, '#fp-publish');
+  await notice(page, 'переведено броней: 1');
+  const body = { ...target, propagate: false, transfers: [{ reservation_id: 71, category_id: 32 }] };
+  expect(state.writes.map(req => req.postDataJSON())).toEqual([
+    { ...target, propagate: true, transfers: [] }, body, body,
+  ]);
+});
+
+test('замена фонда требует новой проверки после отказа и скачивает предложенную копию', async ({ page }) => {
+  const state = await openFund(page, false);
+  const attempts = [];
+  let previews = 0;
+  state.actions.set('POST /reset?preview=1', route => route.fulfill({
+    json: { ...resetPreview, fingerprint: 'check-' + ++previews },
+  }));
+  state.actions.set('POST /reset', route => {
+    attempts.push(route.request());
+    if (attempts.length === 1) return route.fulfill({ status: 503, json: { detail: 'Копия не создана' } });
+    return route.fulfill({ json: { loaded: { units: 2 }, deleted: { units: 4 }, detached_tasks: 1,
+      backup: 'test-backup.xlsx', backup_url: base + '/backups/test-backup.xlsx' } });
+  });
+  state.actions.set('GET /backups/test-backup.xlsx', route =>
+    route.fulfill({ contentType: file('backup').mimeType, body: 'test backup' }));
+  await selectReset(page);
+  const go = page.locator('#fu-go');
+  const word = page.locator('#fu-word');
+  const check = async () => {
+    await expect(go).toHaveText('Проверить');
+    await go.click();
+    await expect(page.locator('#fu-out')).toContainText('Проверьте состав фонда');
+    await expect(page.locator('#fu-out')).toContainText('потеряют связь');
+    await expect(go).toBeDisabled();
+    await word.fill('ЗАМЕНИТЬ');
+    await expect(go).toBeEnabled();
+  };
+  await check();
+  await go.click();
+  await expect(page.locator('#fu-out')).toContainText('Копия не создана');
+  await check();
+  const [download] = await Promise.all([page.waitForEvent('download'), go.click()]);
+  expect(download.suggestedFilename()).toBe('test-backup.xlsx');
+  await notice(page, 'Фонд заменён: объектов 2');
+  expect(attempts).toHaveLength(2);
+  for (const [index, req] of attempts.entries()) {
+    const form = await new Response(req.postDataBuffer(), { headers: {
+      'content-type': req.headers()['content-type'],
+    } }).formData();
+    expect(form.get('file').name).toBe('first.xlsx');
+    expect(form.get('confirm')).toBe('ЗАМЕНИТЬ');
+    expect(form.get('fingerprint')).toBe('check-' + (index + 1));
+  }
+});
