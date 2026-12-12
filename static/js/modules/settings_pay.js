@@ -33,8 +33,8 @@ export function settingsWhoText(m) {
 }
 function settingsWhenText(m) {
   if (m.date) return dateRu(m.date);
-  if (m.period_start) return `весь период с ${dateRu(m.period_start)}`;
-  return '—';
+  // list_modifiers выбирает только строки с датой в месяце или с началом периода.
+  return `весь период с ${dateRu(m.period_start)}`;
 }
 function settingsLevelOf(f) {
   if (f.emp && !f.group && f.day) return 1;
@@ -50,10 +50,14 @@ async function settingsScreenPay(host) {
   const p = settingsPayload();
   const gd = p?.global_defaults || {};
   const edit = can('settings.edit');
-  let mods = [];
+  let mods;
   try {
     mods = await api(`/api/engine-settings/modifiers?year=${state.year}&month=${state.month}`, { silent: true });
-  } catch { mods = []; }
+  } catch (e) {
+    render(html`<div class="panel" role="alert">Не удалось загрузить правила оплаты. ${e.message}
+      <button class="btn btn-sm" @click=${() => settingsRenderScreen()}>Повторить</button></div>`, mount(host));
+    return;
+  }
   const byMod = name => mods.filter(m => m.name === name);
 
   const shiftMonth = delta => {
@@ -145,7 +149,7 @@ async function settingsScreenPay(host) {
 }
 
 /* ── мастер «что → кому → когда» ── */
-export function settingsWizard(modName) {
+export function settingsWizard(modName, selectedDay) {
   const p = settingsPayload();
   const groups = p?.groups || [];
   const emps = (state.employees || []).slice().sort((a, b) =>
@@ -171,10 +175,10 @@ export function settingsWizard(modName) {
         </select></label>
         <label class="field"><span>Когда</span><select id="wz-when">
           <option value="day">один день</option>
-          <option value="period" selected>весь период (месяц)</option>
+          <option value="period" ?selected=${!selectedDay}>весь период (месяц)</option>
         </select></label>
         <label class="field"><span>Дата / начало периода</span>
-          <input type="date" id="wz-date" .value=${todayISO()}></label>
+          <input type="date" id="wz-date" .value=${selectedDay || todayISO()}></label>
         <label class="field"><span>Комментарий</span><input type="text" id="wz-note"
           placeholder="например: по письму C&B от 12.10"></label>
       </div>
@@ -199,6 +203,7 @@ export function settingsWizard(modName) {
         const who = scope === 'all' ? 'все сотрудники'
           : scope.startsWith('g:') ? `группа «${scope.slice(2)}»`
             : ((emps.find(e => e.id === +scope.slice(2)) || {}).full_name || scope);
+        if (!dateInp.value) { render(html`<span>Укажите дату</span>`, preview); return; }
         const when = whenSel.value === 'day' ? dateInp.value
           : `${dateInp.value.slice(0, 7)}-01`;
         const level = settingsLevelOf({ emp: scope.startsWith('e:'), group: scope.startsWith('g:'),
@@ -219,9 +224,9 @@ export function settingsWizard(modName) {
       m.querySelector('[data-cancel]').onclick = closeModal;
       m.querySelector('[data-save]').onclick = async () => {
         const scope = scopeSel.value;
+        if (!dateInp.value) return toast('Укажите дату', 'warn');
         const day = whenSel.value === 'day' ? dateInp.value : null;
         const periodStart = day ? null : `${dateInp.value.slice(0, 7)}-01`;
-        if (!day && !periodStart) return toast('Укажите дату', 'warn');
         const body = { name: nameSel.value, value: valSel.value, note: noteInp.value.trim(),
           date: day, period_start: periodStart,
           employee_id: scope.startsWith('e:') ? +scope.slice(2) : null,
@@ -237,7 +242,7 @@ export function settingsWizard(modName) {
 }
 
 /* ── «Проверитель»: какое значение подействовало для (сотрудник, день) и почему ── */
-export function settingsResolverModal(modName) {
+export function settingsResolverModal(modName, selectedDay) {
   const emps = (state.employees || []).slice().sort((a, b) =>
     (a.full_name || '').localeCompare(b.full_name || '', 'ru'));
   openModal({
@@ -249,7 +254,7 @@ export function settingsResolverModal(modName) {
           ${emps.map(e => html`<option value=${e.id}>${e.full_name}${e.group ? ` · ${e.group}` : ''}</option>`)}
         </select></label>
         <label class="field" style="margin:0"><span>День</span>
-          <input type="date" id="rs-date" .value=${todayISO()}></label>
+          <input type="date" id="rs-date" .value=${selectedDay || todayISO()}></label>
       </div>
       <div style="margin:12px 0"><button class="btn btn-primary btn-sm" id="rs-go">Проверить</button></div>
       <div id="rs-out"><p class="hint">Выберите сотрудника и дату, чтобы узнать, какие правила действуют в этот день.</p></div>`,
