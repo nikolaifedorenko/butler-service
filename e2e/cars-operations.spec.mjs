@@ -314,3 +314,15 @@ test('возврат без ключа и фото не отправляет л�
   }
   await expect(page.locator('#cars-list')).toContainText('Обслуживание');
 });
+
+test('в справочнике менеджера отключённый кар сохраняет номер и закрепление', async ({ page }) => {
+  const { car } = await park(page, { active: false, assigned_to: 908, assigned_name: 'Иванов' });
+  await page.locator('#cars-locations').click();
+  const row = page.getByRole('row').filter({ hasText: '№' + car.number });
+  await expect(row).toContainText('отключён');
+  await expect(row).toContainText('Иванов');
+  await row.getByRole('button', { name: 'Карточка' }).click();
+  await expect(page.locator('#ce-active')).not.toBeChecked();
+  await page.locator('[role=dialog] [data-cancel]').click();
+  await expect(row).toContainText('отключён');
+});
