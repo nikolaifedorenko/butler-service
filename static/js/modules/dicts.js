@@ -214,14 +214,19 @@ const DP_WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 export async function refreshDoublePay() {
   const host = $('#dp-body');
   if (!host) return;
+  const fresh = loadGenerationFor(host);
   const year = state.dpYear || (state.dpYear = new Date().getFullYear());
   let data;
   try {
     data = await api(`/api/doublepay?year=${year}`, { silent: true });
   } catch (e) {
-    render(html`<div class="empty">Не загрузилось: ${e.message || e}</div>`, mount(host));
+    if (!host.isConnected || !fresh()) return;
+    render(html`<div role="alert" class="empty">Не удалось загрузить календарь за ${year} год. ${e.message || e}
+      <button class="btn btn-sm" @click=${refreshDoublePay}>Повторить</button>
+    </div>`, mount(host));
     return;
   }
+  if (!host.isConnected || !fresh()) return;
   const canWrite = can('settings.doublepay');   // право, а не роль: гранты и группы учитываются
   const scopeShort = { shift: 'сменщики', week5: 'пятидневка', all: 'все' };
   const byMonth = {};
@@ -286,7 +291,7 @@ export async function refreshDoublePay() {
     <div class="dp-head">
       ${periodNav('dp', year, delta => { state.dpYear = year + delta; again(); }, 'год')}
       <span class="badge">${data.days.length} ${plural(data.days.length, 'день', 'дня', 'дней')} в календаре</span>
-      ${!canWrite ? html`<span class="hint" style="margin:0">Править может администратор или менеджер (данные из C&B)</span>` : nothing}
+      ${!canWrite ? html`<span class="hint" style="margin:0">Для изменения календаря нужно право на редактирование дней двойной оплаты</span>` : nothing}
     </div>
 
     ${canWrite ? html`
