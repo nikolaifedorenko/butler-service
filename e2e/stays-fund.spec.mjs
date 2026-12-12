@@ -232,3 +232,103 @@ test('отказ массовой установки флага возвраща
   await expect(page.locator('[data-fund-flag]').first()).toBeDisabled();
   await expect(all).toHaveCount(0);
 });
+
+test('категория сохраняет вес, вид и сопровождение в черновике', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '[data-fund-tab=cats]');
+  await click(page, '#fund-cat-add');
+  await page.locator('#fc-code').fill('V');
+  await page.locator('#fc-title').fill('Вилла');
+  await page.locator('#fc-kind').selectOption('41');
+  await page.locator('#fc-weight').fill('2');
+  await page.locator('#fc-escorted').locator('..').click();
+  const fields = { code: 'V', title: 'Вилла', weight: 2, kind_id: 41, sort_order: 100, escorted: true };
+  await retry(page, state, 'POST /draft/categories', () => save(page), { ...fields, ...target }, () => {
+    state.snapshot.categories.push({ id: 33, ...fields });
+    state.diff.categories.push({ id: 33, kind: 'added', before: {}, after: fields });
+    return { id: 33, rev: ++state.draft.rev };
+  }, 'Категория сохранена');
+  await expect(page.locator('[data-fund-cat="33"]')).toContainText('новая');
+  await click(page, '[data-fund-cat-edit="33"]');
+  await expect(page.locator('#fc-escorted')).toBeChecked();
+  await page.locator('#fc-sort').fill('5');
+  await retry(page, state, 'PUT /draft/categories/33', () => save(page),
+    { ...fields, ...target, rev: 8, sort_order: 5 }, { id: 33, rev: 9 }, 'Категория сохранена');
+});
+
+for (const [entity, id, selector, text] of [
+  ['categories', 32, '[data-fund-cat-retire="32"]', 'Категория выведена'],
+  ['groups', 12, '#fund-node-retire', 'Узел выведен'],
+]) {
+  test('вывод из фонда с проверкой ревизии — ' + text, async ({ page }) => {
+    const state = await openFund(page);
+    await click(page, entity === 'groups' ? '[data-fund-node="12"]' : '[data-fund-tab=cats]');
+    await retry(page, state, 'DELETE /draft/' + entity + '/' + id + '?draft_id=3&rev=7',
+      approve(page, selector), null, () => {
+        state.snapshot[entity] = state.snapshot[entity].filter(row => row.id !== id);
+        return { rev: ++state.draft.rev };
+      }, text);
+    await expect(page.locator(selector)).toHaveCount(0);
+  });
+}
+
+for (const flag of [true, false]) {
+  const type = flag ? 'флага' : 'вида';
+  const path = flag ? '/flags' : '/kinds';
+  const prefix = flag ? 'ff' : 'fk';
+  const id = flag ? 52 : 42;
+  const title = flag ? 'Терраса' : 'Апартаменты';
+  const fields = { title, sort_order: 100, ...(flag ? { color: '#3b6fd8' } : { expanded: false }) };
+  const attr = flag ? 'data-ff-' : 'data-fund-kind-';
+  const button = action => '[' + attr + action + '="' + id + '"]';
+  test('создание, изменение, архив и удаление ' + type + ' без черновика', async ({ page }) => {
+    const state = await openFund(page, false);
+    const list = flag ? state.snapshot.flags : state.snapshot.kinds;
+    const record = { id, ...fields, archived: false };
+    await click(page, flag ? '#fund-flags-dict' : '[data-fund-tab=kinds]');
+    await click(page, flag ? '#ff-add' : '#fund-kind-add');
+    await page.locator('#' + prefix + '-title').fill(title);
+    await retry(page, state, 'POST ' + path, () => save(page), fields, () => {
+      list.push(record);
+      return { id };
+    }, flag ? 'Флаг сохранён' : 'Вид сохранён');
+    await click(page, button('edit'));
+    await expect(page.locator('#' + prefix + '-title')).toHaveValue(title);
+    await page.locator('#' + prefix + '-sort').fill('6');
+    await retry(page, state, 'PUT ' + path + '/' + id, () => save(page), { ...fields, sort_order: 6 }, () => {
+      record.sort_order = 6;
+      return { id };
+    });
+    await retry(page, state, 'PUT ' + path + '/' + id + '/archive', () => click(page, button('arch')),
+      { archived: true }, () => {
+        record.archived = true;
+        return { id };
+      });
+    await expect(page.locator(button('arch'))).toHaveText('Из архива');
+    await retry(page, state, 'DELETE ' + path + '/' + id,
+      flag ? () => click(page, button('del')) : approve(page, button('del')), null, () => {
+        list.splice(list.indexOf(record), 1);
+        return { id };
+      }, flag ? 'Флаг удалён' : 'Вид удалён');
+    await expect(page.locator(button('del'))).toHaveCount(0);
+    await expect(page.locator('#fund-draft-bar')).toHaveCount(0);
+  });
+}
+
+test('переключение между историей и черновиком не меняет адрес удаления', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '[data-fund-open="2"]');
+  await expect(page.locator('#fund-view')).toHaveValue('v:2');
+  await click(page, '#fund-draft-open');
+  await expect(page.locator('#fund-view')).toHaveValue('draft');
+  await page.locator('#fund-view').selectOption('v:1');
+  await expect(page.locator('#fund-draft-open')).toBeVisible();
+  await click(page, '[data-fund-open="3"]');
+  await expect(page.locator('#fund-view')).toHaveValue('draft');
+  await retry(page, state, 'DELETE /versions/3?rev=7', approve(page, '[data-fund-vdel="3"]'), null, () => {
+    state.versions.pop();
+    return { ok: true };
+  }, 'Черновик удалён');
+  await expect(page.locator('#fund-view')).toHaveValue('current');
+  await expect(page.locator('#fund-new-draft')).toBeVisible();
+});
