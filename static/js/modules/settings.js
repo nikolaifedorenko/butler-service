@@ -454,6 +454,13 @@ function settingsDiff(base, draft) {
         push('Коды Табеля', `«${c}» · ${labels[f]}: ${a[f] ? 'Да' : 'Нет'} → ${b[f] ? 'Да' : 'Нет'}`);
       }
     });
+    for (const [key, label] of [['punch_in', 'отметка прихода'], ['punch_out', 'отметка ухода']]) {
+      const before = a[key] !== false, after = b[key] !== false;
+      if (before !== after) push('Коды Табеля', `«${c}» · ${label}: ${before ? 'Да' : 'Нет'} → ${after ? 'Да' : 'Нет'}`);
+    }
+    if ((a.doc_type || '') !== (b.doc_type || '')) {
+      push('Коды Табеля', `«${c}» · заявление: ${a.doc_type || '—'} → ${b.doc_type || '—'}`);
+    }
     if ((a.title || '') !== (b.title || '')) push('Коды Табеля', `«${c}» · название: ${a.title || '—'} → ${b.title || '—'}`);
     if ((a.color || '') !== (b.color || '')) push('Коды Табеля', `«${c}» · цвет: ${a.color || '—'} → ${b.color || '—'}`);
   });
@@ -501,11 +508,8 @@ export function settingsDiffModal(base, draft, title) {
 export function settingsAppliesFrom(validFrom, granularity) {
   const d = new Date(`${validFrom}T12:00:00`);
   if (Number.isNaN(d.getTime())) return null;
-  if (granularity === 'half_month') {
-    if (d.getDate() <= 15) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-16`;
-  }
   if (d.getDate() === 1) return validFrom;
+  if (granularity === 'half_month' && d.getDate() <= 16) return validFrom.slice(0, 8) + '16';
   const n = new Date(d.getFullYear(), d.getMonth() + 1, 1);
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-01`;
 }
