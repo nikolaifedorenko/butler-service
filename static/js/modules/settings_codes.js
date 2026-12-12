@@ -30,7 +30,7 @@ const SETTINGS_CODE_FLAGS = [
 async function settingsScreenCodes(host, requestedTab) {
   const tab = settingsUI.codesTab = requestedTab || settingsUI.codesTab || 'codes';
   await settingsEngine();
-  if (!state.docKinds) {
+  if (!state.docKinds.length) {
     /* виды заявлений — для «Заявление по назначению кода» в карточке кода */
     try {
       const di = await api('/api/docs/kinds', { silent: true });
@@ -164,7 +164,7 @@ export function settingsCodeModal(code) {
         <label class="field"><span>Заявление по назначению кода (шаблон)</span>
           <select id="nc-doc">
             <option value="">— не печатать —</option>
-            ${docKinds.filter(k => k.active !== false).map(k => html`<option value=${k.code} ?selected=${row?.doc_type === k.code}>${k.name}</option>`)}
+            ${docKinds.filter(k => k.active !== false || k.code === row?.doc_type).map(k => html`<option value=${k.code} ?selected=${row?.doc_type === k.code}>${k.name}${k.active === false ? ' (скрыт)' : ''}</option>`)}
             ${row?.doc_type && !docKinds.some(k => k.code === row.doc_type)
               ? html`<option value=${row.doc_type} selected>${row.doc_type} (вид удалён — выберите другой)</option>` : nothing}
           </select>

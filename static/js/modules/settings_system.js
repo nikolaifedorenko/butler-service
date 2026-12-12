@@ -4,7 +4,7 @@
 'use strict';
 
 import { can, registerModule } from '../app.js';
-import { $, api, closeModal, dateRu, openModal, toast } from '../core.js';
+import { $, api, closeModal, dateRu, loadGenerationFor, openModal, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { renderEngineSettings } from './engine_settings.js';
 import { settingsPayloadModal, settingsVersionsModal } from './settings_overview.js';
@@ -26,15 +26,18 @@ async function settingsScreenSystem(host) {
   const stamp = ts => (ts || '').replace('T', ' ').slice(0, 16);
 
   const rollback = async v => {
+    const fresh = loadGenerationFor(host);
+    const current = () => fresh() && host.isConnected && !host.closest('.view:not(.active)');
     if (v.id === engine?.active?.id) return toast('Эта версия и так действует', 'warn');
     try {
       const r = await api(`/api/engine-settings?version_id=${v.id}`, { silent: true });
+      if (!current()) return;
       settingsUI.draft = JSON.parse(JSON.stringify(r.active.payload));
       settingsUI.screen = 'calc';
       await settingsRenderScreen();
       settingsUpdateDraftBars();
       toast(`Настройки от ${dateRu(v.valid_from)} загружены в черновик. Проверьте изменения и опубликуйте.`, 'ok');
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { if (current()) toast(e.message, 'err'); }
   };
 
   render(html`
