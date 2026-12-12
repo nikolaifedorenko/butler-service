@@ -1,16 +1,13 @@
 import { expect, test } from './fixtures.mjs';
 import { login } from './helpers.mjs';
 
-test.beforeEach(async ({ page }) => {
-  await login(page, 'admin');
-});
-
 const toast = (page, text) => expect(page.locator('#toast-host')).toContainText(text);
 const fail = (route, detail) => route.fulfill({ status: 422, json: { detail } });
 
 const block = { id: 83, title: 'Группа', start: '2027-01-01', end: '2027-01-04', nights: 3, top: [], version: 5 };
 const list = '**/api/stays/blocks?*';
-async function open(page) {
+async function open(page, user = 'admin') {
+  await login(page, user);
   await page.evaluate(() => window.navigate('stays'));
   await page.locator('#view-stays [data-stab=blocks]').click();
 }
@@ -90,4 +87,27 @@ test('сетка предупреждает о выходе за даты и о�
   await page.locator('#bg-fill-to').fill('2001-01-02');
   await page.locator('#bg-fill').click();
   await toast(page, 'Ночи вне блока');
+});
+
+test('просмотр блока без редактирования не показывает команды записи', async ({ page }) => {
+  await page.route(list, r => r.fulfill({ json: { rows: [block], total: 1 } }));
+  await page.route('**/api/stays/blocks/83', r => r.fulfill({ json: block }));
+  await open(page, 'sluzhba');
+  await page.locator('[data-bl-row="83"]').press('Space');
+  await expect(page.locator('#bg-title')).toBeDisabled();
+  await expect(page.locator('#bg-delete, #modal [data-save]')).toHaveCount(0);
+  await page.locator('#modal [data-close]').click();
+  await expect(page.locator('#bg-title')).toHaveCount(0);
+});
+
+test('правка после предпросмотра удаления возвращает карточку к сохранению', async ({ page }) => {
+  await page.route(list, r => r.fulfill({ json: { rows: [block], total: 1 } }));
+  await page.route('**/api/stays/blocks/83', r => r.fulfill({ json: block }));
+  await page.route('**/api/stays/blocks/83?*', r => r.fulfill({ json: { diff: {} } }));
+  await open(page);
+  await page.locator('[data-bl-row="83"]').click();
+  await page.locator('#bg-delete').click();
+  await expect(page.locator('#modal [data-save]')).toHaveText('Удалить');
+  await page.locator('#bg-title').fill('Новая группа');
+  await expect(page.locator('#modal [data-save]')).toHaveText('Сохранить');
 });
