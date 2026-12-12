@@ -379,7 +379,7 @@ test('календарь без права записи показывает д�
     await route.fulfill({ response, json: { ...me, permissions: me.permissions.filter(p => p !== 'settings.doublepay') } });
   });
   await page.route(calendarUrl, route => route.fulfill({ json: { ...calendar,
-    days: [{ id: 10, day: 3, month: 2, weekday: 'сб', is_weekend: true, scope: 'all', scope_title: 'Все' },
+    days: [{ id: 10, day: 3, month: 2, weekday: 'сб', is_weekend: true, scope: 'special', scope_title: 'Особые' },
       { id: 11, day: 1, month: 1, weekday: 'пт', scope: 'week5', scope_title: 'Пятидневка' }],
     vip: [{ id: 20, employee_name: 'Иванов', start_date: '2027-01-01', end_date: '2027-01-01', days: 1 }],
   } }));
@@ -388,15 +388,20 @@ test('календарь без права записи показывает д�
   await open(page, 'calendar');
   await expect(page.locator('.dp-chip').first()).toContainText('01.01');
   await expect(page.locator('.dp-chip.we')).toContainText('03.02');
+  await expect(page.locator('.dp-chip.we')).toContainText('special');
   await expect(page.locator('#dp-body')).toContainText('Иванов');
   await expect(page.locator('#dp-add, #vip-add, [data-day-del], [data-vip-del]')).toHaveCount(0);
 });
 
 test('при истечении сессии загрузка бланка возвращает к входу', async ({ page }) => {
-  await page.route('**/api/docs/kinds', route => route.fulfill({ json: { kinds: [{ ...kind, builtin: true }] } }));
+  await page.route('**/api/docs/kinds', route => route.fulfill({ json: { kinds: [{ ...kind, builtin: true,
+    template: { uploaded: true, filename: null, placeholders: [] } }] } }));
   await open(page, 'docs');
   await click(page, '[data-kind="71"]');
   await expect(dialog(page)).toContainText('встроенный вид');
+  await expect(dialog(page)).not.toContainText('null');
+  await page.route('**/api/auth/context', route => route.fulfill({ status: 401, json: {} }));
+  await page.route('**/api/auth/me', route => route.fulfill({ status: 401, json: {} }));
   await page.route('**/api/docs/templates?type=leave', route => route.fulfill({ status: 401, json: {} }));
   await page.locator('#k-file').setInputFiles({ name: 'expired.docx', mimeType: 'application/octet-stream',
     buffer: Buffer.from('fixture') });

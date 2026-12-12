@@ -71,7 +71,6 @@ export async function renderDicts() {
 }
 
 function renameDictModal(url, item) {
-  if (!item) return;
   openModal({
     title: 'Переименовать',
     body: html`<label class="field"><span>Название</span><input type="text" id="dict-name" .value=${item.name}></label>
@@ -117,7 +116,7 @@ export function openKindModal(kind) {
       ${kind ? html`<div class="rule-row" style="margin-top:10px;align-items:flex-start">
         <div><div class="lbl">Фирменный бланк компании (.docx)</div>
           <div class="desc">${kind.template?.uploaded
-            ? `загружен: ${kind.template.filename || ''} · найдено плейсхолдеров: ${(kind.template?.placeholders || []).length}`
+            ? `загружен: ${kind.template.filename || ''} · найдено плейсхолдеров: ${kind.template.placeholders.length}`
             : 'не загружен — документ печатается текстом выше; бланк перекрывает текст и сохраняет шрифты, логотип и колонтитулы Word'}</div></div>
         <div class="rule-input" style="gap:6px;display:flex">
           <button class="btn btn-sm" id="k-sample" type="button">Пример .docx</button>
@@ -127,7 +126,7 @@ export function openKindModal(kind) {
         </div></div>`
         : html`<p class="hint">После создания вида можно загрузить фирменный бланк .docx — он перекроет текст, сохранив оформление Word.</p>`}
       <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Доступные плейсхолдеры</summary>
-        <table class="data" style="margin-top:8px">${Object.entries(state.docPlaceholders || {}).map(([k, v]) =>
+        <table class="data" style="margin-top:8px">${Object.entries(state.docPlaceholders).map(([k, v]) =>
           html`<tr><td><code>{${k}}</code></td><td>${v}</td></tr>`)}</table></details>`,
     footer: html`${isNew ? nothing : html`<button class="btn btn-danger" data-del>Удалить вид</button>`}
              <div style="flex:1"></div>
@@ -215,13 +214,13 @@ export async function refreshDoublePay() {
   const host = $('#dp-body');
   if (!host) return;
   const fresh = loadGenerationFor(host);
-  const year = state.dpYear || (state.dpYear = new Date().getFullYear());
+  const year = state.dpYear;
   let data;
   try {
     data = await api(`/api/doublepay?year=${year}`, { silent: true });
   } catch (e) {
     if (!host.isConnected || !fresh()) return;
-    render(html`<div role="alert" class="empty">Не удалось загрузить календарь за ${year} год. ${e.message || e}
+    render(html`<div role="alert" class="empty">Не удалось загрузить календарь за ${year} год. ${e.message}
       <button class="btn btn-sm" @click=${refreshDoublePay}>Повторить</button>
     </div>`, mount(host));
     return;
@@ -328,7 +327,7 @@ export async function refreshDoublePay() {
     ${canWrite ? html`
     <div class="dp-form">
       <label class="field"><span>Сотрудник</span><select id="vip-emp">
-        ${(state.employees || []).map(e => html`<option value=${e.id}>${e.full_name}</option>`)}
+        ${state.employees.map(e => html`<option value=${e.id}>${e.full_name}</option>`)}
       </select></label>
       <label class="field"><span>С</span><input type="date" id="vip-start"></label>
       <label class="field"><span>По</span><input type="date" id="vip-end"></label>
@@ -349,13 +348,13 @@ export async function refreshDoublePay() {
 export async function shiftModal(st) {
   /* «Код в табеле» — выбор из справочника CFG-DAY-CODES (T1); если словарь ещё не
      загружен, добираем его, иначе редактор предложит только «не задан». */
-  if (!(state.tabelCodes || []).length) {
+  if (!state.tabelCodes.length) {
     try {
-      state.tabelCodes = (await api('/api/shift-types/tabel-codes', { silent: true })).codes || [];
-    } catch { state.tabelCodes = state.tabelCodes || []; }
+      state.tabelCodes = (await api('/api/shift-types/tabel-codes', { silent: true })).codes;
+    } catch { /* сохраняем текущий справочник до следующей загрузки */ }
   }
   const isNew = !st;
-  const kinds = (state.docKinds || []).filter(k => k.active !== false || k.code === st?.doc_type);
+  const kinds = state.docKinds.filter(k => k.active !== false || k.code === st?.doc_type);
   const chk = (id, on, label) => html`<label style="display:flex;gap:9px;align-items:center;font-size:13.5px;color:var(--muted)">
     <input type="checkbox" id=${id} .checked=${on} style="width:17px;height:17px;accent-color:var(--primary)"> ${label}</label>`;
   openModal({
@@ -374,7 +373,7 @@ export async function shiftModal(st) {
         <label class="field" id="sh-doc-wrap"><span>Заявление (печать из ячейки графика)</span><select id="sh-doc">
           <option value="">— не печатать —</option>
           ${kinds.map(k => html`<option value=${k.code} ?selected=${st?.doc_type === k.code}>${k.name}${k.active === false ? ' (скрыт)' : ''}</option>`)}
-          ${st?.doc_type && !(state.docKinds || []).some(k => k.code === st.doc_type)
+          ${st?.doc_type && !state.docKinds.some(k => k.code === st.doc_type)
             ? html`<option value=${st.doc_type} selected>${st.doc_type} (вид удалён — выберите другой)</option>` : nothing}
         </select></label>
         <label class="field"><span>Цвет</span><input type="color" id="sh-color" .value=${st?.color || '#34a862'} style="height:44px;padding:4px"></label>
