@@ -12,9 +12,10 @@ const service = { id: 41, name: 'Инженеры', active: true, sort_order: 10
 async function openDict(page, { canEdit = true, empty = false } = {}) {
   await login(page, 'admin');
   const zones = empty ? [] : [zone, { ...zone, id: 12, name: 'Парк', areas_total: 1, items_total: 0 }];
-  const areas = empty ? [] : [area, { ...area, id: 22, name: 'Вилла 2' },
+  const areas = empty ? [] : [structuredClone(area), { ...area, id: 22, name: 'Вилла 2' },
     { ...area, id: 23, name: 'Ворота', zone_id: 12, zone_name: 'Парк', category: 'Парк' }];
   const services = empty ? [] : [service];
+  const template = { ...item };
   await page.route('**/api/night/**', route => {
     const req = route.request();
     const path = new URL(req.url()).pathname.slice('/api/night/'.length);
@@ -24,19 +25,22 @@ async function openDict(page, { canEdit = true, empty = false } = {}) {
     if (path === 'services') return route.fulfill({ json: { services, can_edit: canEdit } });
     for (const z of zones) {
       if (path === 'zones/' + z.id + '/items') return route.fulfill({ json: {
-        zone: z, items: z.id === 11 ? [item] : [], areas: areas.filter(a => a.zone_id === z.id),
+        zone: z, items: z.id === 11 ? [template] : [], areas: areas.filter(a => a.zone_id === z.id),
       } });
     }
     for (const a of areas) {
       if (path === 'areas/' + a.id + '/checklist') return route.fulfill({ json: {
-        area: a, own_items: a.items, effective: a.zone_id === 11 ? [item, own] : [own],
-        zone_items: a.zone_id === 11 ? [{ ...item, effective_text: item.text, in_checklist: true }] : [],
+        area: a, own_items: a.items.filter(i => i.active),
+        effective: a.zone_id === 11 && template.active ? [template, own] : [own],
+        zone_items: a.zone_id === 11 && template.active
+          ? [{ ...template, effective_text: template.text, in_checklist: true }] : [],
       } });
     }
     return route.continue();
   });
   await page.goto('/#/settings/night');
   await expect(page.locator('#da-zone')).toBeVisible();
+  return { areas, template, services };
 }
 
 const click = (page, selector) => page.locator(selector).click();
@@ -98,7 +102,7 @@ async function retry(page, method, path, submit, expected, response, success) {
     attempts.push(route.request());
     return attempts.length === 1
       ? route.fulfill({ status: 409, json: { detail: message } })
-      : route.fulfill({ json: response });
+      : route.fulfill({ json: typeof response === 'function' ? response() : response });
   };
   await page.route(url, handle);
   await submit();
@@ -187,10 +191,15 @@ test('шаблон зоны принимает новый пункт со слу
 });
 
 test('отключение пункта зоны сохраняет формулировку, удаление показывает число изменений', async ({ page }) => {
-  await openDict(page);
+  const { template } = await openDict(page);
   await click(page, '[data-dtab="items"]');
   await retry(page, 'PUT', 'zone-items/31', () => click(page, '[data-zitoggle="31"]'),
-    { text: item.text, service_id: null, sort_order: 10, active: false }, { removed_from_open: 0 });
+    { text: item.text, service_id: null, sort_order: 10, active: false }, () => {
+      template.active = false;
+      return { removed_from_open: 0 };
+    });
+  await expect(page.locator('[data-zitoggle="31"]')).toHaveText('Включить');
+  await expect(page.locator('[data-ov="31"]')).toHaveCount(0);
   await retry(page, 'DELETE', 'zone-items/31', confirm(page, '[data-zidel="31"]'), null,
     { removed_from_open: 2 }, 'убрано из смен: 2');
 });
@@ -238,10 +247,14 @@ test('свой пункт объекта допускает отмену пра�
 });
 
 test('отключение своего пункта передаёт исходный текст и порядок', async ({ page }) => {
-  await openDict(page);
+  const { areas } = await openDict(page);
   await click(page, '[data-aitems="21"]');
   await retry(page, 'PUT', 'items/32', () => click(page, '[data-it-toggle="32"]'),
-    { text: own.text, service_id: null, sort_order: 10, active: false }, { ok: true });
+    { text: own.text, service_id: null, sort_order: 10, active: false }, () => {
+      areas[0].items[0].active = false;
+      return { ok: true };
+    });
+  await expect(page.locator('[data-it-toggle="32"]')).toHaveText('Включить');
 });
 
 test('после отказа можно заново открыть свои пункты и повторить удаление', async ({ page }) => {
@@ -331,4 +344,55 @@ test('из общего списка объектов открывается ч�
   await click(page, '[data-dtab="items"]');
   await expect(page.locator('#di-zone')).toHaveValue('11');
   await expect(page.locator('#di-area')).toHaveValue('21');
+});
+
+test('в режиме просмотра видны готовность служб и индивидуальные исключения без правки', async ({ page }) => {
+  const { services } = await openDict(page, { canEdit: false });
+  services.push(
+    { ...service, id: 42, name: 'Уборка', use_email: true, ready_email: true, email_to: 'clean@example.org',
+      note: 'Дежурные', use_telegram: false, chat_ids: [] },
+    { ...service, id: 43, name: 'Ремонт', active: false, use_email: true, ready_email: false,
+      ready: false, ready_telegram: false, chat_ids: [] },
+  );
+  await click(page, '[data-dtab="services"]');
+  await expect(host(page)).toContainText('ящик: clean@example.org');
+  await expect(host(page)).toContainText('чат (не закреплён) + письмо (нет ящика)');
+  await expect(host(page)).toContainText('не готова к отправке');
+  await expect(host(page).locator('button')).toHaveCount(0);
+  await page.route('**/api/night/areas/21/checklist', route => route.fulfill({ json: {
+    area, own_items: [], effective: [], zone_items: [{ ...item, disabled: true, in_checklist: false }],
+  } }));
+  await click(page, '[data-dtab="items"]');
+  await expect(host(page)).toContainText('не проверяется');
+  await expect(host(page)).toContainText('итоговый чек-лист объекта: 0');
+  await expect(page.locator('#di-add, [data-ov], [data-ziedit]')).toHaveCount(0);
+});
+
+test('в зоне без объектов доступен шаблон, но нет индивидуальных правок', async ({ page }) => {
+  const { areas, template } = await openDict(page);
+  areas.length = 0;
+  Object.assign(template, { service_id: service.id, service_name: service.name });
+  await click(page, '[data-dtab="items"]');
+  await expect(host(page)).toContainText('В зоне нет объектов');
+  await expect(host(page)).toContainText(service.name);
+  await expect(page.locator('#di-area')).toHaveCount(0);
+  await click(page, '[data-ziedit="31"]');
+  await expect(page.locator('#zi-service')).toHaveValue('41');
+});
+
+test('форма показывает индивидуальную формулировку и службу поверх шаблона', async ({ page }) => {
+  const { template } = await openDict(page);
+  Object.assign(template, { overrides: 1, service_name: 'Охрана', service_id: 42 });
+  await page.route('**/api/night/areas/21/checklist', route => route.fulfill({ json: {
+    area, own_items: [], effective: [{ ...item, text: 'Свет у входа' }],
+    zone_items: [{ ...template, in_checklist: true, override_text: 'Свет у входа', effective_text: 'Свет у входа',
+      override_service_id: service.id, effective_service_name: service.name }],
+  } }));
+  await click(page, '[data-acheck="21"]');
+  await expect(host(page)).toContainText('своя формулировка');
+  await expect(host(page)).toContainText('своя служба');
+  await expect(host(page)).toContainText('в шаблоне зоны: Освещение · Охрана');
+  await click(page, '[data-ov="31"]');
+  await expect(page.locator('#ov-text')).toHaveValue('Свет у входа');
+  await expect(page.locator('#ov-service')).toHaveValue('41');
 });
