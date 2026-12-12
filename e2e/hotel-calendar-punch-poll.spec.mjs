@@ -28,6 +28,11 @@ test('График и календарь правил открываются н�
     await page.evaluate(() => window.navigate('schedule'));
     await expect(page.locator('#view-schedule #m-label')).toHaveText('декабрь 2026');
 
+    await page.locator('#m-next').click();
+    await expect(page.locator('#m-label')).toHaveText('январь 2027');
+    await page.locator('#m-today').click();
+    await expect(page.locator('#m-label')).toHaveText('декабрь 2026');
+
     await page.evaluate(() => window.navigate('settings'));
     await page.locator('#st-nav [data-st="calendar"]').click();
     await expect(page.locator('#view-settings #cl-label')).toHaveText('декабрь 2026');

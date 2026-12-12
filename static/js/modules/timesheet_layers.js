@@ -6,7 +6,7 @@
 import { can, navigate } from '../app.js';
 import {
   $, $$, api, closeModal, confirmDialog, cssColor, dateRu, downloadBlob, esc, hours, loadGeneration, MONTHS, MONTHS_GEN, openModal,
-  plural, scrollBehavior, state, toast, WD, withAlpha,
+  plural, scrollBehavior, state, toast, todayISO, WD, withAlpha,
 } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { loadTabel } from './tabel.js';
@@ -70,7 +70,9 @@ function layerTemplate() {
     <div class="spacer"></div>
     ${periodNav('m', `${MONTHS[state.month - 1]} ${state.year}`, shiftMonth)}
     <button class="btn btn-sm" id="m-today" @click=${() => {
-      const d = new Date(); state.year = d.getFullYear(); state.month = d.getMonth() + 1; loadSchedule();
+      const [year, month] = todayISO().split('-').map(Number);
+      state.year = year; state.month = month;
+      loadSchedule();
     }}>Сегодня</button>
   </div>
   ${ro ? html`<div class="ro-banner">Режим «только просмотр»: виден план смен без отметок,
@@ -399,7 +401,7 @@ function printGrid() {
 export function openRangeModal(mode = 'tabel') {
   const fromSchedule = mode === 'schedule';
   const first = `${state.year}-${String(state.month).padStart(2, '0')}-01`;
-  const rows = (state.grid?.rows || state.tabel?.rows || []);
+  const rows = (fromSchedule ? state.grid : state.tabel)?.rows || [];
   const people = rows.length ? rows.map(r => r.employee)
     : (state.employees || []).map(e => ({ id: e.id, full_name: e.full_name, position: e.position }));
   /* Справочники независимы. «За счёт часов» — системный вид словаря
@@ -695,8 +697,8 @@ function openCellModal(empId, dateISO) {
          это типичный «выходной за часы» (EX-29). */
       const absShift = m.querySelector('#cell-abs-shift');
       if (absShift) absShift.onclick = () => {
+        // Кнопка создаётся только для непустого списка смен этой ячейки.
         const sh = shifts[0];
-        if (!sh) return toast('В этот день нет смены — задайте время вручную', 'warn');
         const untilNext = sh.end_hm <= sh.start_hm;
         $('#cell-abs-from', m).value = sh.start_hm;
         $('#cell-abs-until', m).value = sh.end_hm;
