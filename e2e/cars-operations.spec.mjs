@@ -5,11 +5,14 @@ import { login } from './helpers.mjs';
 // Записи остаются в браузере, включая повторные запросы после отказа.
 async function park(page, changes = {}) {
   await login(page, 'admin');
-  const data = await (await page.request.get('/api/cars')).json();
+  const response = await page.request.get('/api/cars');
+  await expect(response).toBeOK();
+  const data = await response.json();
   const car = data.cars.find(item => item.status === 'free');
+  expect(car, 'В демо-парке нужен свободный кар').toBeDefined();
   Object.assign(car, { location: 'Север', has_key: true, ...changes });
   const cars = [car];
-  const locations = [{ id: 901, name: 'Север', active: true }];
+  const locations = [{ id: 901, name: 'Север', active: true, builtin: false, sort_order: 1 }];
   await page.route('**/api/cars**', route => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -35,7 +38,7 @@ const toast = (page, text) => expect(page.locator('#toast-host')).toContainText(
 
 async function retry(page, path, method, submit, update, message) {
   const attempts = [];
-  const error = 'Операция отклонена ' + message;
+  const error = 'Отказ при проверке «' + message + '»';
   const handler = async route => {
     if (route.request().method() === 'GET') return route.fallback();
     attempts.push(route.request());
@@ -45,10 +48,10 @@ async function retry(page, path, method, submit, update, message) {
   };
   await page.route('**' + path, handler);
   await submit();
-  await toast(page, error);
+  await expect(page.locator('.toast.err').filter({ hasText: error }).last()).toBeVisible();
   await submit();
   await expect.poll(() => attempts.length).toBe(2);
-  await expect(page.locator('.toast.ok')).toContainText([message]);
+  await expect(page.locator('.toast.ok').filter({ hasText: message }).last()).toBeVisible();
   await page.unroute('**' + path, handler);
   expect(attempts.map(r => r.method())).toEqual([method, method]);
   return attempts;
@@ -115,9 +118,7 @@ test('возврат от имени держателя сохраняет фо�
   const requests = await retry(page, path + '/return', 'POST', () => ok(page).click(),
     () => Object.assign(car, { status: 'free', status_title: 'Свободен', holder_name: null }), 'возвращён');
   for (const request of requests) {
-    const form = await new Response(request.postDataBuffer(), { headers: {
-      'content-type': request.headers()['content-type'],
-    } }).formData();
+    const form = await returnForm(request);
     expect(Object.fromEntries(form)).toMatchObject({
       by_name: 'Петров', location: 'Север', charge: 'half', key_returned: 'true', comment: 'На стоянке',
     });
@@ -171,7 +172,7 @@ test('место стоянки можно переименовать, откл�
   const add = page.locator('[data-loc-add]');
   await add.click();
   await toast(page, 'Введите название места');
-  const location = { id: 902, name: 'Юг', active: true };
+  const location = { id: 902, name: 'Юг', active: true, builtin: false, sort_order: 2 };
   await page.locator('#loc-new').fill(' Юг ');
   const created = await retry(page, '/api/cars/locations', 'POST', () => add.click(),
     () => locations.push(location), 'Место добавлено');
@@ -279,6 +280,7 @@ test('справочник без права управления показыв
     await route.fulfill({ response, json: { ...await response.json(), can_manage: false, can_edit_park: false } });
   });
   await page.locator('#cars-locations').click();
+  await expect(page.locator('#cd-to-cars')).toBeVisible();
   await page.reload();
   await expect(page.getByText('Парк пуст', { exact: true })).toBeVisible();
   await expect(page.getByText('Мест пока нет', { exact: true })).toBeVisible();
@@ -287,6 +289,12 @@ test('справочник без права управления показыв
   await page.locator('#cd-to-cars').click();
   await expect(page.locator('#cars-list')).toContainText('Парк пока пуст');
 });
+
+async function returnForm(request) {
+  const type = request.headers()['content-type'];
+  expect(type).toMatch(/^multipart\/form-data; boundary=/);
+  return new Response(request.postDataBuffer(), { headers: { 'content-type': type } }).formData();
+}
 
 test('возврат без ключа и фото не отправляет лишних полей', async ({ page }) => {
   const { car, path } = await park(page, {
@@ -298,9 +306,7 @@ test('возврат без ключа и фото не отправляет л�
   const requests = await retry(page, path + '/return', 'POST', () => ok(page).click(),
     () => Object.assign(car, { status: 'maintenance', status_title: 'Обслуживание', holder_name: null }), 'возвращён');
   for (const req of requests) {
-    const form = await new Response(req.postDataBuffer(), { headers: {
-      'content-type': req.headers()['content-type'],
-    } }).formData();
+    const form = await returnForm(req);
     for (const name of ['key_returned', 'file', 'by_name', 'by_employee_id']) expect(form.has(name)).toBe(false);
     expect(Object.fromEntries(form)).toMatchObject({
       condition: 'bad', on_charge: 'true', clean: 'false', canopy: 'false', trash: 'true',
