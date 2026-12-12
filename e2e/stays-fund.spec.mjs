@@ -455,3 +455,104 @@ test('замена фонда требует новой проверки пос�
     expect(form.get('fingerprint')).toBe('check-' + (index + 1));
   }
 });
+
+test('дата черновика меняется из режима просмотра действующей версии', async ({ page }) => {
+  const state = await openFund(page);
+  await page.locator('#fund-view').selectOption('current');
+  await expect(page.locator('#fund-draft-open')).toBeVisible();
+  await click(page, '#fund-draft-date');
+  await page.locator('#fd-date').fill('2094-06-01');
+  await retry(page, state, 'PATCH /draft', () => save(page),
+    { ...target, valid_from: '2094-06-01' }, () => {
+      state.draft.valid_from = '2094-06-01';
+      return { rev: ++state.draft.rev, valid_from: state.draft.valid_from };
+    }, 'Дата черновика изменена');
+  await expect(page.locator('#fund-draft-bar')).toContainText('01.06.2094');
+  await expect(page.locator('#fund-view')).toHaveValue('current');
+});
+
+test('узел создаётся внутри выбранного корпуса и отображается в разнице', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '[data-fund-node="11"]');
+  await expect(page.locator('#fund-node-edit')).toBeVisible();
+  await click(page, '#fund-node-add');
+  await expect(page.locator('#fg-parent')).toHaveValue('11');
+  await page.locator('#fg-title').fill('Крыло');
+  const fields = { title: 'Крыло', parent_id: 11, sort_order: 100, escorted: false };
+  await retry(page, state, 'POST /draft/groups', () => save(page), { ...target, ...fields }, () => {
+    state.snapshot.groups.push({ id: 13, path: [11, 13], ...fields });
+    state.diff.groups.push({ id: 13, kind: 'added', before: {}, after: fields });
+    return { id: 13, rev: ++state.draft.rev };
+  }, 'Узел сохранён');
+  await expect(page.locator('[data-fund-node="13"]')).toContainText('Крыло');
+  await expect(page.locator('#fund-draft-bar')).toContainText('Узел Крыло — новый');
+});
+
+test('перетаскивание узла в другой корпус не оставляет подсветку', async ({ page }) => {
+  const state = await openFund(page);
+  state.actions.set('PUT /draft/groups/12', route => {
+    Object.assign(state.snapshot.groups[1], { parent_id: 11, path: [11, 12], sort_order: 10 });
+    return route.fulfill({ json: { id: 12, rev: ++state.draft.rev } });
+  });
+  const from = page.locator('[data-fund-node="12"]');
+  const to = page.locator('[data-fund-node="11"]');
+  await from.dragTo(to);
+  await notice(page, 'Дерево изменено');
+  expect(state.writes.map(r => r.postDataJSON())).toEqual([
+    { ...target, title: 'Корпус 12', parent_id: 11, sort_order: 10 },
+  ]);
+  await expect(page.locator('.fund-tree .drop')).toHaveCount(0);
+  await expect(from).toHaveCSS('padding-left', '22px');
+});
+
+test('ошибка режима эксплуатации не скрывает начальную загрузку', async ({ page }) => {
+  const state = await openFund(page, false);
+  const prod = page.locator('#fund-in-prod');
+  await retry(page, state, 'PUT /in-production', async () => {
+    await expect(prod).not.toBeChecked();
+    await prod.locator('..').click();
+    await confirm(page);
+  }, { value: true }, () => {
+    state.production = true;
+    return { in_production: true };
+  }, 'Шахматка в эксплуатации');
+  await expect(prod).toBeChecked();
+  await click(page, '#fund-upload');
+  await expect(page.locator('#fu-mode option')).toHaveCount(1);
+  await expect(page.locator('#fu-mode')).toHaveValue('draft');
+});
+
+test('индивидуальный флаг меняет только выбранный объект', async ({ page }) => {
+  const state = await openFund(page);
+  await click(page, '[data-fund-tab=flags]');
+  const cb = page.locator('[data-fund-flag="51"][data-unit="21"]');
+  await retry(page, state, 'PUT /draft/flags', async () => {
+    await expect(cb).not.toBeChecked();
+    await cb.click();
+  }, { ...target, unit_ids: [21], flag_id: 51, value: true }, () => {
+    state.snapshot.units[0].flags = [51];
+    state.diff.flags.push({ id: 21, kind: 'changed', before: { flags: [] }, after: { flags: [51] } });
+    return { rev: ++state.draft.rev };
+  });
+  await expect(page.locator('#fund-draft-bar')).toContainText('Флаги объекта А21: +Балкон');
+  await expect(page.locator('[data-fund-flag-all]')).not.toBeChecked();
+  await click(page, '[data-fund-tab=units]');
+  await expect(page.locator('[data-fund-unit="21"]')).toContainText('изменён');
+  await expect(page.locator('[data-fund-unit="22"]')).not.toContainText('изменён');
+});
+
+test('при отказе публикации введённые параметры можно проверить повторно', async ({ page }) => {
+  const state = await openFund(page);
+  const result = { affected: { unassigned: [], category_missing: [] }, propagated: [], kept: [],
+    skipped: [], transfers: [], fund_diff: state.diff, version: state.draft };
+  state.actions.set('POST /draft/publish?preview=1', route => route.fulfill({ json: { result, diff: {} } }));
+  state.actions.set('POST /draft/publish', route =>
+    route.fulfill({ status: 422, json: { detail: 'Нельзя опубликовать фонд' } }));
+  await click(page, '#fund-publish');
+  await expect(page.locator('#fp-out')).toContainText('Фонд не меняется');
+  await click(page, '#fp-publish');
+  await expect(page.locator('#fp-out [role=alert]')).toHaveText('Нельзя опубликовать фонд');
+  await click(page, '#fp-check');
+  await expect(page.locator('#fp-out')).toContainText('Фонд не меняется');
+  expect(state.writes).toHaveLength(3);
+});
