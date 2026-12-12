@@ -5,7 +5,7 @@
 
 import { can } from '../app.js';
 import {
-  $, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loading, openModal, plural, requireAuthOwnership, state, todayISO, toast,
+  $, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading, openModal, plural, requireAuthOwnership, state, todayISO, toast,
 } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { periodNav } from '../ui/period_nav.js';
@@ -18,12 +18,23 @@ import { loadSettings } from './settings.js';
 export async function renderDicts() {
   const host = $('#dicts-body');
   if (!host) return;
-  let deps = [], subs = [];
-  try { deps = await api('/api/departments', { silent: true }); } catch { /* пустой список */ }
-  try { subs = await api('/api/subdivisions', { silent: true }); } catch { /* пустой список */ }
-  state.departments = deps; state.subdivisions = subs;
+  const fresh = loadGenerationFor(host);
+  const [deps, subs] = await Promise.allSettled([
+    api('/api/departments', { silent: true }),
+    api('/api/subdivisions', { silent: true }),
+  ]);
+  if (!host.isConnected || !fresh()) return;
+  if (deps.status === 'fulfilled') state.departments = deps.value;
+  if (subs.status === 'fulfilled') state.subdivisions = subs.value;
+  const editable = can('settings.edit');
 
-  const col = (items, kind, url, title, ph) => {
+  const col = (result, kind, url, title, ph) => {
+    if (result.status === 'rejected') return html`<div>
+      <div class="opt-group-title">${title}</div>
+      <p role="alert">Не удалось загрузить справочник. ${result.reason.message}</p>
+      <button class="btn btn-sm" @click=${renderDicts}>Повторить</button>
+    </div>`;
+    const items = result.value;
     const add = async () => {
       const name = $(`#${kind}-new`, host).value.trim();
       if (!name) return toast('Введите название', 'warn');
@@ -47,12 +58,12 @@ export async function renderDicts() {
       <table class="data"><tbody>
         ${items.length ? items.map(d => html`<tr>
           <td>${d.name}</td>
-          <td class="num" style="white-space:nowrap">${ren(d)}</td></tr>`) : html`<tr><td class="empty">Пока не созданы</td></tr>`}
+          ${editable ? html`<td class="num" style="white-space:nowrap">${ren(d)}</td>` : nothing}</tr>`) : html`<tr><td class="empty">Пока не созданы</td></tr>`}
       </tbody></table>
-      <div style="display:flex;gap:8px;margin-top:8px">
+      ${editable ? html`<div style="display:flex;gap:8px;margin-top:8px">
         <input type="text" id=${`${kind}-new`} placeholder=${ph} style="flex:1" @keydown=${e => { if (e.key === 'Enter') add(); }}>
         <button class="btn btn-sm" id=${`${kind}-add`} @click=${add}>+ Добавить</button>
-      </div>
+      </div>` : nothing}
     </div>`;
   };
   render(html`${col(deps, 'dep', '/api/departments', 'Департаменты', 'Новый департамент')}${
@@ -60,7 +71,6 @@ export async function renderDicts() {
 }
 
 function renameDictModal(url, item) {
-  if (!item) return;
   openModal({
     title: 'Переименовать',
     body: html`<label class="field"><span>Название</span><input type="text" id="dict-name" .value=${item.name}></label>
@@ -106,7 +116,7 @@ export function openKindModal(kind) {
       ${kind ? html`<div class="rule-row" style="margin-top:10px;align-items:flex-start">
         <div><div class="lbl">Фирменный бланк компании (.docx)</div>
           <div class="desc">${kind.template?.uploaded
-            ? `загружен: ${kind.template.filename || ''} · найдено плейсхолдеров: ${(kind.template?.placeholders || []).length}`
+            ? `загружен: ${kind.template.filename || ''} · найдено плейсхолдеров: ${kind.template.placeholders.length}`
             : 'не загружен — документ печатается текстом выше; бланк перекрывает текст и сохраняет шрифты, логотип и колонтитулы Word'}</div></div>
         <div class="rule-input" style="gap:6px;display:flex">
           <button class="btn btn-sm" id="k-sample" type="button">Пример .docx</button>
@@ -116,7 +126,7 @@ export function openKindModal(kind) {
         </div></div>`
         : html`<p class="hint">После создания вида можно загрузить фирменный бланк .docx — он перекроет текст, сохранив оформление Word.</p>`}
       <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Доступные плейсхолдеры</summary>
-        <table class="data" style="margin-top:8px">${Object.entries(state.docPlaceholders || {}).map(([k, v]) =>
+        <table class="data" style="margin-top:8px">${Object.entries(state.docPlaceholders).map(([k, v]) =>
           html`<tr><td><code>{${k}}</code></td><td>${v}</td></tr>`)}</table></details>`,
     footer: html`${isNew ? nothing : html`<button class="btn btn-danger" data-del>Удалить вид</button>`}
              <div style="flex:1"></div>
@@ -146,7 +156,7 @@ export function openKindModal(kind) {
           toast(`Бланк загружен · найдено плейсхолдеров: ${d.placeholders.length}`, 'ok');
           closeModal(); loadSettings();
         } catch (e) { toast(e.message, 'err'); }
-        finally { loading(false); }
+        finally { fileInp.value = ''; loading(false); }
       };
       const tplDel = m.querySelector('#k-tpl-del');
       if (tplDel) tplDel.onclick = async () => {
@@ -203,14 +213,19 @@ const DP_WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 export async function refreshDoublePay() {
   const host = $('#dp-body');
   if (!host) return;
-  const year = state.dpYear || (state.dpYear = new Date().getFullYear());
+  const fresh = loadGenerationFor(host);
+  const year = state.dpYear;
   let data;
   try {
     data = await api(`/api/doublepay?year=${year}`, { silent: true });
   } catch (e) {
-    render(html`<div class="empty">Не загрузилось: ${e.message || e}</div>`, mount(host));
+    if (!host.isConnected || !fresh()) return;
+    render(html`<div role="alert" class="empty">Не удалось загрузить календарь за ${year} год. ${e.message}
+      <button class="btn btn-sm" @click=${refreshDoublePay}>Повторить</button>
+    </div>`, mount(host));
     return;
   }
+  if (!host.isConnected || !fresh()) return;
   const canWrite = can('settings.doublepay');   // право, а не роль: гранты и группы учитываются
   const scopeShort = { shift: 'сменщики', week5: 'пятидневка', all: 'все' };
   const byMonth = {};
@@ -275,7 +290,7 @@ export async function refreshDoublePay() {
     <div class="dp-head">
       ${periodNav('dp', year, delta => { state.dpYear = year + delta; again(); }, 'год')}
       <span class="badge">${data.days.length} ${plural(data.days.length, 'день', 'дня', 'дней')} в календаре</span>
-      ${!canWrite ? html`<span class="hint" style="margin:0">Править может администратор или менеджер (данные из C&B)</span>` : nothing}
+      ${!canWrite ? html`<span class="hint" style="margin:0">Для изменения календаря нужно право на редактирование дней двойной оплаты</span>` : nothing}
     </div>
 
     ${canWrite ? html`
@@ -312,7 +327,7 @@ export async function refreshDoublePay() {
     ${canWrite ? html`
     <div class="dp-form">
       <label class="field"><span>Сотрудник</span><select id="vip-emp">
-        ${(state.employees || []).map(e => html`<option value=${e.id}>${e.full_name}</option>`)}
+        ${state.employees.map(e => html`<option value=${e.id}>${e.full_name}</option>`)}
       </select></label>
       <label class="field"><span>С</span><input type="date" id="vip-start"></label>
       <label class="field"><span>По</span><input type="date" id="vip-end"></label>
@@ -333,13 +348,13 @@ export async function refreshDoublePay() {
 export async function shiftModal(st) {
   /* «Код в табеле» — выбор из справочника CFG-DAY-CODES (T1); если словарь ещё не
      загружен, добираем его, иначе редактор предложит только «не задан». */
-  if (!(state.tabelCodes || []).length) {
+  if (!state.tabelCodes.length) {
     try {
-      state.tabelCodes = (await api('/api/shift-types/tabel-codes', { silent: true })).codes || [];
-    } catch { state.tabelCodes = state.tabelCodes || []; }
+      state.tabelCodes = (await api('/api/shift-types/tabel-codes', { silent: true })).codes;
+    } catch { /* сохраняем текущий справочник до следующей загрузки */ }
   }
   const isNew = !st;
-  const kinds = (state.docKinds || []).filter(k => k.active !== false);
+  const kinds = state.docKinds.filter(k => k.active !== false || k.code === st?.doc_type);
   const chk = (id, on, label) => html`<label style="display:flex;gap:9px;align-items:center;font-size:13.5px;color:var(--muted)">
     <input type="checkbox" id=${id} .checked=${on} style="width:17px;height:17px;accent-color:var(--primary)"> ${label}</label>`;
   openModal({
@@ -357,8 +372,8 @@ export async function shiftModal(st) {
         </select></label>
         <label class="field" id="sh-doc-wrap"><span>Заявление (печать из ячейки графика)</span><select id="sh-doc">
           <option value="">— не печатать —</option>
-          ${kinds.map(k => html`<option value=${k.code} ?selected=${st?.doc_type === k.code}>${k.name}</option>`)}
-          ${st?.doc_type && !(state.docKinds || []).some(k => k.code === st.doc_type)
+          ${kinds.map(k => html`<option value=${k.code} ?selected=${st?.doc_type === k.code}>${k.name}${k.active === false ? ' (скрыт)' : ''}</option>`)}
+          ${st?.doc_type && !state.docKinds.some(k => k.code === st.doc_type)
             ? html`<option value=${st.doc_type} selected>${st.doc_type} (вид удалён — выберите другой)</option>` : nothing}
         </select></label>
         <label class="field"><span>Цвет</span><input type="color" id="sh-color" .value=${st?.color || '#34a862'} style="height:44px;padding:4px"></label>
@@ -387,17 +402,20 @@ export async function shiftModal(st) {
         q('#sh-doc-wrap').style.display = isWork ? 'none' : '';
       };
       q('#sh-kind').onchange = kindToggle; kindToggle();
-      const recalc = () => {
+      const recalc = (timesChanged = false) => {
         const s = q('#sh-start').value, e = q('#sh-end').value;
-        if (!s || !e) return;
+        if (!s || !e) { q('#sh-hours').textContent = ''; return; }
         const [h1, m1] = s.split(':').map(Number), [h2, m2] = e.split(':').map(Number);
         let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
-        const over = mins <= 0;
+        const overnight = q('#sh-overnight');
+        if (timesChanged || mins <= 0) overnight.checked = mins <= 0;
+        const over = overnight.checked;
         if (over) mins += 24 * 60;
         q('#sh-hours').textContent = `Длительность: ${Math.floor(mins / 60)} ч ${mins % 60 ? (mins % 60) + ' мин' : ''}${over ? ' · через полночь' : ''}`;
-        if (over) q('#sh-overnight').checked = true;
       };
-      q('#sh-start').onchange = recalc; q('#sh-end').onchange = recalc; recalc();
+      q('#sh-start').onchange = q('#sh-end').onchange = () => recalc(true);
+      q('#sh-overnight').onchange = () => recalc();
+      recalc();
 
       q('[data-cancel]').onclick = closeModal;
       q('[data-save]').onclick = async () => {
