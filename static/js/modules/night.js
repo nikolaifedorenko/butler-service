@@ -790,6 +790,8 @@ async function nightDefectsModal() {
     const transport = d.transport || {};
     const groups = d.groups || [];
     const sendableGroups = groups.filter(g => g.counts.sendable > 0);
+    const available = new Set(sendableGroups.flatMap(g => g.defects.filter(item => item.sendable).map(item => item.id)));
+    for (const id of sel) if (!available.has(id)) sel.delete(id);
     const canSend = can('night.dispatch');
     openModal({
       title: `Недостатки смены · ${dateRu(d.report.date)}`,
