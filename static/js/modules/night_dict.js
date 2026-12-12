@@ -33,7 +33,8 @@ async function renderNightDictScreen(host, tab) {
                                            api('/api/night/services')]);
   const zones = zr.zones || [], areas = ar.areas || [], services = sr.services || [];
   const canEdit = !!zr.can_edit;
-  if (t !== 'services' && zones.length && !zones.some(z => z.id === nightState.dictZone)) {
+  // null — первый вход, пустая строка — явный выбор «все зоны».
+  if (t === 'areas' && nightState.dictZone !== '' && zones.length && !zones.some(z => z.id === nightState.dictZone)) {
     nightState.dictZone = zones[0].id; nightState.dictArea = null;
   }
   const again = () => renderNightDictScreen(host);
@@ -145,7 +146,7 @@ function areasTab(zones, areas, canEdit, again, host) {
   return html`
     <div class="toolbar" style="margin-bottom:10px">
       <label class="field" style="margin:0;min-width:230px"><span>Зона</span>
-        <select id="da-zone" @change=${e => { nightState.dictZone = Number(e.target.value) || null; again(); }}>${zoneOptions(zones, zid, '— все зоны —')}</select></label>
+        <select id="da-zone" @change=${e => { nightState.dictZone = Number(e.target.value) || ''; again(); }}>${zoneOptions(zones, zid, '— все зоны —')}</select></label>
       <div class="spacer"></div>
       <span class="hint" style="margin:0">объектов: ${list.length}</span></div>
     ${canEdit ? html`<div class="grid-3" style="margin-bottom:10px">
@@ -301,8 +302,9 @@ function servicesTab(services, canEdit, again, host) {
 async function serviceEditModal(s, after) {
   /* Чаты закрепляются прямо здесь: каталог общий (Настройки → Чаты и Почта),
      а выбор «какие чаты получают недостатки этой службы» — свойство службы. */
-  let chats = [];
-  try { chats = (await api('/api/notify/chats')).chats || []; } catch { chats = []; }
+  let chats;
+  try { chats = (await api('/api/notify/chats')).chats; } catch { chats = null; }
+  const loaded = Array.isArray(chats);
   const picked = new Set((s.chat_ids || []).map(Number));
   openModal({
     title: 'Ответственная служба',
@@ -330,7 +332,9 @@ async function serviceEditModal(s, after) {
           <option value="0" ?selected=${!s.active}>нет</option></select></label>
       </div>
       <div class="opt-group-title">Чаты Telegram — отметить галочками</div>
-      ${chats.length ? html`<div class="check-list" style="max-height:180px;overflow:auto">
+      ${!loaded ? html`<p role="alert">Не удалось загрузить каталог чатов. Прежние привязки сохранятся.
+        Чтобы изменить их, откройте форму повторно.</p>`
+        : chats.length ? html`<div class="check-list" style="max-height:180px;overflow:auto">
           ${chats.map(c => html`<label class="chk"><input type="checkbox" data-chat=${c.chat_id}
               .checked=${picked.has(Number(c.chat_id))}>
             <span style="flex:1">${c.title} <code>${String(c.chat_id)}</code>
@@ -352,8 +356,9 @@ async function serviceEditModal(s, after) {
     onMount(m) {
       m.querySelector('[data-cancel]').onclick = closeModal;
       m.querySelector('[data-ok]').onclick = async () => {
-        const chatIds = $$('[data-chat]', m).filter(cb => cb.checked)
-          .map(cb => Number(cb.dataset.chat));
+        const chatIds = loaded
+          ? $$('[data-chat]', m).filter(cb => cb.checked).map(cb => Number(cb.dataset.chat))
+          : [...picked];
         try {
           const r = await api(`/api/night/services/${s.id}`, { method: 'PUT', body: {
             name: $('#sv-name', m).value.trim(), sort_order: Number($('#sv-order', m).value) || 100,
@@ -385,7 +390,7 @@ async function loadItems(zones) {
   let cl = null;
   if (nightState.dictArea) {
     try { cl = await api(`/api/night/areas/${nightState.dictArea}/checklist`); }
-    catch { cl = null; }
+    catch (e) { return { error: e.message }; }
   }
   return { zid, zd, zoneAreas, cl };
 }
@@ -552,31 +557,33 @@ async function nightItemsModal(a, after) {
   const draw = async () => {
     const [ar, sr] = await Promise.all([api('/api/night/areas'), api('/api/night/services')]);
     const fresh = ar.areas.find(x => x.id === a.id);
+    const canEdit = ar.can_edit;
     const services = sr.services || [];
     openModal({
       title: 'Свои пункты: ' + fresh.name,
       subtitle: 'Пункты только этого объекта — дополнительно к шаблону зоны. Правка текста обновляет пункт в незакрытых сменах',
       wide: true,
-      body: html`<div class="grid-2" style="grid-template-columns:1fr 200px 90px auto;margin-bottom:12px">
+      body: html`${canEdit ? html`<div class="grid-2" style="grid-template-columns:1fr 200px 90px auto;margin-bottom:12px">
           <input type="text" id="it-text" maxlength="300" placeholder="Например: Детская кроватка установлена">
           <select id="it-service" title="Ответственная служба">${serviceOptions(services, null)}</select>
           <input type="number" id="it-order" .value=${'100'} title="Порядок">
-          <button class="btn btn-primary" id="it-add">Добавить</button></div>
+          <button class="btn btn-primary" id="it-add">Добавить</button></div>` : nothing}
         <div class="check-list" style="max-height:46vh">${fresh.items.length ? fresh.items.map(it => html`
           <div class="rule-row" style="grid-template-columns:1fr auto">
             <div><div class="lbl">${it.text} <small class="muted">· порядок ${it.sort_order}</small>
               ${it.active ? nothing : html` <span class="badge muted">отключён</span>`}
               ${it.service_name ? html`<span class="badge info" title="Ответственная служба">⚖ ${it.service_name}</span>` : nothing}</div>
               <div class="desc">зона: ${fresh.zone_name || '—'} · всего в чек-листе объекта: ${fresh.effective_total}</div></div>
-            <div class="row-actions">
+            ${canEdit ? html`<div class="row-actions">
               <button class="btn btn-sm btn-ghost" data-it-edit=${it.id} @click=${() => editItem(it, services)}>Править</button>
               <button class="btn btn-sm btn-ghost" data-it-toggle=${it.id} @click=${() => toggleItem(it)}>${it.active ? 'Отключить' : 'Включить'}</button>
               <button class="btn btn-sm btn-ghost" data-it-del=${it.id} @click=${() => delItem(it)}>Удалить</button>
-            </div></div>`) : html`<div class="empty">Своих пунктов нет — объект проверяется по шаблону зоны</div>`}</div>`,
+            </div>` : nothing}</div>`) : html`<div class="empty">Своих пунктов нет — объект проверяется по шаблону зоны</div>`}</div>`,
       footer: html`<button class="btn" data-back>← К чек-листам</button><button class="btn btn-ghost" data-cancel>Закрыть</button>`,
       onMount(m) {
         m.querySelector('[data-cancel]').onclick = closeModal;
         m.querySelector('[data-back]').onclick = () => { closeModal(); if (after) after(); };
+        if (!canEdit) return;
         $('#it-add', m).onclick = async () => {
           const text = $('#it-text', m).value.trim();
           if (!text) return toast('Введите текст пункта', 'warn');
