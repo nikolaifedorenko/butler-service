@@ -1,16 +1,7 @@
 import { expect, test } from './fixtures.mjs';
-import { login } from './helpers.mjs';
+import { click, fail, open, toast, prepareAdmin } from './settings-admin.mjs';
 
-test.beforeEach(async ({ page }) => {
-  await login(page, 'admin');
-  await page.route('**/api/**', route => route.request().method() === 'GET'
-    ? route.continue() : fail(route, 'Запись не предусмотрена сценарием'));
-});
-
-const toast = (page, text) => expect(page.locator('#toast-host')).toContainText(text);
-const fail = (route, detail) => route.fulfill({ status: 422, json: { detail } });
-const click = (page, selector) => page.locator(selector).click();
-const open = (page, screen) => page.goto('/#/settings/' + screen);
+test.beforeEach(prepareAdmin);
 
 const engine = '**/api/engine-settings';
 const oldUrl = engine + '?version_id=90';
@@ -154,4 +145,84 @@ test('журнал сохраняет фильтр при листании и в
   const [file, req] = await Promise.all([page.waitForEvent('download'), page.waitForRequest(csv), click(page, '#au-csv')]);
   expect(file.suggestedFilename()).toBe('audit.csv');
   expect(new URL(req.url()).searchParams.get('q')).toBe('смена');
+});
+
+test('первый ответ не восстанавливает версию после отказа повторного запроса', async ({ page }) => {
+  await versions(page);
+  const gate = Promise.withResolvers();
+  await page.route(oldUrl, async route => {
+    await gate.promise;
+    await route.fallback();
+  }, { times: 1 });
+  await open(page, 'system');
+  try {
+    await Promise.all([page.waitForRequest(oldUrl), click(page, '[data-rollback="90"]')]);
+    await page.route(oldUrl, route => fail(route, 'Версия недоступна'), { times: 1 });
+    await click(page, '[data-rollback="90"]');
+    await toast(page, 'Версия недоступна');
+  } finally {
+    const response = page.waitForResponse(oldUrl);
+    gate.resolve();
+    await (await response).finished();
+  }
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator('#sy-versions')).toBeVisible();
+  expect(await page.evaluate(async () => (await import('/static/js/modules/settings.js')).settingsUI.draft)).toBeNull();
+});
+
+test('эксперт проверяет JSON и повторяет сохранение после конфликта', async ({ page }) => {
+  await open(page, 'expert');
+  await page.locator('#st-expert summary').first().click();
+  const editor = page.locator('#es-json');
+  const original = await editor.inputValue();
+  await editor.fill('{');
+  await click(page, '#es-save');
+  await toast(page, 'JSON с ошибкой');
+  await editor.fill(original);
+  await page.locator('#es-note').fill('Сверка конфигурации');
+  await page.route(engine, r => fail(r, 'Конфликт версий'), { times: 1 });
+  await click(page, '#es-save');
+  await toast(page, 'Конфликт версий');
+  await page.route(engine, r => r.fulfill({ json: { ok: true } }), { times: 1 });
+  const [req] = await Promise.all([page.waitForRequest(engine), click(page, '#es-save')]);
+  expect(req.postDataJSON()).toMatchObject({ payload: JSON.parse(original), note: 'Сверка конфигурации' });
+  await toast(page, 'Новая версия справочников сохранена');
+});
+
+test('эксперт показывает отказ чтения правил', async ({ page }) => {
+  await page.route(engine + '/modifiers?*', r => fail(r, 'Ошибка чтения'));
+  await open(page, 'expert');
+  await expect(page.locator('#st-expert')).toContainText('Ошибка чтения');
+});
+
+test('эксперт добавляет правило сотрудника и повторяет удаление после ошибки', async ({ page }) => {
+  const url = engine + '/modifiers';
+  let rules = [];
+  await page.route(url + '?*', r => r.fulfill({ json: rules }));
+  await open(page, 'expert');
+  const scope = page.locator('#md-scope');
+  const emp = await scope.locator('option[value^="e:"]').first().getAttribute('value');
+  await scope.selectOption(emp);
+  await page.locator('#md-date').fill('2027-03-18');
+  await page.route(url, r => {
+    rules = [{ id: 93, ...r.request().postDataJSON() }];
+    return r.fulfill({ json: { ok: true } });
+  });
+  await page.route(url, r => fail(r, 'Конфликт правил'), { times: 1 });
+  await click(page, '#md-add');
+  await toast(page, 'Конфликт правил');
+  await click(page, '#md-add');
+  await toast(page, 'Модификатор добавлен');
+  const del = '[data-mod-del="93"]';
+  await expect(page.locator('tr').filter({ has: page.locator(del) })).toContainText('18.03.2027');
+  expect(rules[0]).toMatchObject({ employee_id: Number(emp.slice(2)), group: '', period_start: null });
+  await page.route(url + '/93', r => {
+    rules = [];
+    return r.fulfill({ json: { ok: true } });
+  });
+  await page.route(url + '/93', r => fail(r, 'Ошибка удаления'), { times: 1 });
+  await click(page, del);
+  await toast(page, 'Ошибка удаления');
+  await click(page, del);
+  await expect(page.locator('#st-expert')).toContainText('Нет модификаторов');
 });
