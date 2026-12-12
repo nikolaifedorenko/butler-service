@@ -556,3 +556,32 @@ test('при отказе публикации введённые парамет
   await expect(page.locator('#fp-out')).toContainText('Фонд не меняется');
   expect(state.writes).toHaveLength(3);
 });
+
+test('уход с цели перетаскивания снимает подсветку без изменения дерева', async ({ page }) => {
+  const state = await openFund(page);
+  const from = page.locator('[data-fund-node="12"]');
+  const to = page.locator('[data-fund-node="11"]');
+  await from.hover();
+  await page.mouse.down();
+  try {
+    await to.hover();
+    await to.hover();
+    await expect(to).toHaveClass(/drop/);
+    await page.locator('#fund-view').hover();
+    await expect(to).not.toHaveClass(/drop/);
+  } finally {
+    await page.mouse.up();
+  }
+  expect(state.writes).toHaveLength(0);
+});
+
+test('неизвестный тип изменения не помечает действующий объект как новый или выведенный', async ({ page }) => {
+  const state = await openFund(page);
+  // DiffEntryOut.kind — строка. Проверяем старый клиент при расширении ответа сервера.
+  state.diff.units.push({ id: 21, kind: 'future_kind', before: { label: 'А21' }, after: { label: 'А21' } });
+  await click(page, '[data-fund-node="11"]');
+  await expect(page.locator('#fund-draft-bar')).toContainText('изменений: 1');
+  const row = page.locator('[data-fund-unit="21"]');
+  await expect(row.locator('.badge')).toHaveCount(0);
+  await expect(row.locator('[data-fund-edit]')).toBeEnabled();
+});
