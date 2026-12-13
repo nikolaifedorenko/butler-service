@@ -25,9 +25,8 @@ export async function loadSchedule() {
   const data = await api(`/api/schedule?year=${state.year}&month=${state.month}`);
   if (!fresh()) return;          // пока ждали ответ, перелистнули месяц
   state.grid = data;
-  state.scrollToToday = true;    // после загрузки месяца докрутить сетку к сегодняшнему числу
   draw();
-  if (state.scrollToToday) { state.scrollToToday = false; scrollGridToToday(); }
+  scrollGridToToday();
 }
 
 function draw() {
@@ -103,7 +102,7 @@ function groupOrder(name) {
   const i = GROUP_ORDER_UI.indexOf(n);
   if (i >= 0) return i;
   if (!name) return 999;
-  return 100 + name.localeCompare(name, 'ru');
+  return 100;
 }
 
 function filteredRows() {
@@ -114,21 +113,25 @@ function filteredRows() {
   });
 }
 
+/* Экран и печать используют одни блоки, включая старые записи с группой у сотрудника. */
+function groupedRows(rows) {
+  const groups = {};
+  for (const r of rows) {
+    const blocks = r.blocks?.length ? r.blocks : r.employee.schedule_group
+      ? [{ group: r.employee.schedule_group, start: '0000-01-01', end: null }] : [null];
+    for (const b of blocks) (groups[b?.group || ''] ||= []).push({ r, b });
+  }
+  const keys = Object.keys(groups).sort((a, b) =>
+    groupOrder(a) - groupOrder(b) || a.localeCompare(b, 'ru'));
+  return { groups, keys };
+}
+
 function gridTemplate() {
   const g = state.grid;
   if (!g) return html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`;
   const rows = filteredRows();
   if (!rows.length) return html`<div class="empty">Сотрудники не найдены</div>`;
-  /* блоки: Смена 1, Смена 2, Пятидневка, Другие смены; сотрудник виден в каждом своём блоке */
-  const blocksOf = r => (r.blocks && r.blocks.length)
-    ? r.blocks
-    : (r.employee.schedule_group
-      ? [{ group: r.employee.schedule_group, start: '0000-01-01', end: null }] : []);
-  const groups = {};
-  rows.forEach(r => blocksOf(r).forEach(b => { (groups[b.group] ||= []).push({ r, b }); }));
-  rows.forEach(r => { if (!blocksOf(r).length) (groups[''] ||= []).push({ r, b: null }); });
-  const keys = Object.keys(groups).sort((a, b) =>
-    groupOrder(a) - groupOrder(b) || a.localeCompare(b, 'ru'));
+  const { groups, keys } = groupedRows(rows);
   return html`<table class="sched"><thead><tr><th class="corner">ФИО</th>${g.days.map(d => html`<th
         class="${d.is_weekend ? 'weekend' : ''} ${d.is_today ? 'today' : ''}${d.double_scope ? ' double-day' : ''}"
         title=${`${dateRu(d.date)}${d.double_scope ? ' · день двойной оплаты (' + (d.double_title || '') + '): переработки идут кодами ДЯ2/ДН2' : ''}`}>
@@ -318,12 +321,7 @@ function printGrid() {
   const g = state.grid;
   if (!g) return;
   const rows = filteredRows();
-  /* блоки — как на экране; сотрудник без блока попадает в «Без группы» (не теряется) */
-  const groups = {};
-  rows.forEach(r => (r.blocks || []).forEach(b => { (groups[b.group] ||= []).push({ r, b }); }));
-  rows.forEach(r => { if (!(r.blocks || []).length) (groups[''] ||= []).push({ r, b: null }); });
-  const keys = Object.keys(groups).sort((a, b) =>
-    groupOrder(a) - groupOrder(b) || a.localeCompare(b, 'ru'));
+  const { groups, keys } = groupedRows(rows);
   const pages = Math.max(1, Math.ceil(g.days.length / P_CHUNK));
   const perPage = Math.ceil(g.days.length / pages);
   const zoom = Math.min(1, P_PAGE_PX / (P_NAME_W + perPage * P_DAY_W));
