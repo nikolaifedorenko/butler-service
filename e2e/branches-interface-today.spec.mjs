@@ -9,7 +9,11 @@ const boardUrl = '**/api/presence/board';
 const date = '2026-12-05';
 const shift = { start_hm: '09:00', end_hm: '19:00' };
 const reservation = { check_in: date, check_out: '2026-12-08', guests: [], reservation_id: 813, logistics: [{ description: 'Встреча' }] };
-const refresh = page => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+async function refresh(page) {
+  // Карточки появляются по одной. Опрос подписывается лишь после ответа последнего блока.
+  await page.waitForFunction(() => window.state.timers.length > 0);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+}
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
 test('время отеля задаёт приветствие, запрет прихода и ухода скрывает кнопку', async ({ page }) => {
@@ -99,7 +103,6 @@ test('ошибка обновления списка переводит фоку
   await open(page, 'today');
   const card = page.locator('#view-today [data-reservation="813"]');
   await expect(card).toBeVisible();
-  await settle(page);
   await card.focus();
   await page.route(mineUrl, r => fail(r, 'Недоступно'));
   await refresh(page);

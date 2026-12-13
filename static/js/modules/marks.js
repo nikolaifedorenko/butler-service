@@ -53,7 +53,7 @@ export async function fetchMarks(silent) {
 
 function draw() {
   const host = $('#view-marks');
-  if (host) render(boardTemplate(), mount(host));
+  render(boardTemplate(), mount(host));
 }
 
 const fio = e => (e.position || '—') + (e.group ? ' · ' + e.group : '');

@@ -37,7 +37,7 @@ function punchButton(s, nowHm) {
   const outOk = s.punch_out_allowed !== false;
   const hint = s.punch_status_hint || 'согласованное отсутствие';
   if (s.on_shift && outOk) {
-    return html`<button class="punch-btn out" id="punch-btn" @click=${() => doPunch('out')}>Ушёл с работы
+    return html`<button class="punch-btn out" id="punch-btn" @click=${e => doPunch('out', e.currentTarget)}>Ушёл с работы
       <small>нажать в ${s.planned_end ? hhmm(s.planned_end) : '—'} · сейчас ${nowHm}</small></button>`;
   }
   if (s.on_shift) {
@@ -49,10 +49,10 @@ function punchButton(s, nowHm) {
       <small>${hint} — отмечать приход запрещено</small></button>`;
   }
   if (s.shift) {
-    return html`<button class="punch-btn in" id="punch-btn" @click=${() => doPunch('in')}>Пришёл на работу
+    return html`<button class="punch-btn in" id="punch-btn" @click=${e => doPunch('in', e.currentTarget)}>Пришёл на работу
       <small>смена ${s.shift.start_hm}–${s.shift.end_hm} · сейчас ${nowHm}</small></button>`;
   }
-  return html`<button class="punch-btn in" id="punch-btn" @click=${() => doPunch('in')}>Пришёл на работу
+  return html`<button class="punch-btn in" id="punch-btn" @click=${e => doPunch('in', e.currentTarget)}>Пришёл на работу
     <small>по Графику смены нет — часы будут учтены как переработка (коды ДЯ/ДН)</small></button>`;
 }
 
@@ -110,7 +110,6 @@ const carTitle = html`<h3 class="panel-title">Электрокар</h3>`;
 
 async function bindCarStrip() {
   const host = $('#car-strip');
-  if (!host) return;
   if (!host.dataset.ready) render(html`${carTitle}<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, host);
   try {
     const data = await api('/api/cars', { silent: true });
@@ -182,14 +181,13 @@ async function loadMeSilently() {
 }
 
 let punchOwner = null;
-async function doPunch(kind) {
+async function doPunch(kind, btn) {
   const owner = state.user, started = authContextSnapshot();
   if (!owner || punchOwner === owner || !authContextIsCurrent(started)) return;
   punchOwner = owner;
   loadGeneration('me-status');   // Ответы, запрошенные до сохранения, уже устарели.
   const current = () => owner === state.user && authContextIsCurrent(started);
-  const btn = $('#punch-btn');
-  if (btn) btn.disabled = true;
+  btn.disabled = true;
   try {
     const res = await api('/api/punches', { method: 'POST', body: { kind } });
     if (!current()) return;
@@ -203,7 +201,7 @@ async function doPunch(kind) {
   } catch (e) {
     if (current()) {
       toast(e.message, 'err');
-      if (btn) btn.disabled = false;
+      btn.disabled = false;
     }
   } finally {
     if (punchOwner === owner) punchOwner = null;
@@ -236,7 +234,6 @@ export function openOtNoteModal(punchId, current, otHours) {
 
 async function loadMyHistory(today) {
   const host = $('#me-history');
-  if (!host) return;
   /* учётка без сотрудника (администратор): без фильтра API вернул бы отметки ВСЕХ
      сотрудников, и они показывались бы как свои */
   if (!state.user.employee_id) {
