@@ -202,3 +202,22 @@ for (const path of ['/api/employees', '/api/employees/' + base.id + '/history'])
     expect(history.length).toBe(path.endsWith('/history') ? 1 : 0);
   });
 }
+
+test('в неполном контакте можно заполнить имя, сохранив телефон и родство', async ({ page }) => {
+  const contact = { name: '', phone: '123', relation: 'брат' };
+  await page.route(directory, r => r.fulfill({ json: [{ ...base, contacts: [contact] }] }));
+  await action(page, 'edit');
+  await expect(page.locator('.c-name')).toHaveValue('');
+  await page.locator('.c-name').fill('Игорь');
+  const body = await request(page, employee, '#modal [data-save]');
+  expect(body.contacts).toEqual([{ ...contact, name: 'Игорь' }]);
+});
+
+test('при переводе из неполного справочника можно выбрать другой блок', async ({ page }) => {
+  await page.route(groups, r => r.fulfill({ json: [{ title: 'Без кода' }, { name: 'Ручной', kind: 'manual' }] }));
+  await action(page, 'block');
+  await expect(page.locator('#da-value')).toBeVisible();
+  await page.locator('#da-group').selectOption('Ручной');
+  const body = await request(page, employee + '/block-change', '#modal [data-ok]');
+  expect(body).toMatchObject({ group: 'Ручной', kind: 'manual' });
+});
