@@ -580,3 +580,16 @@ def test_read_scenarios_use_ports(module, scenario):
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name in {"app.core.audit.AuditLog", "app.modules.stays.application.context.load_context"}]
     assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
+
+
+def test_board_exports_use_operation_port():
+    """SQL, транзакции, вычисление прав из БД и запись аудита находятся за портом."""
+    root = _mod_root("board") / "application"
+    forbidden = ("app.core.db", "app.core.audit", "app.core.permissions",
+                 "app.modules.stays.application.visibility.required_level", "app.modules.board.adapters")
+    for path in _py_files(root):
+        imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+        assert not _storage_imports(imports), path
+        assert not [name for name in imports if name.startswith(forbidden)], path
+        if path.stem in {"booking_screen", "export_screen", "chessboard_export"}:
+            assert "app.modules.board.ports.export.ExportOperation" in imports, path
