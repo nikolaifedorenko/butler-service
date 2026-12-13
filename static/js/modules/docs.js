@@ -144,7 +144,7 @@ async function getDocTemplates(started) {
 }
 
 function fillTemplate(tpl, values) {
-  return (tpl || '').replace(/\{(\w+)\}/g, (m, k) => (values[k] ?? m));
+  return tpl.replace(/\{(\w+)\}/g, (m, k) => (values[k] ?? m));
 }
 
 /* Документы по отсутствию: период берётся с сервера ЦЕЛИКОМ — даже когда отпуск
@@ -259,6 +259,7 @@ export async function printAbsenceRequest(empId, dateISO, layer = '', absenceId 
                      day_off_hours: 'day_off_hours', time_off_request: 'time_off_request' }[docType]
       || 'vacation';
     const tplText = (kind?.text || '').trim() || doc[tplKey] || doc.vacation;
+    if (!tplText?.trim()) return toast('Не заполнен шаблон заявления. Проверьте настройки документов.', 'warn');
     const e = p.employee || {};
     const vals = {
       company: doc.company, director: doc.director,

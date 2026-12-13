@@ -100,3 +100,14 @@ test('временная потеря видимости и сообщения �
   } finally { gate.resolve(); }
   await expect(frame).toHaveCount(0);
 });
+
+test('пустой шаблон заявления не отправляется на печать', async ({ page }) => {
+  await page.route(period, r => r.fulfill({ json: { ...base, doc_type: 'vacation_paid' } }));
+  await page.route('**/api/docs/kinds', r => r.fulfill({ json: { kinds: [] } }));
+  const bodies = [];
+  await page.route(print, r => { bodies.push(r.request().postDataJSON().body); return r.fulfill({ status: 503 }); });
+  await page.evaluate(() => { window.state.doc = { vacation: '' }; });
+  await statement(page);
+  expect(bodies).toEqual([]);
+  await toast(page, 'Не заполнен шаблон заявления');
+});
