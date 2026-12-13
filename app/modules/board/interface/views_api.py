@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut, ValidationErrorOut
 from app.modules.stays.application.duty import timesheet_duty
 from app.modules.stays.application.view_filters import fund_filter_dims
 
@@ -48,8 +49,18 @@ def board_units(first: dt.date, last: dt.date, filters: views.BoardFilters = Dep
 _EXPORT_TYPES = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pdf": "application/pdf"}
 
 
-@router.get("/board/units/export", response_class=Response,
-            responses={200: {"content": {media: {} for media in _EXPORT_TYPES.values()}}})
+@router.get("/board/units/export", response_class=Response, responses={
+    200: {
+        "content": {media: {"schema": {"type": "string", "format": "binary"}} for media in _EXPORT_TYPES.values()},
+        "headers": {
+            "Content-Disposition": {"schema": {"type": "string"}, "description": "Имя файла для скачивания"},
+            "Cache-Control": {"schema": {"type": "string", "const": "no-store"}},
+            "X-Butler-Auth-Context": {"schema": {"type": "string"}, "description": "Контекст сессии для проверки перед печатью"},
+        },
+    },
+    422: {"model": ValidationErrorOut, "description": "Некорректные параметры или неполный месяц"},
+    502: {"model": ErrorOut, "description": "Не удалось сформировать PDF, доступна выгрузка XLSX"},
+})
 def export_board(first: dt.date, last: dt.date, format: Literal["xlsx", "pdf"] = "xlsx", for_print: bool = False,
                  filters: views.BoardFilters = Depends(board_filters),
                  principal: Principal = Depends(SEE), db: Session = Depends(get_db)):

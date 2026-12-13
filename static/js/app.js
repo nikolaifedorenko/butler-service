@@ -12,14 +12,8 @@ import { $, $$, adoptAuthContext, api, authContextIsCurrent, authContextSnapshot
   expireAuthContext, initials, loadMediaLimits, openDrawer, openModal, publishAuthContext, roleTitle, setLoginHandler, state,
   subscribeAuthContext, subscribeSessionRejection, syncServerClock, toast, todayISO } from './core.js';
 import { html, mount, nothing, render } from './ui/html.js';
-import { MODULE_SCREENS, MODULE_VIEWS, registerModule } from './registry.js';
+import { MODULE_VIEWS } from './registry.js';
 import { close as closePalette, paletteBoot, paletteInit, togglePalette } from './ui/palette.js';
-import { carsState } from './modules/cars.js';
-import { nightState } from './modules/night.js';
-import { settingsOpen, settingsUI } from './modules/settings.js';
-import { staysResetUserState } from './modules/stays_filters.js';
-import { staysGuestsResetUserState } from './modules/stays_guests.js';
-
 /* ───────────────────────────── вкладки ───────────────────────────── */
 const ICONS = {
   sections: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
@@ -53,9 +47,7 @@ const icon = id => (ICONS[id] ? document.createRange().createContextualFragment(
 /* Права приходят с сервера (/api/auth/me → permissions): роль + группы + индивидуальные. */
 export function can(perm) { return state.perms.includes(perm); }
 
-/* Реестр разделов (registry.js): файл модуля сообщает загрузчики разделов и экраны Настроек.
-   Здесь — повторный экспорт, чтобы модули по-прежнему брали registerModule из app.js. */
-export { MODULE_SCREENS, registerModule };
+export { MODULE_SCREENS, registerModule } from './registry.js';
 
 /* «График» — один пункт меню с четырьмя слоями (modules/grafik.js). */
 /* старые имена разделов — алиасы слоёв: navigate('timesheet') и др. продолжают
@@ -245,6 +237,15 @@ export function renderCategoryFooter(categories) {
     ? html`${state.timeCategories.map(c => `${c.code} ${c.start}–${c.end}`).join(' · ')}<br>` : nothing, mount(el));
 }
 
+/* Открыть конкретный экран Настроек из другого раздела:
+   «Справочник» в «Ночном отчёте» и «+ Кар»/«Места» в «Электрокарах» больше не
+   открывают свои модалки — единственное место правки справочника здесь.
+   Hash читает loadSettings при входе в раздел. */
+export function settingsOpen(screenId) {
+  history.replaceState(null, '', `#/settings/${screenId}`);
+  navigate('settings');
+}
+
 const settingsHash = /^#\/settings\/[a-z_-]+(?:\/[a-z_-]+)?$/;
 const settingsAddress = () => settingsHash.test(location.hash) && state.menu.some(item => item.id === 'settings');
 window.addEventListener('hashchange', () => {
@@ -322,6 +323,7 @@ document.addEventListener('visibilitychange', () => {
 
 /* ───────────────────────────── вход ───────────────────────────── */
 
+let resetScreens;
 
 function deactivateShell() {
   state.user = null;
@@ -337,15 +339,11 @@ function deactivateShell() {
   renderSchemaBanner(null);
 }
 
-subscribeAuthContext(event => { if (event.external && event.context) deactivateShell(); });
-subscribeSessionRejection(deactivateShell);
-
 export function showLogin() {
   deactivateShell();
   $('#login-screen').classList.remove('hidden');
   $('#login-password').value = '';   // после выхода форма логина пустая
 }
-setLoginHandler(showLogin);
 
 /* Ответ /api/auth/me → права и роли. Роли — данные сервера (ADR-0011): названия своих ролей
    и список ролей, которые пользователь вправе назначать (иерархия считается там же). */
@@ -385,7 +383,7 @@ function resetUserCalendar(localTime) {
    «посмотреть глазами сотрудника»): выход не перезагружает страницу, поэтому
    кэши и DOM разделов не должны доставаться следующему пользователю.
    Сброс полный: кэши справочников, сетки, фильтры, позиция UI, fact-поля, employees, grafikLayer,
-   вкладки «Графика» и состояния модулей (carsState/nightState/settingsUI) не переживают смену
+   вкладки «Графика» и состояния разделов не переживают смену
    пользователя. loadDirectory и загрузчики
    разделов наполнят всё заново при входе. */
 export function resetUserViewState(localTime) {
@@ -406,16 +404,7 @@ export function resetUserViewState(localTime) {
   state.filterDept = 'all'; state.filterText = ''; state.expanded = new Set();
   resetUserCalendar(localTime);
   state.grafikLayer = null;
-  /* шахматка: фильтры (в них поиск — фамилия, телефон гостя), разделы, вкладка — не
-     переходят к следующему пользователю устройства; сохранённые наборы — у каждого свои */
-  staysResetUserState();
-  staysGuestsResetUserState();
-  Object.assign(carsState, { data: null, meta: null, locations: [], filter: 'all', q: '', error: false, loading: false });
-  Object.assign(nightState, { reportId: null, today: null, areas: null, zoneId: null,
-    areaId: null, q: '', filter: 'all', dictTab: 'zones', dictZone: null,
-    dictArea: null, defectsSelected: new Set(), defectsShowSent: false });
-  Object.assign(settingsUI, { screen: null, data: null, health: null, engine: null,
-    draft: null, calYear: 0, calMonth: 0, shiftTab: 'work', payFilter: '' });
+  resetScreens();
   /* DOM разделов — в начальное пустое состояние: в index.html все .view пустые,
      их рисуют загрузчики при открытии; каркас #view-grafik восстановит
      mount() в modules/grafik.js. Прежняя очистка одного
@@ -722,4 +711,13 @@ document.addEventListener('keydown', e => {
     togglePalette();
   }
 });
-bootApp();
+
+/* Обработчики очистки разделов известны до подключения событий сессии.
+   Повторный вход вызывает bootApp без повторной установки подписок. */
+export function startApp(reset) {
+  resetScreens = reset;
+  subscribeAuthContext(event => { if (event.external && event.context) deactivateShell(); });
+  subscribeSessionRejection(deactivateShell);
+  setLoginHandler(showLogin);
+  return bootApp();
+}

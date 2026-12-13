@@ -9,7 +9,7 @@
 --check сверяет и содержимое: bump записывает в sw.js хеш css/js оболочки и index.html
 (без ?v=), и правка JS без новой версии ловится в CI (UI-04, аудит 22.10.2026).
 
-Список <script> в index.html тоже собирается здесь (шаг 5.4): core.js, app.js и все
+Список <script> в index.html тоже собирается здесь (шаг 5.4): core.js, app.js, bootstrap.js и все
 static/js/modules/*.js — файл раздела нового модуля подключается без правки index.html.
 
 Использование:
@@ -70,7 +70,7 @@ def scripts_block(version: str) -> str:
     """Теги <script type="module"> оболочки: ядро, затем файлы разделов. Модули выполняются по
     порядку в документе после разбора страницы; порядок файлов разделов не важен (ADR-0008)."""
     mods = sorted((ASSETS_DIR / "js" / "modules").glob("*.js"))
-    srcs = ["js/core.js", "js/app.js"] + [f"js/modules/{p.name}" for p in mods]
+    srcs = ["js/core.js", "js/app.js", "js/bootstrap.js"] + [f"js/modules/{p.name}" for p in mods]
     return "".join(f'<script type="module" src="/static/{s}"></script>\n' for s in srcs)
 
 

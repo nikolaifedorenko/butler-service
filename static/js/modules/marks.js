@@ -6,7 +6,8 @@
    (c) карточки открытых сессий, (d) кто ещё должен прийти (ближайший подинтервал)
    Модуль на lit-html: вся разметка — шаблоны, вставки экранируются сами (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
-import { poll, registerModule } from '../app.js';
+import { poll } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, authContextIsCurrent, authContextSnapshot, durationRu, loadGeneration, state } from '../core.js';
 import { html, mount, render } from '../ui/html.js';
 import { loadPunchJournal } from './punches_journal.js';
@@ -32,10 +33,10 @@ async function loadMarks() {
   await fetchMarks();
   if (!current()) return;
   poll('marks', () => fetchMarks(true));
-  await loadPunchJournal();          // журнал отметок для менеджера — не опрашивается
+  await loadPunchJournal(() => fetchMarks(true));          // журнал отметок для менеджера — не опрашивается
 }
 
-export async function fetchMarks(silent) {
+async function fetchMarks(silent) {
   const current = startRead('marks-board');
   let d;
   try { d = await api('/api/presence/board', { silent: !!silent }); } catch (e) {

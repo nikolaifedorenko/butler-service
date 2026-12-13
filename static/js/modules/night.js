@@ -7,7 +7,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { can, poll, registerModule } from '../app.js';
+import { can, poll } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, dateRu, downloadBlob,
   hhmm, loading, multipartApi, openModal, state, toast,
@@ -22,11 +23,16 @@ import {
 /* Навигация обхода (v2): зона → объект → чек-лист.
    zoneId: null — экран зон; 0 — объекты «Без зоны»; иначе id зоны.
    areaId: id объекта, чей чек-лист открыт (null — список объектов). */
-export const nightState = { reportId: null, today: null, areas: null,
+const emptyNight = () => ({ reportId: null, today: null, areas: null,
   zoneId: null, areaId: null, q: '', filter: 'all',
   dictTab: 'zones', dictZone: null, dictArea: null,
   /* экран «Недостатки смены»: выбор позиций и показ отправленных/исправленных */
-  defectsSelected: new Set(), defectsShowSent: false };
+  defectsSelected: new Set(), defectsShowSent: false });
+export const nightState = emptyNight();
+
+export function resetNight() {
+  Object.assign(nightState, emptyNight());
+}
 
 /* то, что сейчас на экране: отчёт (или его отсутствие с пояснением) либо ошибка загрузки */
 const view = { rep: null, note: '', error: '' };

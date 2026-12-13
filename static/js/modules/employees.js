@@ -3,7 +3,8 @@
    Вынесено из app.js без изменения логики.
    Модуль на lit-html (ADR-0013, раздел 7). */
 
-import { can, loadDirectory, navigate, registerModule, switchImpersonation } from '../app.js';
+import { can, loadDirectory, navigate, switchImpersonation } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   $, $$, POSITION_COLORS, WD_SHORT, api, closeModal, confirmDialog, cssColor, dateRu, hours, openModal, roleTitle, state,
   authContextIsCurrent, authContextSnapshot, todayISO, toast,

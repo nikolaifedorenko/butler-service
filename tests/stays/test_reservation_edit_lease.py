@@ -99,7 +99,7 @@ def test_preview_and_failed_save_roll_back_group_moves_and_retain_the_lease(
 
 
 def test_expired_editor_cannot_save_and_late_release_cannot_remove_successor(
-        demo_small, admin_client, manager_role_client, monkeypatch):
+        demo_small, admin_client, manager_role_client, monkeypatch, app_stack):
     from app.modules.stays.application import edit_lease
 
     rid = demo_small.res[0]["id"]
@@ -111,9 +111,22 @@ def test_expired_editor_cannot_save_and_late_release_cannot_remove_successor(
     instant += dt.timedelta(seconds=30)
     assert admin_client.put(lease, json={"token": token}).status_code == 200
     instant += dt.timedelta(seconds=100)
-    assert manager_role_client.post(lease).status_code == 409  # новое время действует
+    busy = manager_role_client.post(lease)  # новое время действует
+    assert busy.status_code == 409
     instant += dt.timedelta(seconds=20)  # точная граница после продления
-    assert admin_client.put(lease, json={"token": token}).status_code == 409
+    expired = admin_client.put(lease, json={"token": token})
+    assert expired.status_code == 409
+    assert busy.json()["detail"]["editor"] and expired.json()["detail"]["editor"] is None
+    operations = app_stack["app"].openapi()["paths"]["/api/stays/reservations/{rid}/edit-lease"]
+    for method, response in (("post", busy), ("put", expired)):
+        schema = operations[method]["responses"]["409"]["content"]["application/json"]["schema"]
+        assert schema["required"] == list(response.json()) == ["detail"]
+        description = schema["properties"]["detail"]
+        detail = response.json()["detail"]
+        assert set(description["required"]) == set(detail) == {"message", "edit_lease", "editor"}
+        assert description["properties"]["edit_lease"]["const"] is detail["edit_lease"] is True
+        assert set(description["properties"]["editor"]["type"]) == {"string", "null"}
+        assert isinstance(detail["message"], str) and detail["message"]
     old = admin_client.get(path).json()
     assert admin_client.put(path, json={**old, "edit_token": token}).status_code == 409
     replacement = manager_role_client.post(lease)

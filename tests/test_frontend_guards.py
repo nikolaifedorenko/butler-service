@@ -109,14 +109,10 @@ def test_browser_import_cycles_do_not_spread():
         for file, reached in paths.items() if file in reached
     }
     assert groups == {
-        frozenset({"modules/marks.js", "modules/punches_journal.js"}),
-        frozenset({"modules/tabel.js", "modules/timesheet_layers.js"}),
-        frozenset({"app.js", "modules/cars.js", "modules/dicts.js", "modules/night.js",
-                   "modules/settings.js", "modules/stays.js", "modules/stays_blocks.js",
-                   "modules/stays_board.js", "modules/stays_bookings.js", "modules/stays_family.js",
-                   "modules/stays_family_canvas.js", "modules/stays_filters.js", "modules/stays_forms.js",
-                   "modules/stays_guests.js", "modules/stays_mine.js", "modules/stays_ooo.js",
-                   "modules/stays_print.js", "modules/task_context.js"}),
+        frozenset({"modules/stays.js", "modules/stays_blocks.js", "modules/stays_board.js",
+                   "modules/stays_bookings.js", "modules/stays_family.js", "modules/stays_family_canvas.js",
+                   "modules/stays_filters.js", "modules/stays_forms.js", "modules/stays_mine.js",
+                   "modules/stays_ooo.js", "modules/stays_print.js"}),
     }
 
 
@@ -221,9 +217,15 @@ def test_fe1_reset_clears_caches_modules_and_dom():
     for needle in ("syncServerClock(localTime)", "const today = todayISO()",
                    "state.year = year", "state.month = month", "state.attDate = today", "state.dpYear = year"):
         assert needle in calendar, f"resetUserCalendar не выставляет {needle!r}"
-    # состояния модулей (ADR-0008 — глобалы разделов)
-    for needle in ("carsState", "nightState", "settingsUI"):
-        assert needle in body, f"resetUserViewState не сбрасывает {needle}"
+    assert "resetScreens()" in body
+    assert "resetScreens = reset" in _body(app, "function startApp(")
+    bootstrap = _src("bootstrap.js")
+    assert bootstrap.count("startApp(") == 1
+    for reset in ("staysResetUserState", "staysGuestsResetUserState", "resetCars", "resetNight", "resetSettings"):
+        assert bootstrap.count(f"{reset}()") == 1
+    for name, state in (("cars", "carsState"), ("night", "nightState"), ("settings", "settingsUI")):
+        reset = _body(_src(f"modules/{name}.js"), f"function reset{name.title()}(")
+        assert state in reset
     # DOM разделов — в начальное пустое состояние
     assert "$$('.view')" in body
 
@@ -232,6 +234,9 @@ def test_fe1_reset_keeps_search_bound_flag():
     """searchBound — флаг ОДНОРАЗОВОЙ привязки document-листнера ⌘K (не снимается):
     сброс флага удвоил бы обработчик при следующем входе в настройки."""
     body = _body(_src("app.js"), "function resetUserViewState(")
+    settings = _src("modules/settings.js")
+    body += _body(settings, "function resetSettings(")
+    body += settings.split("const emptySettings =", 1)[1].split("export const settingsUI", 1)[0]
     assert not re.search(r"searchBound\s*[:=]", body)
 
 

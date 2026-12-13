@@ -116,3 +116,50 @@ def test_dynamic_mutation_method_is_not_assumed_to_be_get(monkeypatch, tmp_path,
     assert status == 0
     assert "Вызовов без определённого пути или метода: 2" in output
     assert "POST   /api/tasks/{task_id}/comments" in output
+
+
+def test_fund_helpers_match_operation_and_check_preview_key(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        fundWrite(draft, unit ? 'PUT' : 'POST',
+            unit ? `/api/fund/units/${unit.id}` : '/api/fund/units', body);
+        fundWrite(draft, 'DELETE', `/api/fund/units/${unit.id}`);
+        fundPostFile('/api/fund/reset?preview=1', { file: file() });
+    """, {
+        "/api/fund/units": {"post": {}},
+        "/api/fund/units/{uid}": {"put": {}, "delete": {}},
+        "/api/fund/reset": {"post": {}},
+    }, verbose=True)
+    assert status == 1
+    assert "неизвестные параметры: preview" in output
+    assert "Проверяемых вызовов: 4" in output
+    assert "маршрут или метод отсутствует" not in output
+
+
+def test_preview_form_and_dictionary_deletion_check_actual_methods(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        previewThenSave({ url: g ? `/api/guests/${g.id}` : '/api/guests',
+            method: g ? 'PUT' : 'POST', body, out: () => find(m) });
+        staysConfirmDelete('/api/labels', record.id, 'метку', rerender);
+    """, {
+        "/api/guests": {"post": {}},
+        "/api/guests/{gid}": {"patch": {}},
+        "/api/labels": {"get": {}},
+        "/api/labels/{lid}": {"delete": {}},
+    }, verbose=True)
+    assert status == 1
+    assert "PUT    /api/guests/{}" in output
+    assert "Проверяемых вызовов: 3" in output
+    assert "DELETE /api/labels" not in output
+
+
+def test_unknown_options_and_different_conditions_do_not_invent_operations(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        previewThenSave({ url: '/api/items', method: 'POST', ...overrides });
+        previewThenSave({ url: '/api/items', method: 'POST', [key]: value });
+        previewThenSave({ url, method });
+        fundWrite(draft, edit ? 'PUT' : 'POST', record ? '/api/one' : '/api/items');
+        fundWrite(draft, method, '/api/items');
+    """, {"/api/items": {"get": {}}, "/api/one": {"get": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 0" in output
+    assert "Вызовов без определённого пути или метода: 5" in output

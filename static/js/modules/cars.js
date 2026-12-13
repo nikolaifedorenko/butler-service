@@ -7,7 +7,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { can, poll, registerModule } from '../app.js';
+import { can, poll } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   $, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, dateRu, hhmm, loadGeneration,
   mediaHint, multipartApi, openModal, state, toast,
@@ -20,7 +21,12 @@ import { settingsOpen } from './settings.js';
 /* бейдж статуса кара (используется и в «Моих отметках», и в ночном обходе) */
 export const CAR_BADGE = { free: 'ok', busy: 'warn', charging: 'info', maintenance: 'danger', disabled: 'muted' };
 
-export const carsState = { data: null, meta: null, locations: [], filter: 'all', q: '', error: false, loading: false };
+const emptyCars = () => ({ data: null, meta: null, locations: [], filter: 'all', q: '', error: false, loading: false });
+export const carsState = emptyCars();
+
+export function resetCars() {
+  Object.assign(carsState, emptyCars());
+}
 
 /* dateRu() из app.js рассчитан на «YYYY-MM-DD»; для datetime берём только дату */
 const dRuCar = iso => dateRu(String(iso).slice(0, 10));

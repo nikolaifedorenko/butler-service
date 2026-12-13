@@ -8,7 +8,8 @@
      * все остальные — быстрые переходы по их меню.
    Данные — те же ответы API, что у разделов: отдельного серверного кода у экрана нет.
    ══════════════════════════════════════════════════════════════════ */
-import { can, navigate, poll, registerModule } from '../app.js';
+import { can, navigate, poll } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   $, api, authContextIsCurrent, authContextSnapshot, hhmm, loadGeneration, MONTHS_GEN, serverShiftMs, state, syncServerClock, toast, todayISO, WD,
 } from '../core.js';
