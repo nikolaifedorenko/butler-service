@@ -108,3 +108,32 @@ test('График: стирание раздела снаружи не лома
   await expect(page.locator('#view-schedule table.sched')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('при листании месяца под новой датой нет ячеек и печати старого плана', async ({ page }) => {
+  await login(page, 'admin');
+  await open(page, 'schedule');
+  const cells = page.locator('#grid-host .cellbtn[data-date]');
+  await expect(cells.first()).toBeVisible();
+  const date = await cells.first().getAttribute('data-date');
+  const label = page.locator('#m-label');
+  const month = await label.innerText();
+  const pending = Promise.withResolvers();
+  const printed = [];
+  await page.route('**/api/docs/print', async route => {
+    printed.push(route.request().url());
+    await route.abort();
+  });
+  await page.route('**/api/schedule?*', async route => { await pending.promise; await route.continue(); });
+  try {
+    await Promise.all([page.waitForRequest('**/api/schedule?*'), page.locator('#m-next').click()]);
+    await expect(label).not.toHaveText(month);
+    expect(await cells.count()).toBe(0);
+    await expect(page.locator('#grid-host .skel-wrap')).toBeVisible();
+    await page.locator('#btn-print').press('Enter');
+  } finally {
+    pending.resolve();
+  }
+  await expect(cells.first()).toBeVisible();
+  expect((await cells.first().getAttribute('data-date')).slice(0, 7)).not.toBe(date.slice(0, 7));
+  expect(printed).toEqual([]);
+});
