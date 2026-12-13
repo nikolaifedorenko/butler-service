@@ -143,7 +143,7 @@ def test_night_archive_query_budget(manager_client, sql_counter):
 @pytest.fixture
 def night_query_data(db, monkeypatch):
     """Изолированный отчёт с управляемым числом участков и закреплённых каров."""
-    from app.modules.cars.application.catalog import Car, CarNightCheck
+    from app.modules.cars.adapters.orm import Car, CarNightCheck
     from app.modules.night.application import shift
     from app.modules.night.application.catalog import NightAreaSection, NightCheckItem, NightReport
     from app.modules.people.application.catalog import Employee

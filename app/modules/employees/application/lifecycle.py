@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -20,7 +21,8 @@ from app.core.errors import Conflict, NotFound, Validation
 from app.core.roles import ROLE_EMPLOYEE
 from app.core.sessions import revoke_user_sessions
 from app.core.time import local_date
-from app.modules.cars.application.catalog import Car
+from app.modules.cars.application.catalog import release_assignments
+from app.modules.cars.ports.store import CarAssignments
 from app.modules.people.application import (
     GROUP_META,
     Employee,
@@ -32,6 +34,17 @@ from app.modules.people.application import (
 )
 from app.modules.timesheet.application.base_schedule import clean_pattern, validate_pattern_label
 from app.modules.timesheet.application.catalog import BlockAssignment
+
+_assignments: Callable[[Session], CarAssignments]
+
+
+def set_car_assignments(factory: Callable[[Session], CarAssignments]) -> None:
+    global _assignments
+    _assignments = factory
+
+
+def car_assignments(db: Session) -> CarAssignments:
+    return _assignments(db)
 
 
 @dataclass
@@ -241,9 +254,7 @@ def dismiss(db: Session, principal: Principal, employee_id: int,
         # старая cookie снова работала бы
         revoke_user_sessions(db, emp.user.id)
     # При увольнении все закрепления электрокаров снимаются автоматически (ТЗ, ч.3)
-    for car in db.scalars(select(Car).where(Car.assigned_to == emp.id)):
-        car.assigned_to = None
-        car.note = (car.note + "; " if car.note else "") + "закрепление снято: увольнение"
+    release_assignments(car_assignments(db), emp.id)
     close_period(db, emp, until=since, note="увольнение")
     audit(db, principal, "employee_dismiss", f"employee:{emp.id}",
           {"since": since.isoformat(), "note": "дата считается последним рабочим днём"})

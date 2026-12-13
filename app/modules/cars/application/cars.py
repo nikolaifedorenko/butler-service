@@ -15,22 +15,25 @@
 """
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from functools import wraps
+from typing import Any, Concatenate
 
-from sqlalchemy import Result, select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, load_only, object_session
-
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import affected_rows, plain_json, transactional
 from app.core.errors import Forbidden, NotFound, Rejected
-from app.core.media import UploadRef, photos_of, save_photo_ref
-from app.core.permissions import has_perm, principal_permissions
+from app.core.media import UploadRef
 from app.core.time import local_iso, local_now
-from app.modules.people.application import Employee
 
-from ..adapters.orm import Car, CarHistory, CarLocation, CarNightCheck
+from ..ports.store import (
+    AssignmentConflict,
+    Car,
+    CarHistory,
+    CarNightCheck,
+    CarStore,
+    HolderConflict,
+    NightReport,
+    Person,
+)
 
 STATUS_TITLES = {
     "free": "свободен",
@@ -80,50 +83,54 @@ class CarInterceptAssigned(CarOpError):
         return {"interception": True, "message": self.message}
 
 
-def _emp_label(e: Employee | None) -> str:
+def _operation[**P, R](fn: Callable[Concatenate[CarStore, P], R]) -> Callable[Concatenate[CarStore, P], R]:
+    """Самостоятельные операции парка. Ночной обход и начальное заполнение используют внешнюю транзакцию."""
+    @wraps(fn)
+    def run(db: CarStore, *args: P.args, **kwargs: P.kwargs) -> R:
+        with db.transaction():
+            return fn(db, *args, **kwargs)
+    return run
+
+
+def _emp_label(e: Person | None) -> str:
     return e.display_name if e else ""
 
 
-def get_car(db: Session, car_id: int) -> Car:
-    car = db.get(Car, car_id)
+def get_car(db: CarStore, car_id: int) -> Car:
+    car = db.car(car_id)
     if car is None:
         raise CarOpError("Кар не найден")
     return car
 
 
-def _held_by(db: Session, user_id: int | None, *, exclude: int | None = None) -> Car | None:
+def _held_by(db: CarStore, user_id: int | None, *, exclude: int | None = None) -> Car | None:
     """Кар, который пользователь сейчас держит (busy/charging/maintenance)."""
     if not user_id:
         return None
-    q = select(Car).where(Car.holder_user_id == user_id)
-    if exclude:
-        q = q.where(Car.id != exclude)
-    return db.scalar(q)
+    return db.held_by(user_id, exclude)
 
 
-def find_free_car(db: Session, employee_id: int) -> Car | None:
+def find_free_car(db: CarStore, employee_id: int) -> Car | None:
     """Свободный кар для сотрудника (для кнопки «Взять свободный кар» в «Мои отметки»).
     Сначала — закрепленный за ним, затем первый свободный."""
-    emp = db.get(Employee, employee_id)
+    emp = db.person(employee_id)
     if emp is None:
         return None
-    if _held_by(db, emp.user.id if emp.user else None):
+    if _held_by(db, emp.user_id):
         return None   # у сотрудника уже есть кар — второй брать нельзя
-    assigned = db.scalar(select(Car).where(Car.assigned_to == employee_id,
-                                            Car.status == "free", Car.active.is_(True)))
+    assigned = db.free_assigned(employee_id)
     if assigned:
         return assigned
-    return db.scalar(select(Car).where(Car.status == "free", Car.active.is_(True))
-                     .order_by(Car.number))
+    return db.first_free()
 
 
-def resolve_person(db: Session, *, employee_id: int | None, name: str) -> tuple[int | None, str]:
+def resolve_person(db: CarStore, *, employee_id: int | None, name: str) -> tuple[int | None, str]:
     """Внутренний сотрудник (по id) или внешний (по ФИО-строке)."""
     if employee_id:
-        emp = db.get(Employee, employee_id)
+        emp = db.person(employee_id)
         if emp is None:
             raise CarOpError("Сотрудник не найден")
-        uid = emp.user.id if emp.user else None
+        uid = emp.user_id
         return uid, _emp_label(emp)
     nm = (name or "").strip()
     if not nm:
@@ -153,15 +160,6 @@ def history_dict(h: CarHistory, photos: dict[int, list[dict]]) -> dict:
     }
 
 
-def _assigned_name(car: Car) -> str:
-    """Имя закреплённого сотрудника для ответа с одним каром."""
-    if not car.assigned_to:
-        return ""
-    sess = object_session(car)
-    emp = sess.get(Employee, car.assigned_to) if sess is not None else None
-    return _emp_label(emp) if emp else ""
-
-
 def car_dict(car: Car, *, extra: dict | None = None, assigned_name: str | None = None) -> dict:
     data = {
         "id": car.id, "number": car.number, "status": car.status,
@@ -173,7 +171,7 @@ def car_dict(car: Car, *, extra: dict | None = None, assigned_name: str | None =
         "has_key": bool(car.has_key),
         "holder_user_id": car.holder_user_id, "holder_name": car.holder_name or "",
         "assigned_to": car.assigned_to,
-        "assigned_name": _assigned_name(car) if assigned_name is None else assigned_name,
+        "assigned_name": car.assigned_name if assigned_name is None else assigned_name,
         "note": car.note or "",
         "last_checked_at": local_iso(car.last_checked_at, "seconds"),
         "last_taken_at": local_iso(car.last_taken_at, "seconds"),
@@ -184,34 +182,26 @@ def car_dict(car: Car, *, extra: dict | None = None, assigned_name: str | None =
     return data
 
 
-def add_history(db: Session, car: Car, action: str, principal, *, person: str = "",
+def add_history(db: CarStore, car: Car, action: str, principal: Principal | None, *, person: str = "",
                 with_key: bool | None = None, location: str = "",
                 details: dict | None = None) -> CarHistory:
-    rec = CarHistory(
-        car_id=car.id, ts=local_now(), action=action,
-        actor_user_id=principal.user.id if principal else None,
-        actor_name=(principal.actor_label if principal else "system"),
-        person=person, with_key=with_key, location=location,
-        details=plain_json(details or {}))
-    db.add(rec)
     try:
-        db.flush()
-    except IntegrityError as e:
-        # ux_cars_holder_user_id / ux_cars_assigned_to: параллельный запрос уже дал (закрепил)
-        # этому человеку другой кар
-        if "assigned_to" in str(e.orig):
-            raise CarConflict("За сотрудником уже закреплён другой кар (один сотрудник — один кар) "
-                              "— обновите экран") from e
-        if "holder_user_id" not in str(e.orig):
-            raise
-        raise CarConflict("У сотрудника уже есть кар (один сотрудник — один кар) — обновите экран") from e
-    return rec
+        return db.append_history(
+            car.id, ts=local_now(), action=action, actor_user_id=principal.user.id if principal else None,
+            actor_name=principal.actor_label if principal else "system", person=person,
+            with_key=with_key, location=location, details=details or {},
+        )
+    except AssignmentConflict as exc:
+        raise CarConflict("За сотрудником уже закреплён другой кар (один сотрудник — один кар) "
+                          "— обновите экран") from exc
+    except HolderConflict as exc:
+        raise CarConflict("У сотрудника уже есть кар (один сотрудник — один кар) — обновите экран") from exc
 
 
 # ─────────────────────────── операции над каром ───────────────────────────
 
-@transactional
-def take_car(db: Session, principal: Principal, car_id: int, *, ack_assigned: bool = False) -> dict:
+@_operation
+def take_car(db: CarStore, principal: Principal, car_id: int, *, ack_assigned: bool = False) -> dict:
     """«Взять кар» (ТЗ): свободный или стоящий на зарядке.
 
     Закрепление рекомендательное: если кар закреплён за другим сотрудником —
@@ -230,15 +220,13 @@ def take_car(db: Session, principal: Principal, car_id: int, *, ack_assigned: bo
     if other:
         raise CarOpError(f"У вас уже есть кар №{other.number} — по правилу «один сотрудник — один кар» "
                          f"сначала верните его")
-    assigned_emp = db.get(Employee, car.assigned_to) if car.assigned_to else None
+    assigned_emp = db.assignee(car.assigned_to) if car.assigned_to else None
     if assigned_emp is not None and (principal.employee is None or assigned_emp.id != principal.employee.id):
         if not ack_assigned:
             raise CarInterceptAssigned(assigned_emp.display_name)
     was_charging = car.status == "charging"
     # CONC-01: два «взять» одного кара — проходит тот, чей UPDATE первым застал прочитанный статус
-    claimed = db.execute(update(Car).where(Car.id == car.id, Car.status == car.status)
-                         .values(status="busy").execution_options(synchronize_session=False))
-    if affected_rows(claimed) != 1:
+    if not db.claim(car.id, car.status):
         raise CarConflict("Кар только что взял другой сотрудник — обновите экран")
     car.status = "busy"
     car.on_charge = False
@@ -250,12 +238,12 @@ def take_car(db: Session, principal: Principal, car_id: int, *, ack_assigned: bo
                 location=car.location,
                 details={"from_status": "charging" if was_charging else "free",
                          "taken_despite_assigned": _emp_label(assigned_emp) if assigned_emp else ""})
-    audit(db, principal, "car_take", f"car:{car.id}", {"ack_assigned": ack_assigned})
+    db.audit(principal, "car_take", f"car:{car.id}", {"ack_assigned": ack_assigned})
     return car_dict(car)
 
 
-@transactional
-def handover_car(db: Session, principal: Principal, car_id: int, *, employee_id: int | None, name: str,
+@_operation
+def handover_car(db: CarStore, principal: Principal, car_id: int, *, employee_id: int | None, name: str,
                  with_key: bool = True, comment: str = "") -> dict:
     """Передать кар другому человеку (ТЗ «Отдал»).
 
@@ -266,7 +254,7 @@ def handover_car(db: Session, principal: Principal, car_id: int, *, employee_id:
     if car.status not in ("busy", "charging"):
         raise CarOpError("Передать можно занятый кар (или стоящий на зарядке у держателя)")
     # как и возврат: передаёт тот, у кого кар сейчас, либо право cars.override (супервайзер+)
-    override = has_perm(db, principal, "cars.override")
+    override = db.has_perm(principal, "cars.override")
     if not override and car.holder_user_id and car.holder_user_id != principal.user.id:
         raise CarOpError("Передать кар может сотрудник, у которого он сейчас "
                          "(или супервайзер/менеджер/администратор)")
@@ -275,7 +263,7 @@ def handover_car(db: Session, principal: Principal, car_id: int, *, employee_id:
         raise CarOpError("Кар уже за этим сотрудником")
     prev_name = car.holder_name
     if uid:
-        other = db.scalar(select(Car).where(Car.holder_user_id == uid, Car.id != car.id))
+        other = db.held_by(uid, car.id)
         if other:
             raise CarOpError(f"У {label} уже есть кар №{other.number} (один сотрудник — один кар)")
     car.holder_user_id = uid
@@ -285,13 +273,13 @@ def handover_car(db: Session, principal: Principal, car_id: int, *, employee_id:
     car.last_taken_at = local_now()
     add_history(db, car, "handover", principal, person=label, with_key=with_key,
                 location=car.location, details={"from": prev_name, "comment": comment})
-    audit(db, principal, "car_handover", f"car:{car.id}",
+    db.audit(principal, "car_handover", f"car:{car.id}",
           {"employee_id": employee_id, "name": name, "with_key": with_key, "comment": comment})
     return car_dict(car)
 
 
-@transactional
-def give_car(db: Session, principal: Principal, car_id: int, *, employee_id: int | None, name: str,
+@_operation
+def give_car(db: CarStore, principal: Principal, car_id: int, *, employee_id: int | None, name: str,
              with_key: bool = True) -> dict:
     """Выдать кар сотруднику (право выдачи). Внешним — по ФИО, без учётной записи."""
     car = get_car(db, car_id)
@@ -301,7 +289,7 @@ def give_car(db: Session, principal: Principal, car_id: int, *, employee_id: int
         raise CarOpError("Кар отключён — выдать нельзя")
     uid, label = resolve_person(db, employee_id=employee_id, name=name)
     if uid:
-        other = db.scalar(select(Car).where(Car.holder_user_id == uid, Car.id != car.id))
+        other = db.held_by(uid, car.id)
         if other:
             raise CarOpError(f"У {label} уже есть кар №{other.number} (один сотрудник — один кар)")
     prev_holder = car.holder_name
@@ -312,12 +300,12 @@ def give_car(db: Session, principal: Principal, car_id: int, *, employee_id: int
     car.last_taken_at = local_now()
     add_history(db, car, "give", principal, person=label, with_key=with_key,
                 location=car.location, details={"from": prev_holder})
-    audit(db, principal, "car_give", f"car:{car.id}", {"employee_id": employee_id, "name": name, "with_key": with_key})
+    db.audit(principal, "car_give", f"car:{car.id}", {"employee_id": employee_id, "name": name, "with_key": with_key})
     return car_dict(car)
 
 
-@transactional
-def return_car(db: Session, principal: Principal, car_id: int, *, by_employee_id: int | None,
+@_operation
+def return_car(db: CarStore, principal: Principal, car_id: int, *, by_employee_id: int | None,
                by_name: str, location: str, charge: str, canopy: bool, condition: str,
                trash: bool, clean: bool, on_charge: bool, key_returned: bool | None,
                comment: str, photo_refs: list[UploadRef]) -> dict:
@@ -329,11 +317,11 @@ def return_car(db: Session, principal: Principal, car_id: int, *, by_employee_id
     иначе «свободен». Замечания (condition != ok или мусор/не убран) всегда приоритетнее.
     Указать, что кар вернул кто-то другой, может только сотрудник с правом выдачи.
     """
-    if (by_employee_id or by_name.strip()) and not has_perm(db, principal, "cars.issue"):
+    if (by_employee_id or by_name.strip()) and not db.has_perm(principal, "cars.issue"):
         raise Forbidden("Указать, кто вернул кар, может только сотрудник с правом выдачи каров")
     car = get_car(db, car_id)
     was_with_key = car.has_key
-    override = has_perm(db, principal, "cars.override")
+    override = db.has_perm(principal, "cars.override")
     if not override:
         if car.holder_user_id and car.holder_user_id != principal.user.id:
             raise CarOpError("Возврат отмечает сотрудник, который брал кар "
@@ -343,10 +331,7 @@ def return_car(db: Session, principal: Principal, car_id: int, *, by_employee_id
             pass
     by_uid, by_label = resolve_person(db, employee_id=by_employee_id, name=by_name) \
         if (by_employee_id or by_name) else (None, principal.name)
-    was_handover = bool(db.scalar(select(CarHistory).where(
-        CarHistory.car_id == car.id, CarHistory.action == "handover")
-        .order_by(CarHistory.id.desc()).limit(1))
-        and (car.holder_user_id == principal.user.id))
+    was_handover = db.has_handover(car.id) and car.holder_user_id == principal.user.id
     bad = condition != "ok" or trash or not clean
     car.status = "maintenance" if bad else ("charging" if on_charge else "free")
     car.location = location or car.location
@@ -373,17 +358,16 @@ def return_car(db: Session, principal: Principal, car_id: int, *, by_employee_id
     for ref in photo_refs:
         # файл уже на диске во временном каталоге: в хранилище он переносится без чтения в память
         try:
-            save_photo_ref(db, kind="car_return", ref_id=rec.id, ref=ref,
-                           user_id=principal.user.id, user_name=principal.actor_label)
+            db.save_photo("car_return", rec.id, ref, principal)
         except ValueError as exc:                # файл — не изображение и не видео
             raise CarOpError(str(exc)) from exc
-    audit(db, principal, "car_return", f"car:{car.id}",
+    db.audit(principal, "car_return", f"car:{car.id}",
           {"condition": condition, "on_charge": on_charge, "comment": comment})
     return car_dict(car)
 
 
-@transactional
-def set_status(db: Session, principal: Principal, car_id: int, status: str, note: str = "") -> dict:
+@_operation
+def set_status(db: CarStore, principal: Principal, car_id: int, status: str, note: str = "") -> dict:
     """Ручная смена статуса: «занят» без держателя нельзя; с занятого — только через возврат;
     обслуживание заводит и снимает только сотрудник с правом cars.maintenance."""
     car = get_car(db, car_id)
@@ -393,7 +377,7 @@ def set_status(db: Session, principal: Principal, car_id: int, status: str, note
         raise CarOpError("Нельзя сделать кар «занят» без держателя — используйте «выдать»")
     if status in ("free", "disabled", "maintenance") and car.holder_user_id:
         raise CarOpError("Сначала оформите возврат: кар держит сотрудник")
-    maintenance = has_perm(db, principal, "cars.maintenance")      # менеджер и администратор
+    maintenance = db.has_perm(principal, "cars.maintenance")      # менеджер и администратор
     if status == "maintenance" and not maintenance:
         raise CarOpError("Завести кар на обслуживание может только менеджер или администратор")
     if car.status == "maintenance" and status != "maintenance" and not maintenance:
@@ -408,37 +392,37 @@ def set_status(db: Session, principal: Principal, car_id: int, status: str, note
     add_history(db, car, "maintenance_off" if old == "maintenance" and status != "maintenance"
                 else "status", principal, location=car.location,
                 details={"from": old, "to": status, "note": note})
-    audit(db, principal, "car_status", f"car:{car.id}", {"status": status, "note": note})
+    db.audit(principal, "car_status", f"car:{car.id}", {"status": status, "note": note})
     return car_dict(car)
 
 
-@transactional
-def assign_employee(db: Session, principal: Principal, car_id: int, employee_id: int | None) -> dict:
+@_operation
+def assign_employee(db: CarStore, principal: Principal, car_id: int, employee_id: int | None) -> dict:
     """Закрепление (рекомендательное); пустой employee_id снимает его."""
     car = get_car(db, car_id)
-    emp = db.get(Employee, employee_id) if employee_id else None
+    emp = db.assignee(employee_id) if employee_id else None
     if employee_id and emp is None:
         raise CarOpError("Сотрудник не найден")
     if emp is not None:
-        other = db.scalar(select(Car).where(Car.assigned_to == emp.id, Car.id != car.id))
+        other = db.other_assignment(emp.id, car.id)
         if other:
             raise CarOpError(f"За {emp.display_name} уже закреплён кар №{other.number} "
                              f"(один сотрудник — один кар). Сначала снимите его.")
-    old_name = _assigned_name(car)
+    old_name = car.assigned_name
     car.assigned_to = emp.id if emp else None
     add_history(db, car, "assign", principal, person=_emp_label(emp),
                 details={"from": old_name, "to": _emp_label(emp)})
-    audit(db, principal, "car_assign", f"car:{car.id}", {"employee_id": employee_id})
+    db.audit(principal, "car_assign", f"car:{car.id}", {"employee_id": employee_id})
     return car_dict(car)
 
 
-@transactional
-def edit_car(db: Session, principal: Principal, car_id: int, payload: dict) -> dict:
+@_operation
+def edit_car(db: CarStore, principal: Principal, car_id: int, payload: dict) -> dict:
     """Правка карточки (номер, место, примечание). Статус — только через операции/set_status."""
     car = get_car(db, car_id)
     number = (payload.get("number") or car.number).strip()
     if number != car.number:
-        exists = db.scalar(select(Car).where(Car.number == number))
+        exists = db.by_number(number)
         if exists:
             raise CarOpError(f"Кар с номером «{number}» уже есть")
         car.number = number[:40]
@@ -449,103 +433,99 @@ def edit_car(db: Session, principal: Principal, car_id: int, payload: dict) -> d
     if "active" in payload:
         car.active = bool(payload["active"])
     add_history(db, car, "edit", principal, details=payload)
-    audit(db, principal, "car_edit", f"car:{car.id}", payload)
+    db.audit(principal, "car_edit", f"car:{car.id}", payload)
     return car_dict(car)
 
 
-@transactional
-def create_car(db: Session, principal: Principal, number: str, location: str = "") -> dict:
+@_operation
+def create_car(db: CarStore, principal: Principal, number: str, location: str = "") -> dict:
     car = register_car(db, principal, number, location)
-    audit(db, principal, "car_create", f"car:{car.id}", {"number": number, "location": location})
+    db.audit(principal, "car_create", f"car:{car.id}", {"number": number, "location": location})
     return car_dict(car)
 
 
-def register_car(db: Session, principal: Principal | None, number: str, location: str = "") -> Car:
+def register_car(db: CarStore, principal: Principal | None, number: str, location: str = "") -> Car:
     """Завести кар в парке с записью в его историю. Часть операции: транзакцию ведёт вызывающий."""
     number = (number or "").strip()
     if not number:
         raise CarOpError("Укажите номер кара (строка — номера бывают разные)")
     if len(number) > 40:
         raise CarOpError("Номер слишком длинный (максимум 40 символов)")
-    if db.scalar(select(Car).where(Car.number == number)):
+    if db.by_number(number):
         raise CarOpError(f"Кар с номером «{number}» уже есть")
-    car = Car(number=number, location=(location or "").strip()[:160], status="free")
-    db.add(car)
-    db.flush()
+    car = db.create_car(number, (location or "").strip()[:160])
     add_history(db, car, "create", principal, location=car.location)
     return car
 
 
 # ─────────────────────────── места парковки (справочник) ───────────────────────────
 
-def list_locations(db: Session, principal: Principal) -> list[dict]:
+def list_locations(db: CarStore, principal: Principal) -> list[dict]:
     """Справочник мест стоянки; отключённые места видит только сотрудник с правом выдачи."""
-    show_all = has_perm(db, principal, "cars.issue")
+    show_all = db.has_perm(principal, "cars.issue")
     return [{"id": loc.id, "name": loc.name, "sort_order": loc.sort_order,
              "active": bool(loc.active), "builtin": bool(loc.builtin)}
-            for loc in db.scalars(select(CarLocation).order_by(CarLocation.sort_order, CarLocation.id))
+            for loc in db.locations()
             if loc.active or show_all]
 
 
-@transactional
-def add_location(db: Session, principal: Principal, name: str) -> dict:
+@_operation
+def add_location(db: CarStore, principal: Principal, name: str) -> dict:
     """Добавить место. Если такое уже есть (даже отключённое) — включаем существующее."""
     requested = {"name": name}
     name = (name or "").strip()[:160]
     if not name:
         raise CarOpError("Введите название места")
-    loc = db.scalar(select(CarLocation).where(CarLocation.name == name))
+    loc = db.location_by_name(name)
     restored = loc is not None
     if loc is None:
-        loc = CarLocation(name=name)
-        db.add(loc)
-        db.flush()
+        loc = db.create_location(name)
     else:
         loc.active = True
-    audit(db, principal, "car_location_add", f"location:{loc.id}", requested)
+    db.audit(principal, "car_location_add", f"location:{loc.id}", requested)
     return {"id": loc.id, "name": loc.name, "restored": restored}
 
 
-@transactional
-def update_location(db: Session, principal: Principal, loc_id: int, *, name: str | None = None,
+@_operation
+def update_location(db: CarStore, principal: Principal, loc_id: int, *, name: str | None = None,
                     active: bool | None = None) -> None:
     """Переименовать/отключить место. Переименование обновляет текст в карточках каров."""
-    loc = db.get(CarLocation, loc_id)
+    loc = db.location(loc_id)
     if loc is None:
         raise CarOpError("Место не найдено")
     nm = (name or "").strip()[:160]
     if nm and nm != loc.name:
-        if db.scalar(select(CarLocation).where(CarLocation.name == nm)):
+        if db.location_by_name(nm):
             raise CarOpError("Такое место уже есть")
         old = loc.name
         loc.name = nm
-        for car in db.scalars(select(Car).where(Car.location == old)):
+        for car in db.cars_at(old):
             car.location = nm
     if active is not None:
         loc.active = bool(active)
-    audit(db, principal, "car_location_update", f"location:{loc_id}", {"name": name, "active": active})
+    db.audit(principal, "car_location_update", f"location:{loc_id}", {"name": name, "active": active})
 
 
-@transactional
-def delete_location(db: Session, principal: Principal, loc_id: int) -> None:
+@_operation
+def delete_location(db: CarStore, principal: Principal, loc_id: int) -> None:
     """Удалить место стоянки. Пока место указано у активного кара — нельзя: сначала у кара
     меняют место. История хранит места текстом, прошлые записи удаление не затрагивает."""
-    loc = db.get(CarLocation, loc_id)
+    loc = db.location(loc_id)
     if loc is None:
         raise NotFound("Место не найдено")
-    used = db.scalar(select(Car).where(Car.active.is_(True), Car.location == loc.name))
+    used = db.active_at(loc.name)
     if used is not None:
         raise CarConflict(f"Место «{loc.name}» указано у активного кара №{used.number} — сначала "
                           "измените место у кара (или отключите место вместо удаления)")
-    db.delete(loc)
-    audit(db, principal, "car_location_delete", f"location:{loc_id}", {"name": loc.name})
+    db.delete_location(loc)
+    db.audit(principal, "car_location_delete", f"location:{loc_id}", {"name": loc.name})
 
 
 # ─────────────────────────── чтение: парк, история, словари ───────────────────────────
 
-def meta(db: Session, principal: Principal) -> dict:
+def meta(db: CarStore, principal: Principal) -> dict:
     """Словари для интерфейса и права пользователя в разделе."""
-    perms = principal_permissions(db, principal)
+    perms = db.permissions(principal)
     return {
         "statuses": [{"code": k, "title": v} for k, v in STATUS_TITLES.items()],
         "actions": [{"code": k, "title": v} for k, v in ACTION_TITLES.items()],
@@ -559,19 +539,11 @@ def meta(db: Session, principal: Principal) -> dict:
     }
 
 
-def _listed_cars(db: Session, *, include_inactive: bool = False) -> Result[Car, Employee | None]:
-    query = (select(Car, Employee).outerjoin(Employee, Employee.id == Car.assigned_to)
-             .options(load_only(Employee.short_name, Employee.full_name)).order_by(Car.number))
-    if not include_inactive:
-        query = query.where(Car.active.is_(True))
-    return db.execute(query)
-
-
-def park(db: Session, principal: Principal) -> dict:
+def park(db: CarStore, principal: Principal) -> dict:
     """Парк целиком. Отключённые кары видит только управление парком; me — кары пользователя."""
-    can_manage = "cars.manage" in principal_permissions(db, principal)
-    cars = [car_dict(car, assigned_name=_emp_label(emp))
-            for car, emp in _listed_cars(db, include_inactive=can_manage)]
+    can_manage = "cars.manage" in db.permissions(principal)
+    cars = [car_dict(car, assigned_name=assigned_name)
+            for car, assigned_name in db.listed(include_inactive=can_manage)]
     mine = None
     if principal.employee is not None:
         free = find_free_car(db, principal.employee.id)
@@ -581,38 +553,31 @@ def park(db: Session, principal: Principal) -> dict:
     return {"cars": cars, "me": mine, "can_manage": can_manage}
 
 
-def car_history(db: Session, car_id: int, limit: int = 200) -> list[dict]:
+def car_history(db: CarStore, car_id: int, limit: int = 200) -> list[dict]:
     """История кара, новые записи первыми. Записи только добавляются."""
-    if db.get(Car, car_id) is None:
+    if db.car(car_id) is None:
         raise NotFound("Кар не найден")
-    rows = list(db.scalars(select(CarHistory).where(CarHistory.car_id == car_id)
-                           .order_by(CarHistory.id.desc()).limit(max(1, min(limit, 500)))))
-    photos = photos_of(db, "car_return", [h.id for h in rows])
+    rows = db.history(car_id, max(1, min(limit, 500)))
+    photos = db.photos("car_return", [h.id for h in rows])
     return [history_dict(h, photos) for h in rows]
 
 
 # ────────────────────── обход электрокаров внутри ночного отчёта ──────────────────────
 
-def _night_checks(report_id: int):
-    # У старых отчётов могут быть дубли. Текущая отметка — последняя по времени и id.
-    return (select(CarNightCheck).where(CarNightCheck.report_id == report_id)
-            .order_by(CarNightCheck.checked_at.desc(), CarNightCheck.id.desc()))
-
-
-def night_cars_state(db: Session, report) -> dict:
+def night_cars_state(db: CarStore, report: NightReport) -> dict:
     """Состояние шага «Проверка электрокаров»: какие кары уже проверены в эту смену.
 
     В обход попадают ВСЕ активные кары; батлер отмечает только те, что смог взять
     (т.е. свободные на момент проверки). Отметка фиксирует фактическое время — если
     кар возьмут после проверки, супервайзер увидит это (taken_after_check)."""
     checked: dict[int, CarNightCheck] = {}
-    for check in db.scalars(_night_checks(report.id)):
+    for check in db.night_checks(report.id):
         checked.setdefault(check.car_id, check)
-    pmap = photos_of(db, "car_check", [c.id for c in checked.values()])
+    pmap = db.photos("car_check", [c.id for c in checked.values()])
     out = []
-    for car, emp in _listed_cars(db):
+    for car, assigned_name in db.listed():
         ch = checked.get(car.id)
-        entry: dict[str, Any] = {"car": car_dict(car, assigned_name=_emp_label(emp)),
+        entry: dict[str, Any] = {"car": car_dict(car, assigned_name=assigned_name),
                                  "checked": ch is not None, "check": None}
         if ch is not None:
             entry["check"] = {
@@ -636,7 +601,7 @@ def night_cars_state(db: Session, report) -> dict:
             "problems": len(problems), "list": out}
 
 
-def check_car_night(db: Session, report, car: Car, principal, *, found: bool, location: str,
+def check_car_night(db: CarStore, report: NightReport, car: Car, principal: Principal, *, found: bool, location: str,
                     canopy: bool, charge: str, on_charge: bool, condition: str,
                     trash: bool, clean: bool, comment: str,
                     photo_refs: list[UploadRef] | None = None,
@@ -662,11 +627,7 @@ def check_car_night(db: Session, report, car: Car, principal, *, found: bool, lo
         raise CarOpError("Смена закрыта — правки недоступны")
     if not car.active:
         raise CarOpError("Кар отключён — отмечать нельзя")
-    ch = db.scalar(_night_checks(report.id).where(CarNightCheck.car_id == car.id)
-                   .limit(1).execution_options(populate_existing=True))
-    if ch is None:
-        ch = CarNightCheck(report_id=report.id, car_id=car.id, car_number=car.number)
-        db.add(ch)
+    ch = db.check_for_update(report.id, car.id, car.number)
     # время отметки обновляется при КАЖДОМ сохранении (перезапись — last write wins):
     # иначе повторная отметка оставалась с checked_at первой, а вместе с ней старели
     # car.last_checked_at и флаг «кар взяли после проверки»
@@ -707,13 +668,12 @@ def check_car_night(db: Session, report, car: Car, principal, *, found: bool, lo
                          "location_from": place_before if ch.moved else ""})
     db.flush()          # нужен id отметки — фото привязываются к ней (kind="car_check")
     for ref in (photo_refs or []):
-        save_photo_ref(db, kind="car_check", ref_id=ch.id, ref=ref,
-                       user_id=principal.user.id, user_name=principal.actor_label)
+        db.save_photo("car_check", ch.id, ref, principal)
     return {"id": ch.id, "found": ch.found,
             "checked_at": local_iso(ch.checked_at, "seconds")}
 
 
-def finish_cars_step(db: Session, report, principal) -> dict:
+def finish_cars_step(db: CarStore, report: NightReport, principal: Principal) -> dict:
     """Завершить шаг «Проверка электрокаров» (аналог закрытия области)."""
     if report.status == "closed":
         raise CarOpError("Смена закрыта — правки недоступны")

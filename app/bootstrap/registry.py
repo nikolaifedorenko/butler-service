@@ -44,11 +44,15 @@ def wire() -> None:
     from app.modules.board.adapters.views import SqlViewReader
     from app.modules.board.interface import readers
     from app.modules.board.interface.boards_api import set_day_reader
+    from app.modules.cars.adapters.store import SqlCarStore
+    from app.modules.cars.interface import cars_api
     from app.modules.docs.adapters.statements import SqlStatementStore
     from app.modules.docs.adapters.templates import DocumentFiles
     from app.modules.docs.application.catalog import statement_kind_exists
     from app.modules.docs.interface.docs_api import set_statement_resources
     from app.modules.docs.ports.statements import StatementResources
+    from app.modules.employees.application.lifecycle import set_car_assignments
+    from app.modules.night.application import night
     from app.modules.night.application.night import photo_delete_blocker
     from app.modules.night.application.night_notify import register_dispatch_hooks
     from app.modules.people.adapters.orm import Employee
@@ -65,6 +69,9 @@ def wire() -> None:
     readers.bookings = SqlBookingReader
     readers.guests = lambda db: SqlGuestReader(db, timesheet_duty(db))
     set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))
+    cars_api.set_car_store(SqlCarStore)
+    set_car_assignments(SqlCarStore)
+    night.set_car_store(SqlCarStore)
     media.set_rules_provider(schedule_helpers.load_rules)
     media.set_delete_guard(photo_delete_blocker)
     register_dispatch_hooks()

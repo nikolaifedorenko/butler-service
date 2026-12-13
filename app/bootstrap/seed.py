@@ -557,7 +557,8 @@ def _seed_night_dirs(db: Session) -> None:
 
 def _seed_cars(db: Session, by_name: dict) -> None:
     from app.core.identity import User
-    from app.modules.cars.application.catalog import CarLocation
+    from app.modules.cars.adapters.orm import CarLocation
+    from app.modules.cars.adapters.store import SqlCarStore
 
     from ..modules.cars.application.cars import register_car
 
@@ -569,8 +570,9 @@ def _seed_cars(db: Session, by_name: dict) -> None:
     for i, loc_name in enumerate(CAR_LOCATIONS, start=10):
         db.add(CarLocation(name=loc_name, sort_order=i, builtin=True))
     db.flush()
+    store = SqlCarStore(db)
     for number, status, location, holder_key in CARS_DEMO:
-        car = register_car(db, principal, number, location)
+        car = register_car(store, principal, number, location)
         car.status = status
         if status == "charging":
             car.on_charge, car.charge = True, "empty"

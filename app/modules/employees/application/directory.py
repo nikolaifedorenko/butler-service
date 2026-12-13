@@ -26,7 +26,8 @@ from app.core.roles import ROLE_EMPLOYEE
 from app.core.security import MIN_PASSWORD_LEN, hash_password
 from app.core.sessions import revoke_user_sessions
 from app.core.time import local_date
-from app.modules.cars.application.catalog import Car
+from app.modules.cars.application import catalog as car_catalog
+from app.modules.cars.ports.store import Car
 from app.modules.people.application import (
     Department,
     EmergencyContact,
@@ -42,7 +43,7 @@ from app.modules.people.application import (
 from app.modules.timesheet.application import employee_card
 from app.modules.timesheet.application.catalog import BlockAssignment
 
-from .lifecycle import normalize_block_history, parse_date, touch_block, touch_position
+from .lifecycle import car_assignments, normalize_block_history, parse_date, touch_block, touch_position
 
 # Символы начального пароля: латиница и цифры без визуально похожих (0 и O, 1, l и I) —
 # такой пароль легко продиктовать.
@@ -94,7 +95,7 @@ def employee_dict(e: Employee, with_user: bool = False, car=_CAR_UNSET) -> dict:
     # закреплённый электрокар: из предзагруженной карты (список сотрудников) или одним запросом
     if car is _CAR_UNSET:
         sess = object_session(e)
-        car = sess.scalar(select(Car).where(Car.assigned_to == e.id)) if sess is not None else None
+        car = car_catalog.assigned_car(car_assignments(sess), e.id) if sess is not None else None
     data["assigned_car_id"] = car.id if car else None
     data["assigned_car_number"] = car.number if car else ""
     return data
@@ -102,10 +103,7 @@ def employee_dict(e: Employee, with_user: bool = False, car=_CAR_UNSET) -> dict:
 
 def cars_by_employee(db: Session, employee_ids: list[int]) -> dict[int, Car]:
     """Закреплённые кары одним запросом: {employee_id: Car}."""
-    if not employee_ids:
-        return {}
-    return {c.assigned_to: c for c in db.scalars(
-        select(Car).where(Car.assigned_to.in_(employee_ids))) if c.assigned_to is not None}
+    return car_catalog.cars_by_employee(car_assignments(db), employee_ids)
 
 
 def _guard_supervisor(db: Session, principal: Principal, new_role: str | None,

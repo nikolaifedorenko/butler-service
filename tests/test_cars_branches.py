@@ -14,6 +14,7 @@ from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound
 from app.core.identity import User
 from app.modules.cars.adapters.orm import Car, CarHistory, CarLocation
+from app.modules.cars.adapters.store import SqlCarStore
 from app.modules.cars.application import cars
 from app.modules.people.application import Employee
 
@@ -67,19 +68,19 @@ def _drop(db, *objs) -> None:
 
 def test_get_car_not_found(db):
     with pytest.raises(cars.CarOpError, match="Кар не найден"):
-        cars.get_car(db, 10 ** 9)
+        cars.get_car(SqlCarStore(db), 10 ** 9)
 
 
 def test_held_by_without_user(db):
-    assert cars._held_by(db, None) is None
+    assert cars._held_by(SqlCarStore(db), None) is None
 
 
 def test_find_free_car_unknown_employee_and_assigned_first(db):
-    assert cars.find_free_car(db, 10 ** 9) is None
+    assert cars.find_free_car(SqlCarStore(db), 10 ** 9) is None
     emp = _employee(db)
     car = _car(db, assigned_to=emp.id)
     try:
-        assert cars.find_free_car(db, emp.id).id == car.id       # сначала закреплённый
+        assert cars.find_free_car(SqlCarStore(db), emp.id).id == car.id       # сначала закреплённый
     finally:
         _drop(db, car, emp)
 
@@ -87,12 +88,12 @@ def test_find_free_car_unknown_employee_and_assigned_first(db):
 def test_resolve_person_paths(db):
     emp = _employee(db)
     try:
-        uid, label = cars.resolve_person(db, employee_id=emp.id, name="")
+        uid, label = cars.resolve_person(SqlCarStore(db), employee_id=emp.id, name="")
         assert uid is None and label == emp.display_name          # без учётной записи — uid нет
         with pytest.raises(cars.CarOpError, match="Сотрудник не найден"):
-            cars.resolve_person(db, employee_id=10 ** 9, name="")
+            cars.resolve_person(SqlCarStore(db), employee_id=10 ** 9, name="")
         with pytest.raises(cars.CarOpError, match="Укажите сотрудника"):
-            cars.resolve_person(db, employee_id=None, name="   ")
+            cars.resolve_person(SqlCarStore(db), employee_id=None, name="   ")
     finally:
         _drop(db, emp)
 
@@ -103,6 +104,8 @@ def test_car_dict_assigned_name_and_extra(db):
     try:
         data = cars.car_dict(db.get(Car, car.id), extra={"zz": 1})
         assert data["assigned_name"] == emp.display_name and data["zz"] == 1
+        db.expunge(car)
+        assert cars.car_dict(car)["assigned_name"] == ""
     finally:
         _drop(db, car, emp)
 
@@ -116,7 +119,7 @@ def test_add_history_reraises_unknown_integrity_error(db, admin):
 
             m.setattr(db, "flush", flaky)
             with pytest.raises(IntegrityError):
-                cars.add_history(db, car, "status", admin)
+                cars.add_history(SqlCarStore(db), car, "status", admin)
     finally:
         _drop(db, car)
 
@@ -129,11 +132,11 @@ def test_take_car_status_refusals(db, admin):
     busy = _car(db, status="busy", holder_name="Кто-то")
     try:
         with pytest.raises(cars.CarOpError, match="на обслуживании"):
-            cars.take_car(db, admin, maintenance.id)
+            cars.take_car(SqlCarStore(db), admin, maintenance.id)
         with pytest.raises(cars.CarOpError, match="отключён"):
-            cars.take_car(db, admin, disabled.id)
+            cars.take_car(SqlCarStore(db), admin, disabled.id)
         with pytest.raises(cars.CarOpError, match="Кто-то"):
-            cars.take_car(db, admin, busy.id)
+            cars.take_car(SqlCarStore(db), admin, busy.id)
     finally:
         _drop(db, maintenance, disabled, busy)
 
@@ -143,9 +146,9 @@ def test_take_car_assigned_to_other_needs_ack(db, admin):
     car = _car(db, assigned_to=emp.id)
     try:
         with pytest.raises(cars.CarInterceptAssigned, match="Всё равно взять") as refused:
-            cars.take_car(db, admin, car.id)
+            cars.take_car(SqlCarStore(db), admin, car.id)
         assert refused.value.detail == {"interception": True, "message": refused.value.message}
-        out = cars.take_car(db, admin, car.id, ack_assigned=True)
+        out = cars.take_car(SqlCarStore(db), admin, car.id, ack_assigned=True)
         assert out["status"] == "busy"
         last = db.scalar(select(CarHistory).where(CarHistory.car_id == car.id)
                          .order_by(CarHistory.id.desc()))
@@ -168,14 +171,14 @@ def test_handover_refusals(db, admin, ivanov):
     ok_user = _user(db, ok_emp)
     try:
         with pytest.raises(cars.CarOpError, match="Передать можно занятый"):
-            cars.handover_car(db, admin, free.id, employee_id=None, name="Кому-то")
+            cars.handover_car(SqlCarStore(db), admin, free.id, employee_id=None, name="Кому-то")
         with pytest.raises(cars.CarOpError, match="у которого он сейчас"):
-            cars.handover_car(db, ivanov, foreign.id, employee_id=None, name="Кому-то")
+            cars.handover_car(SqlCarStore(db), ivanov, foreign.id, employee_id=None, name="Кому-то")
         with pytest.raises(cars.CarOpError, match="уже за этим сотрудником"):
-            cars.handover_car(db, admin, mine.id, employee_id=None, name="Кому-то")
+            cars.handover_car(SqlCarStore(db), admin, mine.id, employee_id=None, name="Кому-то")
         with pytest.raises(cars.CarOpError, match="уже есть кар"):
-            cars.handover_car(db, admin, foreign.id, employee_id=receiver_emp.id, name="")
-        out = cars.handover_car(db, admin, foreign.id, employee_id=ok_emp.id, name="")
+            cars.handover_car(SqlCarStore(db), admin, foreign.id, employee_id=receiver_emp.id, name="")
+        out = cars.handover_car(SqlCarStore(db), admin, foreign.id, employee_id=ok_emp.id, name="")
         assert out["holder_name"] == ok_emp.display_name and out["status"] == "busy"
     finally:
         _drop(db, free, foreign, mine, receiver_car, ok_user, ok_emp,
@@ -192,10 +195,10 @@ def test_give_car_to_employee_and_external(db, admin):
     other = _car(db, status="busy", holder_user_id=holder_user.id, holder_name="Держатель")
     try:
         with pytest.raises(cars.CarOpError, match="уже есть кар"):
-            cars.give_car(db, admin, car.id, employee_id=holder_emp.id, name="")
-        out = cars.give_car(db, admin, car2.id, employee_id=ok_emp.id, name="")
+            cars.give_car(SqlCarStore(db), admin, car.id, employee_id=holder_emp.id, name="")
+        out = cars.give_car(SqlCarStore(db), admin, car2.id, employee_id=ok_emp.id, name="")
         assert out["status"] == "busy" and out["holder_user_id"] == ok_user.id
-        out = cars.give_car(db, admin, car.id, employee_id=None, name="Внешний Человек")
+        out = cars.give_car(SqlCarStore(db), admin, car.id, employee_id=None, name="Внешний Человек")
         assert out["status"] == "busy" and out["holder_name"] == "Внешний Человек"
     finally:
         _drop(db, car, car2, other, ok_user, ok_emp, holder_user, holder_emp)
@@ -206,9 +209,9 @@ def test_give_car_status_refusals(db, admin):
     disabled = _car(db, status="disabled")
     try:
         with pytest.raises(cars.CarOpError, match="на обслуживании"):
-            cars.give_car(db, admin, maintenance.id, employee_id=None, name="Внешний")
+            cars.give_car(SqlCarStore(db), admin, maintenance.id, employee_id=None, name="Внешний")
         with pytest.raises(cars.CarOpError, match="отключён"):
-            cars.give_car(db, admin, disabled.id, employee_id=None, name="Внешний")
+            cars.give_car(SqlCarStore(db), admin, disabled.id, employee_id=None, name="Внешний")
     finally:
         _drop(db, maintenance, disabled)
 
@@ -219,7 +222,7 @@ def _return(db, principal, car, **over):
     kw = {"by_employee_id": None, "by_name": "", "location": "", "charge": "half",
           "canopy": True, "condition": "ok", "trash": False, "clean": True,
           "on_charge": False, "key_returned": None, "comment": "", "photo_refs": []}
-    return cars.return_car(db, principal, car.id, **{**kw, **over})
+    return cars.return_car(SqlCarStore(db), principal, car.id, **{**kw, **over})
 
 
 def test_return_by_someone_else_requires_issue_perm(db, ivanov):
@@ -253,11 +256,15 @@ def test_return_of_external_car_by_anyone(db, ivanov):
 
 def test_return_with_bad_photo_is_rejected(db, ivanov, monkeypatch):
     car = _car(db, status="busy", holder_user_id=None, holder_name="Внешний")
-    monkeypatch.setattr(cars, "save_photo_ref",
+    monkeypatch.setattr(SqlCarStore, "save_photo",
                         lambda *a, **k: (_ for _ in ()).throw(ValueError("файл не изображение")))
     try:
         with pytest.raises(cars.CarOpError, match="не изображение"):
             _return(db, ivanov, car, photo_refs=[SimpleNamespace()])
+        # История уже прошла flush к моменту записи фото. Откат должен затронуть обе таблицы.
+        db.refresh(car)
+        assert (car.status, car.holder_name) == ("busy", "Внешний")
+        assert db.scalar(select(CarHistory.id).where(CarHistory.car_id == car.id)) is None
     finally:
         _drop(db, car)
 
@@ -271,16 +278,16 @@ def test_set_status_refusals(db, admin, ivanov):
     maintenance = _car(db, status="maintenance")
     try:
         with pytest.raises(cars.CarOpError, match="Неизвестный статус"):
-            cars.set_status(db, admin, free.id, "flying")
+            cars.set_status(SqlCarStore(db), admin, free.id, "flying")
         with pytest.raises(cars.CarOpError, match="без держателя"):
-            cars.set_status(db, admin, free.id, "busy")
+            cars.set_status(SqlCarStore(db), admin, free.id, "busy")
         with pytest.raises(cars.CarOpError, match="Сначала оформите возврат"):
-            cars.set_status(db, admin, held.id, "free")
+            cars.set_status(SqlCarStore(db), admin, held.id, "free")
         with pytest.raises(cars.CarOpError, match="Завести кар на обслуживание"):
-            cars.set_status(db, ivanov, free.id, "maintenance")
+            cars.set_status(SqlCarStore(db), ivanov, free.id, "maintenance")
         with pytest.raises(cars.CarOpError, match="Снять кар с обслуживания"):
-            cars.set_status(db, ivanov, maintenance.id, "free")
-        out = cars.set_status(db, admin, held.id, "busy")        # busy с держателем — можно
+            cars.set_status(SqlCarStore(db), ivanov, maintenance.id, "free")
+        out = cars.set_status(SqlCarStore(db), admin, held.id, "busy")        # busy с держателем — можно
         assert out["status"] == "busy"
     finally:
         _drop(db, free, held, maintenance, holder)
@@ -295,10 +302,10 @@ def test_assign_employee_refusals(db, admin):
     second = _car(db)
     try:
         with pytest.raises(cars.CarOpError, match="Сотрудник не найден"):
-            cars.assign_employee(db, admin, second.id, 10 ** 9)
+            cars.assign_employee(SqlCarStore(db), admin, second.id, 10 ** 9)
         with pytest.raises(cars.CarOpError, match="уже закреплён кар"):
-            cars.assign_employee(db, admin, second.id, emp.id)
-        out = cars.assign_employee(db, admin, second.id, free_emp.id)
+            cars.assign_employee(SqlCarStore(db), admin, second.id, emp.id)
+        out = cars.assign_employee(SqlCarStore(db), admin, second.id, free_emp.id)
         assert out["assigned_to"] == free_emp.id and out["assigned_name"] == free_emp.display_name
     finally:
         _drop(db, first, second, free_emp, emp)
@@ -309,14 +316,14 @@ def test_edit_car_rename_and_fields(db, admin):
     second = _car(db)
     try:
         with pytest.raises(cars.CarOpError, match="уже есть"):
-            cars.edit_car(db, admin, second.id, {"number": first.number})
+            cars.edit_car(SqlCarStore(db), admin, second.id, {"number": first.number})
         new_number = "Т" + uuid.uuid4().hex[:8].upper()
-        out = cars.edit_car(db, admin, second.id,
+        out = cars.edit_car(SqlCarStore(db), admin, second.id,
                             {"number": new_number, "location": "У склада", "note": "царапина",
                              "active": False})
         assert out["number"] == new_number and out["location"] == "У склада"
         assert out["note"] == "царапина" and out["active"] is False
-        out = cars.edit_car(db, admin, second.id, {"note": "без активности"})
+        out = cars.edit_car(SqlCarStore(db), admin, second.id, {"note": "без активности"})
         assert out["note"] == "без активности" and out["active"] is False
     finally:
         _drop(db, first, second)
@@ -326,11 +333,11 @@ def test_register_car_refusals(db, admin):
     car = _car(db)
     try:
         with pytest.raises(cars.CarOpError, match="Укажите номер"):
-            cars.register_car(db, admin, "   ")
+            cars.register_car(SqlCarStore(db), admin, "   ")
         with pytest.raises(cars.CarOpError, match="слишком длинный"):
-            cars.register_car(db, admin, "x" * 41)
+            cars.register_car(SqlCarStore(db), admin, "x" * 41)
         with pytest.raises(cars.CarOpError, match="уже есть"):
-            cars.register_car(db, admin, car.number)
+            cars.register_car(SqlCarStore(db), admin, car.number)
     finally:
         _drop(db, car)
 
@@ -346,7 +353,7 @@ def _location(db, name: str) -> CarLocation:
 
 def test_add_location_requires_name(db, admin):
     with pytest.raises(cars.CarOpError, match="Введите название места"):
-        cars.add_location(db, admin, "   ")
+        cars.add_location(SqlCarStore(db), admin, "   ")
 
 
 def test_update_location_paths(db, admin):
@@ -355,12 +362,12 @@ def test_update_location_paths(db, admin):
     car = _car(db, location=loc.name)
     try:
         with pytest.raises(cars.CarOpError, match="Место не найдено"):
-            cars.update_location(db, admin, 10 ** 9, name="Х")
+            cars.update_location(SqlCarStore(db), admin, 10 ** 9, name="Х")
         with pytest.raises(cars.CarOpError, match="Такое место уже есть"):
-            cars.update_location(db, admin, loc.id, name=other.name)
+            cars.update_location(SqlCarStore(db), admin, loc.id, name=other.name)
         renamed = loc.name + " (новое)"
-        cars.update_location(db, admin, loc.id, name=renamed, active=False)
-        cars.update_location(db, admin, loc.id, name=renamed)      # без флага active — не меняется
+        cars.update_location(SqlCarStore(db), admin, loc.id, name=renamed, active=False)
+        cars.update_location(SqlCarStore(db), admin, loc.id, name=renamed)      # без флага active — не меняется
         db.expire_all()
         assert db.get(CarLocation, loc.id).name == renamed
         assert db.get(CarLocation, loc.id).active is False
@@ -371,31 +378,31 @@ def test_update_location_paths(db, admin):
 
 def test_delete_location_not_found(db, admin):
     with pytest.raises(NotFound, match="Место не найдено"):
-        cars.delete_location(db, admin, 10 ** 9)
+        cars.delete_location(SqlCarStore(db), admin, 10 ** 9)
 
 
 # ── история и ночной обход ───────────────────────────────────────────────────
 
 def test_car_history_not_found(db):
     with pytest.raises(NotFound, match="Кар не найден"):
-        cars.car_history(db, 10 ** 9)
+        cars.car_history(SqlCarStore(db), 10 ** 9)
 
 
 def test_night_guards(db, admin):
     car = _car(db)
     try:
         with pytest.raises(cars.CarOpError, match="Смена закрыта"):
-            cars.check_car_night(db, SimpleNamespace(status="closed", id=0), car, admin,
+            cars.check_car_night(SqlCarStore(db), SimpleNamespace(status="closed", id=0), car, admin,
                                  found=True, location="", canopy=True, charge="",
                                  on_charge=False, condition="ok", trash=False, clean=True,
                                  comment="")
         with pytest.raises(cars.CarOpError, match="Кар отключён"):
-            cars.check_car_night(db, SimpleNamespace(status="open", id=0),
+            cars.check_car_night(SqlCarStore(db), SimpleNamespace(status="open", id=0),
                                  SimpleNamespace(active=False), admin,
                                  found=True, location="", canopy=True, charge="",
                                  on_charge=False, condition="ok", trash=False, clean=True,
                                  comment="")
         with pytest.raises(cars.CarOpError, match="Смена закрыта"):
-            cars.finish_cars_step(db, SimpleNamespace(status="closed"), admin)
+            cars.finish_cars_step(SqlCarStore(db), SimpleNamespace(status="closed"), admin)
     finally:
         _drop(db, car)

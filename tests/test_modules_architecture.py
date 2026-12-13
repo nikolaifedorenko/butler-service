@@ -406,7 +406,6 @@ def read():
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
     "ORM": {
-        "cars": "cars catalog",
         "fund": "catalog fund_drafts fund_screen fund_versions fund_xlsx",
         "guests": "catalog family guest_fields guests vip_codes",
         "jobs": "queue runner schedule",
@@ -428,7 +427,6 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "cars": "cars",
         "employees": "directory lifecycle",
         "fund": "fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
@@ -452,7 +450,6 @@ _STORAGE_IMPORTS = {
     "Session": {
         "access": "auth rights",
         "board": "booking_screen chessboard_export export_screen",
-        "cars": "cars",
         "employees": "directory lifecycle",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
