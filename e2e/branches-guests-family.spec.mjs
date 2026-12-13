@@ -1,0 +1,258 @@
+import { expect, test } from './fixtures.mjs';
+import { click, fail, open, prepare, toast } from './visits.mjs';
+
+const people = ['Алексей', 'Мария', 'Ирина', 'Пётр', 'Дмитрий', 'Анна'].map((name, i) => ({
+  name, id: i + 1, can_open_card: true, editable: true,
+}));
+const partner = { id: 90, kind: 'partner', a: 1, b: 2, former: false, editable: true };
+const former = { ...partner, id: 91, a: 3, b: 1, former: true };
+const links = [partner, former];
+const family = { people, links, kin: [], parents: [] };
+const path = '**/api/stays/guests/1/family';
+const search = '**/api/stays/guests?details=1*';
+const root = async (page, data = family) => {
+  await page.route(path + '*', r => r.fulfill({ json: data }));
+  await page.evaluate(async () => {
+    const { openBoardFamily } = await import('/static/js/modules/stays_family_canvas.js');
+    openBoardFamily({ id: 1, name: 'Алексей' });
+  });
+  await expect(page.locator('[data-family-person="1"]')).toBeVisible();
+};
+const tree = async (page, data = family, editable = true) => {
+  await open(page, 'guests');
+  await page.route(path, r => r.fulfill({ json: data }));
+  await page.evaluate(async editable => {
+    const { renderFamilyTree } = await import('/static/js/modules/stays_family.js');
+    const host = document.querySelector('#view-guests .ft') || document.createElement('div');
+    host.className = 'ft';
+    document.querySelector('#view-guests').prepend(host);
+    await renderFamilyTree(host, 1, { editable });
+  }, editable);
+};
+const finish = async req => {
+  await (await req.response()).finished();
+  await new Promise(resolve => setImmediate(resolve));
+};
+test.beforeEach(async ({ page }) => { await prepare(page); });
+
+test('подписи различают сводных и родных детей, неполные связи и родство через бывшего супруга', async ({ page }) => {
+  const labels = await page.evaluate(async people => {
+    const { familyLabels } = await import('/static/js/modules/stays_family_layout.js');
+    const links = [[4, 1], [4, 2], [5, 2], [5, 3], [4, 8]].map(([a, b]) => ({ a, b, kind: 'parent' }));
+    links.push({ kind: 'partner', a: 5, b: 4 }, { kind: 'assistant', a: 1, b: 3 });
+    const kin = [{ person_id: 6, title: 'Родственник', via_former: true, degree: 1 }];
+    return Object.fromEntries(familyLabels({ people, links, kin }, 1));
+  }, people);
+  expect(labels).toEqual({ 2: 'Один известный общий родитель', 3: 'Сводный брат или сестра',
+    6: 'Родственник (через бывший союз)' });
+});
+
+test('ветви из разных поколений не теряют общего ребёнка при обходе промежуточного ряда', async ({ page }) => {
+  const diagrams = await page.evaluate(async people => {
+    const { familyLayout } = await import('/static/js/modules/stays_family_layout.js');
+    const parents = pairs => pairs.map(([a, b]) => ({ kind: 'parent', a, b }));
+    const union = (a, b) => ({ kind: 'partner', a, b });
+    return [
+      [...parents([[1, 3], [2, 5], [4, 5]]), union(1, 2), union(3, 4), union(2, 4)],
+      [...parents([[1, 3], [2, 5], [4, 5]]), union(1, 2), union(3, 4)],
+      [...parents([[1, 2], [3, 4], [4, 5]]), union(2, 5)],
+      [...parents([[1, 2], [1, 3], [2, 4], [3, 4]]), union(1, 6)],
+    ].map(links => familyLayout({ people, links }));
+  }, people);
+  for (const diagram of diagrams) {
+    const y = id => diagram.nodes.find(person => person.id === id).y;
+    for (const edge of diagram.edges) {
+      expect(edge.path).not.toMatch(/NaN|undefined/);
+      for (const target of edge.targets || []) {
+        for (const link of target.links) expect(y(link.a)).toBeLessThan(y(link.b));
+      }
+    }
+  }
+  for (const { edges } of diagrams.slice(0, 2)) {
+    const child = edges.flatMap(edge => edge.targets || []).find(t => t.id === 5);
+    expect(child.links.map(link => link.a)).toEqual([2, 4]);
+  }
+  expect(diagrams[2].edges.find(edge => edge.targets?.some(t => t.id === 2)).path).toMatch(/ V \d+ H \d+ V /);
+});
+
+test('партнёрство редактируется без полей брака, повторное сохранение без изменений не отправляет запрос', async ({ page }) => {
+  const writes = [];
+  await root(page);
+  const url = '**/api/stays/guest-links/90';
+  await page.route(url, r => { writes.push(r.request().postDataJSON()); return r.fulfill({ json: {} }); });
+  for (const change of [false, true]) {
+    await click(page, '[data-family-control=union-90]');
+    await expect(page.locator('#modal input[type=date]')).toHaveCount(0);
+    if (change) await page.locator('#modal [name=former]').check();
+    await click(page, '#modal [type=submit]');
+    await expect(page.locator('#modal')).toBeHidden();
+    expect(writes).toEqual(change ? [{ former: true }] : []);
+  }
+});
+
+test('неизменённый бывший брак без дат не требует записи', async ({ page }) => {
+  await root(page, { ...family, links: [{ ...former, kind: 'spouse' }] });
+  await click(page, '[data-family-control=union-91]');
+  await expect(page.locator('#modal input[type=date]')).toHaveCount(2);
+  await click(page, '#modal [type=submit]');
+  await expect(page.locator('#modal')).toBeHidden();
+});
+
+test('схема без прав показывает отношения, но не действия над ними', async ({ page }) => {
+  const data = { ...family, people: people.map(p => ({ ...p, editable: false, can_open_card: false })),
+    links: [{ ...partner, editable: false }, { id: 92, a: 2, b: 3, kind: 'parent', editable: false }] };
+  await root(page, data);
+  await click(page, '[data-family-person="1"]');
+  await expect(page.locator('.family-canvas-edge-label')).toHaveText('Партнёрство');
+  await expect(page.locator('[data-family-control]')).toHaveCount(0);
+  await expect(page.locator('[data-family-card]')).toHaveCount(0);
+});
+
+test('действия в ветви зависят от доступности ребёнка и родителя', async ({ page }) => {
+  const data = { ...family, people: people.map(p => ({ ...p, editable: p.id === 1 })),
+    links: [{ id: 92, a: 1, b: 2, kind: 'parent' }, { id: 93, a: 3, b: 1, kind: 'parent' }] };
+  await root(page, data);
+  for (const [control, allowed, hidden] of [['parent-add-1', 'Родитель для Алексей', 'Ещё ребёнок'],
+    ['parent-add-2', 'Ещё ребёнок', 'Родитель для Мария'], ['person-1', 'Родитель', 'Брат или сестра']]) {
+    await click(page, '[data-family-control=' + control + ']');
+    await expect(page.locator('#modal')).toContainText(allowed);
+    await expect(page.locator('#modal')).not.toContainText(hidden);
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('пустое дерево без входа из карточки возвращает к шахматке', async ({ page }) => {
+  await open(page, 'guestfamily');
+  await expect(page.locator('#view-stays.active .sb-grid')).toBeVisible();
+});
+
+test('смена центра подавляет поздний отказ чтения семьи и гостя', async ({ page }) => {
+  await root(page);
+  const gate = Promise.withResolvers();
+  const card = '**/api/stays/guests/1/card';
+  const focus = path + '?focus_id=2';
+  for (const key of [card, focus]) await page.route(key, async r => { await gate.promise; await fail(r, 'Прошлый выбор'); });
+  const [profile] = await Promise.all([page.waitForRequest(card), click(page, '[data-family-card="1"]')]);
+  const [req] = await Promise.all([page.waitForRequest(focus), page.locator('[data-family-person="2"]').press('Enter')]);
+  try { await page.locator('[data-family-person="3"]').press('Enter'); } finally { gate.resolve(); }
+  await Promise.all([finish(req), finish(profile)]);
+  await expect(page.locator('[data-family-person="3"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#toast-host')).not.toContainText('Прошлый выбор');
+});
+
+test('список партнёров доступен для чтения и для восстановления прежней связи', async ({ page }) => {
+  await tree(page, family, false);
+  await expect(page.locator('.ft-block').first()).toContainText('Мария');
+  await expect(page.locator('.ft-actions')).toHaveCount(0);
+  await open(page, 'today');
+  await tree(page);
+  await click(page, '.ft-centre');
+  await page.route('**/api/stays/guest-links/91', r => r.fulfill({ json: {} }));
+  await click(page, '[data-ft-former-off="91"]');
+  await toast(page, 'Связь снова действующая');
+});
+
+test('для уже связанного ребёнка сохраняется только второй родитель', async ({ page }) => {
+  await tree(page);
+  const child = people[4];
+  await page.route(search, r => r.fulfill({ json: [child] }));
+  await page.route('**/api/stays/guests/5/family', r => r.fulfill({ json: { ...family, parents: [[5, 1]] } }));
+  const url = '**/api/stays/guests/2/links';
+  await page.route(url, r => r.fulfill({ json: {} }));
+  await click(page, '[data-ft-add=child]');
+  await page.locator('[data-ft-q]').fill('Дмитрий');
+  await click(page, '[data-ft-pick="5"]');
+  await expect(page.locator('.ft-child')).toContainText('Связь с первым родителем уже есть');
+  await expect(page.locator('[data-ft-create]')).toBeDisabled();
+  await expect(page.locator('[data-ft-second-pick="3"]')).toContainText('Бывший партнёр');
+  await click(page, '[data-ft-second-pick="2"]');
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '[data-ft-create]')]);
+  expect(req.postDataJSON()).toMatchObject({ kind: 'parent', guest_id: 5, expected_parent_ids: [1], other_is_parent: false });
+  expect(req.postDataJSON()).not.toHaveProperty('also_parent_id');
+  await toast(page, 'Связь добавлена');
+});
+
+test('два известных родителя блокируют третьего, смена ребёнка не принимает поздний ответ', async ({ page }) => {
+  await tree(page);
+  const gate = Promise.withResolvers();
+  const url = '**/api/stays/guests/5/family';
+  await page.route(search, r => r.fulfill({ json: [people[4], people[5]] }));
+  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: family }); });
+  await page.route('**/api/stays/guests/6/family', r => r.fulfill({ json: { ...family, parents: [[6, 1], [6, 4]] } }));
+  await click(page, '[data-ft-add=child]');
+  const input = page.locator('[data-ft-q]');
+  await input.fill('Дм');
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '[data-ft-pick="5"]')]);
+  try {
+    await click(page, '[data-ft-child-change]');
+    await input.fill('Ан');
+    await click(page, '[data-ft-pick="6"]');
+  } finally { gate.resolve(); }
+  await finish(req);
+  await expect(page.locator('.ft-child')).toContainText('уже указаны два родителя');
+  await expect(page.locator('[data-ft-create]')).toBeDisabled();
+});
+
+test('обязательная фамилия, короткий запрос и пустой поиск родственников', async ({ page }) => {
+  await tree(page);
+  const reads = [];
+  await page.route(search, r => { reads.push(new URL(r.request().url()).searchParams.get('q')); return r.fulfill({ json: [] }); });
+  await click(page, '[data-ft-add=partner]');
+  await click(page, '[data-ft-create]');
+  await toast(page, 'Укажите фамилию');
+  const field = page.locator('[data-ft-q]');
+  await field.fill('А');
+  await field.fill('Аб');
+  await expect(page.locator('.ft-add')).toContainText('Гости не найдены');
+  expect(reads).toEqual(['Аб']);
+  await page.clock.install();
+  await field.fill('Петрова');
+  await click(page, '[data-ft-cancel]');
+  await page.clock.fastForward(500);
+  expect(reads).toEqual(['Аб']);
+});
+
+test('устаревшие ответы поиска родственника не заменяют текущие результаты', async ({ page }) => {
+  await tree(page);
+  await click(page, '[data-ft-add=parent]');
+  const field = page.locator('[data-ft-q]');
+  await page.route(search, r => r.fulfill({ json: [people[3]] }));
+  for (const error of [true, false]) {
+    const gate = Promise.withResolvers();
+    await page.route(search, async r => {
+      await gate.promise;
+      return error ? fail(r, 'Устаревший ввод') : r.fulfill({ json: [people[1]] });
+    }, { times: 1 });
+    const [req] = await Promise.all([page.waitForRequest(search), field.fill('Мар')]);
+    try {
+      await field.fill('Пётр');
+      await expect(page.locator('[data-ft-pick="4"]')).toBeVisible();
+    } finally { gate.resolve(); }
+    await finish(req);
+    await expect(page.locator('[data-ft-pick="4"]')).toBeVisible();
+    await expect(page.locator('#toast-host')).not.toContainText('Устаревший ввод');
+  }
+});
+
+test('обновление дерева игнорирует и отказ, и успех более ранней загрузки', async ({ page }) => {
+  await tree(page);
+  await page.evaluate(async () => {
+    const { renderFamilyTree } = await import('/static/js/modules/stays_family.js');
+    window.paintTree = id => renderFamilyTree(document.querySelector('#view-guests .ft'), id);
+  });
+  for (const error of [false, true]) {
+    const gate = Promise.withResolvers();
+    const url = '**/api/stays/guests/2/family';
+    await page.route(url, async r => {
+      await gate.promise;
+      return error ? fail(r, 'Старый ответ') : r.fulfill({ json: family });
+    }, { times: 1 });
+    const request = page.waitForRequest(url);
+    const oldResult = page.evaluate(() => window.paintTree(2));
+    await request;
+    try { expect(await page.evaluate(() => window.paintTree(1))).toBe(true); }
+    finally { gate.resolve(); }
+    expect(await oldResult).toBe(false);
+    await expect(page.locator('.ft-centre')).toContainText('Алексей');
+  }
+});
