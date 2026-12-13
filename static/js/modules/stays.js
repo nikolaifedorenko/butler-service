@@ -10,8 +10,8 @@
 
 import { can, navigate, registerModule } from '../app.js';
 import {
-  $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, dateRu, downloadBlob, loadGenerationFor,
-  MONTHS, openModal, scrollBehavior, state, textOn, todayISO, toast, WD_SHORT,
+  $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, dateRu, downloadBlob, loadGenerationFor, MONTHS,
+  openModal, scrollBehavior, state, textOn, toast, WD_SHORT,
 } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { dataState } from '../ui/data_state.js';
@@ -24,15 +24,20 @@ import { guestPickContent } from '../ui/guest_picker.js';
 import { openBoardFamily } from './stays_family_canvas.js';
 import { renderFamilyTree } from './stays_family.js';
 import { reservationEditLeasePath } from './stays_edit_lease.js';
+import { STAYS_COMPANION, STAYS_SPECIAL_MARK, staysPos, staysToday, staysColor, staysRowChanges } from './stays_values.js';
 import {
-  STAYS_COMPANION, openCoverageForm, openGroupForm, openGuestCard, openReservationForm, openStatusForm, openTransferForm,
-  relativesView,
+  openCoverageForm, openGroupForm, openGuestCard, openReservationForm, openStatusForm, openTransferForm, relativesView,
 } from './stays_forms.js';
 import { boardState, renderButlersBoard, renderDayBoard, renderOccupancyGrid } from './stays_board.js';
 import { filterPanelTemplate, STAYS_SORTS, staysSortRows } from './stays_filters.js';
 import { previewStaysPdf, printStaysBoard } from './stays_print.js';
 import { paletteRegister } from '../ui/palette.js';
 import { taskContextAction } from './task_context.js';
+
+export {
+  STAYS_ESCORT_MODE, STAYS_SPECIAL_MARK, staysAddDays, staysColor, staysOrdinal, staysPos, staysRowChanges, staysToday,
+  staysWeight,
+} from './stays_values.js';
 
 registerModule({ views: { stays: enterStays, mystays: loadMyStays } });
 
@@ -44,9 +49,6 @@ paletteRegister({ id: 'stays.new-booking', title: 'Создать бронь', h
    в самостоятельный раздел «Гости» (ревью UI 22.11.2026), там же создание гостей батлером */
 const STAYS_TABS = [['units', 'Объекты'], ['butlers', 'Батлеры'], ['day', 'Табло дня'], ['occupancy', 'Загрузка'], ['bookings', 'Брони'],
   ['blocks', 'Блоки'], ['ooo', 'OOO']];
-/* «Особый гость» — ◆ у имени; VIP-код брони — рядом с главным гостем (правила сопровождения §6) */
-export const STAYS_SPECIAL_MARK = '◆ ';
-export const STAYS_ESCORT_MODE = { rules: 'по правилам', required: 'требуется', declined: 'не требуется (гость отказался)' };
 /* Направление объявляет заголовок таблицы. Стрелка внутри кнопки нужна только зрительно. */
 export function staysSortHeader(list, key, title) {
   const direction = list.sort === key ? (list.dir === 'asc' ? 'ascending' : 'descending') : nothing;
@@ -70,15 +72,6 @@ export function staysEmptyFilters() {
   return { group_ids: [], category_ids: [], flag_ids: [], kind_ids: [], escorted: false, special: false, vip_code_ids: [], q: '' };
 }
 
-/* PoC §5.1: ordinal как в Python date.toordinal() — клиент и сервер считают позиции одинаково */
-export function staysOrdinal(y, m, d) { return Math.round(Date.UTC(y, m - 1, d) / 86400000) + 719163; }
-export function staysPos(iso, half) { const [y, m, d] = iso.split('-').map(Number); return staysOrdinal(y, m, d) * 2 + half; }
-export function staysAddDays(iso, n) {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
-}
-/* «сегодня» — по часам объекта (APP_TZ сервера), как Табель: todayISO() из core.js */
-export function staysToday() { return todayISO(); }
 /* границы общего месяца разделов */
 export function staysMonthRange() {
   const mm = String(state.month).padStart(2, '0');
@@ -148,8 +141,6 @@ export function staysPeopleParams(p, f) {
   f.vip_code_ids.forEach(v => p.append('vip_code_ids', v));
   if (f.q.trim()) p.set('q', f.q.trim());
 }
-/* вес места/нагрузка: один знак, запятая («5,5») */
-export function staysWeight(n) { return Number(n).toFixed(1).replace('.', ','); }
 /* панель фильтров вида шаблоном: изменение — новые фильтры и перерисовка вида */
 export const staysFilterView = (fund, rerender, opts) => filterPanelTemplate(fund, staysState.filters,
   f => { staysState.filters = f; rerender(); }, opts);
@@ -390,18 +381,6 @@ export const staysDayHeadView = (d, today) => {
   const wd = weekdayOf(d);
   return html`<div data-day=${d} class="${d === today ? 'today' : ''}${wd === 0 || wd === 6 ? ' we' : ''}">${Number(d.slice(8))}<small>${WD_SHORT[(wd + 6) % 7]}</small></div>`;
 };
-
-/* цвет в style — только #RGB / #RRGGBB(AA): иначе текст цвета дописал бы CSS в атрибут */
-export function staysColor(c) { return /^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '#999'; }
-
-/* «4003 → 4103 с 15.11» — смена обозначения и категории внутри месяца (§6) */
-export function staysRowChanges(u, cats) {
-  const ddmm = iso => `${iso.slice(8)}.${iso.slice(5, 7)}`;
-  const chain = (items, name) => items.length > 1
-    ? items.map((x, i) => (i ? ` → ${name(x)} с ${ddmm(x.from)}` : name(x))).join('') : '';
-  return [chain(u.labels, x => x.label), chain(u.categories, x => x.code ?? cats[x.category_id]?.code ?? '#' + x.category_id)]
-    .filter(Boolean).join(' · ');
-}
 
 function barTemplate(b, base, span, names, unit) {
   const left = Math.max(0, (b.start_pos - base) / span * 100);

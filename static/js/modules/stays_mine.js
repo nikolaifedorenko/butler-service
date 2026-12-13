@@ -9,12 +9,17 @@
 'use strict';
 
 import { can } from '../app.js';
-import { $, api, authContextIsCurrent, authContextSnapshot, closeModal, dateRu, loadGenerationFor, openModal, state, toast } from '../core.js';
-import { html, mount, nothing, render } from '../ui/html.js';
-import { STAYS_ROLE, STAYS_STATUS, guestPreferenceLabel, openGuestCard, openGuestForm } from './stays_forms.js';
 import {
-  STAYS_SPECIAL_MARK, openOwnReservationCard, openReservationCard, staysAddDays, staysCodeTagView, staysDayHeadView, staysFocusDay, staysFund,
-  staysGuestMarkView, staysMonthNavView, staysMonthRange, staysPos, staysToday, staysWeight,
+  $, api, authContextIsCurrent, authContextSnapshot, closeModal, dateRu, loadGenerationFor, openModal, state, toast,
+} from '../core.js';
+import { html, mount, nothing, render } from '../ui/html.js';
+import {
+  STAYS_ROLE, STAYS_STATUS, guestPreferenceLabel, STAYS_SPECIAL_MARK, staysAddDays, staysPos, staysToday, staysWeight,
+} from './stays_values.js';
+import { openGuestCard, openGuestForm } from './stays_forms.js';
+import {
+  openOwnReservationCard, openReservationCard, staysCodeTagView, staysDayHeadView, staysFocusDay, staysFund,
+  staysGuestMarkView, staysMonthNavView, staysMonthRange,
 } from './stays.js';
 
 const MINE_TABS = [['today', 'Сегодня'], ['month', 'Мой месяц'], ['guests', 'Все мои гости']];

@@ -18,7 +18,8 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { fieldRow } from '../ui/form.js';
 import { formFootView, renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { staysFilterOpen } from './stays_filters.js';
-import { staysAddDays, staysFund, staysMonthNavView, staysMonthRange, staysToday, staysSortHeader } from './stays.js';
+import { staysAddDays, staysToday } from './stays_values.js';
+import { staysFund, staysMonthNavView, staysMonthRange, staysSortHeader } from './stays.js';
 
 /* колонки: ключ сортировки сервера (null — без сортировки) — заголовок */
 const STAYS_BLOCK_COLS = [['title', 'Название'], ['start', 'С'], ['end', 'По'], ['nights', 'Ночей'],

@@ -12,9 +12,10 @@ import { can } from '../app.js';
 import { api, dateRu, downloadBlob, loadGenerationFor, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import {
-  staysCodeTagView, staysFilterView, staysGuestMarkView, staysMonthNavView, openReservationCard, staysAddDays, staysColor, staysFund, staysFundParams,
-  staysMonthRange, staysPeopleParams, staysSortHeader, staysState,
+  staysCodeTagView, staysFilterView, staysGuestMarkView, staysMonthNavView, openReservationCard, staysFund,
+  staysFundParams, staysMonthRange, staysPeopleParams, staysSortHeader, staysState,
 } from './stays.js';
+import { staysAddDays, staysColor } from './stays_values.js';
 import { staysFilterOpen } from './stays_filters.js';
 
 const STAYS_BOOK_MODES = [['stay', 'проживает в период'], ['check_in', 'заезд в период'],

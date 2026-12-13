@@ -14,7 +14,8 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, selectField, textInput } from '../ui/form.js';
 import { formFootView, previewThenSave, renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { staysPeriodBarView, staysPeriodRange, staysSearchView } from './stays_blocks.js';
-import { staysFilterView, staysFund, staysFundParams, staysToday, staysSortHeader } from './stays.js';
+import { staysFilterView, staysFund, staysFundParams, staysSortHeader } from './stays.js';
+import { staysToday } from './stays_values.js';
 
 /* колонки: ключ сортировки сервера — заголовок */
 const STAYS_OOO_COLS = [['unit', 'Объект'], ['category', 'Категория'], ['start', 'С'], ['end', 'По'],

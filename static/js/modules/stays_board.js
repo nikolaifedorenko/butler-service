@@ -10,11 +10,12 @@
 import { can } from '../app.js';
 import { $, $$, api, closeModal, dateRu, loadGenerationFor, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { relativesView, STAYS_STATUS } from './stays_forms.js';
+import { relativesView } from './stays_forms.js';
+import { STAYS_STATUS, staysAddDays, staysToday, staysWeight } from './stays_values.js';
 import { openOooForm } from './stays_ooo.js';
 import {
-  staysCodeTagView, staysDayHeadView, staysFilterView, staysGuestMarkView, loadStays, staysMonthNavView, openReservationCard, staysAddDays, staysFocusDay, staysFund,
-  staysFundParams, staysMonthRange, staysPeopleParams, staysState, staysToday, staysWeight,
+  staysCodeTagView, staysDayHeadView, staysFilterView, staysGuestMarkView, loadStays, staysMonthNavView,
+  openReservationCard, staysFocusDay, staysFund, staysFundParams, staysMonthRange, staysPeopleParams, staysState,
 } from './stays.js';
 
 const STAYS_DUTY = { shift: 'на смене', off: 'выходной', absent: 'отсутствие' };
