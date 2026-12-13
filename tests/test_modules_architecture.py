@@ -428,7 +428,7 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "board": "bookings export views",
+        "board": "export views",
         "cars": "cars",
         "docs": "catalog doc_templates statements",
         "employees": "directory lifecycle",
@@ -454,7 +454,7 @@ _STORAGE_IMPORTS = {
     "Session": {
         "access": "auth rights",
         "board": (
-            "board_screen booking_screen bookings chessboard_export export export_screen "
+            "board_screen booking_screen chessboard_export export export_screen "
             "view_screen views"
         ),
         "cars": "cars",

@@ -18,6 +18,7 @@ from app.core.db import get_db
 from app.core.permissions import require_perm
 
 from ..application import booking_screen, bookings, views
+from . import readers
 from .export_api import XLSX
 from .schemas import BookingListOut
 from .views_api import fund_filters
@@ -41,11 +42,11 @@ def _query(first: dt.date, last: dt.date, mode: Literal["stay", "check_in", "che
 @router.get("/bookings", response_model=BookingListOut)
 def bookings_list(query: bookings.BookingQuery = Depends(_query),
                   principal: Principal = Depends(require_perm("stays.view")), db: Session = Depends(get_db)):
-    return booking_screen.list_bookings(db, principal, query)
+    return booking_screen.list_bookings(readers.bookings(db), principal, query)
 
 
 @router.get("/bookings/export", response_class=Response, responses={200: {"content": {XLSX: {}}}})
 def bookings_export(query: bookings.BookingQuery = Depends(_query),
                     principal: Principal = Depends(require_perm("stays.export")), db: Session = Depends(get_db)):
-    content, filename = booking_screen.export(db, principal, query)
+    content, filename = booking_screen.export(db, readers.bookings(db), principal, query)
     return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})

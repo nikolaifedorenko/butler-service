@@ -10,6 +10,7 @@ from app.core.auth import Principal
 from app.core.errors import Forbidden
 from app.core.identity import Role, User
 from app.modules.board.application import booking_screen
+from app.modules.board.interface import readers
 
 
 def test_booking_list_requires_names_level(db):
@@ -22,6 +23,6 @@ def test_booking_list_requires_names_level(db):
     db.flush()
     try:
         with pytest.raises(Forbidden, match="Шахматки с фамилиями"):
-            booking_screen._access(db, Principal(user, None))
+            booking_screen._access(readers.bookings(db), Principal(user, None))
     finally:
         db.rollback()
