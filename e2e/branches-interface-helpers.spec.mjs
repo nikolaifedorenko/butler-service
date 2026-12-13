@@ -3,7 +3,7 @@ import { login } from './helpers.mjs';
 
 test.use({ serviceWorkers: 'block' });
 
-test('форматы значений, короткие цвета, инициалы, пустые поля и контакты без телефона', async ({ page }) => {
+test('форматы значений, короткие цвета, инициалы, пустые поля и контакты с одним каналом связи', async ({ page }) => {
   await page.goto('/');
   const result = await page.evaluate(async () => {
     const core = await import('/static/js/core.js');
@@ -12,7 +12,7 @@ test('форматы значений, короткие цвета, инициа
     const { contactsView } = await import('/static/js/modules/timesheet_common.js');
     const host = document.createElement('div');
     render(html`${textInput('sample', null)}<select>${optionView(null, 'Нет', null)}</select>
-      ${contactsView({ telegram: '@sample' })}`, host);
+      ${contactsView({ telegram: '@sample' })}${contactsView({ phone: '+7 (900) 123-45-67', telegram: '' })}`, host);
     const previous = core.serverShiftMs;
     core.syncServerClock('invalid');
     return {
@@ -27,7 +27,7 @@ test('форматы значений, короткие цвета, инициа
   expect(result).toEqual({
     clock: true, absent: ['', '', '0 минут'],
     colors: ['rgba(136, 136, 136, 0.8)', 'rgba(17, 34, 51, 0.5)', '#ffffff', '#0b1220'],
-    roles: ['Администратор', 'new-role', '—'], fields: ['', ''], contacts: ['https://t.me/sample'],
+    roles: ['Администратор', 'new-role', '—'], fields: ['', ''], contacts: ['https://t.me/sample', 'tel:+79001234567'],
   });
 });
 
