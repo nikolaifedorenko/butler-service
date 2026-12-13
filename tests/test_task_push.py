@@ -8,6 +8,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic import SecretStr
 
 from app.core.config import settings
+from app.modules.jobs.adapters.queue import SqlQueueStore
+from app.modules.task_push.adapters.store import SqlPushStore
 
 CONFIG = "/api/task-push/config"
 SUBSCRIPTION = "/api/task-push/subscription"
@@ -118,14 +120,14 @@ def test_assignment_enqueue_rolls_back_with_assigner(db, app_stack, push_device)
     from app.modules.task_push.application.assignment import ASSIGNMENT_JOB, enqueue_assignment
 
     assignee_id, _ = push_device
-    assert enqueue_assignment(db, 305, assignee_id, assignment_id=12) == 1
+    assert enqueue_assignment(SqlPushStore(db), SqlQueueStore(db), 305, assignee_id, assignment_id=12) == 1
     query = select(Job).where(Job.name == ASSIGNMENT_JOB)
     with app_stack["SessionLocal"]() as witness:
         assert witness.scalar(query) is None
     db.rollback()
     assert db.scalar(query) is None
 
-    assert enqueue_assignment(db, 305, assignee_id, assignment_id=12) == 1
+    assert enqueue_assignment(SqlPushStore(db), SqlQueueStore(db), 305, assignee_id, assignment_id=12) == 1
     db.commit()
     with app_stack["SessionLocal"]() as witness:
         job = witness.scalar(query)
@@ -145,7 +147,7 @@ def test_worker_rechecks_authorization_before_delivery(employee_client, db, push
     from app.modules.task_push.application import assignment
 
     assignee_id, payload = push_device
-    assignment.enqueue_assignment(db, 305, assignee_id, assignment_id=12)
+    assignment.enqueue_assignment(SqlPushStore(db), SqlQueueStore(db), 305, assignee_id, assignment_id=12)
     db.commit()
     job = db.scalar(select(Job).where(Job.name == assignment.ASSIGNMENT_JOB))
     user_id = employee_client.get("/api/auth/me").json()["user"]["id"]
@@ -167,12 +169,12 @@ def test_worker_rechecks_authorization_before_delivery(employee_client, db, push
 
     monkeypatch.setattr(assignment, "send_push", should_not_send)
 
-    def current(session, task_id, employee_id, assignment_id):
+    def current(task_id, employee_id, assignment_id):
         assert (task_id, employee_id, assignment_id) == (305, assignee_id, 12)
         return change != "task"
 
     try:
-        assignment.deliver_assignment(db, job.payload, assignment_is_current=current)
+        assignment.deliver_assignment(SqlPushStore(db), job.payload, assignment_is_current=current)
     finally:
         if change == "account":
             db.execute(update(User).where(User.id == user_id).values(is_active=True))
@@ -186,7 +188,6 @@ def test_worker_rechecks_authorization_before_delivery(employee_client, db, push
 ])
 def test_worker_retries_only_transient_delivery_errors(db, app_stack, push_device, monkeypatch,
                                                        status_code, retried, live):
-    from functools import partial
 
     from sqlalchemy import select
 
@@ -196,7 +197,7 @@ def test_worker_retries_only_transient_delivery_errors(db, app_stack, push_devic
     from app.modules.task_push.application import assignment
 
     assignee_id, payload = push_device
-    assignment.enqueue_assignment(db, 309, assignee_id)
+    assignment.enqueue_assignment(SqlPushStore(db), SqlQueueStore(db), 309, assignee_id)
     db.commit()
     calls = []
 
@@ -206,7 +207,9 @@ def test_worker_retries_only_transient_delivery_errors(db, app_stack, push_devic
         return status_code
 
     monkeypatch.setattr(assignment, "send_push", send)
-    worker = partial(assignment.deliver_assignment, assignment_is_current=lambda *_: True)
+    def worker(session, data):
+        assignment.deliver_assignment(SqlPushStore(session), data, assignment_is_current=lambda *_: True)
+
     result = runner.run_pending(SqlWorkerSessions(app_stack["SessionLocal"]), {assignment.ASSIGNMENT_JOB: worker})
     assert result.retried == retried
     assert result.done == 1 - retried
@@ -448,3 +451,37 @@ def test_push_tries_other_vetted_addresses_before_sending(monkeypatch):
     assert webpush._post(endpoint, {}, b"encrypted") == 201
     assert attempts == addresses
     assert sent == [(addresses[1], "POST", "/fcm/send/multiple-addresses", b"encrypted")]
+
+def test_assignment_and_push_rollback_after_enqueue(admin_client, manager_client, db, push_device, monkeypatch):
+    """После flush задания сбой откатывает также смену исполнителя и новую запись истории."""
+    from sqlalchemy import select
+
+    from app.modules.jobs.adapters.orm import Job
+    from app.modules.tasks.adapters.orm import Task, TaskEvent
+
+    target, _ = push_device
+    original = manager_client.get("/api/auth/me").json()["user"]["employee_id"]
+    response = admin_client.post("/api/tasks", json={
+        "title": "Проверка отката назначения", "assignee_id": original, "due_at": "2099-01-01T12:00:00",
+    })
+    assert response.status_code == 200
+    task = response.json()
+    task_id = task["id"]
+    add = SqlQueueStore.add
+
+    def fail_after_enqueue(store, job, *, commit):
+        assert not commit
+        job_id = add(store, job, commit=commit)
+        assert store.db.get(Job, job_id).subject_id == task_id
+        assert store.db.get(Task, task_id).assignee_id == target
+        assert store.db.get(TaskEvent, job.payload["assignment_id"]).kind == "assigned"
+        raise RuntimeError("Отказ после постановки")
+
+    monkeypatch.setattr(SqlQueueStore, "add", fail_after_enqueue)
+    with pytest.raises(RuntimeError, match="Отказ после постановки"):
+        admin_client.patch(f"/api/tasks/{task_id}", json={"assignee_id": target, "revision": task["revision"]})
+
+    saved = db.get(Task, task_id)
+    assert (saved.assignee_id, saved.revision) == (original, task["revision"])
+    assert list(db.scalars(select(TaskEvent.id).where(TaskEvent.task_id == task_id))) == [task["history"][0]["id"]]
+    assert db.scalar(select(Job.id).where(Job.subject_id == task_id)) is None
