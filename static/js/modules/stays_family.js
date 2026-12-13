@@ -80,7 +80,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
 
   const done = async (kind, target, extra = {}, source = centre) => {
     const active = panel;
-    if (!active || active.saving) return;
+    // Все вызовы идут из текущего fieldset, заблокированного на время запроса.
     if (kind === 'spouse') {
       if (active.start && active.end && active.end < active.start) {
         toast('Дата окончания брака раньше даты начала', 'warn');
@@ -97,8 +97,8 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
       changed();
       if (!initialAdd && panel === active) { panel = null; await draw(); }
     } catch (e) {
+      if (panel !== active || !host.isConnected) return;
       toast(e.message, 'err');
-      if (panel !== active) return;
       active.saving = false;
       if (e.statusCode === 409 && extra.expected_parent_ids && active.child) await chooseChild(active.child.person);
       else paint();
@@ -205,7 +205,6 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
         @click=${() => selectSecond(person)}>${guestPickContent(person, '', label)}</button>`;
     };
     const save = () => {
-      if (!valid) return;
       const target = existing ? { guest_id: child.person.id } : { new_guest: newGuest(active.draft) };
       const expected = existing ? { expected_parent_ids: known.map(parent => parent.id) } : {};
       if (already) done('child', target, expected, second.id);

@@ -29,6 +29,12 @@ const tree = async (page, data = family, editable = true) => {
     await renderFamilyTree(host, 1, { editable });
   }, editable);
 };
+const canvasRefresh = page => page.evaluateHandle(async guest => {
+  const { mountFamilyCanvas } = await import('/static/js/modules/stays_family_canvas.js');
+  const host = document.querySelector('#view-guests .family-canvas');
+  host.classList.remove('hidden');
+  return mountFamilyCanvas(host, guest, { isCurrent: () => host.isConnected });
+}, people[0]);
 const finish = async req => {
   await (await req.response()).finished();
   await new Promise(resolve => setImmediate(resolve));
@@ -296,6 +302,7 @@ test('сохранение правки союза после ухода с де
   await page.route(path + '*', r => { reads++; return r.fulfill({ json: family }); });
   const [req] = await Promise.all([page.waitForRequest(url), click(page, '#modal [type=submit]')]);
   try {
+    await page.locator('#modal [name=former]').evaluate(field => field.form.requestSubmit());
     await page.keyboard.press('Escape');
     await open(page, 'guests');
     await page.evaluate(async () => (await import('/static/js/modules/stays_forms.js')).openStatusForm({
@@ -358,34 +365,40 @@ test('поздняя ошибка перехода к исходному гос�
   await expect(page.locator('#toast-host')).not.toContainText('Повторное чтение устарело');
 });
 
-test('добавление ребёнка, завершившееся после Escape, не закрывает новый редактор', async ({ page }) => {
+async function finishChildAfterEscape(page, reply) {
   await root(page);
   const gate = Promise.withResolvers();
   const url = '**/api/stays/guests/1/links';
-  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: { id: 109 } }); });
+  await page.route(url, async r => { await gate.promise; await reply(r); });
   await click(page, '[data-family-control=union-add-90]');
   await click(page, '[data-ft-child-mode=new]');
   await page.locator('[data-ft-last]').fill('Серов');
   const [req] = await Promise.all([page.waitForRequest(url), click(page, '[data-ft-create]')]);
   try {
+    await expect(page.locator('[data-ft-create]')).toBeDisabled();
     await page.keyboard.press('Escape');
     await page.locator('[data-family-control=union-91]').press('Enter');
     await expect(page.locator('#modal [name=former]')).toBeChecked();
   } finally { gate.resolve(); }
   await finish(req);
-  await toast(page, 'Связь добавлена');
   await expect(page.locator('#modal [name=former]')).toBeChecked();
+}
+
+test('добавление ребёнка, завершившееся после Escape, не закрывает новый редактор', async ({ page }) => {
+  await finishChildAfterEscape(page, r => r.fulfill({ json: { id: 109 } }));
+  await toast(page, 'Связь добавлена');
+});
+
+test('ошибка сохранения связи после Escape не появляется поверх нового редактора', async ({ page }) => {
+  await finishChildAfterEscape(page, r => fail(r, 'Сбой предыдущей формы'));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator('#toast-host')).not.toContainText('Сбой предыдущей формы');
 });
 
 test('после обновления схемы без редактируемого союза отмена возвращает фокус к гостю', async ({ page }) => {
   await open(page, 'guests');
   await page.route(path, r => r.fulfill({ json: { ...family, people: people.slice(0, 2), links: [partner] } }));
-  const refresh = await page.evaluateHandle(async guest => {
-    const { mountFamilyCanvas } = await import('/static/js/modules/stays_family_canvas.js');
-    const host = document.querySelector('#view-guests .family-canvas');
-    host.classList.remove('hidden');
-    return mountFamilyCanvas(host, guest, { isCurrent: () => host.isConnected });
-  }, people[0]);
+  const refresh = await canvasRefresh(page);
   await click(page, '[data-family-control=union-90]');
   await expect(page.locator('#modal [name=former]')).toBeVisible();
   await page.route(path, r => r.fulfill({ json: { ...family, people: [people[0]], links: [] } }));
@@ -433,4 +446,105 @@ test('после смены раздела сохранение новой бр�
   await toast(page, 'Бронь сохранена');
   await expect(page.locator('#gl-q')).toBeVisible();
   expect(reads).toBe(0);
+});
+
+test('неполное дерево различает участника связи, имя центра и родителя по номерам', async ({ page }) => {
+  await tree(page, { ...family, people: [people[4]], kin: [{ person_id: 3, title: 'Бывший партнёр' }] });
+  await expect(page.locator('.ft-person[data-ft-person="2"]')).toContainText('#2');
+  await expect(page.locator('.ft-kin-name')).toHaveText('#3');
+  await page.route(search, r => r.fulfill({ json: [people[4]] }));
+  await page.route('**/api/stays/guests/5/family', r => r.fulfill({ json: {
+    ...family, people: [people[4]], parents: [[5, 7]],
+  } }));
+  await click(page, '[data-ft-add=child]');
+  await expect(page.locator('.ft-parents')).toContainText('#1');
+  await page.locator('[data-ft-q]').fill('Дм');
+  await click(page, '[data-ft-pick="5"]');
+  await expect(page.locator('.ft-child li')).toContainText('#7');
+});
+
+test('при отсутствии исходного гостя в ответе схема доступна с заголовком по номеру', async ({ page }) => {
+  await open(page, 'guests');
+  await page.route(path, r => r.fulfill({ json: { ...family, people: [{ ...people[1], name: 'Мария ' }], links: [] } }));
+  await page.evaluate(async guest => {
+    const { mountFamilyCanvas } = await import('/static/js/modules/stays_family_canvas.js');
+    const host = document.querySelector('#view-guests .family-canvas');
+    host.classList.remove('hidden');
+    mountFamilyCanvas(host, guest, { isCurrent: () => host.isConnected });
+  }, people[0]);
+  await expect(page.locator('.family-canvas-heading .sub')).toContainText('гостя · 1');
+  await expect(page.locator('.family-canvas-initials')).toHaveText('М');
+});
+
+test('у гостя без родителей меню не предлагает брата или сестру', async ({ page }) => {
+  await root(page);
+  await click(page, '[data-family-control=person-1]');
+  await expect(page.locator('#modal')).toContainText('Родитель');
+  await expect(page.locator('#modal')).not.toContainText('Брат или сестра');
+});
+
+test('неверный ответ редактора после отмены не затрагивает открытый вместо него союз', async ({ page }) => {
+  await root(page);
+  const gate = Promise.withResolvers();
+  await page.route(path, async r => { await gate.promise; await r.fulfill({ json: {} }); });
+  const [req] = await Promise.all([page.waitForRequest(path), click(page, '[data-family-control=union-add-90]')]);
+  try {
+    await page.keyboard.press('Escape');
+    await click(page, '[data-family-control=union-90]');
+  } finally { gate.resolve(); }
+  await finish(req);
+  await expect(page.locator('#modal [name=former]')).toBeVisible();
+  await expect(page.locator('#modal [role=alert]')).toBeEmpty();
+});
+
+test('параллельное обновление прав исключает добавление ребёнка через старое меню', async ({ page }) => {
+  await open(page, 'guests');
+  const data = { ...family, links: [{ id: 92, a: 2, b: 1, kind: 'parent' }] };
+  await page.route(path, r => r.fulfill({ json: data }));
+  const refresh = await canvasRefresh(page);
+  await click(page, '[data-family-control=person-1]');
+  await page.route(path, r => r.fulfill({ json: { ...data, people: people.map(p => ({ ...p, editable: false })) } }));
+  await refresh.evaluate(update => update());
+  await refresh.dispose();
+  await page.getByRole('button', { name: 'Брат или сестра' }).click();
+  await expect(page.locator('#modal')).toBeHidden();
+  await expect(page.locator('[data-family-control=person-1]')).toHaveCount(0);
+});
+
+test('закрытие карточки после обновления дерева возвращает фокус на узел либо заголовок', async ({ page }) => {
+  const card = { ...people[0], last_name: people[0].name, revision: 1, preferences: {}, fields: {}, special_dates: [], links: [], stays: [] };
+  const url = '**/api/stays/guests/1';
+  await page.route(url + '/card', r => r.fulfill({ json: card }));
+  await page.route(url + '/prefs', r => r.fulfill({ json: [] }));
+  for (const personKept of [true, false]) {
+    await root(page);
+    await click(page, '[data-family-card="1"]');
+    await expect(page.locator('#drawer')).toBeVisible();
+    await page.route(path, r => r.fulfill({ json: {
+      ...family, people: [{ ...people[personKept ? 0 : 1], can_open_card: false }], links: [],
+    } }), { times: 1 });
+    await page.evaluate(async guest => {
+      const { mountGuestFamily } = await import('/static/js/modules/stays_family_canvas.js');
+      const host = document.querySelector('#view-guestfamily .family-canvas');
+      mountGuestFamily(host, guest, { isCurrent: () => host.isConnected });
+    }, people[0]);
+    await expect(page.locator('.family-canvas-hint')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator(personKept ? '[data-family-person="1"]' : '#view-guestfamily h2')).toBeFocused();
+    await open(page, 'guests');
+  }
+});
+
+test('после исчезновения выбранного гостя и союза фокус переходит к заголовку', async ({ page }) => {
+  await open(page, 'guests');
+  await page.route(path, r => r.fulfill({ json: family }));
+  const refresh = await canvasRefresh(page);
+  await click(page, '[data-family-control=union-90]');
+  await page.route(path, r => r.fulfill({ json: { ...family, people: [people[1]], links: [] } }));
+  await refresh.evaluate(update => update());
+  await refresh.dispose();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.family-canvas h2')).toBeFocused();
+  await page.getByRole('button', { name: 'К исходному гостю' }).click();
+  await expect(page.locator('[data-family-person="2"]')).toBeVisible();
 });
