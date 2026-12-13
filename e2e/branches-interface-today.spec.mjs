@@ -209,3 +209,18 @@ test('сводка показывает первых пятерых опозда
   await open(page, 'today');
   await expect(page.locator('#view-today [data-late]')).toContainText('711, 712, 713, 714, 715 и ещё 2');
 });
+
+test('плановый уход и два интервала присутствия видны при открытой смене', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  const status = {
+    today: date, now: date + 'T15:00:00', shift, on_shift: true, punch_out_allowed: true,
+    session_start: date + 'T09:00:00', planned_end: date + 'T19:00:00',
+    expected: [['09:00', '13:00'], ['14:00', '19:00']],
+  };
+  await page.route(statusUrl, r => r.fulfill({ json: status }));
+  await open(page, 'today');
+  await expect(page.locator('#view-today .today-shift-v')).toContainText('На смене с 09:00 · до 19:00');
+  await open(page, 'me');
+  await expect(page.locator('#punch-btn')).toContainText('нажать в 19:00');
+  await expect(page.locator('#view-me .me-shift .sub')).toHaveText('ожидается: 09:00–13:00, 14:00–19:00');
+});
