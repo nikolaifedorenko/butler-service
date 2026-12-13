@@ -135,3 +135,11 @@ test('загрузка правил без открытой панели не о
   });
   expect(reads).toEqual([]);
 });
+
+test('старые адреса доступа и аудита не открывают скрытый раздел настроек', async ({ page }) => {
+  await page.evaluate(async () => (await import('/static/js/app.js')).applyMe({ menu: [], permissions: [] }));
+  await open(page, 'access');
+  await open(page, 'audit');
+  await expect(page.locator('#view-today.active')).toBeVisible();
+  await expect(page.locator('#view-settings')).toBeHidden();
+});

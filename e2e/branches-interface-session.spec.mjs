@@ -88,7 +88,7 @@ test('опоздавшие права другого профиля не зам�
   })]);
   try { await leave(page); } finally { gate.resolve(); }
   await page.evaluate(() => window.refreshPermissions);
-  expect(request.failure()).not.toBeNull();
+  await expect.poll(() => request.failure()).not.toBeNull();
   await expect(page.locator(loggedOut)).toBeVisible();
 });
 

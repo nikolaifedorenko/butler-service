@@ -68,9 +68,11 @@ test('выход после получения профиля отменяет �
   await expect(page.locator('#toast-host')).not.toContainText('Вы вернулись');
 });
 
-for (const logout of [true, false]) {
-  test('изменение сессии в ходе смены пароля, выход ' + logout, async ({ page }) => {
+for (const mode of ['logout', 'mismatch', 'verified']) {
+  test('повторная проверка профиля при смене пароля, вариант ' + mode, async ({ page }) => {
     await prepare(page);
+    const logout = mode === 'logout';
+    const profile = await (await page.request.get('/api/auth/me')).json();
     await page.route('**/api/auth/context', r => r.fulfill({ status: 401, json: {} }));
     if (logout) await logoutAfterRead(page, ['/api/auth/change-password']);
     await page.route('**/api/auth/change-password', async r => {
@@ -81,15 +83,22 @@ for (const logout of [true, false]) {
       });
       await r.fulfill({ json: { auth_context: 'rotated' } });
     });
-    await page.route('**/api/auth/me', r => r.fulfill({ json: { auth_context: 'other' } }));
+    await page.route('**/api/auth/me', r => r.fulfill({ json: {
+      ...profile, auth_context: mode === 'verified' ? 'rotated' : 'other',
+    } }));
     await click(page, '#change-pass-btn');
     await page.locator('#cp-old').fill(DEMO_PASSWORD);
     for (const id of ['#cp-new', '#cp-new2']) await page.locator(id).fill('test-replacement');
     const [response] = await Promise.all([page.waitForResponse(logout ? '**/api/auth/change-password' : '**/api/auth/me'),
       click(page, '#modal [data-save]')]);
     await response.finished();
-    await expect(page.locator('#login-screen')).toBeVisible();
-    await expect(page.locator('#toast-host')).not.toContainText('Пароль изменён');
+    if (mode === 'verified') {
+      await expect(page.locator('#view-today.active')).toBeVisible();
+      await expect(page.locator('#toast-host')).toContainText('Пароль изменён');
+    } else {
+      await expect(page.locator('#login-screen')).toBeVisible();
+      await expect(page.locator('#toast-host')).not.toContainText('Пароль изменён');
+    }
   });
 }
 

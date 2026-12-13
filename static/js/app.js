@@ -51,7 +51,7 @@ const ICONS = {
 const icon = id => (ICONS[id] ? document.createRange().createContextualFragment(ICONS[id]) : nothing);
 
 /* Права приходят с сервера (/api/auth/me → permissions): роль + группы + индивидуальные. */
-export function can(perm) { return (state.perms || []).includes(perm); }
+export function can(perm) { return state.perms.includes(perm); }
 
 /* Реестр разделов (registry.js): файл модуля сообщает загрузчики разделов и экраны Настроек.
    Здесь — повторный экспорт, чтобы модули по-прежнему брали registerModule из app.js. */
@@ -65,7 +65,7 @@ const GRAFIK_ALIAS = { timesheet: 'grafik', schedule: 'grafik', fact: 'grafik', 
 /* Пункты меню — из манифестов модулей (MenuItem), сервер уже отфильтровал их по правам. */
 /* «Сегодня» — первый пункт для всех: набор блоков внутри зависит от прав (modules/today.js) */
 const TODAY_TAB = { id: 'today', title: 'Сегодня' };
-function visibleTabs() { return [TODAY_TAB, ...(state.menu || [])]; }
+function visibleTabs() { return [TODAY_TAB, ...state.menu]; }
 
 const MOBILE_DEFAULTS = {
   employee: ['mystays', 'night', 'cars'],
@@ -246,7 +246,7 @@ export function renderCategoryFooter(categories) {
 }
 
 const settingsHash = /^#\/settings\/[a-z_-]+(?:\/[a-z_-]+)?$/;
-const settingsAddress = () => settingsHash.test(location.hash) && state.menu?.some(item => item.id === 'settings');
+const settingsAddress = () => settingsHash.test(location.hash) && state.menu.some(item => item.id === 'settings');
 window.addEventListener('hashchange', () => {
   if (state.user && settingsAddress()) navigate('settings');
 });
@@ -254,7 +254,7 @@ window.addEventListener('hashchange', () => {
 export function navigate(view) {
   if (!state.user) return;
   if (view === 'access' || view === 'audit') {
-    if (state.menu?.some(item => item.id === 'settings')) settingsOpen(view);
+    if (state.menu.some(item => item.id === 'settings')) settingsOpen(view);
     return;
   }
   if (view !== 'settings' && location.hash.startsWith('#/settings/')) {
@@ -287,7 +287,7 @@ export function navigate(view) {
   });
   Promise.resolve().then(run).catch(err => {
     console.error(err);
-    if (el) render(html`<div class="panel"><h3 class="panel-title">Раздел не загрузился</h3>
+    render(html`<div class="panel"><h3 class="panel-title">Раздел не загрузился</h3>
       <p class="hint">Повторите загрузку. Если проблема возникнет снова, обратитесь к администратору.</p>
       <button class="btn btn-primary" type="button" @click=${() => navigate(view)}>Повторить</button></div>`, mount(el));
   });
@@ -424,7 +424,6 @@ export function resetUserViewState(localTime) {
 
 export function renderSchemaBanner(chk) {
   const el = $('#schema-banner');
-  if (!el) return;
   if (!chk || chk.ok !== false) { el.classList.add('hidden'); el.replaceChildren(); return; }
   render(html`<div class="sb-text"><b>Часть функций может быть недоступна.</b> Обратитесь к администратору.</div>
     <button class="icon-btn" data-schema-close title="Скрыть до следующего входа" aria-label="Скрыть"
@@ -498,14 +497,14 @@ export async function loadDirectory() {
     const kd = await api('/api/docs/kinds', { silent: true });
     if (!authContextIsCurrent(started)) return;
     state.docKinds = kd.kinds || []; state.docPlaceholders = kd.placeholders || {};
-  } catch { state.docKinds = state.docKinds || []; }
+  } catch { /* Оставляем ранее загруженные шаблоны. */ }
   /* Коды Табеля нужны редактору смены: «код в табеле» — выбор из справочника,
      а не свободный текст (T1). Недоступен — редактор покажет текущее значение. */
   try {
     const tc = await api('/api/shift-types/tabel-codes', { silent: true });
     if (!authContextIsCurrent(started)) return;
     state.tabelCodes = tc.codes || [];
-  } catch { state.tabelCodes = state.tabelCodes || []; }
+  } catch { /* Оставляем ранее загруженные коды. */ }
 }
 
 /* ══════════════════════════════════════════════════════════════════
