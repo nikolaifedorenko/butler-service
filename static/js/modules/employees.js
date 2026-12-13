@@ -412,8 +412,8 @@ async function employeeModal(emp) {
   try { groups = await api('/api/group-choices'); } catch { groups = []; }
   const groupList = (groups.length ? groups : ['Смена 1', 'Смена 2', 'Пятидневка', 'Другие смены'].map(name => ({ name })))
     .map(g => typeof g === 'string' ? { name: g, title: g } : g);
-  let departments = [];
-  try { departments = await api('/api/departments'); } catch { departments = []; }
+  let departments = null;
+  try { departments = await api('/api/departments'); } catch { /* оставляем текущий департамент */ }
   try { state.subdivisions = await api('/api/subdivisions', { silent: true }); }
   catch { state.subdivisions = state.subdivisions || []; }
   if (!authContextIsCurrent(started)) return;
@@ -459,10 +459,13 @@ async function employeeModal(emp) {
           ${emp?.subdivision && !(state.subdivisions || []).some(s => s.name === emp.subdivision)
             ? html`<option value=${emp.subdivision} selected>${emp.subdivision}</option>` : nothing}
         </select><div class="hint" style="margin-top:2px">Справочник — в «Настройки → Департаменты и службы».</div></label>
-        <label class="field"><span>Департамент</span><select id="e-dep">
+        <label class="field"><span>Департамент</span><select id="e-dep" ?disabled=${!departments}>
           <option value="">— не выбран —</option>
-          ${departments.map(d => html`<option value=${d.id} ?selected=${emp?.department_id === d.id}>${d.name}</option>`)}
-        </select></label>
+          ${departments?.map(d => html`<option value=${d.id} ?selected=${emp?.department_id === d.id}>${d.name}</option>`)}
+          ${emp?.department_id && !departments?.some(d => d.id === emp.department_id)
+            ? html`<option value=${emp.department_id} selected>${emp.department || '#' + emp.department_id}</option>` : nothing}
+        </select>
+        ${!departments ? html`<span class="hint" role="status">Список департаментов не загрузился. Чтобы выбрать департамент, откройте редактор заново.</span>` : nothing}</label>
         <label class="field"><span>Дата приёма на работу</span><input type="date" id="e-hired" .value=${emp?.hired_at || ''}></label>
         <label class="field"><span>Телефон</span><input type="text" id="e-phone" .value=${emp?.phone || ''}></label>
         <label class="field"><span>Рабочая почта</span><input type="email" id="e-email" .value=${emp?.email || ''} placeholder="i.ivanov@butler.service"></label>
