@@ -104,6 +104,20 @@ test('ссылка из задачи возвращает к сохранённ�
 test.describe('Календарь вне кеша приложения', () => {
   test.use({ serviceWorkers: 'block' });
 
+  test('при отказе задач после перехода по ссылке карточка гостя доступна и сохраняет фокус', async ({ page }) => {
+    await login(page, 'admin');
+    await page.route('**/static/js/modules/tasks.js', r => r.abort('failed'));
+    await page.goto('/?task=37');
+    await expect(page.locator('#toast-host')).toContainText('Не удалось открыть задачу');
+    await calendarEvent(page);
+    await calendar(page).getByRole('button', { name: 'Орлова Анна', exact: true }).click();
+    const button = page.locator('#drawer').getByRole('button', { name: 'Поставить задачу' });
+    await button.press('Enter');
+    await expect(page.locator('#toast-host')).toContainText('Не удалось открыть форму задачи');
+    await expect(button).toBeFocused();
+    await expect(page.locator('#task-create-form')).toHaveCount(0);
+  });
+
   test('при сбое загрузки модуля задач календарь сообщает об ошибке и остаётся доступным', async ({ page }) => {
     await page.route('**/static/js/modules/tasks.js', r => r.abort('failed'));
     await login(page, 'admin');
