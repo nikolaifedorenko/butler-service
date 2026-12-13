@@ -416,9 +416,11 @@ const $ = (s, root) => (root || window.document).querySelector(s);
   
     /* ── 12. Недостатки смены: экран консолидированной отправки (этап 5) ── */
     console.log('\n12 · Недостатки смены и ручная отправка');
+    // До начала загрузки в разделе ещё есть кнопка от предыдущего просмотра отчёта.
+    const previousDefects = $('#night-defects');
     window.navigate('night');
-    check('кнопка «Недостатки» в разделе', await waitFor(() =>
-      !!$('#night-defects') && !$('#night-defects').classList.contains('hidden')));
+    check('кнопка «Недостатки» в разделе', await rerendered(previousDefects, '#night-defects',
+      button => !button.classList.contains('hidden')));
     click($('#night-defects'));
     check('экран недостатков открылся', await waitFor(() => /Недостатки смены/.test(text('#modal'))));
     check('ночные батлеры смены в подзаголовке', /Ночные батлеры смены:/.test(text('#modal')));

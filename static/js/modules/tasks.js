@@ -10,7 +10,7 @@ export const canAssignTasks = () => can('tasks.assign');
 
 const blankFilters = () => ({ status: '', assignee: '', due: '' });
 const taskDay = task => task.due_at.slice(0, 10);
-async function readTasks(scope, { signal, activeOnly = false } = {}) {
+async function readTasks(scope, { signal, activeOnly = false }) {
   const params = new URLSearchParams({ scope });
   if (activeOnly) params.set('active_only', 'true');
   const response = await api('/api/tasks?' + params, { silent: true, signal });

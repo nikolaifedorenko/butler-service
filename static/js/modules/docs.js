@@ -144,14 +144,14 @@ async function getDocTemplates(started) {
 }
 
 function fillTemplate(tpl, values) {
-  return (tpl || '').replace(/\{(\w+)\}/g, (m, k) => (values[k] ?? m));
+  return tpl.replace(/\{(\w+)\}/g, (m, k) => (values[k] ?? m));
 }
 
 /* Документы по отсутствию: период берётся с сервера ЦЕЛИКОМ — даже когда отпуск
    начинается в одном месяце, а заканчивается в следующем (исправление бага печати).
    absenceId — печать заявления по ОДНОМУ интервалу отлучки (без него сервер отдаёт
    все интервалы дня одним периодом: перечнем в `intervals_text`). */
-async function absencePeriodInfo(empId, dateISO, absenceId = null) {
+async function absencePeriodInfo(empId, dateISO, absenceId) {
   return await api(`/api/schedule/absence-period?employee_id=${empId}&date=${dateISO}`
     + (absenceId ? `&absence_id=${absenceId}` : ''));
 }
@@ -254,11 +254,12 @@ export async function printAbsenceRequest(empId, dateISO, layer = '', absenceId 
     const docType = p.doc_type || p.shift?.doc_type;
     const doc = await getDocTemplates(started);
     if (!authContextIsCurrent(started)) return;
-    const kind = (state.docKinds || []).find(k => k.code === docType);
+    const kind = state.docKinds.find(k => k.code === docType);
     const tplKey = { vacation_paid: 'vacation', vacation_unpaid: 'vacation_unpaid',
                      day_off_hours: 'day_off_hours', time_off_request: 'time_off_request' }[docType]
       || 'vacation';
     const tplText = (kind?.text || '').trim() || doc[tplKey] || doc.vacation;
+    if (!tplText?.trim()) return toast('Не заполнен шаблон заявления. Проверьте настройки документов.', 'warn');
     const e = p.employee || {};
     const vals = {
       company: doc.company, director: doc.director,
