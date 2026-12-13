@@ -335,3 +335,34 @@ def test_adjacent_blocks_no_false_overbook(manager_role_client, manager_client, 
     r = _block(no_overbook_client, "Q", "2051-03-11", "2051-03-12", _grid(cat, "2051-03-11", 1, 1))
     assert r.status_code == 200, r.text
     assert "overbooked" not in {w["kind"] for w in r.json()["diff"]["warnings_added"]}
+
+
+def test_nights_error_contract(app_stack, manager_role_client, manager_client, no_overbook_client):
+    """При конфликте версии приходит текст, при овербукинге — данные предпросмотра."""
+    from app.modules.stays.interface.schemas import ImpactDiffOut
+    from tests.test_api_response_contracts import _json_error
+
+    contract = app_stack["app"].openapi()
+    path = "/api/stays/blocks/{bid}/nights"
+    cat = make_category(manager_role_client, n_units=1)
+    day, end = "2054-01-11", "2054-01-13"
+    create_res(manager_client, cat, day, end)
+    blk = _block(manager_client, "Контракт ночей", day, end).json()["result"]
+    url = path.format(bid=blk["id"])
+    data = {"version": blk["version"], "category_id": cat["id"], "first": day, "last": day, "quantity": 1}
+    _json_error(contract, "patch", path, 404, manager_client.patch(path.format(bid=0), json=data))
+    for bad in ({"last": end}, {"quantity": -1}):
+        _json_error(contract, "patch", path, 422, manager_client.patch(url, json=data | bad))
+    stale = manager_client.patch(url, json=data | {"version": 0})
+    refused = no_overbook_client.patch(url, json=data)
+    assert stale.status_code == refused.status_code == 409
+    assert isinstance(stale.json()["detail"], str)
+    detail = refused.json()["detail"]
+    assert detail["overbook"] is True and isinstance(detail["message"], str)
+    ImpactDiffOut.model_validate(detail["diff"], strict=True)
+    response = contract["paths"][path]["patch"]["responses"]["409"]
+    schema = response["content"]["application/json"]["schema"]
+    text, problem = schema["properties"]["detail"]["anyOf"]
+    assert text == {"type": "string"}
+    assert set(problem["required"]) == set(detail)
+    assert problem["properties"]["diff"]["$ref"] == "#/components/schemas/ImpactDiffOut"

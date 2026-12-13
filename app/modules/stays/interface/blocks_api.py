@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut, ValidationErrorOut
 
 from ..adapters.duty_timesheet import TimesheetDuty
 from ..application import block_edit, blocks
@@ -57,7 +58,34 @@ def update_block(bid: int, payload: BlockPut, preview_flag: bool = PREVIEW, prin
     return block_edit.save(db, principal, payload, bid, preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
-@router.patch("/blocks/{bid}/nights", response_model=PreviewedOut[BlockSavedOut])
+_NIGHTS_CONFLICT = {
+    "description": "Версия блока устарела или сохранение создаёт овербукинг без права на него",
+    "content": {"application/json": {"schema": {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {"detail": {"anyOf": [
+            {"type": "string"},
+            {
+                "type": "object",
+                "required": ["message", "overbook", "diff"],
+                "properties": {
+                    "message": {"type": "string"},
+                    "overbook": {"type": "boolean", "const": True},
+                    "diff": {"$ref": "#/components/schemas/ImpactDiffOut"},
+                },
+            },
+        ]}},
+    }}},
+}
+
+
+@router.patch("/blocks/{bid}/nights", response_model=PreviewedOut[BlockSavedOut], responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет права на правку шахматки или не пройдена проверка CSRF"},
+    404: {"model": ErrorOut, "description": "Блок не найден"},
+    409: _NIGHTS_CONFLICT,
+    422: {"model": ValidationErrorOut, "description": "Недопустимые ночи, категория, остаток или параметры запроса"},
+})
 def block_nights(bid: int, payload: NightsIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                  db: Session = Depends(get_db)):
     return block_edit.set_nights(db, principal, bid, payload, preview_only=preview_flag, duty=TimesheetDuty(db))
