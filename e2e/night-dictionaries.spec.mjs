@@ -47,6 +47,22 @@ const click = (page, selector) => page.locator(selector).click();
 const save = page => click(page, '[role=dialog] [data-ok]');
 const host = page => page.locator('#dict-host');
 
+test('выбор зоны с клавиатуры не вызывает правку и сохраняет фокус', async ({ page }) => {
+  await openDict(page);
+  const park = page.locator('[data-dz="12"]').getByRole('button', { name: 'Парк' });
+  await expect(park).toBeVisible();
+  await park.press('Enter');
+  await expect(host(page)).toContainText('Ворота');
+  await expect(park).toHaveAttribute('aria-pressed', 'true');
+  await expect(park).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-zedit="12"]')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(park).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('фильтр «все зоны» показывает объекты разных зон', async ({ page }) => {
   await openDict(page);
   await expect(host(page).locator('.rule-row')).toHaveCount(2);
