@@ -266,3 +266,40 @@ test('клавиатурный переход оставляет выбранн�
   await expect.poll(() => selected.evaluate(element =>
     element.getBoundingClientRect().bottom <= document.querySelector('#tabbar').getBoundingClientRect().top)).toBe(true);
 });
+
+test('сбой календаря, некорректный ответ и запрет доступа при повторе', async ({ page }) => {
+  await login(page, 'admin');
+  const url = '**/api/stays/guest-events?*';
+  await page.route(url, r => r.fulfill({ status: 403, json: { detail: 'Нет доступа' } }));
+  await page.route(url, r => r.fulfill({ json: { today, month, events: [], filters: {} } }), { times: 2 });
+  await calendarNav(page).click();
+  const retry = page.locator('[data-ge-retry]');
+  await Promise.all([page.waitForResponse(url), retry.click()]);
+  await expect(retry).toBeFocused();
+  await retry.click();
+  await expect(screen(page)).toContainText('Календарь событий недоступен');
+  await expect(retry).toHaveCount(0);
+});
+
+test('VIP-фильтр включается и снимается, Escape и PageDown возвращают фокус в календарь', async ({ page }) => {
+  await stubEvents(page);
+  await login(page, 'admin');
+  await calendarNav(page).click();
+  await expect(day(page, today)).toBeVisible();
+  await page.route('**/api/stays/guests/1/card', r => r.fulfill({ status: 404, json: { detail: 'Нет карточки' } }));
+  await page.locator('[data-ge-guest="1"]').click();
+  await expect(page.locator('#toast-host')).toContainText('Не удалось открыть карточку гостя');
+  const panel = page.locator('.ge-filters');
+  await panel.locator('summary').click();
+  for (const expected of [['4'], []]) {
+    const [req] = await Promise.all([page.waitForRequest('**/api/stays/guest-events?*'), panel.locator('.ge-vip input').first().click()]);
+    expect(new URL(req.url()).searchParams.getAll('vip_code_ids')).toEqual(expected);
+  }
+  await panel.locator('summary').press('Escape');
+  await expect(panel.locator('summary')).toBeFocused();
+  await expect(panel).not.toHaveAttribute('open', '');
+  await day(page, today).press('PageDown');
+  await expect(day(page, '2026-12-01')).toBeFocused();
+  await day(page, '2026-12-01').press('PageUp');
+  await expect(day(page, month)).toBeFocused();
+});

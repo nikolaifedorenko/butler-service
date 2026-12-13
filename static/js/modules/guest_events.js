@@ -193,7 +193,7 @@ function loadGuestEvents() {
     }
   }
 
-  async function refresh() {
+  async function refresh(retrying = false) {
     if (!current()) return;
     controller?.abort();
     const request = new AbortController();
@@ -223,9 +223,9 @@ function loadGuestEvents() {
       if (focusDay) focusSelectedDay();
     } catch (error) {
       if (request !== controller || !current()) return;
-      fault = error.status === 403 ? 'denied' : 'error';
+      fault = error.statusCode === 403 ? 'denied' : 'error';
       pending = false;
-      const focusRetry = document.activeElement?.hasAttribute('data-ge-retry') && host.contains(document.activeElement);
+      const focusRetry = retrying === true && document.activeElement === dayButton();
       draw();
       if (focusRetry) $('[data-ge-retry]', host)?.focus();
     }
@@ -303,7 +303,7 @@ function loadGuestEvents() {
       refresh();
     };
     const closeFilter = () => { $('.ge-filters', host).open = false; filterButton()?.focus(); };
-    const retry = event => { refresh(); dayButton()?.focus({ preventScroll: true }); event.preventDefault(); };
+    const retry = event => { refresh(true); dayButton()?.focus({ preventScroll: true }); event.preventDefault(); };
     const agendaBody = pending ? dataState('loading', 'Загружаем события…')
       : fault ? dataState('error', 'События не загрузились. Проверьте связь и повторите.',
         html`<button class="btn btn-sm" type="button" data-ge-retry @click=${retry}>Повторить</button>`)
