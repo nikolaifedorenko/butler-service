@@ -383,3 +383,43 @@ test('пустой комментарий не отправляется, пос�
   await expect(panel.locator('.task-history')).toContainText('Связались с гостем');
   expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
 });
+
+test('гость из задачи открывается после повторного нажатия при ошибке чтения', async ({ page }) => {
+  await mockTasks(page);
+  await login(page, 'admin');
+  const source = { kind: 'guest', guest_id: 1, label: 'Профиль гостя' };
+  await page.route('**/api/tasks/31', r => r.fulfill({ json: { ...taskRows()[0], source } }));
+  await nav(page).click();
+  const trigger = team(page).locator('[data-team-task="31"]');
+  await trigger.click();
+  await page.route('**/api/stays/guests/1/card', r => reject(r, 404, 'Нет профиля'), { times: 1 });
+  const link = taskPanel(page).locator('[data-task-source]');
+  await link.click();
+  await expect(page.locator('#toast-host')).toContainText('Связанная запись недоступна');
+  await link.click();
+  await expect(taskPanel(page).locator('#gc-prefs')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+});
+
+test('переход к брони сохраняет черновик комментария и фокус после закрытия', async ({ page }) => {
+  await mockTasks(page);
+  await login(page, 'admin');
+  const booking = await page.evaluate(async () => {
+    const { api, todayISO } = await import('/static/js/core.js');
+    const first = todayISO().slice(0, 7) + '-01';
+    return (await api('/api/stays/bookings?' + new URLSearchParams({ first, last: todayISO(), limit: '1' }))).rows[0];
+  });
+  const source = { kind: 'reservation', reservation_id: booking.id };
+  await page.route('**/api/tasks/31', r => r.fulfill({ json: { ...taskRows()[0], source } }));
+  await nav(page).click();
+  await team(page).locator('[data-team-task="31"]').click();
+  const panel = taskPanel(page);
+  await panel.getByLabel('Комментарий').fill('Проверить заезд');
+  const link = panel.locator('[data-task-source]');
+  await link.click();
+  await expect(page.getByRole('dialog', { name: 'Бронь ' + booking.number, exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(link).toBeFocused();
+  await expect(panel.getByLabel('Комментарий')).toHaveValue('Проверить заезд');
+});
