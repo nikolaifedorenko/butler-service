@@ -110,3 +110,11 @@ test('предыдущий период и подробности сотрудн
   await click(page, '#modal tr[data-emp="742"]');
   await expect(page.locator('#modal')).toContainText('Никитин Андрей');
 });
+
+test('только отсутствие начального остатка не предлагает переход к предыдущему периоду', async ({ page }) => {
+  const data = await setup(page);
+  data.blocking = { opening_bank_missing: true };
+  await open(page, 'mgmt');
+  await expect(page.locator('.mgmt-blocking')).toContainText('не указан начальный остаток часов');
+  await expect(page.locator('.mgmt-blocking button')).toHaveCount(0);
+});

@@ -132,6 +132,24 @@ test('правило План=Факт видно в дне, сессии без
   await mode(page, 'numbers');
   await expect(page.locator('#fd-body .badge.info')).toHaveText('П=Ф');
   await page.route(sessions, r => r.fulfill({ status: 204 }));
-  await mode(page, 'sessions');
+  const [reply] = await Promise.all([page.waitForResponse(sessions), mode(page, 'sessions')]);
+  await reply.finished();
   await expect(page.locator('#fc-body')).toBeEmpty();
+});
+
+test('собственные сессии без справочника сотрудников и имени в профиле', async ({ page }) => {
+  await page.route('**/api/auth/me', async r => {
+    const me = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...me, user: { ...me.user, employee_id: 92, name: '' },
+      permissions: me.permissions.filter(p => p !== 'employees.view') } });
+  });
+  await page.reload();
+  await expect(page.locator('#view-today.active')).toBeVisible();
+  await page.route(sessions, r => r.fulfill({ json: { employee: {}, sessions: [
+    { start_local: '2026-11-05T09:00:00', end_local: null, open: true },
+  ] } }));
+  await open(page, 'fact');
+  await mode(page, 'sessions');
+  await expect(page.locator('#fc-emp option')).toHaveText('я');
+  await expect(page.locator('#fc-body')).toContainText('открыта');
 });

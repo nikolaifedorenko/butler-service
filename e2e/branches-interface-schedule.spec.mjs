@@ -138,3 +138,31 @@ test('диапазон отсутствия в Табеле проверяет �
   expect(req.postDataJSON()).toMatchObject({ code: 'ОТ', shift_type_id: null, first: '2026-11-11', last: '2026-11-12' });
   await toast(page, 'ячеек Табеля');
 });
+
+test('печать не отправляет пустую страницу до получения первого месяца', async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const jobs = [];
+  await page.route(schedule, async r => { await gate.promise; await r.continue(); });
+  await page.route('**/api/docs/print', r => { jobs.push(r.request().url()); return fail(r, 'Нет данных'); });
+  try {
+    await Promise.all([page.waitForRequest(schedule), open(page, 'schedule')]);
+    await page.locator('#btn-print').press('Enter');
+  } finally { gate.resolve(); }
+  await expect(page.locator('#grid-host table')).toBeVisible();
+  expect(jobs).toEqual([]);
+});
+
+test('после изменения состава месяца не показывается прежнее имя в открытой ячейке', async ({ page }) => {
+  const cell = await setup(page);
+  await cell(4).click();
+  await expect(page.locator('#modal')).toContainText('Савельев Олег');
+  await page.route('**/api/schedule/absence', r => r.fulfill({ json: {} }));
+  await page.route(schedule, async r => {
+    const data = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...data, rows: [] } });
+  });
+  await click(page, '#cell-abs-shift');
+  await expect(page.locator('#grid-host')).not.toContainText('Савельев Олег');
+  await expect(page.locator('#modal')).toContainText('Сотрудник');
+  await expect(page.locator('#modal')).not.toContainText('Савельев Олег');
+});
