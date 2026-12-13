@@ -314,3 +314,26 @@ test('после смены экрана сохранение профиля н�
   await settled(page);
   expect(reads).toBe(before);
 });
+
+test('смена сессии блокирует возврат из старого семейного дерева к шахматке', async ({ page }) => {
+  await prepare(page);
+  await page.route('**/api/stays/guests?details=1*', r => r.fulfill({ json: [guest] }));
+  await page.route(details + '/card', r => r.fulfill({ json: guest }));
+  await page.route(details + '/prefs', r => r.fulfill({ json: [] }));
+  await page.route(details + '/family', r => r.fulfill({ json: { people: [guest], links: [], parents: [], kin: [] } }));
+  await open(page);
+  await click(page, '#sb-find-guest');
+  await page.locator('#sg-q').fill('Леснов');
+  await click(page, '[data-sg-guest="624"]');
+  await click(page, '[data-gc-family-open]');
+  await expect(page.locator('[data-family-person="624"]')).toBeVisible();
+  const back = page.getByRole('button', { name: 'К шахматке' });
+  await page.route('**/api/auth/context', r => r.fulfill({ status: 503 }));
+  const state = await back.evaluate(button => {
+    document.cookie = 'tt_auth_context=replacement; path=/';
+    button.click();
+    return window.state.view;
+  });
+  expect(state).not.toBe('stays');
+  await expect(page.locator('#login-screen')).toBeVisible();
+});

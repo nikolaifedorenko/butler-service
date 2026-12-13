@@ -6,7 +6,7 @@ const date = '2026-12-01';
 const path = '**/api/stays/reservations/713/';
 const guest = { guest_id: 1, guest: 'Серов', role: 'main', date_from: date, date_to: '2026-12-03' };
 const card = { id: 713, status: 'confirmed', check_in: date, check_out: '2026-12-03',
-  segments: [], occupants: [guest], upgrade: 'Апгрейд', vip_code: { code: '17', archived: true },
+  segments: [], companions: [{ kind: 'guide', description: 'Гид' }], occupants: [guest], upgrade: 'Апгрейд', vip_code: { code: '17', archived: true },
   escort: { required_nights: 2, reasons: [] }, logistics: [{ time: '14:00', description: 'Автомобиль' }] };
 const show = page => page.evaluate(async () => (await import('/static/js/modules/stays.js')).openReservationCard(713));
 const after = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -22,7 +22,7 @@ test('карточка различает частичное совпадени�
     await page.route(path + 'card', r => r.fulfill({ json: { ...card, pref } }), { times: 1 });
     await show(page);
     await expect(page.locator('[data-pref-status]')).toHaveAttribute('data-pref-status', kind);
-    for (const text of ['#713', 'Апгрейд', '17 (в архиве)', 'Автомобиль']) await expect(page.locator('#modal')).toContainText(text);
+    for (const text of ['#713', 'Апгрейд', '17 (в архиве)', 'Автомобиль', 'guide — Гид']) await expect(page.locator('#modal')).toContainText(text);
     if (kind !== 'unmet') await page.keyboard.press('Escape');
   }
   await click(page, '[data-family="1"]');
@@ -79,7 +79,7 @@ test('шахматка скрывает отрезки вне месяца и в
     const base = staysPos(date, 0);
     const days = Array.from({ length: 15 }, (_, i) => date.slice(0, 8) + String(i + 1).padStart(2, '0'));
     const unit = id => ({ unit_id: id, label: String(id), category: 'Вилла', categories: [{ category_id: 999 },
-      { category_id: 998, from: days[4] }], labels: [], group_path: [907, 908], group: 'Виллы', flags: [900], off: [] });
+      { category_id: 998, from: days[4] }], labels: [], group_path: [907, 908], group: 'Виллы', flags: [900], off: [[days[0], days[0], 'renovation']] });
     const bar = (id, u, a, b) => ({ unit_id: u, reservation_id: id, start: days[1], end: days[5],
       start_pos: base + a, end_pos: base + b, guests_count: 1, status: 'confirmed' });
     const block = (id, a, b) => ({ ...bar(0, 101, a, b), block_id: id, slot: 1 });
@@ -92,6 +92,7 @@ test('шахматка скрывает отрезки вне месяца и в
   await open(page);
   await click(page, '[data-sec="907"]');
   const grid = page.locator('#stays-body .sb-grid');
+  await expect(grid.locator('[data-unit-row="101"] .sb-off')).toHaveAttribute('title', 'renovation');
   await expect(grid.locator('button[data-bar]')).toHaveCount(3);
   await expect(grid.locator('[data-block]')).toHaveText('Блок');
   await expect(grid.locator('[data-hold]')).toHaveText('OOO');
@@ -102,6 +103,10 @@ test('шахматка скрывает отрезки вне месяца и в
   await expect(button).toBeFocused();
   await button.press('ArrowUp');
   await expect(button).toBeFocused();
+  await button.focus();
+  await grid.locator('[data-sec="907"]').evaluate(section => section.click());
+  await expect(grid.locator('button[data-bar]')).toHaveCount(0);
+  await expect(grid).toBeFocused();
   await grid.locator('.sb-head .sb-unit').dblclick();
   await expect(page.locator('#modal')).toBeHidden();
 });
@@ -199,4 +204,40 @@ test('переход к дню вне сетки снимает запрос п�
   });
   expect(remaining).toBeNull();
   await toast(page, 'День не входит в открытый месяц');
+});
+
+test('в скрытой вкладке шахматка находит день даже до расчёта ширины, неполный путь сохраняет известный узел', async ({ page }) => {
+  await page.route('**/api/stays/fund/snapshot?*', r => r.fulfill({ json: {
+    groups: [{ id: 1, title: 'Лес' }], units: [{ id: 23, path: [12, 1] }], categories: [], flags: [], kinds: [],
+  } }));
+  const group = await page.evaluate(async () => {
+    const { staysFund } = await import('/static/js/modules/stays.js');
+    return (await staysFund(true)).units[0].group;
+  });
+  expect(group).toBe(' / Лес');
+  await open(page);
+  await expect(page.locator('.sb-head [data-day]').first()).toBeVisible();
+  await open(page, 'guests');
+  const selected = await page.evaluate(async () => {
+    const { staysState, staysFocusDay } = await import('/static/js/modules/stays.js');
+    const body = document.querySelector('#stays-body');
+    staysState.focusDay = body.querySelector('.sb-head [data-day]').dataset.day;
+    staysFocusDay(body);
+    return staysState.focusDay;
+  });
+  expect(selected).toBeNull();
+});
+
+test('изменение значения поля до события ввода отменяет печать и выгрузку прежней выборки', async ({ page }) => {
+  await open(page);
+  let requests = 0;
+  await page.route('**/api/stays/board/units/export?*', r => { requests++; return fail(r, 'Устаревшая выгрузка'); });
+  await page.locator('#sf-q').evaluate(field => { field.value = 'Серов'; });
+  for (const button of ['#sb-board-pdf', '#sb-print']) {
+    await click(page, '.sb-exports summary');
+    await click(page, button);
+  }
+  await after(page);
+  expect(requests).toBe(0);
+  await expect(page.locator('#modal')).toBeHidden();
 });

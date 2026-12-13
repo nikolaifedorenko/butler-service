@@ -520,7 +520,6 @@ async function renderUnitsBoard(body, { retry = false, refreshFund = false } = {
   };
   const resetSearch = () => {
     const search = $('#sf-q', body);
-    if (!search) return;
     search.value = '';
     search.dispatchEvent(new Event('input'));
     search.focus();
