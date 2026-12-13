@@ -162,7 +162,7 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
         client = bot or TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
         return _deliver_telegram(client, int(target), message, attachments, telegram_progress, confirm_telegram)
     if channel == "email":
-        recipients = list(dict.fromkeys(split_addresses(target)))
+        recipients = split_addresses(target)
         cc = [address for address in dict.fromkeys(cc) if address not in recipients]
         if smtp_pending:
             pending = set(smtp_pending)

@@ -127,4 +127,5 @@ def split_addresses(raw: str) -> list[str]:
     import re
 
     parts = [p.strip().strip("<>") for p in re.split(r"[,;\s]+", raw or "") if p.strip()]
-    return [p for p in parts if "@" in p]
+    # Одинаковые адреса объединяем без изменения регистра и порядка получателей.
+    return list(dict.fromkeys(p for p in parts if "@" in p))
