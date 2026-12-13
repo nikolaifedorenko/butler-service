@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Сверка литеральных вызовов интерфейса с OpenAPI.
 
-Поддерживаются обычные вызовы, шаблонные строки и простые тернарные выражения.
+Поддерживаются обычные вызовы, mutate(path, method, body) карточки задач,
+шаблонные строки и простые тернарные выражения.
 Для прочих литеральных путей проверяется наличие маршрута без проверки метода.
 
     python tools/check_api_contract.py             # ненулевой код при расхождении
@@ -131,6 +132,8 @@ def _url(tokens: list[str]) -> str | None:
 
 
 def _method_expression(name: str, args: list[list[str]]) -> list[str]:
+    if name == "mutate":  # tasks_cards.js передаёт второй аргумент как api(path, { method, body }).
+        return args[1] if len(args) > 1 else []
     if name not in {"api", "fetch"} or len(args) == 1:
         return [repr(CALL_METHOD[name])]
     opts = args[1]
@@ -172,7 +175,7 @@ def _request_choices(name: str, args: list[list[str]]) -> list[tuple[str, str]]:
 
 def _calls_in(tokens: list[str]) -> Iterator[list[tuple[str, str]]]:
     for index, name in enumerate(tokens[:-1]):
-        if name not in CALL_METHOD or tokens[index + 1] != "(":
+        if (name not in CALL_METHOD and name != "mutate") or tokens[index + 1] != "(":
             continue
         if name == "open" and tokens[max(0, index - 2):index] != ["window", "."]:
             continue

@@ -176,7 +176,11 @@ async function renderMineGuests(body) {
   render(html`<div class="sb-toolbar"><input type="search" id="mg-q" .value=${mineState.q} placeholder="Фамилия гостя" @input=${e => {
       clearTimeout(timer);
       const value = e.target.value;
-      timer = setTimeout(() => { mineState.q = value; reload(); }, 300);
+      timer = setTimeout(() => {
+        if (!result.isConnected) return;
+        mineState.q = value;
+        reload();
+      }, 300);
     }}></div>
     <div id="mg-result"></div>`, mount(body));
   const result = $('#mg-result', body);

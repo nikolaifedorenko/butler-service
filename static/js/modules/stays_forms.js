@@ -407,6 +407,7 @@ export async function openReservationForm(id, opts = {}) {
         render(nothing, results);
         if (q.length < 2) return;
         timer = setTimeout(async () => {
+          if (!results.isConnected) return;
           let found;
           try {
             found = await api('/api/stays/guests?details=1&q=' + encodeURIComponent(q), { silent: true });
@@ -746,6 +747,7 @@ export async function openGuestCard(gid, onChanged, options = {}) {
         const query = q.value.trim();
         if (query.length < 2) return;
         timer = setTimeout(async () => {
+          if (!current()) return;
           try {
             /* батлер связывает только со своими гостями — поиск среди своих */
             const found = await api(`/api/stays/guests?details=1&q=${encodeURIComponent(query)}${full ? '' : '&mine=1'}`, { silent: true });

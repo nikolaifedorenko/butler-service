@@ -48,10 +48,76 @@ def _src(rel: str) -> str:
     return (JS / rel).read_text(encoding="utf-8")
 
 
+# Статические импорты проекта, включая многострочные, побочные и реэкспорт.
+# Динамический import() не задаёт порядок инициализации модулей.
+_STATIC_IMPORT = re.compile(
+    r"""^[ \t]*(?:import|export)\s+(?:[^;'"()]*?\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE,
+)
+
+
+def test_browser_imports_include_side_effects_and_reexports():
+    source = """
+import './side.js';
+import {
+  start, end,
+} from '../../core.js';
+export { screen } from './registry.js';
+const load = () => import('./lazy.js');
+"""
+    assert _STATIC_IMPORT.findall(source) == ["./side.js", "../../core.js", "./registry.js"]
+
+
+def _js_graph() -> dict[str, set[str]]:
+    graph = {}
+    for path in JS.rglob("*.js"):
+        deps = set()
+        for specifier in _STATIC_IMPORT.findall(path.read_text(encoding="utf-8")):
+            target = specifier.split("?", 1)[0]
+            imported = BASE / target.lstrip("/") if target.startswith("/") else path.parent / target
+            resolved = imported.resolve()
+            if resolved.is_relative_to(JS):
+                deps.add(resolved.relative_to(JS).as_posix())
+        graph[path.relative_to(JS).as_posix()] = deps
+    return graph
+
+
 def test_core_auth_events_do_not_introduce_import_cycles():
     """Ядро уведомляет подписчиков: ему не нужны импорты приложения или разделов."""
     imports = re.findall(r"""\bfrom\s+['"]([^'"]+)['"]""", _src("core.js"))
     assert all(path != "./app.js" and not path.startswith("./modules/") for path in imports)
+
+
+def test_browser_import_cycles_do_not_spread():
+    """При разрыве цикла удаляем вышедшие из него модули из перечня старых зависимостей."""
+    graph = _js_graph()
+    paths = {}
+    for file, imports in graph.items():
+        reached = set()
+        pending = list(imports)
+        while pending:
+            target = pending.pop()
+            if target not in reached:
+                reached.add(target)
+                pending.extend(graph[target])
+        paths[file] = reached
+    assert not _STATIC_IMPORT.search(_src("registry.js"))
+    for file, imports in paths.items():
+        if file == "core.js" or file.startswith("ui/"):
+            assert "app.js" not in imports and not any(i.startswith("modules/") for i in imports), file
+    groups = {
+        frozenset(other for other in reached if file in paths[other])
+        for file, reached in paths.items() if file in reached
+    }
+    assert groups == {
+        frozenset({"modules/marks.js", "modules/punches_journal.js"}),
+        frozenset({"modules/tabel.js", "modules/timesheet_layers.js"}),
+        frozenset({"app.js", "modules/cars.js", "modules/dicts.js", "modules/night.js",
+                   "modules/settings.js", "modules/stays.js", "modules/stays_blocks.js",
+                   "modules/stays_board.js", "modules/stays_bookings.js", "modules/stays_family.js",
+                   "modules/stays_family_canvas.js", "modules/stays_filters.js", "modules/stays_forms.js",
+                   "modules/stays_guests.js", "modules/stays_mine.js", "modules/stays_ooo.js",
+                   "modules/stays_print.js", "modules/task_context.js"}),
+    }
 
 
 def test_absence_binds_context_before_fetching_employee_data():

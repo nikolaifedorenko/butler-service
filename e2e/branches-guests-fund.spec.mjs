@@ -89,7 +89,11 @@ test('в пустом узле нет объектов для назначени
   await click(page, '[data-fund-node="3"]');
   await expect(page.locator('#fund-node-edit')).toBeVisible();
   await tab(page, 'flags');
-  await expect(page.locator('#fund-tab-body')).toContainText('Объектов в узле нет');
+  // Пока вкладка загружается, тот же текст ещё виден в таблице объектов.
+  const body = page.locator('#fund-tab-body');
+  await expect(body.locator('[data-fund-flag-all="71"]')).toBeVisible();
+  await expect(body.locator('td.empty')).toHaveText('Объектов в узле нет');
+  await expect(body.locator('td.empty')).toHaveAttribute('colspan', '2');
 });
 
 test('импорт объясняет запрет второго черновика', async ({ page }) => {
