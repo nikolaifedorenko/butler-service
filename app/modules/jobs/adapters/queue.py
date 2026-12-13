@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 
 from sqlalchemy import Update, select, update
 from sqlalchemy.orm import Session
@@ -26,8 +26,8 @@ class SqlQueueStore:
         self._locked: Job
         self._expired: dict[int, Job] = {}
 
-    def commit(self) -> None:
-        self.db.commit()
+    def transaction(self) -> AbstractContextManager[None]:
+        return transaction(self.db)
 
     def flush(self) -> None:
         self.db.flush()
@@ -35,14 +35,11 @@ class SqlQueueStore:
     def rollback(self) -> None:
         self.db.rollback()
 
-    def add(self, job: NewJob, *, commit: bool) -> int:
+    def add(self, job: NewJob) -> int:
         row = Job(name=job.name, payload=job.payload, run_at=job.run_at, max_attempts=job.max_attempts,
                   schedule_name=job.schedule_name, request_id=job.request_id, subject_id=job.subject_id)
         self.db.add(row)
-        if commit:
-            self.db.commit()
-        else:
-            self.db.flush()
+        self.db.flush()
         return row.id
 
     def lock_next(self, moment: dt.datetime) -> bool:

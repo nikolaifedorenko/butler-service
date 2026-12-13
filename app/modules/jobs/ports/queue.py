@@ -44,13 +44,13 @@ class Expired:
 
 
 class JobWriter(Protocol):
-    def add(self, job: NewJob, *, commit: bool) -> int:
-        """При commit=False только отправить изменения в БД, оставив транзакцию открытой."""
+    def transaction(self) -> AbstractContextManager[None]: ...
+    def add(self, job: NewJob) -> int:
+        """Записать задачу и вернуть номер без фиксации."""
         ...
 
 
 class QueueStore(JobWriter, Protocol):
-    def commit(self) -> None: ...
     def flush(self) -> None: ...
     def rollback(self) -> None: ...
 
