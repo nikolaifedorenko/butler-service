@@ -120,17 +120,20 @@ test('обновление конфигурации при смене разде
   const config = '**/api/notify/config';
   const templates = '**/api/notify/templates';
   const gate = Promise.withResolvers();
-  await page.route(config, response({ config: {} }));
+  await page.route(config, response({ config: { telegram: { token_set: true, token_masked: '•••' } } }));
+  await page.route(templates + '/tasks', response({}));
   await page.route(templates, response({ templates: [
     { domain: 'night', text: 'Текст ночи', title: 'Ночная служба' },
     { domain: 'tasks', text: 'Текст задачи', title: 'Поручения' },
   ] }));
   await open(page, 'notify');
   await expect(page.locator('#np-text')).toHaveValue('Текст ночи');
+  await expect(page.locator('#st-body')).toContainText('токен сохранён');
   await page.route(config, async r => { await gate.promise; return r.fulfill({ json: { config: {} } }); });
   try {
     await page.selectOption('#np-domain', 'tasks');
     const [req] = await Promise.all([page.waitForRequest(templates + '/tasks'), page.locator('#np-save').press('Enter')]);
     expect(req.postDataJSON().text).toBe('Текст задачи');
   } finally { gate.resolve(); }
+  await toast(page, 'Шаблон сохранён');
 });
