@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
-from app.core.schemas import Ok
+from app.core.schemas import ErrorOut, Ok
 
 from ..application import rights
 from ..application.rights import GrantsIn, GroupIn, MembersIn, RoleIn
@@ -53,7 +53,12 @@ def create_group(payload: GroupIn, principal: Principal = Depends(MANAGE), db: S
     return {"id": rights.create_group(db, principal, payload)}
 
 
-@router.put("/groups/{group_id}", response_model=Ok)
+@router.put("/groups/{group_id}", response_model=Ok, responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет права управлять доступом или не пройдена проверка CSRF"},
+    404: {"model": ErrorOut, "description": "Группа не найдена"},
+    409: {"model": ErrorOut, "description": "Группа с таким названием уже существует"},
+})
 def update_group(group_id: int, payload: GroupIn, principal: Principal = Depends(MANAGE),
                  db: Session = Depends(get_db)):
     rights.update_group(db, principal, group_id, payload)

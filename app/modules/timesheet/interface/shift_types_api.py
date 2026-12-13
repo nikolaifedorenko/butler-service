@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal, current_principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut
 
 from ..application import shift_dictionary
 from ..application.shift_dictionary import ShiftTypeIn
@@ -72,7 +73,11 @@ def restore_shift_type(type_id: int, principal: Principal = Depends(require_perm
     return {"ok": True, "shift": shift_dictionary.restore_shift_type(db, principal, type_id)}
 
 
-@router.get("/shift-types/{type_id}/revisions", response_model=ShiftRevisionsOut)
+@router.get("/shift-types/{type_id}/revisions", response_model=ShiftRevisionsOut, responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет доступа к настройкам"},
+    404: {"model": ErrorOut, "description": "Тип смены не найден"},
+})
 def shift_revisions(type_id: int, principal: Principal = Depends(require_perm("settings.view")),
                     db: Session = Depends(get_db)):
     """История значений смены: какие часы действовали в прошлом."""

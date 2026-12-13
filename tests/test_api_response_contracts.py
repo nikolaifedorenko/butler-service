@@ -1,6 +1,8 @@
 """Сверка опубликованных ответов с HTTP-контрактами приложения."""
 from __future__ import annotations
 
+from tests.stays.conftest import occupancy_client  # noqa: F401
+
 
 def test_health_documents_503_and_returns_same_fields(client, app_stack, monkeypatch):
     from app import main
@@ -316,3 +318,84 @@ def test_fund_upload_validation_forms_and_size_limit(app_stack, admin_client, mo
                                         files={"file": ("sample.xlsx", b"123456789")})
         _json_error(contract, "post", path, 413, too_big)
         assert responses["409"]["content"]["application/json"]["schema"]["$ref"] == "#/components/schemas/ErrorOut"
+
+
+def test_documented_operations_require_login_and_permission(app_stack, client, occupancy_client):
+    contract = app_stack["app"].openapi()
+    for method, path in (
+        ("delete", "/api/stays/coverage/{line_id}"),
+        ("get", "/api/night/reports/{report_id}/dispatches"),
+        ("get", "/api/shift-types/{type_id}/revisions"),
+        ("get", "/api/stays/coverage/replacements"),
+        ("get", "/api/stays/guests/{gid}/stays"),
+        ("patch", "/api/stays/blocks/{bid}/nights"),
+        ("post", "/api/stays/groups"),
+        ("put", "/api/access/groups/{group_id}"),
+    ):
+        url = "/".join("0" if part.startswith("{") else part for part in path.split("/"))
+        for status, caller in ((401, client), (403, occupancy_client)):
+            _json_error(contract, method, path, status, caller.request(method, url))
+
+
+def test_login_error_contract(app_stack, client, monkeypatch, db):
+    from uuid import uuid4
+
+    from app.core.identity import User
+    from app.core.security import hash_password
+    from app.modules.access.application import auth
+
+    contract = app_stack["app"].openapi()
+    path = "/api/auth/login"
+    data = {"username": uuid4().hex, "password": uuid4().hex}
+    user = User(username=data["username"], password_hash=hash_password(data["password"]), is_active=False)
+    db.add(user)
+    db.commit()
+    try:
+        _json_error(contract, "post", path, 403, client.post(path, json=data))
+        with monkeypatch.context() as patch:
+            patch.setattr(auth, "_record_failure", lambda *_: None)
+            _json_error(contract, "post", path, 401, client.post(path, json={**data, "password": ""}))
+        monkeypatch.setattr(auth, "LOGIN_MAX_ATTEMPTS", 0)
+        _json_error(contract, "post", path, 429, client.post(path, json=data))
+    finally:
+        db.delete(user)
+        db.commit()
+
+
+def test_ancillary_contract_missing_resources_and_duplicate_group(app_stack, manager_client, employee_client, admin_client):
+    from uuid import uuid4
+
+    contract = app_stack["app"].openapi()
+    for caller, path in (
+        (employee_client, "/api/night/reports/{report_id}/dispatches"),
+        (admin_client, "/api/shift-types/{type_id}/revisions"),
+        (manager_client, "/api/stays/guests/{gid}/stays"),
+    ):
+        url = path.format(report_id=0, type_id=0, gid=0)
+        _json_error(contract, "get", path, 404, caller.get(url))
+    groups = "/api/access/groups"
+    path = groups + "/{group_id}"
+    first = {"name": uuid4().hex}
+    _json_error(contract, "put", path, 404, admin_client.put(groups + "/0", json=first))
+    ids = []
+    try:
+        for data in (first, {"name": uuid4().hex}):
+            ids.append(admin_client.post(groups, json=data).json()["id"])
+        _json_error(contract, "put", path, 409, admin_client.put(f"{groups}/{ids[1]}", json=first))
+    finally:
+        for gid in ids:
+            admin_client.delete(f"{groups}/{gid}")
+
+
+def test_coverage_error_contract(app_stack, manager_client):
+    contract = app_stack["app"].openapi()
+    path = "/api/stays/coverage/{line_id}"
+    missing = manager_client.delete(path.format(line_id=0))
+    _json_error(contract, "delete", path, 422, missing)
+    assert missing.json()["detail"] == "Строка покрытия не найдена"
+    _json_error(contract, "delete", path, 422, manager_client.delete(path.format(line_id="bad")))
+    path = "/api/stays/coverage/replacements"
+    invalid = manager_client.get(path, params={"first": "2031-02-02", "last": "2031-02-01"})
+    _json_error(contract, "get", path, 422, invalid)
+    assert isinstance(invalid.json()["detail"], str)
+    _json_error(contract, "get", path, 422, manager_client.get(path))
