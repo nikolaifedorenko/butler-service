@@ -24773,8 +24773,16 @@
         "description": "Адрес формы входа принимает только POST. GET приходит от восстановленных вкладок —\nвозвращаем в приложение, а не показываем «Not found».",
         "operationId": "login_form_get_api_auth_login_form_get",
         "responses": {
-          "307": {
-            "description": "Successful Response"
+          "303": {
+            "description": "Возврат в приложение",
+            "headers": {
+              "Location": {
+                "description": "Адрес перехода, при отказе с кодом ошибки",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Login Form Get",
@@ -24795,8 +24803,16 @@
           }
         },
         "responses": {
-          "307": {
-            "description": "Successful Response"
+          "303": {
+            "description": "Возврат в приложение",
+            "headers": {
+              "Location": {
+                "description": "Адрес перехода, при отказе с кодом ошибки",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -32650,20 +32666,60 @@
         "responses": {
           "200": {
             "content": {
-              "application/pdf": {},
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "description": "Имя файла для скачивания",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Butler-Auth-Context": {
+                "description": "Контекст сессии для проверки перед печатью",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ValidationErrorOut"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Некорректные параметры или неполный месяц"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Не удалось сформировать PDF, доступна выгрузка XLSX"
           }
         },
         "summary": "Export Board",
@@ -35180,15 +35236,70 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Черновик уже открыт или состояние фонда изменилось"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Размер файла превышает допустимый"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorOut"
+                    },
+                    {
+                      "properties": {
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "message": {
+                                "type": "string"
+                              },
+                              "row": {
+                                "description": "Номер строки или 0 для ошибки листа или файла целиком",
+                                "type": "integer"
+                              },
+                              "sheet": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "sheet",
+                              "row",
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Некорректные поля запроса или ошибки файла фонда"
           }
         },
         "summary": "Import Fund",
@@ -35471,15 +35582,70 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Замена недоступна или данные изменились после предпросмотра"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Размер файла превышает допустимый"
+          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorOut"
+                    },
+                    {
+                      "properties": {
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "message": {
+                                "type": "string"
+                              },
+                              "row": {
+                                "description": "Номер строки или 0 для ошибки листа или файла целиком",
+                                "type": "integer"
+                              },
+                              "sheet": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "sheet",
+                              "row",
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ],
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Некорректные поля запроса или ошибки файла фонда"
           }
         },
         "summary": "Reset Fund",
@@ -37957,6 +38123,45 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "edit_lease": {
+                          "const": true,
+                          "type": "boolean"
+                        },
+                        "editor": {
+                          "description": "Имя редактора или null после истечения срока",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "edit_lease",
+                        "editor"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Бронь уже редактируют или срок редактирования истёк"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -38006,6 +38211,45 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "edit_lease": {
+                          "const": true,
+                          "type": "boolean"
+                        },
+                        "editor": {
+                          "description": "Имя редактора или null после истечения срока",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "edit_lease",
+                        "editor"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Бронь уже редактируют или срок редактирования истёк"
           },
           "422": {
             "content": {
