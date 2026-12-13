@@ -12,6 +12,7 @@ from sqlalchemy import delete, select
 from app.core.auth import Principal
 from app.core.errors import Validation
 from app.core.identity import User
+from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
 from app.modules.timesheet.adapters.settings_codec import to_payload
 from app.modules.timesheet.application import tabel_screen as ts
@@ -36,7 +37,7 @@ def _emp(db) -> Employee:
     emp = Employee(full_name="Табель Ветки " + uuid.uuid4().hex[:6])
     db.add(emp)
     db.flush()
-    open_period(db, emp, dt.date(2093, 1, 1), note="тест")
+    open_period(SqlEmploymentStore(db), emp, dt.date(2093, 1, 1), note="тест")
     db.add(BlockAssignment(employee_id=emp.id, group="Смена 1",
                            start_date=dt.date(2093, 1, 1), end_date=None, pattern={}))
     db.commit()

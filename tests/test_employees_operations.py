@@ -11,7 +11,9 @@ from app.modules.docs.adapters.statements import SqlStatementStore
 from app.modules.docs.adapters.templates import DocumentFiles
 from app.modules.docs.application import statements
 from app.modules.docs.ports.statements import StatementResources
+from app.modules.employees.adapters.store import SqlEmployeeStore
 from app.modules.employees.application import directory, lifecycle
+from app.modules.employees.interface.employees import employee_store
 from app.modules.people.application import Employee
 
 NAME = "Проверкин Откат Транзакциевич"
@@ -34,8 +36,8 @@ def _count(app_stack, model, *where) -> int:
 
 
 def _hide(db, admin, employee_id: int) -> None:
-    lifecycle.dismiss(db, admin, employee_id, None)
-    directory.delete_employee(db, admin, employee_id)
+    lifecycle.dismiss(employee_store(db), admin, employee_id, None)
+    directory.delete_employee(employee_store(db), admin, employee_id)
 
 
 def test_hiring_is_all_or_nothing(app_stack, db, admin, monkeypatch):
@@ -45,9 +47,9 @@ def test_hiring_is_all_or_nothing(app_stack, db, admin, monkeypatch):
         raise RuntimeError("журнал недоступен")
 
     users_before = _count(app_stack, User)
-    monkeypatch.setattr(directory, "audit", broken_audit)
+    monkeypatch.setattr(SqlEmployeeStore, "audit", broken_audit)
     with pytest.raises(RuntimeError):
-        directory.create_employee(db, admin, directory.EmployeeIn(
+        directory.create_employee(employee_store(db), admin, directory.EmployeeIn(
             full_name=NAME, position="Батлер", schedule_group="Смена 1", username="proverkin_otkat"))
     monkeypatch.undo()
     assert _count(app_stack, Employee, Employee.full_name == NAME) == 0
@@ -56,41 +58,41 @@ def test_hiring_is_all_or_nothing(app_stack, db, admin, monkeypatch):
 
 
 def test_hiring_returns_generated_password_once(app_stack, db, admin):
-    created = directory.create_employee(db, admin, directory.EmployeeIn(full_name=NAME, position="Батлер"))
+    created = directory.create_employee(employee_store(db), admin, directory.EmployeeIn(full_name=NAME, position="Батлер"))
     try:
         assert created["username"] and created["role"] == "employee"
         assert len(created["initial_password"]) == 12
         assert set(created["initial_password"]) <= set(directory._INITIAL_CHARS)
         assert not set(directory._INITIAL_CHARS) & set("lIO01o") and len(directory._INITIAL_CHARS) == 56
-        own = directory.create_employee(db, admin, directory.EmployeeIn(full_name=NAME, password="Свой-Пароль-1"))
+        own = directory.create_employee(employee_store(db), admin, directory.EmployeeIn(full_name=NAME, password="Свой-Пароль-1"))
         try:
             assert own["initial_password"] is None and own["username"] != created["username"]
         finally:
             _hide(db, admin, own["id"])
-        listed = next(e for e in directory.list_employees(db) if e["id"] == created["id"])
+        listed = next(e for e in directory.list_employees(employee_store(db)) if e["id"] == created["id"])
         assert "initial_password" not in listed
     finally:
         _hide(db, admin, created["id"])
-    assert all(e["id"] != created["id"] for e in directory.list_employees(db))
-    assert any(e["id"] == created["id"] and e["deleted"] for e in directory.list_employees(db, include_deleted=True))
+    assert all(e["id"] != created["id"] for e in directory.list_employees(employee_store(db)))
+    assert any(e["id"] == created["id"] and e["deleted"] for e in directory.list_employees(employee_store(db), include_deleted=True))
 
 
 @pytest.mark.parametrize("call, error, text", [
-    (lambda db, p: directory.create_employee(db, p, directory.EmployeeIn(full_name="x", password="123")),
+    (lambda db, p: directory.create_employee(employee_store(db), p, directory.EmployeeIn(full_name="x", password="123")),
      errors.Validation, "Пароль слишком короткий"),
-    (lambda db, p: directory.create_employee(db, p, directory.EmployeeIn(full_name="x", department_id=10**9)),
+    (lambda db, p: directory.create_employee(employee_store(db), p, directory.EmployeeIn(full_name="x", department_id=10**9)),
      errors.Validation, "Департамент не найден"),
-    (lambda db, p: directory.create_employee(db, p, directory.EmployeeIn(full_name="x", role="нет-такой")),
+    (lambda db, p: directory.create_employee(employee_store(db), p, directory.EmployeeIn(full_name="x", role="нет-такой")),
      errors.Validation, "Неизвестная роль"),
-    (lambda db, p: directory.update_employee(db, p, 10**9, directory.EmployeeIn(full_name="x")),
+    (lambda db, p: directory.update_employee(employee_store(db), p, 10**9, directory.EmployeeIn(full_name="x")),
      errors.NotFound, "Сотрудник не найден"),
-    (lambda db, p: directory.employee_history(db, 10**9), errors.NotFound, "Сотрудник не найден"),
-    (lambda db, p: directory.delete_employee(db, p, 10**9), errors.NotFound, "Сотрудник не найден"),
-    (lambda db, p: directory.create_department(db, p, directory.DepartmentIn(name=" ")),
+    (lambda db, p: directory.employee_history(employee_store(db), 10**9), errors.NotFound, "Сотрудник не найден"),
+    (lambda db, p: directory.delete_employee(employee_store(db), p, 10**9), errors.NotFound, "Сотрудник не найден"),
+    (lambda db, p: directory.create_department(employee_store(db), p, directory.DepartmentIn(name=" ")),
      errors.Validation, "не может быть пустым"),
-    (lambda db, p: directory.rename_subdivision(db, p, 10**9, directory.SubdivisionIn(name="x")),
+    (lambda db, p: directory.rename_subdivision(employee_store(db), p, 10**9, directory.SubdivisionIn(name="x")),
      errors.NotFound, "Служба не найдена"),
-    (lambda db, p: lifecycle.position_change(db, p, 10**9, "Батлер", None), errors.NotFound, "Сотрудник не найден"),
+    (lambda db, p: lifecycle.position_change(employee_store(db), p, 10**9, "Батлер", None), errors.NotFound, "Сотрудник не найден"),
     (lambda db, p: statements.create_kind(_resources(db), p, statements.KindIn(code="1 плохой", name="x")),
      errors.Validation, "Код вида"),
     (lambda db, p: statements.update_kind(_resources(db), p, 10**9, statements.KindUpdate(name="x")),

@@ -13,6 +13,7 @@ from app.core.errors import Forbidden, NotFound, Validation
 from app.core.identity import User
 from app.core.security import hash_password
 from app.core.time import local_midnight, local_now
+from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
 from app.modules.timesheet.application import punches
 from app.modules.timesheet.application.catalog import (
@@ -32,7 +33,7 @@ def _emp(db, with_user: bool = False) -> Employee:
     emp = Employee(full_name="Отметки Ветки " + uuid.uuid4().hex[:6])
     db.add(emp)
     db.flush()
-    open_period(db, emp, dt.date(2020, 1, 1), note="тест")
+    open_period(SqlEmploymentStore(db), emp, dt.date(2020, 1, 1), note="тест")
     if with_user:
         db.add(User(username="t" + uuid.uuid4().hex[:10], password_hash=hash_password("пароль-123"),
                     role="employee", employee_id=emp.id))

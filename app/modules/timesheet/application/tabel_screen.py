@@ -43,6 +43,7 @@ from .engine_common import (
 from .errors import ApplicationError
 from .months import half_month_period, month_period
 from .period_params import ensure_period
+from .schedule_helpers import employment_store
 from .schedule_view import rebuild_generated_for_days, rebuild_generated_schedule
 from .tabel_fill import fill_timesheet_from_cycles
 from .texts import error_text, fmt_hours_strict, hm
@@ -270,8 +271,9 @@ def _uncovered(db: Session, emps: list[Employee], period: Period) -> list[dict]:
         TabelDay.date <= period.end)).all()
     have = {(eid, day) for eid, day in rows}
     out: list[dict] = []
+    store = employment_store(db)
     for e in emps:
-        emp_periods = periods_of(db, e.id)
+        emp_periods = periods_of(store, e.id)
         day = period.start
         while day <= period.end:
             if employed_on(emp_periods, day) and (e.id, day) not in have:

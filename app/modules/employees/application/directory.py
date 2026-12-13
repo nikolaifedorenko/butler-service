@@ -12,38 +12,25 @@ import secrets
 import string
 
 from pydantic import BaseModel, field_validator
-from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.auth_guards import can_manage_user
-from app.core.db import transactional
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.format import normalize_hex_color
-from app.core.identity import User
 from app.core.roles import ROLE_EMPLOYEE
 from app.core.security import MIN_PASSWORD_LEN, hash_password
-from app.core.sessions import revoke_user_sessions
 from app.core.time import local_date
 from app.modules.cars.application import catalog as car_catalog
 from app.modules.cars.ports.store import Car
 from app.modules.people.application import (
-    Department,
-    EmergencyContact,
-    Employee,
-    PositionHistory,
-    Subdivision,
     normalize_group,
     open_period,
     periods_of,
     slugify_username,
     suggest_genitive,
 )
-from app.modules.timesheet.application import employee_card
-from app.modules.timesheet.application.catalog import BlockAssignment
 
-from .lifecycle import car_assignments, normalize_block_history, parse_date, touch_block, touch_position
+from ..ports.store import ContactData, Employee
+from .lifecycle import Directory, normalize_block_history, operation, parse_date, touch_block, touch_position
 
 # Символы начального пароля: латиница и цифры без визуально похожих (0 и O, 1, l и I) —
 # такой пароль легко продиктовать.
@@ -66,7 +53,7 @@ def _initial_password() -> str:
 _CAR_UNSET = object()      # «кар не предзагружен» — отличается от «кара нет» (None)
 
 
-def employee_dict(e: Employee, with_user: bool = False, car=_CAR_UNSET) -> dict:
+def employee_dict(db: Directory, e: Employee, with_user: bool = False, car=_CAR_UNSET) -> dict:
     data = {
         "id": e.id, "full_name": e.full_name, "short_name": e.short_name or e.display_name,
         "full_name_genitive": e.full_name_genitive or "",
@@ -94,21 +81,15 @@ def employee_dict(e: Employee, with_user: bool = False, car=_CAR_UNSET) -> dict:
         data["role"] = e.user.role if e.user else None
     # закреплённый электрокар: из предзагруженной карты (список сотрудников) или одним запросом
     if car is _CAR_UNSET:
-        sess = object_session(e)
-        car = car_catalog.assigned_car(car_assignments(sess), e.id) if sess is not None else None
+        car = car_catalog.assigned_car(db.cars, e.id)
     data["assigned_car_id"] = car.id if car else None
     data["assigned_car_number"] = car.number if car else ""
     return data
 
 
-def cars_by_employee(db: Session, employee_ids: list[int]) -> dict[int, Car]:
+def cars_by_employee(db: Directory, employee_ids: list[int]) -> dict[int, Car]:
     """Закреплённые кары одним запросом: {employee_id: Car}."""
-    return car_catalog.cars_by_employee(car_assignments(db), employee_ids)
-
-
-def _guard_supervisor(db: Session, principal: Principal, new_role: str | None,
-                      target_user: User | None) -> None:
-    can_manage_user(db, principal, target_user, new_role)
+    return car_catalog.cars_by_employee(db.cars, employee_ids)
 
 
 class ContactIn(BaseModel):
@@ -145,44 +126,31 @@ class EmployeeIn(BaseModel):
         return normalize_hex_color(v, "#8a94a6")
 
 
-def _sync_contacts(db: Session, emp: Employee, contacts: list[ContactIn]) -> None:
-    for old in list(emp.contacts):
-        db.delete(old)
-    db.flush()
-    for c in contacts:
-        if c.name.strip():
-            obj = EmergencyContact(employee_id=emp.id, name=c.name.strip(),
-                                   phone=c.phone.strip(), relation=c.relation.strip())
-            db.add(obj)
-            emp.contacts.append(obj)
+def _sync_contacts(db: Directory, emp: Employee, contacts: list[ContactIn]) -> None:
+    db.replace_contacts(emp, [ContactData(c.name.strip(), c.phone.strip(), c.relation.strip())
+                              for c in contacts if c.name.strip()])
 
 
-def list_employees(db: Session, include_deleted: bool = False) -> list[dict]:
+def list_employees(db: Directory, include_deleted: bool = False) -> list[dict]:
     """Сотрудники с учётной записью и закреплённым каром; скрытые — только по запросу."""
-    stmt = (select(Employee)
-            .options(joinedload(Employee.department), joinedload(Employee.user),
-                     selectinload(Employee.contacts))
-            .order_by(Employee.active.desc(), Employee.schedule_group, Employee.full_name))
-    if not include_deleted:
-        stmt = stmt.where(Employee.deleted_at.is_(None))
-    emps = db.scalars(stmt).all()
+    emps = db.employees(include_deleted)
     cars = cars_by_employee(db, [e.id for e in emps])
-    return [employee_dict(e, with_user=True, car=cars.get(e.id)) for e in emps]
+    return [employee_dict(db, e, with_user=True, car=cars.get(e.id)) for e in emps]
 
 
-@transactional
-def create_employee(db: Session, principal: Principal, payload: EmployeeIn) -> dict:
+@operation
+def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) -> dict:
     role = payload.role or ROLE_EMPLOYEE
-    _guard_supervisor(db, principal, role, None)
+    db.check_access(principal, None, role)
     _check_password(payload.password)
     hired = parse_date(payload.hired_at) or local_date()
     department_id = None
     if payload.department_id:
-        dep = db.get(Department, payload.department_id)
+        dep = db.department(payload.department_id)
         if dep is None:
             raise Validation("Департамент не найден")
         department_id = dep.id
-    emp = Employee(
+    emp = db.add_employee(
         full_name=payload.full_name.strip(), short_name=payload.short_name.strip(),
         full_name_genitive=payload.full_name_genitive.strip(),
         position=payload.position.strip(), phone=payload.phone.strip(),
@@ -195,39 +163,36 @@ def create_employee(db: Session, principal: Principal, payload: EmployeeIn) -> d
         group_color=payload.group_color,
         schedule_pattern="",
     )
-    db.add(emp)
     db.flush()
 
     if emp.position:
-        db.add(PositionHistory(employee_id=emp.id, position=emp.position, start_date=hired, end_date=None))
+        db.add_position(emp.id, emp.position, hired)
     if emp.schedule_group:
-        db.add(BlockAssignment(employee_id=emp.id, group=emp.schedule_group, start_date=hired,
-                               end_date=None, pattern={}))
-    open_period(db, emp, hired, note="приём на работу", user_id=principal.user.id)
+        db.add_block(emp.id, emp.schedule_group, hired, {})
+    open_period(db.periods, emp, hired, note="приём на работу", user_id=principal.user.id)
 
     username = (payload.username or slugify_username(emp.full_name)).strip().lower()
-    if db.scalar(select(User).where(User.username == username)):
+    if db.username_taken(username):
         username = f"{username}{emp.id}"
     password = payload.password or _initial_password()
-    db.add(User(username=username, password_hash=hash_password(password),
-                role=role, employee_id=emp.id))
+    db.add_user(username, hash_password(password), role, emp.id)
     _sync_contacts(db, emp, payload.contacts)
-    audit(db, principal, "employee_create", f"employee:{emp.id}",
+    db.audit(principal, "employee_create", f"employee:{emp.id}",
           {"full_name": emp.full_name, "username": username, "role": role})
     db.flush()
-    data = employee_dict(emp, with_user=True)
+    data = employee_dict(db, emp, with_user=True)
     # пароль в ответе — только сгенерированный (его больше нигде не узнать); введённый
     # администратором он и так знает — не гоняем его по сети и не показываем на экране
     data["initial_password"] = None if payload.password else password
     return data
 
 
-@transactional
-def update_employee(db: Session, principal: Principal, employee_id: int, payload: EmployeeIn) -> dict:
-    emp = db.get(Employee, employee_id)
+@operation
+def update_employee(db: Directory, principal: Principal, employee_id: int, payload: EmployeeIn) -> dict:
+    emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")
-    _guard_supervisor(db, principal, payload.role, emp.user)
+    db.check_access(principal, emp.user, payload.role)
     _check_password(payload.password)
     changes: dict = {}
 
@@ -245,7 +210,7 @@ def update_employee(db: Session, principal: Principal, employee_id: int, payload
     emp.nationality = payload.nationality.strip()
     emp.subdivision = payload.subdivision.strip()
     if payload.department_id:
-        dep = db.get(Department, payload.department_id)
+        dep = db.department(payload.department_id)
         emp.department_id = dep.id if dep else None
     else:
         emp.department_id = None
@@ -258,8 +223,8 @@ def update_employee(db: Session, principal: Principal, employee_id: int, payload
     touch_block(db, emp, new_group, today)
     emp.schedule_group = new_group
     normalize_block_history(db, emp)
-    if not periods_of(db, emp.id):
-        open_period(db, emp, emp.hired_at or today, note="восстановлено при редактировании",
+    if not periods_of(db.periods, emp.id):
+        open_period(db.periods, emp, emp.hired_at or today, note="восстановлено при редактировании",
                     user_id=principal.user.id)
 
     if emp.user:
@@ -268,7 +233,7 @@ def update_employee(db: Session, principal: Principal, employee_id: int, payload
             emp.user.role = payload.role
         if payload.username and payload.username.strip().lower() != emp.user.username:
             new_username = payload.username.strip().lower()
-            if db.scalar(select(User).where(User.username == new_username, User.id != emp.user.id)):
+            if db.username_taken(new_username, emp.user.id):
                 raise Conflict("Такой логин уже занят")
             changes["username"] = [emp.user.username, new_username]
             emp.user.username = new_username
@@ -277,22 +242,21 @@ def update_employee(db: Session, principal: Principal, employee_id: int, payload
             changes["password_changed"] = True
         if "role" in changes or "password_changed" in changes:
             # прежние сессии (в том числе украденная cookie) больше не действуют
-            revoke_user_sessions(db, emp.user.id)
+            db.revoke_sessions(emp.user.id)
     _sync_contacts(db, emp, payload.contacts)
-    audit(db, principal, "employee_update", f"employee:{emp.id}", {"full_name": emp.full_name, **changes})
+    db.audit(principal, "employee_update", f"employee:{emp.id}", {"full_name": emp.full_name, **changes})
     db.flush()
-    return employee_dict(emp, with_user=True)
+    return employee_dict(db, emp, with_user=True)
 
 
-def employee_history(db: Session, employee_id: int) -> dict:
+def employee_history(db: Directory, employee_id: int) -> dict:
     """История должностей и принадлежность к блокам графика с датами."""
-    emp = db.get(Employee, employee_id)
+    emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")
-    pos = db.scalars(select(PositionHistory).where(PositionHistory.employee_id == employee_id)
-                     .order_by(PositionHistory.start_date)).all()
-    periods = periods_of(db, emp.id)
-    card = employee_card.history(db, emp)
+    pos = db.positions(employee_id)
+    periods = periods_of(db.periods, emp.id)
+    card = db.timesheet_history(emp)
     return {
         "positions": [{"position": p.position, "start": p.start_date.isoformat(),
                        "end": p.end_date.isoformat() if p.end_date else None} for p in pos],
@@ -306,29 +270,29 @@ def employee_history(db: Session, employee_id: int) -> dict:
     }
 
 
-@transactional
-def delete_employee(db: Session, principal: Principal, employee_id: int) -> dict:
+@operation
+def delete_employee(db: Directory, principal: Principal, employee_id: int) -> dict:
     """«Полное удаление»: сотрудник исчезает из списков и графика, но ВСЯ история
  сохраняется — записи помечаются deleted_at."""
-    emp = db.get(Employee, employee_id)
+    emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")
-    _guard_supervisor(db, principal, ROLE_EMPLOYEE, emp.user)
+    db.check_access(principal, emp.user, ROLE_EMPLOYEE)
     if emp.deleted_at:
         raise Conflict("Сотрудник уже удалён")
     emp.deleted_at = local_date()
     emp.active = False
     if emp.user:
         emp.user.is_active = False
-        revoke_user_sessions(db, emp.user.id)   # сессии завершаются
-    audit(db, principal, "employee_delete", f"employee:{emp.id}",
+        db.revoke_sessions(emp.user.id)   # сессии завершаются
+    db.audit(principal, "employee_delete", f"employee:{emp.id}",
           {"full_name": emp.full_name, "note": "данные истории сохранены"})
-    return employee_dict(emp, with_user=True)
+    return employee_dict(db, emp, with_user=True)
 
 
 # ─────────────────────────────── подразделения ───────────────────────────────
-def list_departments(db: Session) -> list[dict]:
-    deps = db.scalars(select(Department).order_by(Department.name)).all()
+def list_departments(db: Directory) -> list[dict]:
+    deps = db.departments()
     return [{"id": d.id, "name": d.name} for d in deps]
 
 
@@ -336,55 +300,54 @@ class DepartmentIn(BaseModel):
     name: str
 
 
-@transactional
-def create_department(db: Session, principal: Principal, payload: DepartmentIn) -> dict:
+@operation
+def create_department(db: Directory, principal: Principal, payload: DepartmentIn) -> dict:
     name = payload.name.strip()
     if not name:
         raise Validation("Название департамента не может быть пустым")
-    if db.scalar(select(Department).where(Department.name == name)):
+    if db.department_taken(name):
         raise Conflict(f"Департамент «{name}» уже есть")
-    dep = Department(name=name)
-    db.add(dep)
-    audit(db, principal, "department_create", name)
+    dep = db.add_department(name)
+    db.audit(principal, "department_create", name)
     db.flush()
     return {"id": dep.id, "name": dep.name}
 
 
-@transactional
-def rename_department(db: Session, principal: Principal, dep_id: int, payload: DepartmentIn) -> dict:
-    dep = db.get(Department, dep_id)
+@operation
+def rename_department(db: Directory, principal: Principal, dep_id: int, payload: DepartmentIn) -> dict:
+    dep = db.department(dep_id)
     if not dep:
         raise NotFound("Департамент не найден")
     name = payload.name.strip()
     if not name:
         raise Validation("Название департамента не может быть пустым")
-    other = db.scalar(select(Department).where(Department.name == name, Department.id != dep_id))
+    other = db.department_taken(name, dep_id)
     if other:
         raise Conflict(f"Департамент «{name}» уже есть")
     old = dep.name
     dep.name = name
-    audit(db, principal, "department_rename", f"department:{dep_id}", {"before": old, "after": name})
+    db.audit(principal, "department_rename", f"department:{dep_id}", {"before": old, "after": name})
     return {"id": dep.id, "name": dep.name}
 
 
-@transactional
-def delete_department(db: Session, principal: Principal, dep_id: int) -> dict:
+@operation
+def delete_department(db: Directory, principal: Principal, dep_id: int) -> dict:
     """Удалить департамент: у привязанных сотрудников поле очищается (история остаётся)."""
-    dep = db.get(Department, dep_id)
+    dep = db.department(dep_id)
     if not dep:
         raise NotFound("Департамент не найден")
-    linked = db.scalars(select(Employee).where(Employee.department_id == dep_id)).all()
+    linked = db.department_employees(dep_id)
     for emp in linked:
         emp.department_id = None
-    db.delete(dep)
-    audit(db, principal, "department_delete", f"department:{dep_id}",
+    db.delete_entry(dep)
+    db.audit(principal, "department_delete", f"department:{dep_id}",
           {"name": dep.name, "unlinked_employees": len(linked)})
     return {"ok": True, "unlinked_employees": len(linked)}
 
 
 # ──────────────────────── службы/подразделения (справочник) ────────────────────────
-def list_subdivisions(db: Session) -> list[dict]:
-    subs = db.scalars(select(Subdivision).order_by(Subdivision.name)).all()
+def list_subdivisions(db: Directory) -> list[dict]:
+    subs = db.subdivisions()
     return [{"id": s.id, "name": s.name} for s in subs]
 
 
@@ -392,54 +355,53 @@ class SubdivisionIn(BaseModel):
     name: str
 
 
-@transactional
-def create_subdivision(db: Session, principal: Principal, payload: SubdivisionIn) -> dict:
+@operation
+def create_subdivision(db: Directory, principal: Principal, payload: SubdivisionIn) -> dict:
     name = payload.name.strip()
     if not name:
         raise Validation("Название службы не может быть пустым")
-    if db.scalar(select(Subdivision).where(Subdivision.name == name)):
+    if db.subdivision_taken(name):
         raise Conflict(f"Служба «{name}» уже есть")
-    sub = Subdivision(name=name)
-    db.add(sub)
-    audit(db, principal, "subdivision_create", name)
+    sub = db.add_subdivision(name)
+    db.audit(principal, "subdivision_create", name)
     db.flush()
     return {"id": sub.id, "name": sub.name}
 
 
-@transactional
-def rename_subdivision(db: Session, principal: Principal, sub_id: int, payload: SubdivisionIn) -> dict:
+@operation
+def rename_subdivision(db: Directory, principal: Principal, sub_id: int, payload: SubdivisionIn) -> dict:
     """Переименовать службу — у сотрудников значение обновляется следом."""
-    sub = db.get(Subdivision, sub_id)
+    sub = db.subdivision(sub_id)
     if not sub:
         raise NotFound("Служба не найдена")
     name = payload.name.strip()
     if not name:
         raise Validation("Название службы не может быть пустым")
-    other = db.scalar(select(Subdivision).where(Subdivision.name == name, Subdivision.id != sub_id))
+    other = db.subdivision_taken(name, sub_id)
     if other:
         raise Conflict(f"Служба «{name}» уже есть")
     old = sub.name
     updated = 0
-    for emp in db.scalars(select(Employee).where(Employee.subdivision == old)).all():
+    for emp in db.subdivision_employees(old):
         emp.subdivision = name
         updated += 1
     sub.name = name
-    audit(db, principal, "subdivision_rename", f"subdivision:{sub_id}",
+    db.audit(principal, "subdivision_rename", f"subdivision:{sub_id}",
           {"before": old, "after": name, "employees_updated": updated})
     return {"id": sub.id, "name": sub.name, "employees_updated": updated}
 
 
-@transactional
-def delete_subdivision(db: Session, principal: Principal, sub_id: int) -> dict:
+@operation
+def delete_subdivision(db: Directory, principal: Principal, sub_id: int) -> dict:
     """Удалить службу: у сотрудников, где она указана, поле очищается."""
-    sub = db.get(Subdivision, sub_id)
+    sub = db.subdivision(sub_id)
     if not sub:
         raise NotFound("Служба не найдена")
     updated = 0
-    for emp in db.scalars(select(Employee).where(Employee.subdivision == sub.name)).all():
+    for emp in db.subdivision_employees(sub.name):
         emp.subdivision = ""
         updated += 1
-    db.delete(sub)
-    audit(db, principal, "subdivision_delete", f"subdivision:{sub_id}",
+    db.delete_entry(sub)
+    db.audit(principal, "subdivision_delete", f"subdivision:{sub_id}",
           {"name": sub.name, "employees_cleared": updated})
     return {"ok": True, "employees_cleared": updated}

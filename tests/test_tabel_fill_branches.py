@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from sqlalchemy import delete, select
 
 from app.core.identity import User
+from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
 from app.modules.timesheet.application import tabel_fill as tf
 from app.modules.timesheet.application.catalog import BlockAssignment, TabelDay
@@ -66,7 +67,7 @@ def _emp_with_demo_cycle(db) -> Employee:
     emp = Employee(full_name="Циклов " + uuid.uuid4().hex[:6])
     db.add(emp)
     db.flush()
-    open_period(db, emp, DAY - dt.timedelta(days=90))
+    open_period(SqlEmploymentStore(db), emp, DAY - dt.timedelta(days=90))
     db.add(BlockAssignment(employee_id=emp.id, group=src.group, start_date=src.start_date,
                            end_date=None, pattern=src.pattern))
     db.commit()

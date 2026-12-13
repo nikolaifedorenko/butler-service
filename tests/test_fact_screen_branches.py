@@ -18,6 +18,7 @@ from sqlalchemy import delete, select
 from app.core.auth import Principal
 from app.core.errors import Conflict, Validation
 from app.core.identity import User
+from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
 from app.modules.timesheet.adapters.settings_codec import to_payload
 from app.modules.timesheet.application import fact_screen as fs
@@ -49,7 +50,7 @@ def _emp(db) -> Employee:
     emp = Employee(full_name="Фактов Ветки " + uuid.uuid4().hex[:6])
     db.add(emp)
     db.flush()
-    open_period(db, emp, DAY - dt.timedelta(days=90), note="тест")
+    open_period(SqlEmploymentStore(db), emp, DAY - dt.timedelta(days=90), note="тест")
     db.add(BlockAssignment(employee_id=emp.id, group="Смена 1",
                            start_date=DAY - dt.timedelta(days=90), end_date=None,
                            pattern={}))

@@ -34,6 +34,7 @@ from . import timesheet_edit
 from .engine_common import day_code_rows, engine_ports, last_closed_bank
 from .months import month_period
 from .punch_plan import plan_for_date as _plan_for_date
+from .schedule_helpers import employment_store
 
 # Grace-период опоздания. Окно поиска открытой сессии больше не нужно:
 # открытая сессия ищется по всей истории — как на доске
@@ -83,7 +84,8 @@ class BackfillSessionIn(BaseModel):
 
 def _employed_on(db: Session, emp: Employee, date: dt.date) -> bool:
     """Работал ли сотрудник в компании в эту дату (приём → увольнение → повторный приём)."""
-    periods = periods_of(db, emp.id) or ensure_periods(db, emp)
+    store = employment_store(db)
+    periods = periods_of(store, emp.id) or ensure_periods(store, emp)
     return employed_on(periods, date)
 
 

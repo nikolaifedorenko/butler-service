@@ -6,11 +6,26 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.settings_store import Setting
+from app.modules.people.ports.employment import EmploymentStore
+
+_periods: Callable[[Session], EmploymentStore]
+
+
+def set_employment_store(factory: Callable[[Session], EmploymentStore]) -> None:
+    global _periods
+    _periods = factory
+
+
+def employment_store(db: Session) -> EmploymentStore:
+    """Периоды кадрового модуля в текущей операции табеля."""
+    return _periods(db)
+
 
 # прочие правила объекта, не относящиеся к расчёту часов
 DEFAULT_RULES = {

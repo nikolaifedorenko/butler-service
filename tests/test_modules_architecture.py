@@ -410,7 +410,7 @@ _STORAGE_IMPORTS = {
         "guests": "catalog family guest_fields guests vip_codes",
         "night": "catalog checks dictionaries night night_export night_notify shift",
         "notify": "catalog chats checks dispatch recipients settings templates",
-        "people": "catalog employment",
+        "people": "catalog",
         "stays": (
             "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
             "fund_reset guest_events guest_merge guests_list history mine ooo ooo_edit preview "
@@ -426,12 +426,10 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "employees": "directory lifecycle",
         "fund": "fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
         "night": "checks dictionaries night night_notify shift",
         "notify": "chats checks config dispatch recipients secrets settings templates",
-        "people": "employment",
         "settings": "rules",
         "stays": (
             "allocation blocks context coverage demo fund_publish fund_reset guest_events guest_merge "
@@ -447,12 +445,10 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "employees": "directory lifecycle",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
         "night": "checks dictionaries jobs night night_export night_notify shift",
         "notify": "chats checks config dispatch jobs recipients secrets settings templates",
-        "people": "employment",
         "settings": "rules",
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
@@ -538,6 +534,24 @@ def test_day_board_reads_via_port():
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name.startswith("app.modules.stays.application.context.")]
     assert "app.modules.board.ports.day.DayReader" in imports
+
+
+@pytest.mark.parametrize(("module", "scenario"), [
+    ("employees", "directory"),
+    ("employees", "lifecycle"),
+    ("people", "employment"),
+])
+def test_employee_operations_use_ports(module, scenario):
+    """Не возвращать в кадровые операции ORM через публичные каталоги, доступ и аудит."""
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    models = ("Department", "EmergencyContact", "Employee", "EmploymentPeriod", "PositionHistory", "Subdivision")
+    forbidden = ("app.core.db", "app.core.identity", "app.core.sessions", "app.core.audit", "app.core.auth_guards",
+                 "app.modules.people.application.catalog", "app.modules.timesheet.application.catalog",
+                 *(f"app.modules.people.application.{model}" for model in models))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if name.startswith(forbidden) or ".adapters." in name]
+    assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
 
 
 def test_document_operations_use_ports():
