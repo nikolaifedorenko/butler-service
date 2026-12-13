@@ -449,7 +449,6 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "board": "booking_screen chessboard_export export_screen",
         "cars": "cars",
         "employees": "directory lifecycle",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
@@ -586,3 +585,16 @@ def test_job_operations_use_ports():
         imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
         assert not _storage_imports(imports), path
         assert not [name for name in imports if name.startswith(("app.core.db", "app.modules.jobs.adapters"))], path
+
+
+def test_board_exports_use_operation_port():
+    """SQL, транзакции, вычисление прав из БД и запись аудита находятся за портом."""
+    root = _mod_root("board") / "application"
+    forbidden = ("app.core.db", "app.core.audit", "app.core.permissions",
+                 "app.modules.stays.application.visibility.required_level", "app.modules.board.adapters")
+    for path in _py_files(root):
+        imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+        assert not _storage_imports(imports), path
+        assert not [name for name in imports if name.startswith(forbidden)], path
+        if path.stem in {"booking_screen", "export_screen", "chessboard_export"}:
+            assert "app.modules.board.ports.export.ExportOperation" in imports, path

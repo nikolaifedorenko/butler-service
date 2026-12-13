@@ -48,5 +48,5 @@ def bookings_list(query: bookings.BookingQuery = Depends(_query),
 @router.get("/bookings/export", response_class=Response, responses={200: {"content": {XLSX: {}}}})
 def bookings_export(query: bookings.BookingQuery = Depends(_query),
                     principal: Principal = Depends(require_perm("stays.export")), db: Session = Depends(get_db)):
-    content, filename = booking_screen.export(db, readers.bookings(db), principal, query)
+    content, filename = booking_screen.export(readers.booking_export(db), principal, query)
     return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
