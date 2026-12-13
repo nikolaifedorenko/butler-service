@@ -46,6 +46,36 @@ test('карточки без глобальных значений исполь
   await expect(page.locator('#rs-out')).toContainText('Ошибка проверки');
 });
 
+test('проверитель оплаты различает включённое, выключенное и автоматическое правила', async ({ page }) => {
+  const employee = { id: 71, full_name: 'Иванов', group: 'Смена 1' };
+  const defaults = { source: { kind: 'global_default', text: 'Общее правило из справочников' }, chain: [] };
+  await page.route(employees, response([employee]));
+  await directory(page);
+  await page.route(rules, response({
+    employee, date: '2026-12-05', code: '', plan_minutes: 0,
+    period: { start: '2026-12-01', end: '2026-12-31', granularity: 'month' },
+    modifiers: [
+      { ...defaults, name: 'double_overtime', title: 'Двойные переработки', value: '1', text: 'Да' },
+      { ...defaults, name: 'pays_overtime', title: 'Оплачиваются ли переработки', value: '0', text: 'Нет' },
+      { ...defaults, name: 'plan_equals_fact', title: 'План=Факт', value: 'auto', text: 'Авто (по коду Табеля)' },
+      { name: 'counts_in_ut', title: 'Учитываются ли часы в УТ', value: null, text: '—', chain: [],
+        source: { kind: 'none', text: 'В Табеле нет строки за этот день — значение не разрешается' } },
+    ],
+  }));
+  await open(page, 'pay');
+  await click(page, '#py-resolve');
+  const badge = title => page.locator('#rs-out .rule-card')
+    .filter({ has: page.getByRole('heading', { name: title, exact: true }) }).locator('.rc-head > .badge');
+  await expect(badge('Двойные переработки')).toHaveText('Да');
+  await expect(badge('Двойные переработки')).toHaveClass('badge ok');
+  await expect(badge('Оплачиваются ли переработки')).toHaveText('Нет');
+  await expect(badge('Оплачиваются ли переработки')).toHaveClass('badge muted');
+  await expect(badge('План=Факт')).toHaveText('Авто (по коду Табеля)');
+  await expect(badge('План=Факт')).toHaveClass('badge info');
+  await expect(badge('Учитываются ли часы в УТ')).toHaveText('—');
+  await expect(badge('Учитываются ли часы в УТ')).toHaveClass('badge info');
+});
+
 test('когда список сотрудников пуст, проверитель не запускает запрос', async ({ page }) => {
   const requests = [];
   await page.route(rules, r => { requests.push(r.request().url()); return fail(r, 'Пустой запрос'); });
