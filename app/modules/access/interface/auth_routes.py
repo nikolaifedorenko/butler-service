@@ -43,14 +43,20 @@ def login(payload: LoginIn, response: Response, request: Request, db: Session = 
     return {"user": principal.to_dict(), "auth_context": session_context(token)}
 
 
-@router.get("/login-form", response_class=RedirectResponse)
+_FORM_REDIRECT = {
+    "description": "Возврат в приложение",
+    "headers": {"Location": {"schema": {"type": "string"}, "description": "Адрес перехода, при отказе с кодом ошибки"}},
+}
+
+
+@router.get("/login-form", response_class=RedirectResponse, status_code=303, responses={303: _FORM_REDIRECT})
 def login_form_get():
     """Адрес формы входа принимает только POST. GET приходит от восстановленных вкладок —
     возвращаем в приложение, а не показываем «Not found»."""
     return RedirectResponse("/", status_code=303)
 
 
-@router.post("/login-form", response_class=RedirectResponse)
+@router.post("/login-form", response_class=RedirectResponse, status_code=303, responses={303: _FORM_REDIRECT})
 def login_form(request: Request, username: str = Form(""), password: str = Form(""), db: Session = Depends(get_db)):
     """Вход обычной формой с переадресацией: так менеджеры паролей браузера сразу предлагают
     сохранить пароль. Ошибка уходит кодом в адрес."""
