@@ -83,6 +83,33 @@ test('суточная таблица показывает часть ночно
   await expect(table).toContainText('Серова');
 });
 
+test('повторный приход без ухода оставляет открытой только вторую сессию дня', async ({ page }) => {
+  await page.route(day, async route => {
+    const data = await (await route.fetch()).json();
+    data.rows = [{
+      employee: { id: 201, short_name: 'Белова' },
+      marks: [
+        { kind: 'in', at: '08:00', rounded: '08:00' },
+        { kind: 'out', at: '12:00', rounded: '12:00' },
+        { kind: 'in', at: '13:00', rounded: '13:00' },
+      ],
+      segments: [
+        { start: '08:00', end: '12:00', open: false, crosses_midnight: false },
+        { start: '13:00', end: null, open: true, crosses_midnight: null },
+      ],
+      card: { timesheet_value: 'Я 8', plan_minutes: 480, work_minutes: 240, fact_minutes: 240, flags: [] },
+    }];
+    await route.fulfill({ json: data });
+  });
+  await open(page, 'fact');
+  await mode(page, 'numbers');
+  const row = page.locator('#fd-body tr[data-emp="201"]');
+  await expect(row.locator('.seg-chip')).toHaveText(['08:00–12:00', '13:00–…']);
+  await expect(row.locator('.seg-chip.open')).toHaveText('13:00–…');
+  await expect(row.locator('.seg-chip.open')).toHaveAttribute('title', 'Сессия не закрыта отметкой «Ушёл»');
+  await expect(row.locator('.seg-chip:not(.open)')).toHaveAttribute('title', 'Сопряжённая сессия после округления');
+});
+
 test('пустые месяц, день и сессии различаются от отсутствующего выбора сотрудника', async ({ page }) => {
   await page.route(month, r => r.fulfill({ json: { rows: [] } }));
   let all = true;
