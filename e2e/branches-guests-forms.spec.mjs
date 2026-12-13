@@ -413,3 +413,15 @@ test('загрузка категорий после закрытия брони
   await expect(page.locator('#rs-status')).toBeVisible();
   await expect(page.locator('#toast-host')).not.toContainText('Не удалось завершить действие');
 });
+
+test('код нового гостя из более свежего справочника не сбрасывает ручной выбор в брони', async ({ page }) => {
+  await booking(page);
+  await fund(page, { vip_codes: [{ ...vip, archived: false }] });
+  await form(page, 'openReservationForm', null);
+  await page.locator('#rf-vip-code').selectOption('3');
+  await page.route('**/api/stays/guests?details=1*', r => r.fulfill({ json: [{ id: 729, short: 'Леснов', vip_code_id: 7 }] }));
+  await page.locator('#rf-guest-q').fill('Леснов');
+  await click(page, '[data-pick-guest]');
+  await expect(page.locator('[data-occ-role="0"]')).toHaveValue('main');
+  await expect(page.locator('#rf-vip-code')).toHaveValue('3');
+});

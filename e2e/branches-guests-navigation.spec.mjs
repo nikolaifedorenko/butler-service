@@ -280,3 +280,25 @@ test('настройка фильтра без доступа к именам с
   await expect(scope.locator('#sf-esc')).not.toBeChecked();
   await expect(scope.locator('#sf-q')).toHaveCount(0);
 });
+
+test('после смены экрана сохранение профиля не перезагружает список батлера', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  const today = '**/api/stays/mine/today';
+  const booking = { reservation_id: 988, check_in: day, check_out: '2026-11-08', status: 'confirmed', guests: [guest], logistics: [] };
+  let reads = 0;
+  await page.route(today, r => { ++reads; return r.fulfill({ json: { date: day, reservations: [booking] } }); });
+  await page.route('**/api/stays/mine/guests/624', r => r.fulfill({ json: guest }));
+  await page.route(details, r => r.fulfill({ json: { ...guest, revision: 1 } }));
+  await open(page, 'mystays');
+  await click(page, '[data-mine-guest="624"]');
+  await click(page, '#mg-edit');
+  await page.locator('#gf-food').fill('Орехи');
+  // «Сегодня» тоже загружает список смены. Учитываем его до сохранения.
+  await Promise.all([page.waitForResponse(today), open(page, 'today')]);
+  const before = reads;
+  await click(page, '#modal [data-save]');
+  await expect(page.locator('#toast-host')).toContainText('Гость сохранён');
+  await expect(page.locator('#view-today')).toBeVisible();
+  await settled(page);
+  expect(reads).toBe(before);
+});
