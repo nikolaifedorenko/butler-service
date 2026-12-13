@@ -145,7 +145,7 @@ const staysGuestsToolbar = () => {
 };
 
 const staysGuestRow = (r, edit) => html`<tr class="bk-row" data-gl-row=${r.id} tabindex="0">
-    ${edit ? html`<td><input type="checkbox" data-gl-pick=${r.id} .checked=${staysGuests.picked.includes(r.id)} title="Для объединения"></td>` : nothing}
+    ${edit ? html`<td><input type="checkbox" data-gl-pick=${r.id} title="Для объединения"></td>` : nothing}
     <td>${staysGuestMarkView(r.special)}${r.name}</td><td data-gl-code>${r.vip_code
       ? html`${r.vip_code}${r.vip_code_archived ? html` <span class="muted">в архиве</span>` : nothing}` : html`<span class="muted">—</span>`}</td>
     <td>${r.phone || '—'}</td>
@@ -171,7 +171,11 @@ function renderGuestsTab(body, openCard) {
   render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, result);
   const known = new Map();
   const mergeBtn = $('#gl-merge', body);
-  const syncMerge = () => { if (mergeBtn) mergeBtn.disabled = s.picked.length !== 2; };
+  const syncMerge = () => {
+    if (!mergeBtn) return;
+    mergeBtn.disabled = s.picked.length !== 2;
+    $$('[data-gl-pick]', result).forEach(cb => { cb.checked = s.picked.includes(Number(cb.dataset.glPick)); });
+  };
   let rows = [];
   let total = 0;
   let error = '';
@@ -194,6 +198,7 @@ function renderGuestsTab(body, openCard) {
       paint(fresh);
     };
     render(error ? html`<div class="panel"><p class="muted">${error}</p></div>` : staysGuestsTable(rows, total, more), result);
+    syncMerge();
   };
   const reload = async () => {
     const fresh = loadGenerationFor(result);
@@ -221,7 +226,6 @@ function renderGuestsTab(body, openCard) {
     if (pick) {
       const id = Number(pick.dataset.glPick);
       s.picked = pick.checked ? [...s.picked.filter(x => x !== id), id].slice(-2) : s.picked.filter(x => x !== id);
-      $$('[data-gl-pick]', result).forEach(cb => { cb.checked = s.picked.includes(Number(cb.dataset.glPick)); });
       syncMerge();
       return;
     }

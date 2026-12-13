@@ -163,3 +163,40 @@ test('запоздалое объединение гостей не закрыв
   await expect(page.locator('#gf-last')).toHaveValue('Орлов');
   await expect(page.locator('#gl-merge')).toBeDisabled();
 });
+
+test('после объединения гостей форма закрывается, повторный выбор начинается с нуля', async ({ page }) => {
+  await prepare(page);
+  await page.route(guests, r => r.fulfill({ json: { rows: [row, other], total: 2 } }));
+  await open(page, 'guests');
+  await click(page, '[data-gl-pick="837"]');
+  await click(page, '[data-gl-pick="838"]');
+  await click(page, '#gl-merge');
+  await page.route('**/api/stays/guests/merge', r => r.fulfill({ json: { ok: true } }));
+  await page.route(guests, r => r.fulfill({ json: { rows: [row], total: 1 } }));
+  await click(page, '#modal [data-save]');
+  await expect(page.locator('#gm-preview')).toHaveCount(0);
+  await expect(page.locator('[data-gl-row="838"]')).toHaveCount(0);
+  await expect(page.locator('[data-gl-pick="837"]')).not.toBeChecked();
+  await expect(page.locator('#gl-merge')).toBeDisabled();
+});
+
+test('при отзыве права на справочник поиск из прежнего поля не отправляет запрос', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  await page.evaluate(() => window.state.perms.push('stays.guests'));
+  const queries = [];
+  await page.route(guests, r => {
+    queries.push(new URL(r.request().url()).searchParams.get('q'));
+    return r.fulfill({ json: { rows: [row], total: 1 } });
+  });
+  await open(page, 'guests');
+  await expect(page.locator('[data-gl-row="837"]')).toBeVisible();
+  await expect(page.locator('[data-gl-pick]')).toHaveCount(0);
+  await page.clock.install();
+  await page.locator('#gl-q').fill('Иванов');
+  await page.evaluate(() => { window.state.perms = window.state.perms.filter(key => key !== 'stays.guests'); });
+  await open(page, 'guests');
+  await expect(page.locator('#gl-q')).toHaveCount(0);
+  await page.clock.fastForward(500);
+  await expect(page.locator('#gl-new')).toBeVisible();
+  expect(queries).toEqual([null]);
+});
