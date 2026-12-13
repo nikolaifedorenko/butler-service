@@ -59,8 +59,11 @@ def test_module_scripts_have_no_version_query(tool):
     index = tool.INDEX.read_text(encoding="utf-8")
     assert 'type="module" src="/static/js/core.js"' in index and 'type="module" src="/static/js/app.js"' in index
     assert '<script type="module" src="/static/js/core.js?' not in index
+    assert index.count('src="/static/js/bootstrap.js"') == 1
+    assert index.index('/static/js/app.js') < index.index('/static/js/bootstrap.js') < index.index('/static/js/modules/')
     assert 'ui/theme.js?v=2099-01-01a' in index                  # обычный скрипт версионируется
     shell = tool.SW.read_text(encoding="utf-8")
+    assert shell.count("'/static/js/bootstrap.js',") == 1
     assert "'/static/js/core.js'," in shell and "'/static/css/tokens.css?v=2099-01-01a'" in shell
 
 
