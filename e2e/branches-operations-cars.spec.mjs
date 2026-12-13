@@ -134,3 +134,71 @@ test('сбой обновления при возвращении на вкла�
   expect(res.status()).toBe(503);
   await expect(page.locator('#cars-list')).toContainText(car.number);
 });
+
+for (const failed of [false, true]) {
+  test('поздний ответ справочника стоянок после ухода ' + (failed ? 'с ошибкой' : 'без ошибки'), async ({ page }) => {
+    await setup(page);
+    const gate = Promise.withResolvers();
+    const url = failed ? api : '**/api/cars/locations';
+    await page.route(url, async r => {
+      await gate.promise;
+      if (failed) await r.fulfill({ status: 503, json: {} });
+      else await r.fulfill({ json: {} });
+    });
+    const [req] = await Promise.all([page.waitForRequest(url), go(page)]);
+    try { await go(page, 'today'); } finally { gate.resolve(); }
+    await (await req.response()).finished();
+    await expect(page.locator('#view-today')).toBeVisible();
+    await expect(page.locator('#cars-list, #cars-retry')).toHaveCount(0);
+  });
+}
+
+test('повторное нажатие обновления при долгом ответе не запускает лишний запрос', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await expect(page.locator('#cars-list')).toBeVisible();
+  const gate = Promise.withResolvers();
+  let reads = 0;
+  await page.route(api, async r => { reads++; await gate.promise; await r.fulfill({ json: { cars: [] } }); });
+  try {
+    await Promise.all([page.waitForRequest(api), page.locator('#cars-refresh').click()]);
+    await page.locator('#cars-refresh').press('Enter');
+  } finally { gate.resolve(); }
+  await expect(page.locator('#cars-body')).toContainText('Парк пока пуст');
+  expect(reads).toBe(1);
+});
+
+test('после сбоя запроса повторно нажатая кнопка повтора не запускает параллельную загрузку', async ({ page }) => {
+  await setup(page);
+  await page.route(api, r => r.fulfill({ status: 503, json: {} }), { times: 1 });
+  await go(page);
+  const gate = Promise.withResolvers();
+  let reads = 0;
+  await expect(page.locator('#cars-retry')).toBeVisible();
+  await page.route(api, async r => { reads++; await gate.promise; await r.fulfill({ json: { cars: [] } }); });
+  try {
+    await Promise.all([page.waitForRequest(api), page.locator('#cars-retry').click()]);
+    await page.locator('#cars-retry').press('Enter');
+  } finally { gate.resolve(); }
+  await expect(page.locator('#cars-body')).toContainText('Парк пока пуст');
+  expect(reads).toBe(1);
+});
+
+test('снимок без имени сохраняется с понятным именем при возврате', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await act(page, 'return');
+  await page.locator('#cr-cam').setInputFiles({ name: '', mimeType: 'image/jpeg', buffer: Buffer.from('test') });
+  await expect(page.locator('#cr-file-name')).toContainText('снимок камеры');
+  const [req] = await Promise.all([page.waitForRequest(path + 'return'), page.locator(ok).click()]);
+  const data = await new Response(req.postDataBuffer(), { headers: { 'content-type': req.headers()['content-type'] } }).formData();
+  expect(data.get('file').name).toBe('photo.jpg');
+});
+
+test('пропавший список статусов не подставляет текущему кару другой статус', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await act(page, 'status');
+  await expect(page.locator('#cs-status option')).toHaveCount(0);
+  await expect(page.locator('#cs-status')).toHaveValue('');
+});
