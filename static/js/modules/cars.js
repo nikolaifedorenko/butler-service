@@ -15,7 +15,6 @@ import {
 import { html, mount, nothing, render } from '../ui/html.js';
 import { dataState } from '../ui/data_state.js';
 import { checkField } from '../ui/form.js';
-import { loadMe } from './me.js';
 import { settingsOpen } from './settings.js';
 
 /* бейдж статуса кара (используется и в «Моих отметках», и в ночном обходе) */
@@ -24,7 +23,7 @@ export const CAR_BADGE = { free: 'ok', busy: 'warn', charging: 'info', maintenan
 export const carsState = { data: null, meta: null, locations: [], filter: 'all', q: '', error: false, loading: false };
 
 /* dateRu() из app.js рассчитан на «YYYY-MM-DD»; для datetime берём только дату */
-const dRuCar = iso => (iso ? dateRu(String(iso).slice(0, 10)) : '');
+const dRuCar = iso => dateRu(String(iso).slice(0, 10));
 
 /* Меню строки «⋯» (вторичные операции): открыто одно, закрывается по клику вне,
    по Esc и перед любой операцией. Слушатели — на уровне модуля: рендер раздела
@@ -80,7 +79,7 @@ async function loadCars() {
   paintCars();
   await fetchCars();
   if (state.view === 'cars' && authContextIsCurrent(auth)) {
-    poll('cars', () => { if (state.view === 'cars') fetchCars(true); });
+    poll('cars', () => fetchCars(true));
   }
 }
 
@@ -142,10 +141,10 @@ const carsPage = () => {
       <button class=${`btn btn-sm btn-primary${meta.can_manage ? '' : ' hidden'}`} id="cars-add"
         title="Парк — Настройки → Электрокары" @click=${() => settingsOpen('cars')}>+ Кар ↗</button>
     </div>
-    <div id="cars-body">${carsBody()}</div>`;
+    <div id="cars-body">${carsBody(meta)}</div>`;
 };
 
-function carsBody() {
+function carsBody(meta) {
   const d = carsState.data;
   if (carsState.error) {
     return dataState('error', carsState.loading ? 'Загружаем парк…' : 'Парк не загрузился. Проверьте связь и повторите.',
@@ -153,7 +152,6 @@ function carsBody() {
         @click=${() => { if (!carsState.loading) fetchCars(); }}>Повторить</button>`);
   }
   if (!d || carsState.loading) return dataState('loading', 'Загружаем парк…');
-  const meta = carsState.meta || { can_manage: false, can_edit_park: false };
   const me = d.me || {};
   const search = carsState.q.trim().toLowerCase();
   const list = d.cars.filter(c => {
@@ -172,11 +170,10 @@ function carsBody() {
   const myCar = d.cars.find(c => c.id === me.held || (userId != null && c.holder_user_id === userId));
   const occupied = car => !!(car.holder_user_id || car.holder_name);
   const refresh = () => fetchCars(true);
-  const byId = id => d.cars.find(c => c.id === Number(id));
   /* одна кнопка операции: data-act / data-id нужны сценариям и тестам */
   const act = (car, kind, label, cls, title, menuItem = false) => html`<button class=${`btn btn-sm ${cls}`} data-act=${kind} data-id=${car.id}
     role=${menuItem ? 'menuitem' : nothing} tabindex=${menuItem ? '-1' : nothing} title=${title || nothing}
-    @click=${() => { closeCarMenu(); runAct(byId(car.id), kind, refresh); }}>${label}</button>`;
+    @click=${() => { closeCarMenu(); runAct(car, kind, refresh); }}>${label}</button>`;
 
   /* Вторичные операции строки — в выпадающем меню «⋯», а не кнопками в ряд: строка
      теряла треть ширины на 4–6 кнопках. Пункты меню сохраняют data-act/data-id —
@@ -201,7 +198,10 @@ function carsBody() {
           positionCarMenu(button, pop);
           const anchor = button.getBoundingClientRect();
           openCarMenuAnchor = { top: anchor.top, left: anchor.left };
-          if (keyboard) pop.querySelector('[role=menuitem]')?.focus();
+          if (keyboard) {
+            pop.scrollTop = 0;
+            pop.querySelector('[role=menuitem]')?.focus({ preventScroll: true });
+          }
         }); }}>⋯</button>
     <span class="menu-pop" role="menu" @keydown=${e => {
       const items = [...e.currentTarget.querySelectorAll('[role=menuitem]')];
@@ -222,7 +222,15 @@ function carsBody() {
         focusable[index + (e.shiftKey ? -1 : 1)]?.focus();
         return;
       }
-      if (next) { e.preventDefault(); next.focus(); }
+      if (next) {
+        e.preventDefault();
+        // Фокус прокручивает только меню. Прокрутка таблицы закрыла бы его при нажатии End.
+        next.focus({ preventScroll: true });
+        const pop = e.currentTarget;
+        const bounds = pop.getBoundingClientRect();
+        const item = next.getBoundingClientRect();
+        pop.scrollTop += Math.min(0, item.top - bounds.top) + Math.max(0, item.bottom - bounds.bottom);
+      }
     }}>${items}</span>
   </span>`;
 
@@ -330,18 +338,14 @@ function carsBody() {
     Время всех операций — по часовому поясу объекта${state.appTz ? ` (${state.appTz})` : ''}.</p>`;
 }
 
+// В каждой кнопке уже есть объект строки или рекомендации, а список действий задаётся выше.
+const carActions = {
+  take: carTake, return: carReturnModal, handover: carHandoverModal, give: carGiveModal,
+  assign: carAssignModal, status: carStatusModal, history: carHistoryModal, edit: carEditModal,
+};
 async function runAct(car, kind, refresh) {
-  if (!car) return toast('Кар не найден — обновите список', 'warn');
-  try {
-    if (kind === 'take') await carTake(car, refresh);
-    else if (kind === 'return') carReturnModal(car, refresh);
-    else if (kind === 'handover') carHandoverModal(car, refresh);
-    else if (kind === 'give') carGiveModal(car, refresh);
-    else if (kind === 'assign') carAssignModal(car, refresh);
-    else if (kind === 'status') carStatusModal(car, refresh);
-    else if (kind === 'history') await carHistoryModal(car);
-    else if (kind === 'edit') carEditModal(car, refresh);
-  } catch (e) { toast(e.message || String(e), 'err'); }
+  try { await carActions[kind](car, refresh); }
+  catch (e) { toast(e.message || String(e), 'err'); }
 }
 
 /* ─────────────────── взять кар (с подтверждением перехвата) ─────────────────── */
@@ -349,7 +353,7 @@ async function carTake(car, after, ack = false) {
   try {
     await api(`/api/cars/${car.id}/take`, { method: 'POST', body: { ack_assigned: ack } });
     toast(`Кар №${car.number} взят${car.has_key ? '' : ' · ключа в карточке нет'}`, 'ok');
-    if (after) await after();
+    await after();
   } catch (e) {
     if (e.payload?.interception) {
       confirmDialog('Кар закреплён за другим', e.payload.message,
@@ -360,7 +364,7 @@ async function carTake(car, after, ack = false) {
 
 /* ─────────────────── общий блок «кто» (сотрудник или внешний) ─────────────────── */
 function personField(prefix) {
-  const emps = (state.employees || []).filter(e => !e.deleted);
+  const emps = state.employees.filter(e => !e.deleted);
   return html`
     <label class="field"><span>Кому / кто (сотрудник из списка)</span>
       <select id=${`${prefix}-emp`}><option value="">— не выбран —</option>${emps.map(e =>
@@ -390,7 +394,7 @@ export async function ensureCarLocations() {
 }
 
 export function locationOptions(selected) {
-  const names = [...new Set([...(carsState.locations || []).filter(l => l.active).map(l => l.name),
+  const names = [...new Set([...carsState.locations.filter(l => l.active).map(l => l.name),
                              ...(selected ? [selected] : [])].filter(Boolean))];
   return names.map(n => html`<option value=${n} ?selected=${n === selected}>${n}</option>`);
 }
@@ -404,7 +408,8 @@ export const CHARGE_OPTS = [['full', 'полный'], ['half', 'половина
 /* Выбор медиа: фото и видео (этап 2 ночного отчёта v2). Видео снимается
    camcorder-режимом камеры, лимиты и сроки хранения — из настроек объекта. */
 export function photoPick(prefix) {
-  const lim = state.mediaLimits || {};
+  const lim = state.mediaLimits;
+  const retention = days => days === 0 ? 'бессрочно' : `${days} дн.`;
   return html`<div class="field" style="margin-top:12px"><span>Фото или видео (необязательно, ${mediaHint()}, хранится оригинал)</span>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <label class="btn btn-sm">📷 Снять фото
@@ -419,20 +424,20 @@ export function photoPick(prefix) {
     </div>
     <div class="hint" style="margin-top:4px">На смартфоне «Снять фото» и «Снять видео» открывают камеру
       сразу в нужном режиме; «из галереи» — выбор готового файла. Хранение: фото
-      ${lim.photo_retention_days || 180} дн., видео ${lim.video_retention_days || 180} дн.</div></div>`;
+      ${retention(lim.photo_retention_days)}, видео ${retention(lim.video_retention_days)}.</div></div>`;
 }
 
 export function bindPhotoPick(m, prefix) {
   let pendingPhoto = null;
+  const el = m.querySelector(`#${prefix}-file-name`);
   const showName = () => {
-    const el = m.querySelector(`#${prefix}-file-name`);
-    if (el) el.textContent = pendingPhoto
+    el.textContent = pendingPhoto
       ? `${pendingPhoto.name || 'снимок камеры'} (${Math.round((pendingPhoto.size || 0) / 1024)} КБ)`
       : 'файл не выбран';
   };
   [`#${prefix}-cam`, `#${prefix}-file`, `#${prefix}-vcam`, `#${prefix}-vfile`].forEach(sel => {
     const inp = m.querySelector(sel);
-    if (inp) inp.onchange = () => { pendingPhoto = inp.files?.[0] || null; showName(); };
+    inp.onchange = () => { pendingPhoto = inp.files?.[0] || null; showName(); };
   });
   return () => pendingPhoto;
 }
@@ -497,7 +502,6 @@ export function carReturnModal(car, after) {
           closeModal();
           toast(`Кар №${car.number} возвращён`, 'ok');
           if (after) await after();
-          if (typeof loadMe === 'function' && state.view === 'me') loadMe();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -527,7 +531,6 @@ export function carHandoverModal(car, after) {
             body: { ...p, with_key: $('#ch-key').checked, comment: $('#ch-comment').value.trim() } });
           closeModal(); toast(`Кар №${car.number} передан`, 'ok');
           if (after) await after();
-          if (typeof loadMe === 'function' && state.view === 'me') loadMe();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -551,7 +554,7 @@ function carGiveModal(car, after) {
         try {
           await api(`/api/cars/${car.id}/give`, { method: 'POST', body: { ...p, with_key: $('#cg-key').checked } });
           closeModal(); toast(`Кар №${car.number} выдан`, 'ok');
-          if (after) await after();
+          await after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -560,7 +563,7 @@ function carGiveModal(car, after) {
 
 /* ─────────────────── закрепление / статус / карточка ─────────────────── */
 function carAssignModal(car, after) {
-  const emps = (state.employees || []).filter(e => !e.deleted);
+  const emps = state.employees.filter(e => !e.deleted);
   openModal({
     title: `Закрепить кар №${car.number}`,
     subtitle: 'Закрепление рекомендательное: взять кар может любой, система лишь предупредит',
@@ -579,7 +582,7 @@ function carAssignModal(car, after) {
           await api(`/api/cars/${car.id}/assign`, { method: 'POST',
             body: { employee_id: Number($('#ca-emp').value) || null } });
           closeModal(); toast('Закрепление сохранено', 'ok');
-          if (after) await after();
+          await after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -608,7 +611,7 @@ function carStatusModal(car, after) {
           await api(`/api/cars/${car.id}/status`, { method: 'POST',
             body: { status: $('#cs-status').value, note: $('#cs-note').value.trim() } });
           closeModal(); toast('Статус изменён', 'ok');
-          if (after) await after();
+          await after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },

@@ -145,7 +145,7 @@ const staysGuestsToolbar = () => {
 };
 
 const staysGuestRow = (r, edit) => html`<tr class="bk-row" data-gl-row=${r.id} tabindex="0">
-    ${edit ? html`<td><input type="checkbox" data-gl-pick=${r.id} .checked=${staysGuests.picked.includes(r.id)} title="Для объединения"></td>` : nothing}
+    ${edit ? html`<td><input type="checkbox" data-gl-pick=${r.id} title="Для объединения"></td>` : nothing}
     <td>${staysGuestMarkView(r.special)}${r.name}</td><td data-gl-code>${r.vip_code
       ? html`${r.vip_code}${r.vip_code_archived ? html` <span class="muted">в архиве</span>` : nothing}` : html`<span class="muted">—</span>`}</td>
     <td>${r.phone || '—'}</td>
@@ -171,7 +171,11 @@ function renderGuestsTab(body, openCard) {
   render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, result);
   const known = new Map();
   const mergeBtn = $('#gl-merge', body);
-  const syncMerge = () => { if (mergeBtn) mergeBtn.disabled = s.picked.length !== 2; };
+  const syncMerge = () => {
+    if (!mergeBtn) return;
+    mergeBtn.disabled = s.picked.length !== 2;
+    $$('[data-gl-pick]', result).forEach(cb => { cb.checked = s.picked.includes(Number(cb.dataset.glPick)); });
+  };
   let rows = [];
   let total = 0;
   let error = '';
@@ -194,6 +198,7 @@ function renderGuestsTab(body, openCard) {
       paint(fresh);
     };
     render(error ? html`<div class="panel"><p class="muted">${error}</p></div>` : staysGuestsTable(rows, total, more), result);
+    syncMerge();
   };
   const reload = async () => {
     const fresh = loadGenerationFor(result);
@@ -221,7 +226,6 @@ function renderGuestsTab(body, openCard) {
     if (pick) {
       const id = Number(pick.dataset.glPick);
       s.picked = pick.checked ? [...s.picked.filter(x => x !== id), id].slice(-2) : s.picked.filter(x => x !== id);
-      $$('[data-gl-pick]', result).forEach(cb => { cb.checked = s.picked.includes(Number(cb.dataset.glPick)); });
       syncMerge();
       return;
     }
@@ -268,7 +272,7 @@ function staysMergeMoves(m) {
   const list = (title, items) => html`<h4>${title}</h4>${items.length ? items : html`<div class="muted">нет</div>`}`;
   return html`
     ${list('Брони', m.reservations.map(r => html`<div>${r.number || '#' + r.id}${r.shared ? html` <span class="muted">— оба в составе: останется один гость</span>` : nothing}</div>`))}
-    ${list('Связи', m.links.map(l => html`<div>${l.name} · ${l.former ? STAYS_LINK[`${l.kind}_former`] || STAYS_LINK.spouse_former : STAYS_MERGE_KIND[l.kind] || STAYS_LINK[l.kind] || l.kind} — ${STAYS_MERGE_RESULT[l.result] || l.result}</div>`))}
+    ${list('Связи', m.links.map(l => html`<div>${l.name} · ${l.former ? STAYS_LINK[`${l.kind}_former`] || `бывшая связь (${l.kind})` : STAYS_MERGE_KIND[l.kind] || STAYS_LINK[l.kind] || l.kind} — ${STAYS_MERGE_RESULT[l.result] || l.result}</div>`))}
     ${list('Предпочтения', m.preferences.map(k => html`<div>${k}</div>`))}
     ${list('Особые даты', m.special_dates.map(d => html`<div>${dateRu(d.date)} — ${d.what}</div>`))}
     ${list('Профиль: заполнится из дубля', m.profile.map(k => html`<div>${STAYS_MERGE_PROFILE[k] || k}</div>`))}
@@ -310,9 +314,9 @@ function openGuestMerge(a, b, onDone) {
         busy(true);
         try {
           await api('/api/stays/guests/merge', { method: 'POST', body: ids() });
-          closeModal();
+          if (out.isConnected) closeModal();
           toast('Гости объединены');
-          if (onDone) onDone();
+          onDone();
         } catch (e) { busy(false); toast(e.message, 'err'); }
       };
     },

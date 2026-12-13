@@ -67,12 +67,10 @@ function fundWrite(draft, method, url, body = {}) {
 }
 function staleDraft(error) { return error.payload?.code === 'stale_fund_draft'; }
 function fundFail(e) {
-  if (e.handled) return;
   toast(e.message, 'err');
-  if (staleDraft(e)) {
-    e.handled = true;
-    if (fundUI.host?.isConnected) renderStaysFund(fundUI.host);
-  }
+  if (!staleDraft(e)) return false;
+  if (fundUI.host?.isConnected) renderStaysFund(fundUI.host);
+  return true;
 }
 
 /* форма-модалка экрана: save(m) пишет; после записи — закрыть и onSaved */
@@ -83,9 +81,9 @@ function fundForm(title, body, save, onSaved, mountForm) {
     onMount(m) {
       const saveButton = $('[data-save]', m);
       saveButton.onclick = async () => {
-        try { await save(m); closeModal(); if (onSaved) onSaved(); }
+        try { await save(m); if (saveButton.isConnected) closeModal(); onSaved(); }
         catch (e) {
-          if (staleDraft(e)) {
+          if (staleDraft(e) && saveButton.isConnected) {
             saveButton.disabled = true;
             const message = $('[data-fund-conflict]', m);
             message.textContent = e.message;
@@ -113,7 +111,7 @@ function fundGroupOptions(snapshot, exclude = null) {
     .map(g => [g.id, fundGroupTitle(snapshot, g.id)])
     .sort((a, b) => a[1].localeCompare(b[1], 'ru'))];
 }
-const fundKindTitle = (snapshot, id) => (snapshot.kinds || []).find(k => k.id === id)?.title || `#${id}`;
+const fundKindTitle = (snapshot, id) => snapshot.kinds.find(k => k.id === id)?.title || `#${id}`;
 const fundCatOptions = snapshot => snapshot.categories.map(c => [c.id, `${c.code} · ${c.title}`]);
 const fundId = id => html`<small class="muted">${`#${id}`}</small>`;
 const fundSwatch = f => html`<span class="stays-swatch" style=${`background:${f.color}`} title=${f.title}></span>`;
@@ -166,7 +164,7 @@ function fundDropEvents(editable, act, rerender) {
       fundUI.drag = null;
       if (id == null) return;
       try { await act(id); await rerender(); toast('Дерево изменено'); }
-      catch (err) { fundFail(err); if (!err.handled) rerender(); }
+      catch (err) { if (!fundFail(err)) rerender(); }
     },
   };
 }
@@ -357,9 +355,9 @@ async function renderStaysFund(host) {
             ${st === 'draft' || st === 'future' ? html`<button class="btn btn-sm btn-ghost" data-fund-vdel=${v.id} @click=${() => deleteVersion(v)}>Удалить</button>` : nothing}</td></tr>`;
       })}</tbody></table></div>`)}`,
   mount(host));
-  /* переключатель — по значению, а не по атрибуту selected: пользователь мог выбрать другой пункт */
-  const sel = $('#fund-view', host);
-  if (sel) sel.value = viewValue;
+  /* Сверяем переключатель по значению, поскольку пользователь мог выбрать другой пункт,
+     а атрибут selected остаётся прежним. */
+  $('#fund-view', host).value = viewValue;
 }
 
 /* объекты выбранного узла (и всех его подузлов); в черновике — и выведенные из него */
@@ -483,7 +481,7 @@ function fundKindsTab(data, _editing, rerender) {
     try { await api(`/api/stays/fund/kinds/${k.id}`, { method: 'DELETE' }); toast('Вид удалён'); rerender(); }
     catch (e) { toast(e.message, 'err'); }
   }, 'Удалить');
-  const kinds = snap.kinds || [];
+  const kinds = snap.kinds;
   return html`<p class="hint">Справочник правится сразу, без черновика. «Раскрывать» — раздел дерева шахматки с категорией
       этого вида открыт по умолчанию. Использованный вид удалить нельзя — только в архив.</p>
     <div class="sb-toolbar"><button class="btn btn-sm btn-primary" id="fund-kind-add" @click=${() => fundKindForm(null, rerender)}>+ Вид</button></div>
@@ -512,7 +510,7 @@ function fundKindForm(kind, onSaved) {
 
 /* ─────────────── формы черновика ─────────────── */
 function fundUnitBody(u) {
-  return { label: u.label, category_id: u.category_id, group_id: u.group_id, floor: u.floor || '', flags: u.flags || [] };
+  return { label: u.label, category_id: u.category_id, group_id: u.group_id, floor: u.floor, flags: u.flags };
 }
 
 function openFundUnitForm(unit, snapshot, onSaved) {
@@ -635,12 +633,12 @@ function openFundGroupForm(group, snapshot, onSaved) {
 
 /* виды для формы категории: архивный — только тот, что уже стоит у этой категории */
 function fundKindOptions(snapshot, cat) {
-  const kinds = (snapshot.kinds || []).filter(k => !k.archived || k.id === cat?.kind_id);
+  const kinds = snapshot.kinds.filter(k => !k.archived || k.id === cat?.kind_id);
   return [...(cat ? [] : [['', '— выберите вид']]), ...kinds.map(k => [k.id, k.archived ? `${k.title} (архив)` : k.title])];
 }
 
 function fundCategoryForm(cat, data, onSaved) {
-  const noKinds = !(data.snap.kinds || []).some(k => !k.archived || k.id === cat?.kind_id);
+  const noKinds = !data.snap.kinds.some(k => !k.archived || k.id === cat?.kind_id);
   fundForm(cat ? `Категория ${cat.code}` : 'Новая категория', html`
     <div class="grid-2">
       ${fieldRow('Код', textInput('fc-code', cat?.code))}
@@ -671,8 +669,7 @@ function fundPropagationLines(result) {
 }
 
 function openFundPublish({ versions, draftSnap }, onDone) {
-  const draft = draftSnap?.version;
-  if (!draft) return;
+  const draft = draftSnap.version;
   const later = versions.filter(v => v.status === 'published' && v.valid_from > draft.valid_from);
   /* брони без объекта и в категории без объектов — кандидаты на перевод; список копится
      между проверками: переведённая бронь из предупреждений уходит, но галочка остаётся */
@@ -682,9 +679,9 @@ function openFundPublish({ versions, draftSnap }, onDone) {
     transfers: Object.entries(picks).filter(([, p]) => p.on).map(([rid, p]) => ({ reservation_id: Number(rid), category_id: p.category_id })) });
   const draw = (m, r) => {
     const res = r.result;
-    (res.affected.unassigned || []).concat(res.affected.category_missing || [])
+    res.affected.unassigned.concat(res.affected.category_missing)
       .filter(w => w.reservation_id != null).forEach(w => { if (!candidates.has(w.reservation_id)) candidates.set(w.reservation_id, w.text); });
-    const lines = fundDiffLines(res.fund_diff && res.fund_diff.units ? res.fund_diff : null, draftSnap);
+    const lines = fundDiffLines(res.fund_diff, draftSnap);
     const prop = fundPropagationLines(res);
     const opts = fundCatOptions(draftSnap);
     render(html`
@@ -728,7 +725,7 @@ function openFundPublish({ versions, draftSnap }, onDone) {
           const moved = r.result.transfers.length;
           toast(`Фонд опубликован с ${dateRu(r.result.version.valid_from)}${moved ? ` · переведено броней: ${moved}` : ''}`);
           fundUI.view = null;
-          if (onDone) onDone();
+          onDone();
         } catch (e) { report(m, e); }
       };
       check(m);
@@ -764,7 +761,7 @@ function openFundVersionDelete(v, onDone) {
         save: () => api(url, { method: 'DELETE' }),
       };
       staysBindGatedFoot(m, flow, { okText: 'Версия удалена', out: () => out(m),
-        onSaved: () => { fundUI.view = null; if (onDone) onDone(); } });
+        onSaved: () => { fundUI.view = null; onDone(); } });
       $('#rf-preview', m).click();
     },
   });
@@ -861,7 +858,7 @@ function openFundUpload(data, onDone) {
         toast(`Фонд заменён: объектов ${r.loaded.units} · копия ${r.backup}`);
         downloadBlob(r.backup_url, r.backup);
         fundUI.view = null;
-        if (onDone) onDone();
+        onDone();
       };
       const draft = async () => {
         const r = await fundPostFile('/api/stays/fund/import', { file: file(), valid_from: $('#fu-date', m).value });
@@ -869,7 +866,7 @@ function openFundUpload(data, onDone) {
         const n = ['units', 'categories', 'groups', 'flags'].reduce((s, k) => s + (r.diff[k]?.length || 0), 0);
         toast(`Черновик с ${dateRu(r.valid_from)} · изменений: ${n}${r.retired.length ? ` · будут выведены: ${r.retired.length}` : ''}`);
         fundUI.view = 'draft';
-        if (onDone) onDone();
+        onDone();
       };
       go.onclick = async () => {
         if (!file()) { toast('Выберите файл', 'err'); return; }

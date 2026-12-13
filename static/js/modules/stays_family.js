@@ -14,7 +14,7 @@ const STAYS_FAMILY_ADD_TITLE = { parent: 'Добавить родителя', sp
 
 /* кто вокруг центра c: родители, дети, супруги и партнёры (со связями — для кнопок) и сиблинги */
 function staysFamilyAround(fam, c) {
-  const links = fam.links || [];
+  const links = fam.links;
   const parents = links.filter(l => l.kind === 'parent' && l.b === c).map(l => ({ id: l.a, link: l }));
   const children = links.filter(l => l.kind === 'parent' && l.a === c).map(l => ({ id: l.b, link: l }));
   const spouses = links.filter(l => l.kind === 'spouse' && (l.a === c || l.b === c))
@@ -36,7 +36,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
   const name = id => fam.people.find(person => person.id === id)?.name || '#' + id;
   const lookup = () => ({ query: '', results: null, request: 0, timer: null });
 
-  const link = (kind, target, extra, source = centre) => api(`/api/stays/guests/${source}/links`, { method: 'POST', body: {
+  const link = (kind, target, extra, source) => api(`/api/stays/guests/${source}/links`, { method: 'POST', body: {
     ...target, kind: kind === 'parent' || kind === 'child' ? 'parent' : kind,
     other_is_parent: kind === 'parent', ...extra } });
 
@@ -80,7 +80,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
 
   const done = async (kind, target, extra = {}, source = centre) => {
     const active = panel;
-    if (!active || active.saving) return;
+    // Все вызовы идут из текущего fieldset, заблокированного на время запроса.
     if (kind === 'spouse') {
       if (active.start && active.end && active.end < active.start) {
         toast('Дата окончания брака раньше даты начала', 'warn');
@@ -97,8 +97,8 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
       changed();
       if (!initialAdd && panel === active) { panel = null; await draw(); }
     } catch (e) {
+      if (panel !== active || !host.isConnected) return;
       toast(e.message, 'err');
-      if (panel !== active) return;
       active.saving = false;
       if (e.statusCode === 409 && extra.expected_parent_ids && active.child) await chooseChild(active.child.person);
       else paint();
@@ -205,7 +205,6 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
         @click=${() => selectSecond(person)}>${guestPickContent(person, '', label)}</button>`;
     };
     const save = () => {
-      if (!valid) return;
       const target = existing ? { guest_id: child.person.id } : { new_guest: newGuest(active.draft) };
       const expected = existing ? { expected_parent_ids: known.map(parent => parent.id) } : {};
       if (already) done('child', target, expected, second.id);
