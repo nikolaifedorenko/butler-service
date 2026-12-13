@@ -316,3 +316,10 @@ test('несовместимая версия календаря не закры
   await expect(page.locator('#drawer-title')).toHaveText(task.title);
   await expect(page.locator('[data-task-source]')).toBeVisible();
 });
+
+test('неизвестный источник отображается как текст без команды открытия', async ({ page }) => {
+  await setup(page, { ...task, source: { kind: 'other', label: 'Связанная запись' } });
+  await open(page);
+  await expect(page.locator('.task-context')).toContainText('Связанная запись');
+  await expect(page.locator('[data-task-source]')).toHaveCount(0);
+});

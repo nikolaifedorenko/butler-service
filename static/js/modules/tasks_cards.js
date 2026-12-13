@@ -259,7 +259,7 @@ export function openTaskDetails(id, { returnFocusTo, onChanged } = {}) {
           openGuestCard(source.guest_id, undefined, {
             isCurrent: () => authContextIsCurrent(auth), canOpen: live, returnFocusTo, silent: true,
           }).catch(failed);
-        } else if (source.kind === 'reservation') {
+        } else { // sourceAction создаёт кнопку только для события, гостя и брони.
           openReservationCard(source.reservation_id, undefined, {
             isCurrent: live, returnFocusTo: trigger, silent: true,
           }).catch(failed);
