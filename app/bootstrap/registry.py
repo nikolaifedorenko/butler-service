@@ -63,10 +63,15 @@ def wire() -> None:
     from app.modules.stays.application import guest_merge
     from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
-    from app.modules.task_push.application.assignment import set_job_writer
+    from app.modules.task_push.adapters.store import SqlPushStore
+    from app.modules.task_push.interface.api import set_push_store
+    from app.modules.tasks.adapters.store import SqlTaskStore
+    from app.modules.tasks.application.notifications import TaskResources
     from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
+    from app.modules.tasks.interface import providers as task_providers
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
-    set_job_writer(SqlQueueStore)
+    set_push_store(SqlPushStore)
+    task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)
     readers.views = lambda db: SqlViewReader(db, timesheet_duty(db))
     readers.butlers = lambda db: SqlButlerReader(db, timesheet_duty(db))
@@ -87,5 +92,5 @@ def wire() -> None:
     set_statement_resources(lambda db: StatementResources(SqlStatementStore(db), DocumentFiles()))
     set_template_settings(SqlStatementStore)
     statement_kinds.set_lookup(lambda db, code: statement_kind_exists(SqlStatementStore(db), code))
-    set_task_links_provider(stay_links)
-    guest_merge.set_task_guest_repoint(repoint_guest_sources)
+    set_task_links_provider(lambda db: stay_links(SqlTaskStore(db)))
+    guest_merge.set_task_guest_repoint(lambda db, keep, drop: repoint_guest_sources(SqlTaskStore(db), keep, drop))

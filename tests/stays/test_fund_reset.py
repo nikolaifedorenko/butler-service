@@ -409,9 +409,9 @@ def test_new_task_link_waits_for_fund_writer(create_linked_task, db, monkeypatch
     pid_queue = SimpleQueue()
     validate = sources.validate_source
 
-    def capture_pid(session, principal, source):
-        pid_queue.put(session.scalar(select(func.pg_backend_pid())))
-        return validate(session, principal, source)
+    def capture_pid(store, principal, source):
+        pid_queue.put(store.db.scalar(select(func.pg_backend_pid())))
+        return validate(store, principal, source)
 
     monkeypatch.setattr(sources, "validate_source", capture_pid)
     fr.lock_module(db)

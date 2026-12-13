@@ -416,8 +416,6 @@ _STORAGE_IMPORTS = {
             "fund_reset guest_events guest_merge guests_list history mine ooo ooo_edit preview "
             "reservation_edit reservations stays_catalog"
         ),
-        "task_push": "assignment subscriptions",
-        "tasks": "catalog sources tasks",
         "timesheet": (
             "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
             "engine_settings fact_screen punch_plan punches schedule_edit schedule_grid shift_dictionary "
@@ -435,8 +433,6 @@ _STORAGE_IMPORTS = {
             "allocation blocks context coverage demo fund_publish fund_reset guest_events guest_merge "
             "guests_list history mine ooo preview reservations stays_catalog"
         ),
-        "task_push": "assignment subscriptions",
-        "tasks": "catalog sources tasks",
         "timesheet": (
             "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
             "fact_screen presence_screen punch_plan punches schedule_edit schedule_grid schedule_helpers "
@@ -456,8 +452,6 @@ _STORAGE_IMPORTS = {
             "mine ooo ooo_edit preview previewed reservation_edit reservations stays_catalog "
             "stays_directories visibility"
         ),
-        "task_push": "assignment subscriptions",
-        "tasks": "catalog notifications sources tasks",
         "timesheet": (
             "absence_statement bank_entries base_schedule bulk doublepay doublepay_edit employee_card "
             "engine_common engine_settings fact_screen mgmt_screen presence_screen punch_plan punches "
@@ -609,3 +603,16 @@ def test_board_exports_use_operation_port():
         assert not [name for name in imports if name.startswith(forbidden)], path
         if path.stem in {"booking_screen", "export_screen", "chessboard_export"}:
             assert "app.modules.board.ports.export.ExportOperation" in imports, path
+
+
+@pytest.mark.parametrize("module", ["tasks", "task_push"])
+def test_task_operations_use_storage_ports(module):
+    forbidden = ("app.core.db", "app.core.identity", "app.core.audit", "app.core.permissions.effective_permissions",
+                 "app.modules.guests.application.catalog", "app.modules.stays.application.catalog",
+                 "app.modules.people.application.Employee", "app.modules.people.application.catalog",
+                 "app.modules.fund.application.locking", "app.modules.stays.application.mine")
+    for path in _py_files(_mod_root(module) / "application"):
+        imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+        assert not _storage_imports(imports), path
+        assert not [name for name in imports if name.startswith(forbidden)], path
+        assert not [name for name in imports if name.startswith(f"app.modules.{module}.adapters.store")], path

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Any
 
 from app.core.request_trace import request_id, trace_event
@@ -30,29 +31,38 @@ def _trace_fields(job: Expired | Claimed) -> dict[str, int | str | None]:
 def enqueue(store: JobWriter, name: str, payload: dict[str, Any] | None = None, *, run_at: dt.datetime | None = None,
             max_attempts: int = 3, schedule_name: str | None = None, commit: bool = True,
             subject_id: int | None = None) -> int:
-    """Положить задачу в очередь; возвращает её номер. Фиксирует транзакцию вызывающего: так
-    задача не пропадёт, если после постановки процесс упадёт. commit=False оставляет
-    запись в транзакции прикладной операции."""
+    """Вернуть номер задачи. По умолчанию постановка выполняется в транзакции очереди.
+    При commit=False запись остаётся в транзакции вызывающей операции."""
     job = NewJob(name=name, payload=dict(payload or {}), run_at=run_at or _now(), max_attempts=max_attempts,
                  schedule_name=schedule_name, request_id=request_id.get(), subject_id=subject_id)
-    return store.add(job, commit=commit)
+    with store.transaction() if commit else nullcontext():
+        return store.add(job)
+
+
+class _NoClaim(Exception):
+    """Освободить блокировку без фиксации при остановке или пустой очереди."""
 
 
 def claim_next(store: QueueStore, *, now: dt.datetime | None = None, lease_seconds: int = DEFAULT_LEASE_SECONDS,
                commit: bool = True, stop_requested: Callable[[], bool] | None = None) -> Claimed | None:
     """Взять самую раннюю готовую задачу (``queued`` и ``run_at`` наступил) на срок ``lease_seconds``;
-    нет готовых или запрошена остановка — None. ``commit=False`` оставляет взятие в открытой
-    транзакции (для проверки замков)."""
+    нет готовых или запрошена остановка — None и откат. При ``commit=False`` успешное взятие
+    сохраняет блокировку до завершения транзакции вызывающим кодом."""
     moment = now or _now()
-    if not store.lock_next(moment) or (stop_requested is not None and stop_requested()):
-        store.rollback()
+    try:
+        with store.transaction() if commit else nullcontext():
+            if not store.lock_next(moment) or (stop_requested is not None and stop_requested()):
+                raise _NoClaim
+            taken = store.start_locked(moment, moment + dt.timedelta(seconds=lease_seconds))
+            if not commit:
+                store.flush()
+    except _NoClaim:
+        if not commit:
+            # При пробном захвате без своей транзакции освобождаем блокировки явно.
+            store.rollback()
         return None
-    taken = store.start_locked(moment, moment + dt.timedelta(seconds=lease_seconds))
     if commit:
-        store.commit()
         trace_event("job_claimed", status=RUNNING, **_trace_fields(taken))
-    else:
-        store.flush()
     return taken
 
 
@@ -69,8 +79,8 @@ def trace_result(job: Claimed, status: str | None) -> None:
 
 def finish(store: QueueStore, job: Claimed, *, now: dt.datetime | None = None) -> bool:
     """Завершить действующую попытку. False, если воркер уже потерял захват."""
-    completed = finish_in_transaction(store, job, now=now or _now())
-    store.commit()
+    with store.transaction():
+        completed = finish_in_transaction(store, job, now=now or _now())
     trace_result(job, DONE if completed else None)
     return completed
 
@@ -83,8 +93,8 @@ def fail(store: QueueStore, job: Claimed, error: str, *, now: dt.datetime | None
     retry_at = None
     if job.attempts < job.max_attempts and not permanent:
         retry_at = moment + dt.timedelta(seconds=retry_delay(job.attempts, base_delay))
-    status = store.fail_active(job, moment, error[:4000], retry_at)
-    store.commit()
+    with store.transaction():
+        status = store.fail_active(job, moment, error[:4000], retry_at)
     trace_result(job, status)
     return status
 
@@ -93,13 +103,13 @@ def requeue_stale(store: QueueStore, *, now: dt.datetime | None = None) -> int:
     """Вернуть задачи, которые воркер взял и не закончил (срок захвата вышел): ещё есть попытки — в
     очередь, иначе — отказ. Возвращает, сколько задач тронуто."""
     moment = now or _now()
-    stale = store.lock_expired(moment)
-    events = []
-    for job in stale:
-        status = QUEUED if job.attempts < job.max_attempts else FAILED
-        store.recover(job.id, status, moment, STALE_ERROR)
-        events.append({**_trace_fields(job), "status": status})
-    store.commit()
+    with store.transaction():
+        stale = store.lock_expired(moment)
+        events = []
+        for job in stale:
+            status = QUEUED if job.attempts < job.max_attempts else FAILED
+            store.recover(job.id, status, moment, STALE_ERROR)
+            events.append({**_trace_fields(job), "status": status})
     for fields in events:
         trace_event("job_lease_expired", **fields)
     return len(stale)

@@ -29,12 +29,24 @@ def test_team_filter_under_impersonation(db):
 
     from app.core.auth import Principal
     from app.core.identity import User
+    from app.modules.tasks.adapters.store import scope_filter
     from app.modules.tasks.application import tasks as tasks_mod
 
     user = db.scalar(select(User).where(User.username == "ivanov"))
     principal = Principal(user, SimpleNamespace(id=user.employee_id), impersonated=True,
                           gate_permissions={"tasks.assign"})
     access = tasks_mod.Access(principal=principal, targets={7: "Иванов И. И."})
-    expr = access.team()
+    expr = scope_filter(access.team())
     sql = str(expr.compile(compile_kwargs={"literal_binds": False}))
     assert "author_user_id" in sql and "author_employee_id" in sql
+
+
+def test_admin_team_includes_other_authors_and_missing_task_is_not_found(
+        manager_client, employee_client, admin_client):
+    _, owner = account(employee_client)
+    created = create(manager_client, owner)
+    assert created.status_code == 200
+    team = admin_client.get(API, params={"scope": "team"})
+    assert team.status_code == 200
+    assert created.json()["id"] in {row["id"] for row in team.json()["tasks"]}
+    assert admin_client.get(f"{API}/-1").status_code == 404
