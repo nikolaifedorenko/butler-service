@@ -182,3 +182,51 @@ test('пустые ответы справочников не ломают ле�
   await expect(page.locator('#rg-emps')).toBeVisible();
   await expect(page.locator('#rg-emps input')).toHaveCount(0);
 });
+
+test('фоновые загрузчики заполняют кэш до первого открытия вкладок графика', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { loadSchedule } = await import('/static/js/modules/timesheet_layers.js');
+    const { loadTabel } = await import('/static/js/modules/tabel.js');
+    const { loadMgmt } = await import('/static/js/modules/mgmt.js');
+    const { loadFact } = await import('/static/js/modules/fact.js');
+    await Promise.all([loadSchedule(), loadTabel(), loadMgmt(), loadFact()]);
+    const { grid, tabel, mgmt, factMonth } = window.state;
+    return [grid, tabel, mgmt, factMonth].map(x => Array.isArray(x?.rows));
+  });
+  expect(result).toEqual([true, true, true, true]);
+  await expect(page.locator('#view-today.active')).toBeVisible();
+  await expect(page.locator('#view-grafik')).toBeEmpty();
+});
+
+test('при отсутствии строк в ответе графика поиск и легенда остаются доступны', async ({ page }) => {
+  await page.route(schedule, async r => {
+    const data = await (await r.fetch()).json();
+    delete data.rows;
+    await r.fulfill({ json: data });
+  });
+  await open(page, 'schedule');
+  await expect(page.locator('#grid-host')).toContainText('Сотрудники не найдены');
+  await expect(page.locator('#f-text')).toBeEnabled();
+});
+
+test('отсутствие данных дня не выдаётся за редактируемые пустые ячейки, доступен повтор', async ({ page }) => {
+  await page.route(schedule, async r => {
+    const data = await (await r.fetch()).json();
+    delete data.rows[0].cells;
+    await r.fulfill({ json: data });
+  }, { times: 1 });
+  await open(page, 'schedule');
+  await expect(page.locator('#view-grafik')).toContainText('Раздел не загрузился');
+  expect(await page.evaluate(() => window.state.grid === null)).toBe(true);
+  await page.locator('#view-grafik').getByRole('button', { name: 'Повторить' }).click();
+  await expect(page.locator('#grid-host .emp-row').first()).toBeVisible();
+});
+
+test('неудачная загрузка словаря не мешает просмотру месяца', async ({ page }) => {
+  await page.route('**/api/shift-types', r => r.fulfill({ json: [] }));
+  await page.evaluate(async () => (await import('/static/js/app.js')).loadDirectory());
+  await page.route('**/api/shift-types', r => fail(r, 'Нет словаря'));
+  await open(page, 'schedule');
+  await expect(page.locator('#grid-host table')).toBeVisible();
+  expect(await page.evaluate(() => window.state.shiftTypes)).toEqual([]);
+});

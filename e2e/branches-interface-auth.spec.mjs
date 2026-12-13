@@ -15,7 +15,7 @@ async function logoutAfterRead(page, paths) {
     window.fetch = async (...args) => {
       const response = await fetch(...args);
       const { pathname: path, search } = new URL(response.url);
-      if (search) return response;
+      if (path === '/api/punches' && search) return response;
       if (pending.has(path)) {
         const body = await response.text();
         response.text = async () => {
@@ -151,4 +151,90 @@ test('чтение пустой ошибки транспорта не оста�
   await open(page, 'marks');
   await expect(page.locator('#view-marks')).toContainText('Error');
   await expect(page.locator('#pj-body')).toContainText('Error');
+});
+
+test('выход до обновления журнала после отмены отметки не восстанавливает его в закрытой оболочке', async ({ page }) => {
+  await prepare(page);
+  const punches = '**/api/punches';
+  const entry = { employee: 'Миронов', kind: 'OUT', id: 731, ts: '2026-04-03T18:15:00', source: 'manual' };
+  await page.route(punches + '?*', r => r.fulfill({ json: [entry] }));
+  await page.route(punches + '/731', r => r.fulfill({ json: {} }));
+  await open(page, 'marks');
+  await click(page, '[data-pj-del="731"]');
+  await logoutAfterRead(page, ['/api/punches/731']);
+  await click(page, '#modal [data-yes]');
+  await expect(page.locator('#login-screen')).toBeVisible();
+  await expect(page.locator('#view-marks')).toBeEmpty();
+});
+
+test('завершение запроса первого профиля не снимает блокировку новой отметки', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  const url = '**/api/punches';
+  const gates = [Promise.withResolvers(), Promise.withResolvers()];
+  let count = 0;
+  const status = { today: '2026-12-05', on_shift: false, now: '2026-12-05T09:00:00' };
+  await page.route('**/api/punches/status', r => r.fulfill({ json: status }));
+  await page.route(url, async r => {
+    const index = count++;
+    await gates[index].promise;
+    await r.fulfill({ json: { status, message: 'Сохранена отметка ' + index } });
+  });
+  const send = () => Promise.all([page.waitForRequest(url), page.locator('#punch-btn').press('Enter')]);
+  await open(page, 'me');
+  try {
+    const [first] = await send();
+    const profile = await page.evaluate(async () => {
+      const { switchImpersonation } = await import('/static/js/app.js');
+      const { authContextSnapshot, state } = await import('/static/js/core.js');
+      return switchImpersonation({ auth_context: authContextSnapshot().context, user: state.user }, 'me');
+    });
+    expect(profile).toBe(true);
+    await expect(page.locator('#punch-btn')).toBeEnabled();
+    await send();
+    gates[0].resolve();
+    await (await first.response()).finished();
+    // Пока идёт второй запрос, повторная загрузка экрана не рисует активную кнопку.
+    await page.evaluate(async () => (await import('/static/js/modules/me.js')).loadMe());
+    await expect(page.locator('#punch-btn')).toBeDisabled();
+    await expect(page.locator('#toast-host')).not.toContainText('Сохранена отметка 0');
+  } finally { for (const gate of gates) gate.resolve(); }
+  await expect(page.locator('#toast-host')).toContainText('Сохранена отметка 1');
+  expect(count).toBe(2);
+});
+
+for (const [view, endpoint, cache] of [
+  ['schedule', '/api/schedule', 'grid'], ['timesheet', '/api/tabel', 'tabel'],
+  ['mgmt', '/api/mgmt', 'mgmt'], ['fact', '/api/fact/month', 'factMonth'],
+]) {
+  test('выход до сохранения ответа не возвращает данные прежней учётной записи, слой ' + view, async ({ page }) => {
+    await prepare(page);
+    await logoutAfterRead(page, [endpoint]);
+    await open(page, view);
+    await expect(page.locator('#login-screen')).toBeVisible();
+    const empty = await page.evaluate(key => window.state[key] === null, cache);
+    expect(empty).toBe(true);
+  });
+}
+
+test('после выхода не сохраняется словарь, запрошенный при открытии графика', async ({ page }) => {
+  await prepare(page);
+  await page.route('**/api/shift-types', r => r.fulfill({ json: [] }));
+  await page.evaluate(async () => (await import('/static/js/app.js')).loadDirectory());
+  await page.route('**/api/shift-types', r => r.fulfill({ json: [{ id: 12, name: 'Дневная' }] }));
+  await logoutAfterRead(page, ['/api/shift-types']);
+  await open(page, 'schedule');
+  await expect(page.locator('#login-screen')).toBeVisible();
+  expect(await page.evaluate(() => window.state.shiftTypes)).toEqual([]);
+});
+
+test('ответ справочника в сессиях Факта после выхода не меняет профиль', async ({ page }) => {
+  await prepare(page);
+  await page.route('**/api/employees', r => r.fulfill({ json: [] }));
+  await page.evaluate(async () => (await import('/static/js/app.js')).loadDirectory());
+  await open(page, 'fact');
+  await page.route('**/api/employees', r => r.fulfill({ json: [{ id: 92, full_name: 'Петров Иван' }] }));
+  await logoutAfterRead(page, ['/api/employees']);
+  await click(page, '#fc-mode [data-mode=sessions]');
+  await expect(page.locator('#login-screen')).toBeVisible();
+  expect(await page.evaluate(() => [window.state.employees, window.state.factEmp])).toEqual([[], null]);
 });

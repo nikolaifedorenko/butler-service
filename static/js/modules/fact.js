@@ -262,7 +262,13 @@ async function loadFactSessions() {
   draw();
   let emps = (state.employees || []).filter(e => e.active !== false);
   if (!emps.length && can('employees.view')) {
-    try { emps = await api('/api/employees', { silent: true }); state.employees = emps; } catch { emps = []; }
+    const fresh = loadGeneration('fact-employees');
+    const employees = await api('/api/employees', { silent: true }).catch(() => null);
+    if (!fresh()) return;
+    if (employees) {
+      emps = employees;
+      state.employees = employees;
+    }
   }
   if (!emps.length && state.user.employee_id) {
     emps = [{ id: state.user.employee_id, short_name: state.user.name || 'я' }];

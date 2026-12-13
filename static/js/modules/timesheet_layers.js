@@ -17,13 +17,16 @@ import { openEmployeeCard } from './employees.js';
 
 export async function loadSchedule() {
   draw();                        // каркас с «Загрузка…», пока идут запросы
+  const fresh = loadGeneration('schedule');
   if (!state.shiftTypes.length) {
     // легенде сетки нужен словарь смен (без employees.view справочник не грузится — app.js)
-    try { state.shiftTypes = await api('/api/shift-types', { silent: true }); } catch { state.shiftTypes = []; }
+    const types = await api('/api/shift-types', { silent: true }).catch(() => []);
+    if (!fresh()) return;
+    state.shiftTypes = types;
   }
-  const fresh = loadGeneration('schedule');
   const data = await api(`/api/schedule?year=${state.year}&month=${state.month}`);
   if (!fresh()) return;          // пока ждали ответ, перелистнули месяц
+  if (data.rows?.some(row => !row.cells)) throw new Error('В графике отсутствуют ячейки сотрудника');
   state.grid = data;
   draw();
   scrollGridToToday();
@@ -155,7 +158,7 @@ function legendTemplate() {
   if (!state.grid) return nothing;
   const rows = filteredRows();
   const usedTypes = new Map();
-  rows.forEach(r => Object.values(r.cells || {}).forEach(c => {
+  rows.forEach(r => Object.values(r.cells).forEach(c => {
     if (c.employed === false) return;
     const off = cellWholeOff(c);
     if (off) {

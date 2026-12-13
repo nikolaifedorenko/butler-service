@@ -260,7 +260,9 @@ export function toast(message, type = 'ok', warnings = []) {
 const loadGenerations = {};
 export function loadGeneration(key) {
   const gen = (loadGenerations[key] = (loadGenerations[key] || 0) + 1);
-  return () => gen === loadGenerations[key];
+  // Выход и смена профиля очищают кэш даже без следующего запроса того же раздела.
+  const owner = state.user;
+  return () => gen === loadGenerations[key] && owner === state.user;
 }
 
 /* То же, но поколение — у контейнера, в который рисуем: подряд идущие перерисовки ОДНОГО
