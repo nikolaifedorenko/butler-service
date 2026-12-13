@@ -263,6 +263,18 @@ test('переход вверх по длинной шахматке остав�
     const panel = document.querySelector('.sb-units-toolbar').getBoundingClientRect();
     return el.getBoundingClientRect().top >= panel.bottom - 1;
   })).toBe(true);
+  // При развороте телефона панель может перекрыть верхнюю строку уже прокрученной сетки.
+  await page.setViewportSize({ width: 680, height: 310 });
+  await grid.evaluate(el => {
+    const content = el.closest('.content');
+    content.scrollTop = content.scrollHeight;
+  });
+  await buttons.nth(27).evaluate(el => el.focus({ preventScroll: true }));
+  await expect(buttons.nth(27)).toBeFocused();
+  await expect.poll(() => buttons.nth(27).evaluate(el => {
+    const panel = document.querySelector('.sb-units-toolbar').getBoundingClientRect();
+    return el.getBoundingClientRect().top >= panel.bottom - 1;
+  })).toBe(true);
 });
 
 test('настройка фильтра без доступа к именам сбрасывается без поля поиска гостя', async ({ page }) => {
