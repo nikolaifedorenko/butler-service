@@ -33,7 +33,7 @@ test('архив без записей и смены без закрытия р�
 });
 
 test('у объектов без зоны видны замечания и закрытый объект без пунктов', async ({ page }) => {
-  const closed = { ...area, id: 22, status: 'done', closed_at: base.deadline };
+  const closed = { ...area, items: undefined, id: 22, status: 'done', closed_at: base.deadline };
   const report = { ...base, reopened_at: base.deadline,
     zones: [{ ...zone, areas_total: 2, done: 1, taken: 1, items_total: 1, items_bad: 1, items_answered: 1 }],
     areas: [{ ...area, items_total: 1, items_bad: 1, items_answered: 1, items: [{ id: 711, answer: 'bad', text: 'Освещение' }] }, closed],
@@ -124,6 +124,12 @@ for (const moved of [true, false]) {
     await expect(page.locator('#nc-moved')).toBeChecked({ checked: moved });
     await page.locator('#nc-ok').uncheck();
     for (const field of ['canopy', 'clean', 'oncharge']) await page.locator('#nc-' + field).check();
+    if (moved) {
+      const [move] = await Promise.all([page.waitForRequest(inspection + '/82/check'), click(page, '#modal [data-ok]')]);
+      const form = await new Response(move.postDataBuffer(), { headers: { 'content-type': move.headers()['content-type'] } }).formData();
+      expect(Object.fromEntries(form)).toMatchObject({ found: 'true', moved: 'true', location: 'Вход' });
+      await expect(page.locator('#toast-host')).toContainText('Действие не предусмотрено');
+    }
     await page.locator('#nc-found').uncheck();
     await expect(page.locator('#nc-moved-row')).toBeHidden();
     const [req] = await Promise.all([page.waitForRequest(inspection + '/82/check'), click(page, '#modal [data-ok]')]);
@@ -132,3 +138,55 @@ for (const moved of [true, false]) {
       canopy: 'true', clean: 'true', on_charge: 'true' });
   });
 }
+
+test('архив открывается с компьютера без раскрытия мобильных действий', async ({ page }) => {
+  await show(page, { ...base, zones: [], areas: [] });
+  const previous = { ...base, id: 51, date: '2026-11-26', readonly: true, status: 'closed', closed_at: base.deadline };
+  await page.route(archive, r => r.fulfill({ json: { reports: [previous] } }));
+  await page.route('**/api/night/reports/51', r => r.fulfill({ json: { report: previous } }));
+  await click(page, '#night-archive');
+  await click(page, '[data-open="51"]');
+  await expect(page.locator('#night-body')).toContainText('Смена закрыта');
+  await expect(page.locator('#night-sub')).toContainText('26.11.2026');
+});
+
+test('после перехвата другим сотрудником можно заново взять объект', async ({ page }) => {
+  const employee = await page.evaluate(() => window.state.user.id);
+  const report = { ...base, areas: [{ ...area, taken_by: employee }], zones: [{ ...zone, areas_total: 1 }] };
+  await show(page, report);
+  await page.route('**/api/night/sections/21/take', r => r.fulfill({ json: { already: true } }));
+  await click(page, '[data-zone-open="0"]');
+  await click(page, '[data-sec-open="21"]');
+  await expect(page.locator('[data-sec-take="21"]')).toContainText('Продолжить');
+  report.areas = [area];
+  await click(page, '#night-refresh');
+  await expect(page.locator('[data-sec-take="21"]')).toContainText('Перехватить');
+});
+
+test('удаление фотографии обновляет карточку отметки без повторного входа', async ({ page }) => {
+  const photo = { id: 97, url: '/api/photos/97', filename: 'car.jpg', media_type: 'photo' };
+  const saved = { ...check, moved: true, found: true, location: '', photos: [photo] };
+  await show(page, work);
+  await page.route(inspection, r => r.fulfill({ json: { checked: 1, total: 1, list: [{ car, check: saved, checked: true }] } }));
+  await page.route('**/api/photos/97', r => {
+    if (r.request().method() === 'DELETE') { saved.photos = []; return r.fulfill({ json: { ok: true } }); }
+    return r.fulfill({ contentType: 'image/jpeg', body: Buffer.alloc(0) });
+  });
+  await click(page, '#night-cars-open');
+  await click(page, '[data-car-check="82"]');
+  await click(page, '[data-photo-del="97"]');
+  await click(page, '#modal [data-yes]');
+  await expect(page.locator('#nc-found')).toBeVisible();
+  await expect(page.locator('[data-photo-del]')).toHaveCount(0);
+  await page.locator('#nc-cam').setInputFiles({ name: '', mimeType: 'image/jpeg', buffer: Buffer.from('test') });
+  const [req] = await Promise.all([page.waitForRequest(inspection + '/82/check'), click(page, '#modal [data-ok]')]);
+  const data = await new Response(req.postDataBuffer(), { headers: { 'content-type': req.headers()['content-type'] } }).formData();
+  expect(data.get('file').name).toBe('photo.jpg');
+});
+
+test('просмотр смены без права закрытия не даёт закрыть и переоткрыть отчёт', async ({ page }) => {
+  await page.evaluate(() => { window.state.perms = window.state.perms.filter(p => p !== 'night.close'); });
+  await show(page, { ...base, zones: [], areas: [] });
+  await expect(page.locator('#night-docx')).toBeVisible();
+  await expect(page.locator('#night-close, #night-reopen')).toHaveCount(0);
+});

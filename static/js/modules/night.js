@@ -35,7 +35,7 @@ let headActionsOpen = false;
 let fetchGeneration = 0;
 
 /* dateRu() из app.js рассчитан на «YYYY-MM-DD»; для datetime берём только дату */
-const dRu = iso => (iso ? dateRu(String(iso).slice(0, 10)) : '');
+const dRu = iso => dateRu(String(iso).slice(0, 10));
 
 const NIGHT_SECTION_BADGE = { free: 'muted', taken: 'warn', done: 'ok' };
 const NIGHT_ANSWER_BADGE = { ok: 'ok', bad: 'danger', '': 'muted' };
@@ -135,7 +135,7 @@ function nightZoneCard(z) {
 
 /* открыть объект: сразу берём его в работу (или перехватываем с подтверждением) */
 async function openArea(rep, id, { take = true } = {}) {
-  const a = (rep.areas || []).find(x => x.id === id);
+  const a = rep.areas.find(x => x.id === id);
   if (a && zoneKeyOf(a) !== nightState.zoneId) {
     Object.assign(nightState, { zoneId: zoneKeyOf(a), q: '', filter: 'all' });
   }
@@ -217,15 +217,16 @@ function nightHead(rep) {
         <button class=${`btn btn-sm btn-ghost${hid(!!nightState.reportId)}`} id="night-today-btn"
           @click=${() => showNightReport(null)}>К текущей смене</button>
         <button class="btn btn-sm btn-ghost" id="night-archive" @click=${() => nightArchiveModal()}>Архив</button>
-        <button class=${`btn btn-sm btn-ghost${hid(!!rep)}`} id="night-defects" @click=${() => nightDefectsModal()}>${sendable ? `Недостатки · ${sendable}` : 'Недостатки'}</button>
+        ${rep ? html`<button class="btn btn-sm btn-ghost" id="night-defects" @click=${() => nightDefectsModal(rep.id)}>${sendable ? `Недостатки · ${sendable}` : 'Недостатки'}</button>` : nothing}
         <button class=${`btn btn-sm btn-ghost${hid(can('settings.view'))}`} id="night-dict" title="Настройки → Ночной обход"
           @click=${() => settingsOpen('night')}>Справочник ↗</button>
-        <button class=${`btn btn-sm btn-ghost${hid(!!rep)}`} id="night-docx" @click=${() => exportNight('docx')}>DOCX</button>
-        <button class=${`btn btn-sm btn-ghost${hid(!!rep)}`} id="night-pdf" @click=${() => exportNight('pdf')}>PDF</button>
-        <button class=${`btn btn-sm btn-danger${hid(!!rep && !rep.readonly && can('night.close'))}`} id="night-close"
-          @click=${() => closeReportModal()}>Закрыть смену</button>
-        <button class=${`btn btn-sm btn-ghost${hid(!!rep && rep.readonly && can('night.close'))}`} id="night-reopen"
-          @click=${() => reopenReport()}>Переоткрыть</button>
+        ${rep ? html`
+          <button class="btn btn-sm btn-ghost" id="night-docx" @click=${() => exportNight(rep.id, 'docx')}>DOCX</button>
+          <button class="btn btn-sm btn-ghost" id="night-pdf" @click=${() => exportNight(rep.id, 'pdf')}>PDF</button>
+          ${can('night.close') ? (rep.readonly
+            ? html`<button class="btn btn-sm btn-ghost" id="night-reopen" @click=${() => reopenReport(rep.id)}>Переоткрыть</button>`
+            : html`<button class="btn btn-sm btn-danger" id="night-close" @click=${() => closeReportModal(rep.id)}>Закрыть смену</button>`)
+            : nothing}` : nothing}
       </div>
     </div>`;
 }
@@ -246,8 +247,9 @@ function nightBody() {
       <p class="hint">Откройте «Архив», чтобы посмотреть прошлые смены.</p></div>`;
   }
   const p = rep.progress || { total: 0, done: 0, taken: 0, free: 0 };
-  const areas = (rep.areas || []).filter(a => !a.is_cars);
-  const carsSection = (rep.areas || []).find(a => a.is_cars);
+  const allAreas = rep.areas || [];
+  const areas = allAreas.filter(a => !a.is_cars);
+  const carsSection = allAreas.find(a => a.is_cars);
   const zones = rep.zones || [];
   const bad = areas.reduce((s, a) => s + (a.items_bad || 0), 0);
   const unanswered = areas.reduce((s, a) => s + (a.items_unanswered || 0), 0);
@@ -400,7 +402,7 @@ async function uploadMedia(it, e) {
 const nightActionIcon = path => html`<svg viewBox="0 0 16 16" width="16" height="16" fill="none"
   stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${path}/></svg>`;
 
-function nightItemRow(it, rep, sectionDone = false) {
+function nightItemRow(it, rep, sectionDone) {
   // закрытая смена или закрытая область — только просмотр (сервер отвечает 409)
   const readonly = rep.readonly || sectionDone;
   const photos = (it.photos || []);
@@ -437,7 +439,7 @@ async function sectionTake(sectionId, ack, after) {
     const r = await api(`/api/night/sections/${sectionId}/take`, { method: 'POST', body: { ack: !!ack } });
     if (r.warning) toast(r.warning, 'warn');
     else if (!r.already) toast('Область за вами', 'ok');
-    if (after) await after();
+    await after();
   } catch (e) {
     if (e.payload?.interception) {
       confirmDialog('Область уже ведут', e.payload.message, () => sectionTake(sectionId, true, after),
@@ -450,7 +452,7 @@ async function sectionClose(sectionId, force, after) {
   try {
     await api(`/api/night/sections/${sectionId}/close`, { method: 'POST', body: { force_unanswered: !!force } });
     toast('Область закрыта', 'ok');
-    if (after) await after();
+    await after();
   } catch (e) {
     if (e.status === 409 && e.payload?.unanswered !== undefined) {
       confirmDialog('Есть неотмеченные пункты', e.payload.message, () => sectionClose(sectionId, true, after),
@@ -475,7 +477,7 @@ function itemCommentModal(item, after) {
           await api(`/api/night/items/${item.id}/answer`, { method: 'PUT',
             body: { answer: item.answer || '', comment: $('#ni-comment').value } });
           closeModal(); toast('Комментарий сохранён', 'ok');
-          if (after) await after();
+          await after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -514,7 +516,7 @@ async function nightCarsModal(rep, section, after) {
       onMount(m) {
         m.querySelector('[data-cancel]').onclick = closeModal;
         const fin = m.querySelector('[data-finish]');
-        if (fin) fin.onclick = () => carsFinish(rep, st.unchecked, async () => { closeModal(); if (after) await after(); });
+        if (fin) fin.onclick = () => carsFinish(rep, st.unchecked, async () => { closeModal(); await after(); });
       },
     });
   };
@@ -616,7 +618,7 @@ async function nightCarCheckModal(rep, carId, after) {
         fd.append('found', found.checked ? 'true' : 'false');
         fd.append('found_location', $('#nc-found-location').value || '');
         fd.append('moved', wantMove ? 'true' : 'false');
-        fd.append('location', wantMove ? ($('#nc-location').value || '') : '');
+        fd.append('location', wantMove ? $('#nc-location').value : '');
         fd.append('charge', $('#nc-charge').value || '');
         fd.append('canopy', $('#nc-canopy').checked ? 'true' : 'false');
         fd.append('condition', $('#nc-ok').checked ? 'ok' : 'bad');
@@ -629,7 +631,7 @@ async function nightCarCheckModal(rep, carId, after) {
         try {
           await multipartApi(`/api/night/reports/${rep.id}/cars/${c.id}/check`, fd);
           closeModal(); toast(`Кар №${c.number} отмечен`, 'ok');
-          if (after) await after();
+          await after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -641,7 +643,7 @@ async function carsFinish(rep, unchecked, after) {
     try {
       await api(`/api/night/reports/${rep.id}/cars/finish`, { method: 'POST', body: { ack: !!ack } });
       toast('Шаг «Проверка электрокаров» завершён', 'ok');
-      if (after) await after();
+      await after();
     } catch (e) {
       if (e.status === 409 && e.payload?.message) confirmDialog('Не все кары проверены', e.payload.message,
         () => send(true), 'Завершить всё равно');
@@ -652,13 +654,14 @@ async function carsFinish(rep, unchecked, after) {
 }
 
 /* ─────────────── закрытие / переоткрытие смены (супервайзер и выше) ─────────────── */
-function closeReportModal() {
+// Пока открыто подтверждение, фоновый опрос может уже показать другую смену.
+function closeReportModal(id) {
   confirmDialog('Закрыть ночную смену?',
     'После закрытия правки недоступны (только переоткрытие супервайзером). Если остались незакрытые области или не завершён шаг электрокаров — смена получит итог «неполный».',
     async () => {
       const send = async force => {
         try {
-          await api(`/api/night/reports/${nightState.reportId || nightState.today?.report?.id}/close`,
+          await api(`/api/night/reports/${id}/close`,
             { method: 'POST', body: { force_unanswered: !!force } });
           toast('Смена закрыта', 'ok'); showNightReport(nightState.reportId);
         } catch (e) {
@@ -671,9 +674,7 @@ function closeReportModal() {
     }, 'Закрыть смену');
 }
 
-async function reopenReport() {
-  const id = nightState.reportId || nightState.today?.report?.id;
-  if (!id) return;
+async function reopenReport(id) {
   confirmDialog('Переоткрыть смену?',
     'Отчёт снова станет доступным для правок; итог будет пересчитан при закрытии. Автозакрытие в 08:00 для него отключится — закройте смену вручную, когда закончите правки.',
     async () => {
@@ -707,9 +708,7 @@ async function nightArchiveModal() {
 }
 
 /* ─────────────── выгрузка ─────────────── */
-function exportNight(fmt) {
-  const id = nightState.reportId || nightState.today?.report?.id;
-  if (!id) return toast('Нет отчёта для выгрузки', 'warn');
+function exportNight(id, fmt) {
   downloadBlob(`/api/night/reports/${id}/export.${fmt}`, `night-${id}.${fmt}`);
 }
 
@@ -758,7 +757,7 @@ function defectGroup(g, selectedIds, again) {
   </div>`;
 }
 
-function defectJournal(rows) {
+function defectJournal(rows, showMessage) {
   if (!rows.length) return html`<div class="empty">Отправок пока не было</div>`;
   return html`<div class="table-wrap" tabindex="0"><table class="data"><thead><tr>
       <th>Время</th><th>Кто</th><th>Служба</th><th>Канал</th><th>Получатель</th>
@@ -771,15 +770,12 @@ function defectJournal(rows) {
       <td>${d.status === 'sent' ? html`<span class="badge ok">отправлено${d.attempts > 1 ? ` (попыток: ${d.attempts})` : ''}</span>`
         : d.status === 'failed' ? html`<span class="badge danger" title=${d.error}>${d.status_title}</span>`
         : html`<span class="badge warn">${d.status_title}</span>`}</td>
-      <td class="num"><button class="btn btn-sm btn-ghost" data-msg=${d.id}>текст</button>
+      <td class="num"><button class="btn btn-sm btn-ghost" data-msg=${d.id} @click=${() => showMessage(d)}>текст</button>
         ${d.can_retry ? html`<button class="btn btn-sm" data-retry=${d.id}>повторить</button>` : nothing}</td></tr>`)}
     </tbody></table></div>`;
 }
 
-async function nightDefectsModal() {
-  /* смена — как в остальном разделе: выбранная в архиве или текущая */
-  const reportId = nightState.reportId || nightState.today?.report?.id;
-  if (!reportId) return toast('Сначала откройте смену', 'warn');
+async function nightDefectsModal(reportId) {
   const sel = nightState.defectsSelected;
 
   const draw = async () => {
@@ -792,6 +788,13 @@ async function nightDefectsModal() {
     const sendableGroups = groups.filter(g => g.counts.sendable > 0);
     const available = new Set(sendableGroups.flatMap(g => g.defects.filter(item => item.sendable).map(item => item.id)));
     for (const id of sel) if (!available.has(id)) sel.delete(id);
+    const showMessage = row => {
+      openModal({ title: 'Отправленное сообщение', subtitle: `${row.recipient_name} · ${row.channel_title} · ${row.target}`,
+        body: html`<pre style="white-space:pre-wrap;font:inherit;margin:0">${row.message}</pre>
+          ${row.error ? html`<p class="hint" style="color:var(--danger)">Ошибка: ${row.error}</p>` : nothing}`,
+        footer: html`<button class="btn btn-ghost" data-cancel>Закрыть</button>`,
+        onMount(mm) { mm.querySelector('[data-cancel]').onclick = () => { closeModal(); draw(); }; } });
+    };
     const canSend = can('night.dispatch');
     openModal({
       title: `Недостатки смены · ${dateRu(d.report.date)}`,
@@ -817,7 +820,7 @@ async function nightDefectsModal() {
         <div class="row-actions" style="margin-bottom:6px">
           <button class="btn btn-sm btn-ghost" id="df-csv">Выгрузить журнал (CSV)</button>
           <span class="hint" style="margin:0">журнал общий для всех разделов приложения</span></div>
-        ${defectJournal(d.dispatches || [])}`,
+        ${defectJournal(d.dispatches || [], showMessage)}`,
       footer: html`<button class="btn btn-ghost" data-cancel>Закрыть</button>`,
       onMount(m) {
         m.querySelector('[data-cancel]').onclick = closeModal;
@@ -825,10 +828,10 @@ async function nightDefectsModal() {
           const id = Number(cb.dataset.def);
           if (cb.checked) sel.add(id); else sel.delete(id);
           const btn = $('#df-sel', m);
-          if (btn) { btn.textContent = `Отправить выбранное (${sel.size})`; btn.disabled = !sel.size || !canSend; }
+          btn.textContent = `Отправить выбранное (${sel.size})`; btn.disabled = !sel.size || !canSend;
         });
         const sent = $('#df-sent', m);
-        if (sent) sent.onchange = () => { nightState.defectsShowSent = sent.checked; draw(); };
+        sent.onchange = () => { nightState.defectsShowSent = sent.checked; draw(); };
         const send = async (body, okText) => {
           loading(true);
           try {
@@ -847,12 +850,12 @@ async function nightDefectsModal() {
           finally { loading(false); }
         };
         const allBtn = $('#df-all', m);
-        if (allBtn) allBtn.onclick = () => confirmDialog('Отправить все недостатки?',
+        allBtn.onclick = () => confirmDialog('Отправить все недостатки?',
           `Службам уйдёт ${c.sendable} позиц(ии): «Не ОК» и «Не проверено». Отправленное повторно не уходит; `
           + 'если недостаток исправят после отправки, уведомлений не будет.',
           () => send({ mode: 'all' }, 'Отправлено всё'), 'Отправить всё', false);
         const selBtn = $('#df-sel', m);
-        if (selBtn) selBtn.onclick = () => send({ mode: 'selected', item_ids: [...sel] }, 'Отправлено выбранное');
+        selBtn.onclick = () => send({ mode: 'selected', item_ids: [...sel] }, 'Отправлено выбранное');
         $$('[data-send-service]', m).forEach(b => b.onclick = () => {
           const sid = Number(b.dataset.sendService);
           const g = groups.find(x => x.service_id === sid);
@@ -861,7 +864,7 @@ async function nightDefectsModal() {
             () => send({ mode: 'all', service_ids: [sid] }, 'Отправлено службе'), 'Отправить', false);
         });
         const prev = $('#df-preview', m);
-        if (prev) prev.onclick = async () => {
+        prev.onclick = async () => {
           const body = sel.size ? { mode: 'selected', item_ids: [...sel] } : { mode: 'all' };
           try {
             const r = await api(`/api/night/reports/${reportId}/defects/preview`, { method: 'POST', body });
@@ -880,17 +883,8 @@ async function nightDefectsModal() {
             });
           } catch (e) { toast(e.message, 'err'); }
         };
-        $$('[data-msg]', m).forEach(b => b.onclick = () => {
-          const row = (d.dispatches || []).find(x => x.id === Number(b.dataset.msg));
-          if (!row) return;
-          openModal({ title: 'Отправленное сообщение', subtitle: `${row.recipient_name} · ${row.channel_title} · ${row.target}`,
-            body: html`<pre style="white-space:pre-wrap;font:inherit;margin:0">${row.message}</pre>
-              ${row.error ? html`<p class="hint" style="color:var(--danger)">Ошибка: ${row.error}</p>` : nothing}`,
-            footer: html`<button class="btn btn-ghost" data-cancel>Закрыть</button>`,
-            onMount(mm) { mm.querySelector('[data-cancel]').onclick = () => { closeModal(); draw(); }; } });
-        });
         const csv = $('#df-csv', m);
-        if (csv) csv.onclick = () => downloadBlob(
+        csv.onclick = () => downloadBlob(
           `/api/notify/dispatches/export.csv?domain=night`, `otpravki-${d.report.date}.csv`);
         $$('[data-retry]', m).forEach(b => b.onclick = async () => {
           try {

@@ -204,7 +204,7 @@ function nightZoneEditModal(z, after) {
           await api(`/api/night/zones/${z.id}`, { method: 'PUT', body: {
             name: $('#ze-name', m).value.trim(), sort_order: Number($('#ze-order', m).value) || 100,
             active: $('#ze-active', m).value === '1' } });
-          closeModal(); toast('Зона сохранена', 'ok'); if (after) after();
+          closeModal(); toast('Зона сохранена', 'ok'); after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -241,7 +241,7 @@ function nightAreaEditModal(a, zones, after) {
             sort_order: Number($('#ae-order', m).value) || 100, active: $('#ae-active', m).checked } });
           closeModal();
           toast(r.sections_refreshed ? `Сохранено · пересобрано смен: ${r.sections_refreshed}` : 'Сохранено', 'ok');
-          if (after) after();
+          after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -305,7 +305,7 @@ async function serviceEditModal(s, after) {
   let chats;
   try { chats = (await api('/api/notify/chats')).chats; } catch { chats = null; }
   const loaded = Array.isArray(chats);
-  const picked = new Set((s.chat_ids || []).map(Number));
+  const picked = new Set(s.chat_ids.map(Number));
   openModal({
     title: 'Ответственная служба',
     subtitle: s.name,
@@ -369,7 +369,7 @@ async function serviceEditModal(s, after) {
           closeModal();
           toast(r.open_items_updated ? `Служба сохранена · обновлено пунктов в открытых сменах: ${r.open_items_updated}`
                                      : 'Служба сохранена', 'ok');
-          if (after) after();
+          after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -397,7 +397,6 @@ async function loadItems(zones) {
 
 function itemsTab(items, zones, services, canEdit, again, host) {
   if (!zones.length) return html`<div class="empty">Сначала создайте зону — форма в списке слева</div>`;
-  if (!items) return html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`;
   if (items.error) return html`<div class="empty">${items.error}</div>`;
   const { zid, zd, zoneAreas, cl } = items;
   const addItem = async () => {
@@ -504,7 +503,7 @@ function nightZoneItemEditModal(i, services, after) {
             text: $('#zi-text', m).value.trim(), sort_order: Number($('#zi-order', m).value) || 100,
             active: $('#zi-active', m).value === '1',
             service_id: Number($('#zi-service', m).value) || null } });
-          closeModal(); toast('Пункт шаблона сохранён', 'ok'); if (after) after();
+          closeModal(); toast('Пункт шаблона сохранён', 'ok'); after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -534,7 +533,7 @@ function nightOverrideModal(i, area, services, after) {
       m.querySelector('[data-reset]').onclick = async () => {
         try {
           await api(`/api/night/areas/${area.id}/overrides/${i.id}`, { method: 'DELETE' });
-          closeModal(); toast('Пункт снова как в шаблоне зоны', 'ok'); if (after) after();
+          closeModal(); toast('Пункт снова как в шаблоне зоны', 'ok'); after();
         } catch (e) { toast(e.message, 'err'); }
       };
       m.querySelector('[data-ok]').onclick = async () => {
@@ -544,7 +543,7 @@ function nightOverrideModal(i, area, services, after) {
             service_id: Number($('#ov-service', m).value) || null } });
           closeModal();
           toast(r.sections_refreshed ? `Сохранено · пересобрано смен: ${r.sections_refreshed}` : 'Сохранено', 'ok');
-          if (after) after();
+          after();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -581,7 +580,7 @@ async function nightItemsModal(a, after) {
       footer: html`<button class="btn" data-back>← К чек-листам</button><button class="btn btn-ghost" data-cancel>Закрыть</button>`,
       onMount(m) {
         m.querySelector('[data-cancel]').onclick = closeModal;
-        m.querySelector('[data-back]').onclick = () => { closeModal(); if (after) after(); };
+        m.querySelector('[data-back]').onclick = () => { closeModal(); after(); };
         if (!canEdit) return;
         $('#it-add', m).onclick = async () => {
           const text = $('#it-text', m).value.trim();

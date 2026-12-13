@@ -60,3 +60,9 @@ test('предпросмотр без каналов и подтверждённ
   await expect(page.locator('.toast.ok')).toContainText('отправлено 1');
   await expect(item).not.toBeChecked();
 });
+
+test('группа без настроенного канала объясняет причину и не предлагает отправку службе', async ({ page }) => {
+  await show(page, { groups: [{ ...group, ready: false, channels: undefined, problems: ['Нет каналов'] }], counts });
+  await expect(panel(page)).toContainText('Нельзя отправить: Нет каналов');
+  await expect(page.locator('[data-send-service]')).toHaveCount(0);
+});
