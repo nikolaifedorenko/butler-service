@@ -81,3 +81,24 @@ test('сведения о лимитах подставляют значения
   });
   expect(hint).toBe('фото до 12 МБ, видео до 50 МБ');
 });
+
+test('запоздавшая история отметок не замещает повторно открытый список', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  const gate = Promise.withResolvers();
+  const url = '**/api/punches?*';
+  await page.route(url, r => r.fulfill({ json: [] }));
+  await page.route(url, async r => {
+    await gate.promise;
+    await r.fulfill({ json: [{ id: 2, kind: 'IN', ts: '2026-12-08T08:00:00', source: 'manual' }] });
+  }, { times: 1 });
+  const [first] = await Promise.all([page.waitForRequest(url), open(page, 'me')]);
+  const history = page.locator('#me-history');
+  try {
+    await open(page, 'me');
+    await expect(history).toContainText('Отметок пока нет');
+  } finally { gate.resolve(); }
+  await (await first.response()).finished();
+  await settle(page);
+  await expect(history).toContainText('Отметок пока нет');
+  await expect(history).not.toContainText('добавлено менеджером');
+});
