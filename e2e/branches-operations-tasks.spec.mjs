@@ -296,3 +296,23 @@ test('после отзыва права назначения фокус из ф
   await close(page);
   await expect(page.locator('#tasks-heading')).toBeFocused();
 });
+
+test('неполная карточка без истории показывает задачу и оставляет доступ к комментарию', async ({ page }) => {
+  await setup(page, { ...task, history: undefined });
+  await open(page);
+  await expect(page.locator('#drawer-title')).toHaveText(task.title);
+  await expect(page.locator('.task-history')).toBeEmpty();
+  await expect(page.locator('.task-comment textarea')).toBeEditable();
+});
+
+test('несовместимая версия календаря не закрывает текущую задачу', async ({ page }) => {
+  // В кэше остался модуль календаря без перехода на выбранную дату.
+  await page.route('**/static/js/modules/guest_events.js', route =>
+    route.fulfill({ contentType: 'text/javascript', body: 'export {};' }));
+  await setup(page, { ...task, source: { kind: 'event', event_date: day, guest_id: 81 } });
+  await open(page);
+  await page.locator('[data-task-source]').click();
+  await expect(page.locator('#toast-host')).toContainText('Связанная запись недоступна');
+  await expect(page.locator('#drawer-title')).toHaveText(task.title);
+  await expect(page.locator('[data-task-source]')).toBeVisible();
+});
