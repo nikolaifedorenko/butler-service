@@ -203,3 +203,28 @@ test('неизвестный статус кара сохраняет подпи
   await expect(page.locator('#toast-host')).toContainText('NetworkError');
   await expect(page.locator('[data-car-check="82"]')).toBeEnabled();
 });
+
+test('в архивном отчёте свободный объект и пропущенные пункты отмечены нейтрально', async ({ page }) => {
+  const pending = { ...area, status: 'free', status_title: 'Свободно', taken_by: null, taken_by_name: '',
+    items_total: 1, items_unanswered: 1, items: [{ id: 711, text: 'Освещение', answer: '', answer_title: 'Не проверено' }] };
+  await show(page, { ...base, status: 'closed', readonly: true, closed_at: base.deadline,
+    zones: [{ ...zone, free: 1, areas_total: 1, items_total: 1, items_unanswered: 1 }], areas: [pending] });
+  await click(page, '[data-zone-open="0"]');
+  const status = selector => page.locator(selector + ' .badge.muted').filter({ hasText: pending.status_title });
+  await expect(status('.night-object')).toBeVisible();
+  await click(page, '[data-sec-open="21"]');
+  await expect(status('.night-area')).toBeVisible();
+  await expect(page.locator('[data-item="711"] .badge.muted')).toHaveText('Не проверено');
+  await expect(page.locator('[data-ans]')).toHaveCount(0);
+});
+
+test('если в ответе нет данных отчёта, можно открыть архив и повторить загрузку', async ({ page }) => {
+  await page.route(today, r => r.fulfill({ json: { available: true, report: { ...base, zones: [], areas: [] } } }));
+  await page.route(today, r => r.fulfill({ json: { available: true } }), { times: 1 });
+  await page.evaluate(() => window.navigate('night'));
+  await expect(page.locator('#night-body')).toContainText('Отчёта пока нет');
+  await expect(page.locator('#night-archive')).toBeVisible();
+  await expect(page.locator('#night-close')).toHaveCount(0);
+  await click(page, '#night-refresh');
+  await expect(page.locator('#night-body .night-work')).toBeVisible();
+});

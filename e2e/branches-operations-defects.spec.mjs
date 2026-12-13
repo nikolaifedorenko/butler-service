@@ -66,3 +66,13 @@ test('группа без настроенного канала объясняе
   await expect(panel(page)).toContainText('Нельзя отправить: Нет каналов');
   await expect(page.locator('[data-send-service]')).toHaveCount(0);
 });
+
+test('подтверждение для службы перечисляет оба канала и позволяет отменить отправку', async ({ page }) => {
+  await show(page, { groups: [{ ...group, channels: ['telegram', 'email'], chat_ids: [19], email_to: ['test@example.test'] }], counts });
+  const writes = [];
+  await page.route(path + 'dispatch', r => { writes.push(r.request()); return r.abort(); });
+  await click(page, '[data-send-service="52"]');
+  await expect(panel(page)).toContainText('Каналы: telegram, email');
+  await click(page, '#modal [data-no]');
+  expect(writes).toEqual([]);
+});

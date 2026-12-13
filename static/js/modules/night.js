@@ -37,8 +37,9 @@ let fetchGeneration = 0;
 /* dateRu() из app.js рассчитан на «YYYY-MM-DD»; для datetime берём только дату */
 const dRu = iso => dateRu(String(iso).slice(0, 10));
 
-const NIGHT_SECTION_BADGE = { free: 'muted', taken: 'warn', done: 'ok' };
-const NIGHT_ANSWER_BADGE = { ok: 'ok', bad: 'danger', '': 'muted' };
+// Свободные объекты и пункты без ответа используют общий нейтральный цвет.
+const NIGHT_SECTION_BADGE = { taken: 'warn', done: 'ok' };
+const NIGHT_ANSWER_BADGE = { ok: 'ok', bad: 'danger' };
 
 /* ─────────────────────────── раздел ─────────────────────────── */
 registerModule({ views: { night: loadNight } });
@@ -739,6 +740,8 @@ function defectRow(d, selected, again) {
     </div></label>`;
 }
 
+const channelNames = (channels, emptyText) => (channels || []).join(', ') || emptyText;
+
 function defectGroup(g, selectedIds, again) {
   const problems = (g.problems || []).join('; ');
   return html`<div class=${`panel defect-group${g.ready ? '' : ' not-ready'}`}>
@@ -860,7 +863,7 @@ async function nightDefectsModal(reportId) {
           const sid = Number(b.dataset.sendService);
           const g = groups.find(x => x.service_id === sid);
           confirmDialog(`Отправить службе «${g.service_name}»?`,
-            `Позиций: ${g.counts.sendable}. Каналы: ${(g.channels || []).join(', ') || '—'}.`,
+            `Позиций: ${g.counts.sendable}. Каналы: ${channelNames(g.channels, '—')}.`,
             () => send({ mode: 'all', service_ids: [sid] }, 'Отправлено службе'), 'Отправить', false);
         });
         const prev = $('#df-preview', m);
@@ -873,7 +876,7 @@ async function nightDefectsModal(reportId) {
               subtitle: `${(r.messages || []).length} получател(ям) · ${sel.size ? 'выбранное' : 'всё к отправке'}`,
               body: (r.messages || []).length ? html`${r.messages.map(msg => html`<div class="panel">
                   <h3 class="panel-title">⚖ ${msg.service_name}
-                    <span class="badge info">${(msg.channels || []).join(', ') || 'каналы не заполнены'}</span></h3>
+                    <span class="badge info">${channelNames(msg.channels, 'каналы не заполнены')}</span></h3>
                   ${msg.problems && msg.problems.length
                     ? html`<p class="hint" style="color:var(--danger);margin:0 0 8px">${msg.problems.join('; ')}</p>` : nothing}
                   <pre style="white-space:pre-wrap;font:inherit;margin:0">${msg.message}</pre></div>`)}`
