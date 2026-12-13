@@ -20,6 +20,7 @@ test('карточка гостя показывает годовщину тол
   await page.evaluate(() => window.navigate('guests'));
   const view = page.locator('#view-guests');
   await view.locator('#gl-q').fill(name);
+  await expect(view.locator('[data-gl-row]')).toHaveCount(3);
   await view.locator(`[data-gl-row="${guest}"]`).click();
   const drawer = page.locator('#drawer');
   await expect(drawer.getByText('Годовщина свадьбы · 8 декабря', { exact: true })).toBeVisible();
