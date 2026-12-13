@@ -277,3 +277,16 @@ test('обрыв потока истории показывает тип оши�
   await toast(page, 'NetworkError');
   await expect(page.locator('#cars-list')).toContainText(car.number);
 });
+
+test('ответ без списка стоянок не мешает повторной загрузке', async ({ page }) => {
+  await setup(page);
+  const url = '**/api/cars/locations';
+  const locations = [{ id: 301, name: 'У ворот', active: true }];
+  await page.route(url, r => r.fulfill({ json: { locations } }));
+  await page.route(url, r => r.fulfill({ json: {} }), { times: 1 });
+  const places = await page.evaluate(async () => {
+    const { ensureCarLocations } = await import('/static/js/modules/cars.js');
+    return [await ensureCarLocations(), await ensureCarLocations()];
+  });
+  expect(places).toEqual([[], locations]);
+});
