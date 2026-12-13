@@ -44,7 +44,7 @@ async function renderNightDictScreen(host, tab) {
   if (t === 'items' && zones.length) items = await loadItems(zones);
 
   const pickZone = (z, e) => {
-    if (e.target.closest('button')) return;      /* «Править»/«Отключить» — не выбор зоны */
+    if (e.target.closest('.row-actions button')) return;      /* «Править»/«Отключить» — не выбор зоны */
     nightState.dictZone = z.id;
     nightState.dictArea = null;
     if (nightState.dictTab === 'services') nightState.dictTab = 'areas';
@@ -85,7 +85,7 @@ async function renderNightDictScreen(host, tab) {
         <div class="panel-title">Зоны обхода</div>
         ${zones.length ? zones.map(z => html`
           <div class=${`dict-zone${z.id === nightState.dictZone && t !== 'services' ? ' active' : ''}`} data-dz=${z.id} @click=${e => pickZone(z, e)}>
-            <div class="dz-name">${z.name}${z.active ? nothing : html` <span class="badge muted">отключена</span>`}</div>
+            <button type="button" class="inline-action dz-name" aria-pressed=${z.id === nightState.dictZone && t !== 'services'}>${z.name}${z.active ? nothing : html` <span class="badge muted">отключена</span>`}</button>
             <div class="dz-meta">объектов: ${z.areas_total} · пунктов шаблона: ${z.items_total}</div>
             ${canEdit ? html`<div class="row-actions">
               <button class="btn btn-sm btn-ghost" data-zedit=${z.id} @click=${() => nightZoneEditModal(z, again)}>Править</button>

@@ -117,9 +117,9 @@ function mineBar(b, base, span, none) {
   const right = Math.min(100, (b.end_pos - base + 1) / span * 100);
   if (right <= 0 || left >= 100) return nothing;
   const tentative = b.status === 'tentative';
-  return html`<div class=${`sb-bar mm-bar${tentative ? ' tentative' : ''}${none ? ' mm-none' : ''}`} data-bar=${b.reservation_id}
+  return html`<button type="button" class=${`sb-bar mm-bar${tentative ? ' tentative' : ''}${none ? ' mm-none' : ''}`} data-bar=${b.reservation_id}
     style=${`left:${left}%;width:${right - left}%`} title=${(tentative ? 'Предварительная · ' : '') + (b.main_guest || 'бронь')}
-    @click=${() => openReservationCard(b.reservation_id, renderMine).catch(e => toast(e.message, 'err'))}>${staysGuestMarkView(b.special)}${b.main_guest || 'бронь'}${tentative ? ' · предв.' : ''}</div>`;
+    @click=${() => openReservationCard(b.reservation_id, renderMine).catch(e => toast(e.message, 'err'))}>${staysGuestMarkView(b.special)}${b.main_guest || 'бронь'}${tentative ? ' · предв.' : ''}</button>`;
 }
 
 /* полоса нагрузки: число гостей в день, цвет — один / несколько / выше лимита; «О» — отсутствие по Графику

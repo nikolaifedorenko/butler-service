@@ -26,6 +26,22 @@ export const boardState = { day: null, tab: 'arrivals' };   // месяц — о
 const fieldRow = (label, control) => html`<label class="field"><span>${label}</span>${control}</label>`;
 
 /* ─────────────── Шахматка батлеров ─────────────── */
+function butlerCellKey(event) {
+  const cell = event.currentTarget;
+  const row = cell.parentElement;
+  const column = `.bb-cell[data-day="${cell.dataset.day}"]`;
+  let next;
+  switch (event.key) {
+    case 'ArrowRight': next = cell.nextElementSibling; break;
+    case 'ArrowLeft': next = cell.previousElementSibling; break;
+    case 'ArrowUp': next = row.previousElementSibling.querySelector(column); break;
+    case 'ArrowDown': next = row.nextElementSibling?.querySelector(column); break;
+    default: return;
+  }
+  event.preventDefault();
+  if (next?.matches('.bb-cell')) next.focus();
+}
+
 export async function renderButlersBoard(body) {
   const { first, last } = staysMonthRange();
   const fresh = loadGenerationFor(body);    // запоздавший ответ не перерисовывает (stays.js)
@@ -38,18 +54,30 @@ export async function renderButlersBoard(body) {
       ${staysMonthNavView(body, rerender)}
       <span class="muted">лимит нагрузки — ${staysWeight(data.limit)}</span>
     </div>
-    <div class="sb-grid bb-grid" tabindex="0" style=${`--days:${data.days.length}`}>
+    <div class="sb-grid bb-grid" tabindex=${data.rows.length ? nothing : '0'} style=${`--days:${data.days.length}`}>
       <div class="bb-row sb-head"><div class="sb-unit">Батлер</div>${data.days.map(d => staysDayHeadView(d, today))}</div>
       ${data.rows.length ? data.rows.map(r => html`<div class="bb-row"><div class="sb-unit"><b>${r.name}</b>${r.escort ? nothing : html`<small>не в списке</small>`}</div>
-        ${r.cells.map(c => html`<div class="bb-cell duty-${c.duty}${c.warnings.length ? ' warn' : ''}" data-bb-emp=${r.employee_id}
+        ${r.cells.map(c => html`<button type="button" @keydown=${butlerCellKey} class="bb-cell duty-${c.duty}${c.warnings.length ? ' warn' : ''}" data-bb-emp=${r.employee_id}
           data-day=${c.day} data-warn=${c.warnings.join(' ')} title=${STAYS_DUTY[c.duty] + (c.code ? ' · ' + c.code : '')}
           @click=${() => openButlerDay(r, c, rerender)}>
-          <div>${c.units.map(u => u.label).join(', ') || (c.duty === 'shift' ? '—' : STAYS_DUTY[c.duty])}</div>
+          <span class="bb-context">${r.name} · ${dateRu(c.day)} · </span>
+          <span>${c.units.map(u => u.label).join(', ') || (c.duty === 'shift' ? '—' : STAYS_DUTY[c.duty])}</span>
           ${c.load ? html`<small>${staysWeight(c.load)}/${staysWeight(data.limit)}</small>` : nothing}
           ${c.warnings.length ? html`<small class="bb-w">${c.warnings.map(w => STAYS_WARN[w] || w).join(', ')}</small>` : nothing}
-        </div>`)}</div>`)
+        </button>`)}</div>`)
         : html`<div class="empty">Список «Сопровождают гостей» пуст — Настройки → Сопровождение</div>`}
     </div>`, mount(body));
+  // Одна остановка Tab даже при сотнях ячеек. Клик и стрелки меняют её одинаково.
+  const cells = $$('.bb-cell', body);
+  let selected = cells[0];
+  for (const cell of cells) {
+    cell.tabIndex = cell === selected ? 0 : -1;
+    cell.onfocus = () => {
+      selected.tabIndex = -1;
+      selected = cell;
+      selected.tabIndex = 0;
+    };
+  }
   staysFocusDay(body);
 }
 
@@ -148,10 +176,25 @@ function dayStatus(r) {
 /* почему сопровождение нужно / не нужно (§4.1): категория, узел, код, ◆, вручную */
 const dayReasons = r => (r.escort_reasons?.length ? html`<div class="muted" data-db-reasons>${r.escort_reasons.join(' · ')}</div>` : nothing);
 
+function dayRowKey(event) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    event.currentTarget.click();
+  }
+}
+
+function dayReservation(r, names, rerender, content) {
+  return html`<div class="db-row" data-db-row=${r.reservation_id}
+    role=${names ? 'button' : nothing} tabindex=${names ? '0' : nothing} @keydown=${names ? dayRowKey : nothing}
+    @click=${names ? () => openReservationCard(r.reservation_id, rerender) : nothing}>${content}</div>`;
+}
+
 /* OOO в «Требуют внимания»: начинается и/или заканчивается в этот день */
 function dayOoo(r, onClick) {
   const ev = r.events.map(e => (e === 'starts' ? 'начинается' : 'заканчивается')).join(' и ');
-  return html`<div class="db-row db-ooo" data-db-ooo=${r.id} @click=${onClick}>
+  return html`<div class="db-row db-ooo" data-db-ooo=${r.id}
+    role=${onClick === nothing ? nothing : 'button'} tabindex=${onClick === nothing ? nothing : '0'}
+    @keydown=${onClick === nothing ? nothing : dayRowKey} @click=${onClick}>
     <div class="db-time"><span class="badge danger">OOO</span></div><div class="db-unit"><b>${r.unit}</b></div>
     <div class="db-guests">${r.title || 'без причины'}</div>
     <div class="db-status">${ev} · ${dateRu(r.start)} ${r.start_half === 'AM' ? 'с утра' : 'с вечера'} – ${dateRu(r.end)} ${r.end_half === 'PM' ? 'до вечера' : 'до утра'}</div>
@@ -166,10 +209,10 @@ function dayRow(r, names, rerender) {
     : `${r.guests_count} гост.`;
   const det = r.details ? [...r.details.logistics.map(l => `${l.time} ${l.description}`), ...r.details.companions.map(c => c.description),
     ...r.details.allergies.map(a => 'аллергия: ' + a)].filter(Boolean).join(' · ') : '';
-  return html`<div class="db-row" data-db-row=${r.reservation_id} @click=${names ? () => openReservationCard(r.reservation_id, rerender) : nothing}>
+  return dayReservation(r, names, rerender, html`
     <div class="db-time">${r.time}</div><div class="db-unit"><b>${r.unit}</b>${r.overbooked ? html` <span class="badge danger">овербукинг</span>` : nothing}</div>
     <div class="db-guests">${guests}</div><div class="db-status">${names ? html`${dayStatus(r)}${dayReasons(r)}` : STAYS_STATUS[r.status] || r.status}</div>
-    <div class="db-det muted">${det}</div></div>`;
+    <div class="db-det muted">${det}</div>`);
 }
 
 export async function renderDayBoard(body) {
@@ -212,8 +255,7 @@ export async function renderDayBoard(body) {
       ${data[id].length}</button>`)}</div>
     <div class="db-list">${list.length ? list.map(r => dayRow(r, names, rerender)) : html`<div class="empty">Нет броней</div>`}</div>
     ${boardState.tab === 'arrivals' && data.no_show.length ? html`<h4>Не заехали</h4>${data.no_show.map(r =>
-      html`<div class="db-row" data-db-row=${r.reservation_id} @click=${names ? () => openReservationCard(r.reservation_id, rerender) : nothing}>
-        <div class="db-unit">${names ? r.number || '#' + r.reservation_id : 'бронь'}</div></div>`)}` : nothing}`, mount(body));
+      dayReservation(r, names, rerender, html`<div class="db-unit">${names ? r.number || '#' + r.reservation_id : 'бронь'}</div>`))}` : nothing}`, mount(body));
   // Когда поле очистили, сервер может вернуть ту же дату. Lit пропускает повторное значение.
   $('#db-date', body).value = data.date;
 }

@@ -19,7 +19,7 @@ import { guestPickDetails, guestPickName } from '../ui/guest_picker.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { STAYS_LINK, openGuestCard, openGuestForm } from './stays_forms.js';
 import { mountGuestFamily } from './stays_family_canvas.js';
-import { STAYS_SPECIAL_MARK, staysGuestMarkView } from './stays.js';
+import { STAYS_SPECIAL_MARK, staysGuestMarkView, staysSortHeader } from './stays.js';
 
 /* колонки: ключ сортировки сервера (null — без сортировки) — заголовок */
 const STAYS_GUEST_COLS = [['name', 'Гость'], ['special', 'VIP-код'], [null, 'Телефон'], ['last_stay', 'Последний заезд'],
@@ -153,11 +153,13 @@ const staysGuestRow = (r, edit) => html`<tr class="bk-row" data-gl-row=${r.id} t
 
 const staysGuestsTable = (rows, total, onMore) => {
   const edit = can('stays.edit');
-  const arrow = key => (staysGuests.sort === key ? (staysGuests.dir === 'asc' ? ' ↑' : ' ↓') : '');
   const cols = STAYS_GUEST_COLS.length + (edit ? 1 : 0);
   return html`<div class="muted" id="gl-total">Найдено гостей: ${total}${rows.length < total ? ` · показано ${rows.length}` : ''}</div>
-    <div class="sb-scroll"><table class="bk-table"><thead><tr>${edit ? html`<th></th>` : nothing}${STAYS_GUEST_COLS.map(([k, t]) => (k
-    ? html`<th data-gl-sort=${k} title="Сортировать" style="cursor:pointer">${t}${arrow(k)}</th>` : html`<th>${t}</th>`))}</tr></thead>
+    <div class="sb-scroll"><table class="bk-table"><thead><tr>${edit ? html`<th></th>` : nothing}${STAYS_GUEST_COLS.map(([k, t]) => {
+      if (!k) return html`<th>${t}</th>`;
+      const { direction, button } = staysSortHeader(staysGuests, k, t);
+      return html`<th data-gl-sort=${k} aria-sort=${direction} title="Сортировать" style="cursor:pointer">${button}</th>`;
+    })}</tr></thead>
     <tbody>${rows.length ? rows.map(r => staysGuestRow(r, edit)) : html`<tr><td colspan=${cols} class="empty">Гостей по фильтру нет</td></tr>`}</tbody></table></div>
     ${rows.length < total ? html`<button class="btn" id="gl-more" @click=${onMore}>Показать ещё ${Math.min(STAYS_GUEST_PAGE, total - rows.length)}</button>` : nothing}`;
 };

@@ -18,7 +18,7 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { fieldRow } from '../ui/form.js';
 import { formFootView, renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { staysFilterOpen } from './stays_filters.js';
-import { staysAddDays, staysFund, staysMonthNavView, staysMonthRange, staysToday } from './stays.js';
+import { staysAddDays, staysFund, staysMonthNavView, staysMonthRange, staysToday, staysSortHeader } from './stays.js';
 
 /* колонки: ключ сортировки сервера (null — без сортировки) — заголовок */
 const STAYS_BLOCK_COLS = [['title', 'Название'], ['start', 'С'], ['end', 'По'], ['nights', 'Ночей'],
@@ -144,11 +144,13 @@ export async function renderBlocksTab(body) {
     loadingMore = false;
     draw();
   };
-  const arrow = key => (b.sort === key ? (b.dir === 'asc' ? ' ↑' : ' ↓') : '');
   const result = () => (error ? html`<div class="panel"><p class="muted">${error}</p></div>`
     : html`<div class="muted" id="bl-total">Найдено блоков: ${total}${rows.length < total ? ` · показано ${rows.length}` : ''}</div>
-      <div class="sb-scroll"><table class="bk-table"><thead><tr>${STAYS_BLOCK_COLS.map(([k, t]) => (k
-        ? html`<th data-bl-sort=${k} title="Сортировать" style="cursor:pointer" @click=${() => sortBy(k)}>${t}${arrow(k)}</th>` : html`<th>${t}</th>`))}</tr></thead>
+      <div class="sb-scroll"><table class="bk-table"><thead><tr>${STAYS_BLOCK_COLS.map(([k, t]) => {
+        if (!k) return html`<th>${t}</th>`;
+        const { direction, button } = staysSortHeader(b, k, t);
+        return html`<th data-bl-sort=${k} aria-sort=${direction} title="Сортировать" style="cursor:pointer" @click=${() => sortBy(k)}>${button}</th>`;
+      })}</tr></thead>
       <tbody>${rows.length ? rows.map(r => staysBlockRow(r, () => openBlockCard(r.id, rerender).catch(err => toast(err.message, 'warn'))))
         : html`<tr><td colspan=${STAYS_BLOCK_COLS.length} class="empty">Блоков по фильтру нет</td></tr>`}</tbody></table></div>
       ${rows.length < total ? html`<button class="btn" id="bl-more" ?disabled=${loadingMore} @click=${more}>Показать ещё ${Math.min(STAYS_BLOCK_PAGE, total - rows.length)}</button>` : nothing}`);

@@ -67,6 +67,19 @@ test('быстрый поиск возвращается к результата
   await expect(page.locator('[data-sg-guest="718"]')).toBeVisible();
 });
 
+test('нераспределённая бронь в режиме занятости не предлагает открыть карточку', async ({ page }) => {
+  await page.route(board, async route => {
+    const data = await (await route.fetch()).json();
+    const bar = { reservation_id: 919, unit_id: null, start: '2026-12-04', end: '2026-12-08', overbooked: true };
+    await route.fulfill({ json: { ...data, visibility: 'occupancy', bars: [bar] } });
+  });
+  await start(page);
+  const row = page.locator('.sb-unassigned');
+  await expect(row).toContainText('овербукинг');
+  await expect(row).toHaveJSProperty('tabIndex', -1);
+  await expect(row.getByRole('button')).toHaveCount(0);
+});
+
 test('не распределённая бронь открывается, отказы редактора и профиля видны', async ({ page }) => {
   const booking = { id: 917, reservation_id: 917, number: 'A-917', unit_id: null, start: '2026-12-04', end: '2026-12-08' };
   await page.route(board, async r => {
@@ -79,7 +92,14 @@ test('не распределённая бронь открывается, от�
   await page.route(path + 'history', r => r.fulfill({ json: [] }));
   await page.route(path + 'edit-lease', r => r.request().method() === 'GET' ? r.fulfill({ json: { editor: null } }) : fail(r, 'Отказ редактора'));
   await start(page);
-  await click(page, '.sb-unassigned[data-bar="917"]');
+  const unassigned = page.locator('.sb-unassigned[data-bar="917"]');
+  const button = unassigned.getByRole('button', { name: /A-917/ });
+  await expect(button).toBeVisible();
+  await button.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Бронь A-917' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+  await unassigned.click();
   const family = '**/api/stays/guests/718/family';
   await page.route(family, r => r.fulfill({ json: { people: [{ id: 718, name: 'Волков' }], kin: [], links: [] } }));
   await page.route(family, r => r.fulfill({ json: {} }), { times: 1 });
