@@ -324,6 +324,7 @@ document.addEventListener('visibilitychange', () => {
 /* ───────────────────────────── вход ───────────────────────────── */
 
 let resetScreens;
+let loadTaskActions;
 
 function deactivateShell() {
   state.user = null;
@@ -451,7 +452,7 @@ async function enterApp(me, view = startView()) {
   if (taskId && (can('tasks.view') || can('tasks.assign'))) {
     const auth = authContextSnapshot();
     try {
-      const { requestTask } = await import('./modules/tasks.js');
+      const { requestTask } = await loadTaskActions();
       if (!authContextIsCurrent(auth)) return;
       if (requestTask(taskId)) { navigate('tasks'); return; }
     } catch (error) {
@@ -714,8 +715,9 @@ document.addEventListener('keydown', e => {
 
 /* Обработчики очистки разделов известны до подключения событий сессии.
    Повторный вход вызывает bootApp без повторной установки подписок. */
-export function startApp(reset) {
+export function startApp(reset, loadTasks) {
   resetScreens = reset;
+  loadTaskActions = loadTasks;
   subscribeAuthContext(event => { if (event.external && event.context) deactivateShell(); });
   subscribeSessionRejection(deactivateShell);
   setLoginHandler(showLogin);
