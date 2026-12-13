@@ -40,7 +40,7 @@ def test_bookings_writer_failure_rolls_back_pending_audit(db, actor, monkeypatch
 
     monkeypatch.setattr(booking_screen, "bookings_xlsx", fail)
     with pytest.raises(OSError, match="Ошибка записи XLSX"):
-        booking_screen.export(db, readers.bookings(db), actor, bookings.BookingQuery(FIRST, LAST))
+        booking_screen.export(readers.booking_export(db), actor, bookings.BookingQuery(FIRST, LAST))
     assert not db.in_transaction()
     assert _events(db, "export:bookings") == before
 
@@ -48,7 +48,7 @@ def test_bookings_writer_failure_rolls_back_pending_audit(db, actor, monkeypatch
 def test_anonymous_export_respects_outer_rollback(db, actor):
     before = _events(db, "export:anon")
     with pytest.raises(RuntimeError, match="Отменяем внешнюю операцию"), transaction(db):
-        data, name = export_screen.export(db, readers.export(db), actor, FIRST, LAST, "anon")
+        data, name = export_screen.export(readers.export(db), actor, FIRST, LAST, "anon")
         assert data.startswith(b"PK")
         assert name == "shakhmatka_anon_2042-04-01_2042-04-30.xlsx"
         assert _events(db, "export:anon") == before + 1
@@ -73,7 +73,7 @@ def test_pdf_conversion_between_transactions_audits_only_success(db, actor, monk
     monkeypatch.setattr(chessboard_export.chessboard, "to_pdf", convert)
 
     def build():
-        return chessboard_export.export_view(db, readers.views(db), actor, FIRST, LAST, BoardFilters(), "pdf")
+        return chessboard_export.export_view(readers.view_export(db), actor, FIRST, LAST, BoardFilters(), "pdf")
 
     if succeeds:
         assert build() == b"PDF"
