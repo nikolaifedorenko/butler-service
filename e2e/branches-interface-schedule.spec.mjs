@@ -103,7 +103,7 @@ test('диапазон не отправляется без вида отсут�
   await page.route('**/api/shift-types/tabel-codes', r => r.fulfill({ json: {} }));
   await page.evaluate(async () => {
     const { openRangeModal } = await import('/static/js/modules/timesheet_layers.js');
-    openRangeModal();
+    openRangeModal('tabel', (await import('/static/js/modules/tabel.js')).loadTabel);
   });
   await expect(page.locator('#rg-code')).toContainText('нет кодов отсутствий');
   await page.locator('#rg-emps input').first().check();
@@ -113,7 +113,7 @@ test('диапазон не отправляется без вида отсут�
   await page.evaluate(async () => {
     const { openRangeModal } = await import('/static/js/modules/timesheet_layers.js');
     window.state.shiftTypes = window.state.shiftTypes.filter(x => x.kind !== 'absence');
-    openRangeModal('schedule');
+    openRangeModal('schedule', (await import('/static/js/modules/timesheet_layers.js')).loadSchedule);
   });
   await expect(page.locator('#modal')).toContainText('нет вида в словаре смен');
   await page.locator('#rg-emps input').first().check();
@@ -125,7 +125,7 @@ test('диапазон отсутствия в Табеле проверяет �
   await page.route('**/api/shift-types/tabel-codes', r => r.fulfill({ json: { codes: [{ code: 'ОТ', carries_hours: false }] } }));
   await open(page, 'timesheet');
   await expect(page.locator('#tb-body table')).toBeVisible();
-  await page.evaluate(async () => (await import('/static/js/modules/timesheet_layers.js')).openRangeModal());
+  await page.getByRole('button', { name: 'Назначить отсутствие', exact: true }).click();
   await page.locator('#rg-emps input').first().check();
   await input(page, 'rg-from', '2026-11-11');
   await input(page, 'rg-to', '2026-11-01');
@@ -177,7 +177,7 @@ test('пустые ответы справочников не ломают ле�
   await page.route('**/api/shift-types', r => r.fulfill({ json: [] }));
   await page.evaluate(async () => {
     await (await import('/static/js/app.js')).loadDirectory();
-    (await import('/static/js/modules/timesheet_layers.js')).openRangeModal('tabel');
+    (await import('/static/js/modules/timesheet_layers.js')).openRangeModal('tabel', (await import('/static/js/modules/tabel.js')).loadTabel);
   });
   await expect(page.locator('#rg-emps')).toBeVisible();
   await expect(page.locator('#rg-emps input')).toHaveCount(0);
