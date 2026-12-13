@@ -330,6 +330,7 @@ function deactivateShell() {
   closeModal();
   closeDrawer();
   closePalette();
+  $('#toast-host').replaceChildren();
   applyMe({});
   for (const id of ['#user-name', '#user-avatar', '#user-role']) $(id).textContent = '';
   resetUserViewState();
