@@ -7,7 +7,7 @@
    Модуль на lit-html: вся разметка — шаблоны, вставки экранируются сами (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
 import { poll, registerModule } from '../app.js';
-import { $, api, durationRu } from '../core.js';
+import { $, api, authContextIsCurrent, authContextSnapshot, durationRu, loadGeneration, state } from '../core.js';
 import { html, mount, render } from '../ui/html.js';
 import { loadPunchJournal } from './punches_journal.js';
 import { contactsView } from './timesheet_common.js';
@@ -17,21 +17,34 @@ registerModule({ views: { marks: loadMarks } });
 /* то, что показывает доска: последний ответ сервера либо текст ошибки */
 const board = { nowHm: '—', data: null, error: '' };
 
+// Обновление доски не должно отменять начальную загрузку журнала.
+// При повторном открытии раздела устаревают обе операции.
+function startRead(key) {
+  const auth = authContextSnapshot();
+  const fresh = loadGeneration(key);
+  return () => fresh() && state.view === 'marks' && authContextIsCurrent(auth);
+}
+
 async function loadMarks() {
+  const current = startRead('marks-view');
   board.data = null; board.error = '';
   draw();
   await fetchMarks();
+  if (!current()) return;
   poll('marks', () => fetchMarks(true));
   await loadPunchJournal();          // журнал отметок для менеджера — не опрашивается
 }
 
 export async function fetchMarks(silent) {
+  const current = startRead('marks-board');
   let d;
   try { d = await api('/api/presence/board', { silent: !!silent }); } catch (e) {
+    if (!current()) return;
     board.error = String(e.message || e);
     draw();
     return;
   }
+  if (!current()) return;
   board.error = '';
   board.data = d;
   board.nowHm = d.now.slice(11, 16);
