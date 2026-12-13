@@ -55,6 +55,18 @@ _STATIC_IMPORT = re.compile(
 )
 
 
+def test_browser_imports_include_side_effects_and_reexports():
+    source = """
+import './side.js';
+import {
+  start, end,
+} from '../../core.js';
+export { screen } from './registry.js';
+const load = () => import('./lazy.js');
+"""
+    assert _STATIC_IMPORT.findall(source) == ["./side.js", "../../core.js", "./registry.js"]
+
+
 def _js_graph() -> dict[str, set[str]]:
     graph = {}
     for path in JS.rglob("*.js"):
