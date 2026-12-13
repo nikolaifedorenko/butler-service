@@ -12,10 +12,11 @@ from sqlalchemy import (
     Text,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, object_session, relationship
 
 from app.core.db import Base, Json
 from app.core.time import Moment, now
+from app.modules.people.application import Employee
 
 
 class CarLocation(Base):
@@ -74,6 +75,14 @@ class Car(Base):
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
 
+    @property
+    def assigned_name(self) -> str:
+        """Одна карточка. Для парка имя уже выбрано общим запросом."""
+        if not self.assigned_to:
+            return ""
+        session = object_session(self)
+        employee = session.get(Employee, self.assigned_to) if session is not None else None
+        return employee.display_name if employee else ""
 
 
 class CarHistory(Base):
