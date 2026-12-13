@@ -11,14 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.core.errors import NotFound
-from app.modules.guests.application import guests
-from app.modules.guests.application.catalog import Guest
-from app.modules.stays.application import history, mine, reservations
-from app.modules.stays.application.guest_access import my_reservations, own_guest
+from app.modules.stays.application import history
+from app.modules.stays.application.guest_access import my_reservations
 from app.modules.stays.application.visibility import Level, required_level
 from app.modules.stays.ports.duty import DutyPort
 
-from . import views
+from . import guest_screen, views
 
 
 def units_board(db: Session, principal: Principal, first: dt.date, last: dt.date, f: views.BoardFilters) -> dict:
@@ -53,15 +51,11 @@ def reservation_history(db: Session, principal: Principal, rid: int) -> list[dic
     return history.reservation_history(db, rid, _level_for_reservation(db, principal, rid, mine_ids))
 
 
-def guest_card(db: Session, principal: Principal, gid: int) -> dict:
+def guest_card(reader: guest_screen.Guests, principal: Principal, gid: int) -> dict:
     """Карточка гостя целиком (с историей проживаний): ``stays.guests`` — любого, ``stays.mine`` — своего."""
-    g = db.get(Guest, gid)
-    if g is None:
-        raise NotFound("Гость не найден")
-    own_guest(db, principal, gid, "stays.guests")
+    g = guest_screen.guest(reader, gid)
+    reader.check_guest(principal, gid)
     editable = "stays.edit" in principal.gate_permissions or (
         "stays.mine_guest_edit" in principal.gate_permissions and principal.employee is not None
-        and mine.owns_guest(db, principal.employee.id, gid))
-    return {**guests.guest_dict(g, with_revision=True), **reservations.guest_profile_extra(db, g),
-            "links": guests.links_of(db, gid),
-            "stays": history.guest_stays(db, gid), "editable": editable}
+        and reader.owns(principal.employee.id, gid))
+    return {**g.card(), "stays": reader.history(gid), "editable": editable}

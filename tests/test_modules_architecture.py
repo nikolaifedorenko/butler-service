@@ -455,7 +455,7 @@ _STORAGE_IMPORTS = {
         "access": "auth rights",
         "board": (
             "board_screen booking_screen bookings chessboard_export export export_screen "
-            "guest_screen mine_screen view_screen views"
+            "view_screen views"
         ),
         "cars": "cars",
         "docs": "doc_templates statements",

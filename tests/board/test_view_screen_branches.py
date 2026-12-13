@@ -9,6 +9,7 @@ from app.core.auth import Principal
 from app.core.errors import NotFound
 from app.core.identity import User
 from app.modules.board.application import view_screen
+from app.modules.board.interface import readers
 
 
 @pytest.fixture()
@@ -25,4 +26,4 @@ def test_reservation_card_unknown_is_not_found(db, admin):
 
 def test_guest_card_unknown_is_not_found(db, admin):
     with pytest.raises(NotFound, match="Гость не найден"):
-        view_screen.guest_card(db, admin, 10**9)
+        view_screen.guest_card(readers.guests(db), admin, 10**9)

@@ -20,6 +20,7 @@ from app.modules.stays.application.duty import timesheet_duty
 from app.modules.stays.application.view_filters import fund_filter_dims
 
 from ..application import chessboard_export, view_screen, views
+from . import readers
 from .schemas import GuestFullCardOut, ReservationCardOut, ReservationHistoryOut, UnitsBoardOut
 
 router = APIRouter(prefix="/api/stays", tags=["stays"])
@@ -88,4 +89,4 @@ def reservation_history(rid: int, principal: Principal = Depends(require_perm("s
 def guest_card(gid: int, principal: Principal = Depends(require_perm("stays.guests", "stays.mine", "stays.mine_guest_edit")),
                db: Session = Depends(get_db)):
     """Карточка гостя целиком (с историей проживаний): stays.guests — любого, stays.mine — своего."""
-    return view_screen.guest_card(db, principal, gid)
+    return view_screen.guest_card(readers.guests(db), principal, gid)
