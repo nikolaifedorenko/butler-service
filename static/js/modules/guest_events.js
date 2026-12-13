@@ -32,7 +32,7 @@ const iso = date => date.toISOString().slice(0, 10);
 const firstOfMonth = date => date.slice(0, 7) + '-01';
 const dayNumber = date => Number(date.slice(8, 10));
 const weekday = date => (dateValue(date).getUTCDay() + 6) % 7;
-const eventCount = count => count + ' ' + ({ one: 'событие', few: 'события', many: 'событий' }[plurals.select(count)] || 'события');
+const eventCount = count => count + ' ' + ({ one: 'событие', many: 'событий' }[plurals.select(count)] || 'события');
 const emptyFilters = () => ({ kind: '', confirmed: false, vip: [], special: false });
 const denied = () => dataState('error', 'Календарь событий недоступен.');
 const isDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -184,7 +184,6 @@ function loadGuestEvents() {
 
   function focusSelectedDay() {
     const button = dayButton();
-    if (!button) return;
     button.focus();
     const tabbar = $('#tabbar');
     if (tabbar?.getClientRects().length
