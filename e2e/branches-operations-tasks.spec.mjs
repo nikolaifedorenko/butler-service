@@ -267,3 +267,32 @@ test.describe('Источник задачи исчезает во время з
     });
   }
 });
+
+test('запрос отправки формы во время загрузки исполнителей не изменяет задачу', async ({ page }) => {
+  await setup(page);
+  await open(page);
+  const updates = [];
+  await page.route(detail, r => { updates.push(r.request().method()); return fail(r); });
+  await held(page, people, () => button(page, 'Переназначить').click(), async () => {
+    await expect(page.locator('[data-task-assignee]')).toBeDisabled();
+    await page.locator('.task-reassign').evaluate(form => form.requestSubmit());
+  }, r => r.fulfill({ json: [author] }));
+  await expect(page.locator('[data-task-assignee]')).toBeEnabled();
+  expect(updates).toEqual([]);
+});
+
+test('после отзыва права назначения фокус из формы возвращается на заголовок личных задач', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await page.locator('[data-new-task]').click();
+  await expect(page.locator('#task-create-form')).toBeVisible();
+  const session = await (await page.request.get('/api/auth/me')).json();
+  session.permissions = session.permissions.filter(p => p !== 'tasks.assign');
+  await page.route('**/api/auth/me', r => r.fulfill({ json: session }), { times: 1 });
+  await page.evaluate(async () => { await (await import('/static/js/app.js')).loadPerms(); });
+  await go(page);
+  await expect(page.locator('#tasks-heading')).toHaveText('Мои задачи');
+  await expect(page.locator('[data-new-task]')).toHaveCount(0);
+  await close(page);
+  await expect(page.locator('#tasks-heading')).toBeFocused();
+});
