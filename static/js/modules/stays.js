@@ -269,10 +269,10 @@ export async function loadStays() {
 export function staysTabAllowed([id]) {
   return (id !== 'butlers' && id !== 'bookings') || can('stays.view');
 }
-/* вкладка → функция отрисовки */
+/* Значение из STAYS_TABS. Вкладка units уже отрисована отдельно в loadStays. */
 function staysTabRender(tab) {
-  return { units: renderUnitsBoard, butlers: renderButlersBoard, day: renderDayBoard,
-    occupancy: renderOccupancyGrid, bookings: renderBookings, blocks: renderBlocksTab, ooo: renderOooTab }[tab] || renderUnitsBoard;
+  return { butlers: renderButlersBoard, day: renderDayBoard,
+    occupancy: renderOccupancyGrid, bookings: renderBookings, blocks: renderBlocksTab, ooo: renderOooTab }[tab];
 }
 
 function guestFindView() {
@@ -302,7 +302,7 @@ function openGuestLookup(full) {
     onMount(dialog) {
       const input = $('#sg-q', dialog);
       const results = $('[data-sg-res]', dialog);
-      let generation = 0, timer, opening = false;
+      let generation = 0, timer;
       const current = request => request === generation && input.isConnected && sameBoard();
       const prompt = html`<p class="muted">Введите хотя бы два символа.</p>`;
 
@@ -329,18 +329,16 @@ function openGuestLookup(full) {
         clearTimeout(timer);
         const request = ++generation;
         const needle = input.value.trim();
-        opening = false;
         if (needle.length < 2) { render(prompt, results); return; }
         render(dataState('loading', 'Ищем гостя…'), results);
         if (immediate) read(needle, request);
         else timer = setTimeout(() => read(needle, request), 300);
       }
       async function openResult(id) {
-        if (opening) return;
-        opening = true;
         let cardOpened = false;
         const request = generation;
         input.focus();
+        // Кнопки выбора удаляются до первого await, новый поиск меняет generation.
         render(dataState('loading', 'Открываем карточку гостя…'), results);
         try {
           const drawer = await openGuestCard(Number(id), () => loadStays(), {
@@ -354,8 +352,6 @@ function openGuestLookup(full) {
         } catch {
           if (current(request)) render(dataState('error', 'Карточка гостя не открылась.',
             html`<button type="button" class="btn btn-sm" @click=${retry}>Вернуться к результатам</button>`), results);
-        } finally {
-          if (current(request)) opening = false;
         }
       }
       input.oninput = () => schedule();
