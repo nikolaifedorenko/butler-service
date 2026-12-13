@@ -710,7 +710,7 @@ async function nightArchiveModal() {
 function exportNight(fmt) {
   const id = nightState.reportId || nightState.today?.report?.id;
   if (!id) return toast('Нет отчёта для выгрузки', 'warn');
-  downloadBlob(`/api/night/reports/${id}/export.${fmt}`, `night-${fmt}.docx`);
+  downloadBlob(`/api/night/reports/${id}/export.${fmt}`, `night-${id}.${fmt}`);
 }
 
 /* ══════════════════════════════════════════════════════════════════
