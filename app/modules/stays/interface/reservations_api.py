@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
-from app.core.schemas import Ok
+from app.core.schemas import ErrorOut, Ok
 
 from ..adapters.duty_timesheet import TimesheetDuty
 from ..adapters.edit_lease import SqlEditLeaseStore
@@ -55,12 +55,30 @@ def reservation_editor(rid: int, principal: Principal = Depends(EDIT_OR_MINE), d
     return reservation_edit.editor(db, principal, rid, leases=SqlEditLeaseStore(db))
 
 
-@router.post("/reservations/{rid}/edit-lease", response_model=EditLeaseGrantedOut)
+_EDIT_CONFLICT = {
+    "description": "Бронь уже редактируют или срок редактирования истёк",
+    "content": {"application/json": {"schema": {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {"detail": {
+            "type": "object",
+            "required": ["message", "edit_lease", "editor"],
+            "properties": {
+                "message": {"type": "string"},
+                "edit_lease": {"type": "boolean", "const": True},
+                "editor": {"type": ["string", "null"], "description": "Имя редактора или null после истечения срока"},
+            },
+        }},
+    }}},
+}
+
+
+@router.post("/reservations/{rid}/edit-lease", response_model=EditLeaseGrantedOut, responses={409: _EDIT_CONFLICT})
 def start_edit(rid: int, principal: Principal = Depends(EDIT_OR_MINE), db: Session = Depends(get_db)):
     return reservation_edit.start_edit(db, principal, rid, leases=SqlEditLeaseStore(db))
 
 
-@router.put("/reservations/{rid}/edit-lease", response_model=Ok)
+@router.put("/reservations/{rid}/edit-lease", response_model=Ok, responses={409: _EDIT_CONFLICT})
 def renew_edit(rid: int, payload: EditLeaseIn, principal: Principal = Depends(EDIT_OR_MINE),
                db: Session = Depends(get_db)):
     reservation_edit.renew_edit(db, principal, rid, payload.token, leases=SqlEditLeaseStore(db))
@@ -109,6 +127,9 @@ def leave_group(payload: LeaveIn, preview_flag: bool = PREVIEW, principal: Princ
                                         groups=SqlGroupStore(db), preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
-@router.post("/groups", response_model=StayGroupOut)
+@router.post("/groups", response_model=StayGroupOut, responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет права на правку шахматки или не пройдена проверка CSRF"},
+})
 def create_group(payload: GroupIn, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
     return reservation_edit.create_group(db, principal, payload, groups=SqlGroupStore(db))

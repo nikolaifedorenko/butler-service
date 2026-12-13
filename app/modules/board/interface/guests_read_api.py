@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut
 from app.modules.guests.application.guest_schemas import GuestCardOut, GuestPrefOut  # noqa: F401
 from app.modules.stays.application import guests_list
 
@@ -53,7 +54,11 @@ def get_guest(gid: int, principal: Principal = Depends(require_perm("stays.guest
     return guest_screen.get_card(db, principal, gid)
 
 
-@router.get("/guests/{gid}/stays", response_model=list[GuestStayOut])
+@router.get("/guests/{gid}/stays", response_model=list[GuestStayOut], responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет полного доступа к профилям гостей"},
+    404: {"model": ErrorOut, "description": "Гость не найден"},
+})
 def guest_stays(gid: int, principal: Principal = Depends(require_perm("stays.guests")),
                 db: Session = Depends(get_db)):
     """История проживаний гостя: все брони, где он жил, с объектами по фонду дня и батлерами."""

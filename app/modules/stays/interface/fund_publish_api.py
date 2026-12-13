@@ -16,6 +16,7 @@ from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.errors import Validation
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut
 from app.core.uploads import read_upload
 from app.modules.fund.application import fund_xlsx
 from app.modules.fund.application.fund_forms import InProductionIn, PublishIn
@@ -51,7 +52,23 @@ def publish_draft(payload: PublishIn, preview_flag: bool = PREVIEW, principal: P
 # ── файл фонда (§9) ──────────────────────────────────────────────────────────
 
 
-@router.post("/fund/reset", response_model=ResetPreviewOut | ResetOut)
+@router.post("/fund/reset", response_model=ResetPreviewOut | ResetOut, responses={
+    409: {"model": ErrorOut, "description": "Замена недоступна или данные изменились после предпросмотра"},
+    413: {"model": ErrorOut, "description": "Размер файла превышает допустимый"},
+    422: {
+        "description": "Некорректные поля запроса или ошибки файла фонда",
+        "content": {"application/json": {"schema": {"anyOf": [
+            {"$ref": "#/components/schemas/ValidationErrorOut"},
+            {"type": "object", "required": ["errors"], "properties": {"errors": {"type": "array", "items": {
+                "type": "object", "required": ["sheet", "row", "message"],
+                "properties": {
+                    "sheet": {"type": "string"}, "message": {"type": "string"},
+                    "row": {"type": "integer", "description": "Номер строки или 0 для ошибки листа или файла целиком"},
+                },
+            }}}},
+        ]}}},
+    },
+})
 def reset_fund(file: UploadFile = File(...), confirm: str = Form(""), fingerprint: str = Form(""),
                preview_flag: bool = PREVIEW, principal: Principal = Depends(RESET),
                db: Session = Depends(get_db)):

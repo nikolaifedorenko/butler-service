@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
-from app.core.schemas import Ok
+from app.core.schemas import ErrorOut, Ok, ValidationErrorOut
 
 from ..adapters.duty_timesheet import TimesheetDuty
 from ..application import coverage_edit
@@ -52,7 +52,11 @@ def set_days(payload: DaysIn, preview_flag: bool = PREVIEW, principal: Principal
     return coverage_edit.set_days(db, principal, payload, preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
-@router.delete("/{line_id}", response_model=PreviewedOut[Ok])
+@router.delete("/{line_id}", response_model=PreviewedOut[Ok], responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет права на назначение батлеров или не пройдена проверка CSRF"},
+    422: {"model": ValidationErrorOut, "description": "Строка покрытия не найдена или неверны параметры запроса"},
+})
 def remove_line(line_id: int, preview_flag: bool = PREVIEW, principal: Principal = Depends(ASSIGN),
                 db: Session = Depends(get_db)):
     return coverage_edit.remove_line(db, principal, line_id, preview_only=preview_flag, duty=TimesheetDuty(db))
@@ -64,7 +68,11 @@ def get_candidates(day: dt.date, reservation_id: int | None = None, group_id: in
     return coverage_edit.candidates(db, day, reservation_id, group_id, guest_ids, TimesheetDuty(db))
 
 
-@router.get("/replacements", response_model=list[ReplacementRowOut])
+@router.get("/replacements", response_model=list[ReplacementRowOut], responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет доступа к просмотру подмен"},
+    422: {"model": ValidationErrorOut, "description": "Неверно указан период подмен"},
+})
 def get_replacements(first: dt.date, last: dt.date, principal: Principal = Depends(READ_BOARD),
                      db: Session = Depends(get_db)):
     return coverage_edit.replacements(db, first, last, TimesheetDuty(db))
