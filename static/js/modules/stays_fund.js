@@ -13,7 +13,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { can, registerModule } from '../app.js';
+import { can } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   $, $$, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading,
   openModal, requireAuthOwnership, subscribeAuthContext, subscribeSessionRejection, toast,

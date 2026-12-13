@@ -12,7 +12,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { can, registerModule } from '../app.js';
+import { can } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, $$, api, closeDrawer, closeModal, dateRu, loadGenerationFor, openModal, state, toast } from '../core.js';
 import { registerPaletteProvider } from '../registry.js';
 import { guestPickDetails, guestPickName } from '../ui/guest_picker.js';

@@ -1,4 +1,5 @@
-import { navigate, registerModule } from '../app.js';
+import { navigate } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, closeDrawer, closeModal, loadGenerationFor, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render, svg } from '../ui/html.js';
 import { openGuestCard } from './stays_forms.js';

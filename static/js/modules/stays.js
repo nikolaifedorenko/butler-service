@@ -8,7 +8,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { can, navigate, registerModule } from '../app.js';
+import { can, navigate } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, dateRu, downloadBlob, loadGenerationFor, MONTHS,
   openModal, state, textOn, toast,
