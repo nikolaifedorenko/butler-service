@@ -10,12 +10,10 @@
 
 import { state, toast } from '../core.js';
 import { html, liveHidden, nothing } from '../ui/html.js';
-import { invalidateStaysFund, staysEmptyFilters, staysState } from './stays.js';
-import { mineState } from './stays_mine.js';
-import { boardState } from './stays_board.js';
-import { staysBook, staysBookEmpty } from './stays_bookings.js';
-import { staysBlock, staysBlockEmpty } from './stays_blocks.js';
-import { staysOoo, staysOooEmpty } from './stays_ooo.js';
+import {
+  invalidateStaysFund, staysEmptyFilters, staysState, mineState, boardState, staysBook, staysBookEmpty, staysBlock,
+  staysBlockEmpty, staysOoo, staysOooEmpty,
+} from './stays_state.js';
 
 const STAYS_FILTERS_KEY = 'stays.filters';   // + '.<id пользователя>': на общем устройстве наборы не смешиваются
 export const STAYS_SORTS = [['tree', 'по дереву'], ['label', 'по номеру'], ['category', 'по категории'],
@@ -252,7 +250,6 @@ export function filterPanelTemplate(fund, filters, onChange, { people = true, on
     </div>
   </div>`;
 }
-
 
 /* ─────────────── Сортировка строк шахматки объектов (§7) ─────────────── */
 /* Номер и категория — по значению на первый день месяца (label / category_id строки).

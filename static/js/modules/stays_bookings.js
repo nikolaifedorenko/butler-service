@@ -12,11 +12,13 @@ import { can } from '../app.js';
 import { api, dateRu, downloadBlob, loadGenerationFor, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import {
-  staysCodeTagView, staysFilterView, staysGuestMarkView, staysMonthNavView, openReservationCard, staysFund,
-  staysFundParams, staysMonthRange, staysPeopleParams, staysSortHeader, staysState,
+  staysCodeTagView, staysFilterView, staysGuestMarkView, staysMonthNavView, openReservationCard, staysSortHeader,
 } from './stays.js';
 import { staysAddDays, staysColor } from './stays_values.js';
+import { staysFund, staysFundParams, staysMonthRange, staysPeopleParams, staysState, staysBook } from './stays_state.js';
 import { staysFilterOpen } from './stays_filters.js';
+
+export { staysBook, staysBookEmpty } from './stays_state.js';
 
 const STAYS_BOOK_MODES = [['stay', 'проживает в период'], ['check_in', 'заезд в период'],
   ['check_out', 'выезд в период'], ['created', 'создана в период']];
@@ -27,12 +29,6 @@ const STAYS_BOOK_COLS = [['number', '№ брони'], ['guest', 'Гость'], 
   ['nights', 'Ночей'], ['category', 'Категория'], ['unit', 'Объект'], ['status', 'Статус'], ['created_at', 'Создана']];
 const STAYS_BOOK_MAX_DAYS = 366;
 const STAYS_BOOK_PAGE = 200;
-
-export function staysBookEmpty() {
-  return { custom: false, first: '', last: '', mode: 'stay', statuses: [], label_ids: [],
-    unassigned: false, with_warnings: false, sort: 'check_in', dir: 'asc' };
-}
-export const staysBook = staysBookEmpty();
 
 /* период запроса: свой диапазон или общий месяц */
 function staysBookRange() {

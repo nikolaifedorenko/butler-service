@@ -15,13 +15,15 @@ import { STAYS_STATUS, staysAddDays, staysToday, staysWeight } from './stays_val
 import { openOooForm } from './stays_ooo.js';
 import {
   staysCodeTagView, staysDayHeadView, staysFilterView, staysGuestMarkView, loadStays, staysMonthNavView,
-  openReservationCard, staysFocusDay, staysFund, staysFundParams, staysMonthRange, staysPeopleParams, staysState,
+  openReservationCard, staysFocusDay,
 } from './stays.js';
+import { staysFund, staysFundParams, staysMonthRange, staysPeopleParams, staysState, boardState } from './stays_state.js';
+
+export { boardState } from './stays_state.js';
 
 const STAYS_DUTY = { shift: 'на смене', off: 'выходной', absent: 'отсутствие' };
 const STAYS_WARN = { off_shift: 'вне смены', overload: 'перегруз', need_replacement: 'нужна подмена',
   hole: 'гости без батлера', double_cover: 'два батлера у гостя' };
-export const boardState = { day: null, tab: 'arrivals' };   // месяц — общий state; фильтры — staysState.filters
 
 /* подпись поля в окнах: подпись над элементом управления */
 const fieldRow = (label, control) => html`<label class="field"><span>${label}</span>${control}</label>`;

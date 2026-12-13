@@ -23,7 +23,7 @@ import {
   STAYS_ESCORT_MODE, STAYS_SPECIAL_MARK, staysAddDays, staysToday, staysWeight, STAYS_ROLE, guestPreferenceLabel,
   STAYS_STATUS, STAYS_COMPANION, STAYS_LINK, STAYS_GENDER,
 } from './stays_values.js';
-import { staysFund } from './stays.js';
+import { staysFund } from './stays_state.js';
 
 export { STAYS_COMPANION, STAYS_GENDER, STAYS_LINK, STAYS_ROLE, STAYS_STATUS, guestPreferenceLabel } from './stays_values.js';
 

@@ -18,14 +18,16 @@ import {
 } from './stays_values.js';
 import { openGuestCard, openGuestForm } from './stays_forms.js';
 import {
-  openOwnReservationCard, openReservationCard, staysCodeTagView, staysDayHeadView, staysFocusDay, staysFund,
-  staysGuestMarkView, staysMonthNavView, staysMonthRange,
+  openOwnReservationCard, openReservationCard, staysCodeTagView, staysDayHeadView, staysFocusDay, staysGuestMarkView,
+  staysMonthNavView,
 } from './stays.js';
+import { staysFund, staysMonthRange, mineState } from './stays_state.js';
+
+export { mineState } from './stays_state.js';
 
 const MINE_TABS = [['today', 'Сегодня'], ['month', 'Мой месяц'], ['guests', 'Все мои гости']];
 const MINE_LEVEL = { one: 'один гость', many: 'несколько гостей', over: 'выше лимита' };
 const MINE_PAGE = 50;
-export const mineState = { tab: 'today', q: '' };
 
 const mineDdmm = iso => dateRu(iso).slice(0, 5);
 const mineCanGuestEdit = () => can('stays.edit') || can('stays.mine_guest_edit');

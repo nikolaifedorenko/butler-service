@@ -14,16 +14,16 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, selectField, textInput } from '../ui/form.js';
 import { formFootView, previewThenSave, renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { staysPeriodBarView, staysPeriodRange, staysSearchView } from './stays_blocks.js';
-import { staysFilterView, staysFund, staysFundParams, staysSortHeader } from './stays.js';
+import { staysFilterView, staysSortHeader } from './stays.js';
+import { staysFund, staysFundParams, staysOoo } from './stays_state.js';
 import { staysToday } from './stays_values.js';
+
+export { staysOoo, staysOooEmpty } from './stays_state.js';
 
 /* колонки: ключ сортировки сервера — заголовок */
 const STAYS_OOO_COLS = [['unit', 'Объект'], ['category', 'Категория'], ['start', 'С'], ['end', 'По'],
   ['reason', 'Причина'], ['author', 'Поставил'], ['created_at', 'Создано']];
 const STAYS_OOO_PAGE = 200;
-
-export function staysOooEmpty() { return { mode: 'month', first: '', last: '', q: '', sort: 'start', dir: 'asc' }; }
-export const staysOoo = staysOooEmpty();
 
 function staysOooParams() {
   const o = staysOoo;
