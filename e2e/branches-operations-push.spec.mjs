@@ -137,3 +137,48 @@ for (const [label, options, click] of [
     expect(calls).toEqual([]);
   });
 }
+
+test('отсутствие поддержки Push API блокирует подключение до обращения к серверу', async ({ page }) => {
+  await login(page, 'ivanov');
+  await page.evaluate(async () => {
+    delete window.PushManager;
+    const { mountTaskPush } = await import('/static/js/modules/task_push.js');
+    const host = document.createElement('div');
+    host.id = 'push-test';
+    document.querySelector('#view-today').prepend(host);
+    mountTaskPush(host);
+  });
+  await message(page, 'недоступны');
+  await expect(enable(page)).toBeDisabled();
+});
+
+for (const [label, mode] of [['получении настроек', 'config'], ['подключении', 'enable'], ['отключении', 'disable']]) {
+  test('потеря сессии при ' + label + ' не меняет состояние новой сессии', async ({ page }) => {
+    let count = 0;
+    const gate = Promise.withResolvers();
+    const url = mode === 'config' ? configURL : subscriptionURL;
+    if (mode === 'config') {
+      await login(page, 'ivanov');
+      await page.route(url, async r => { count++; await gate.promise; await r.fulfill({ status: 503 }); });
+    } else {
+      await mount(page, { bound: mode === 'disable' ? 'active' : 'pending' });
+      await message(page, mode === 'disable' ? 'включены' : 'заново');
+      await page.route(url, async r => { count++; await gate.promise; await r.fulfill({ status: 503 }); });
+    }
+    const start = mode === 'config' ? () => page.evaluate(async () => {
+      const { mountTaskPush } = await import('/static/js/modules/task_push.js');
+      const host = document.createElement('div');
+      document.querySelector('#view-today').prepend(host);
+      mountTaskPush(host);
+    }) : () => (mode === 'disable' ? disable(page) : enable(page)).click();
+    const [req] = await Promise.all([page.waitForRequest(url), start()]);
+    try {
+      if (mode === 'disable') await disable(page).press('Enter');
+      await page.locator('#logout-btn').click();
+      await expect(page.locator('#login-screen')).toBeVisible();
+    } finally { gate.resolve(); }
+    await (await req.response()).finished();
+    expect(count).toBe(1);
+    await expect(page.locator('#toast-host')).not.toContainText('уведомления');
+  });
+}

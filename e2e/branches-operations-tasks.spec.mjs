@@ -63,6 +63,8 @@ test('после ошибки чтения карточка повторяет �
   await button(page, 'Отмена').click();
   await button(page, 'Переназначить').click();
   await expect(button(page, 'Сохранить исполнителя')).toBeDisabled();
+  await page.locator('.task-reassign').evaluate(form => form.requestSubmit());
+  await expect(page.locator('.task-reassign')).toBeVisible();
 });
 
 test('форма без исполнителей недоступна, с выбранным исполнителем передаёт источник задачи', async ({ page }) => {
@@ -71,6 +73,10 @@ test('форма без исполнителей недоступна, с выб
   await form(page);
   await expect(page.locator('#task-create-form select')).toContainText('Нет доступных исполнителей');
   await expect(page.locator('[data-task-create]')).toBeDisabled();
+  await page.locator('#task-create-form [name=title]').fill('Без исполнителя');
+  await page.locator('#task-create-form [name=due]').fill('2026-12-12T15:00');
+  await page.locator('#task-create-form').evaluate(form => form.requestSubmit());
+  await expect(page.locator('#task-create-form')).toBeVisible();
   await close(page);
   await page.evaluate(async () => {
     const { openTaskForm } = await import('/static/js/modules/tasks_cards.js');
@@ -153,4 +159,111 @@ test('переход в другой раздел при ошибке смены
   await setup(page, { ...task, can_assign: false }, 'ivanov');
   await held(page, detail, () => page.locator('[data-my-task-progress]').click(), () => go(page, 'me'), r => fail(r));
   await expect(page.locator('#view-me')).toBeVisible();
+});
+
+test('запрос списка задач завершается после ухода без старой ошибки', async ({ page }) => {
+  await setup(page);
+  await held(page, list, () => go(page), () => go(page, 'today'), r => fail(r));
+  await expect(page.locator('#view-today')).toBeVisible();
+  await expect(page.locator('#view-tasks')).not.toContainText('Не удалось загрузить');
+});
+
+test('повторная проверка задачи после конфликта не открывает закрытую карточку', async ({ page }) => {
+  await setup(page);
+  await open(page);
+  await expect(button(page, 'Выполнить')).toBeEnabled();
+  const gate = Promise.withResolvers();
+  await page.route(detail, async r => {
+    if (r.request().method() === 'PATCH') return fail(r, 409);
+    await gate.promise;
+    return r.fulfill({ json: task });
+  });
+  const [req] = await Promise.all([
+    page.waitForRequest(r => r.url().endsWith('/api/tasks/7') && r.method() === 'GET'),
+    button(page, 'Выполнить').click(),
+  ]);
+  try { await close(page); } finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await expect(page.locator('#drawer-backdrop')).toBeHidden();
+});
+
+test('при отправке статуса переход к гостю заблокирован, фокус остаётся у кнопки закрытия', async ({ page }) => {
+  await setup(page, { ...task, source: { kind: 'guest', guest_id: 75 } });
+  await open(page);
+  const exit = page.locator('#drawer .x');
+  await held(page, detail, () => button(page, 'Выполнить').click(), async () => {
+    await page.locator('[data-task-source]').click();
+    await exit.focus();
+  }, r => fail(r));
+  await expect(exit).toBeFocused();
+  await expect(page.locator('#drawer-title')).toContainText(task.title);
+});
+
+test('после перехода к другому действию на экране «Сегодня» ошибка не перехватывает фокус', async ({ page }) => {
+  await setup(page, { ...task, can_assign: false }, 'ivanov');
+  const trigger = page.locator('[data-my-task-open]');
+  await held(page, detail, () => page.locator('[data-my-task-progress]').click(), async () => {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await trigger.focus();
+  }, r => fail(r));
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('#today-my-tasks')).toContainText('Повторите позже');
+});
+
+test('обновление после конфликта на экране «Сегодня» прекращается при смене раздела', async ({ page }) => {
+  await setup(page, { ...task, can_assign: false }, 'ivanov');
+  await expect(page.locator('[data-my-task-progress]')).toBeVisible();
+  await page.route(detail, r => fail(r, 409));
+  await held(page, list, () => page.locator('[data-my-task-progress]').click(), () => go(page, 'me'),
+    r => r.fulfill({ json: { tasks: [], today: day } }));
+  await expect(page.locator('#view-me')).toBeVisible();
+});
+
+test('при отсутствии права на прогресс назначение видно без кнопки смены статуса', async ({ page }) => {
+  await setup(page, { ...task, can_progress: false }, 'ivanov');
+  await expect(page.locator('[data-my-task-open]')).toBeVisible();
+  await expect(page.locator('[data-my-task-progress]')).toHaveCount(0);
+});
+
+test('быстрое закрытие карточки при переходе к событию не меняет раздел', async ({ page }) => {
+  await setup(page, { ...task, source: { kind: 'event', guest_id: 57, event_date: day } });
+  await open(page);
+  await page.locator('[data-task-source]').evaluate(async el => {
+    const { closeDrawer } = await import('/static/js/core.js');
+    el.click();
+    closeDrawer();
+  });
+  await expect(page.locator('#view-today')).toBeVisible();
+  await expect(page.locator('#drawer-backdrop')).toBeHidden();
+});
+
+test('ошибка источника после закрытия не показывает предупреждение в другом разделе', async ({ page }) => {
+  await setup(page, { ...task, source: { kind: 'guest', guest_id: 74 } });
+  await page.route('**/api/stays/guests/74/prefs', r => r.fulfill({ json: {} }));
+  await open(page);
+  await held(page, '**/api/stays/guests/74/card', () => page.locator('[data-task-source]').click(),
+    () => close(page), r => fail(r));
+  await expect(page.locator('#toast-host')).not.toContainText('Связанная запись недоступна');
+});
+
+test.describe('Источник задачи исчезает во время загрузки формы', () => {
+  test.use({ serviceWorkers: 'block' });
+  for (const failed of [false, true]) {
+    test('закрытие окна источника отменяет переход при ' + (failed ? 'ошибке' : 'успехе'), async ({ page }) => {
+      const script = '**/static/js/modules/tasks.js';
+      if (failed) await page.route(script, r => r.abort('failed'));
+      await login(page, 'admin');
+      await page.evaluate(async () => {
+        const { taskContextAction } = await import('/static/js/modules/task_context.js');
+        const { openModal, closeModal } = await import('/static/js/core.js');
+        openModal({ title: 'Событие гостя', body: taskContextAction({ kind: 'event', guest_id: 17, event_date: '2026-11-01' }) });
+        document.querySelector('#modal .task-context-action').click();
+        closeModal();
+        try { await import('/static/js/modules/tasks.js'); } catch { /* сбой запроса предусмотрен */ }
+      });
+      await expect(page.locator('#modal .task-context-action')).toHaveCount(0);
+      await expect(page.locator('#toast-host')).not.toContainText('Не удалось открыть форму задачи');
+      await expect(page.locator('#drawer-backdrop')).toBeHidden();
+    });
+  }
 });
