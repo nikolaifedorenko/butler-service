@@ -58,10 +58,11 @@ def test_gate_includes_new_module_domains_and_ignores_other_layers(tmp_path, lin
 
 
 @pytest.mark.parametrize(("lines", "branches", "status"), [
-    (82_000, 66_000, 0),
-    (81_999, 66_000, 1),
-    (82_000, 65_999, 1),
-    (82_000, 0, 1),
+    (TOTAL, TOTAL, 0),
+    (TOTAL - 1, TOTAL, 1),
+    (TOTAL, TOTAL - 1, 1),
+    (TOTAL, 0, 1),
+    (82_000, 66_000, 1),
 ])
 def test_javascript_coverage_gate_exit_status(tmp_path, lines, branches, status):
     path = tmp_path / "coverage.json"

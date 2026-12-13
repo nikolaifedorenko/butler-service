@@ -19,7 +19,7 @@ TIMESHEET_DOMAIN = "app/modules/timesheet/domain/"
 # Percentage points × 100. Compare counts so rounding the report cannot decide the gate.
 PYTHON_MINIMUM = (10_000, 10_000)
 DOMAIN_MINIMUM = (10_000, 10_000)
-BROWSER_MINIMUM = (8200, 6600)
+BROWSER_MINIMUM = (10_000, 10_000)
 
 
 def percentage(hit: int, total: int) -> str:
