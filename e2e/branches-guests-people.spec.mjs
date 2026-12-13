@@ -115,3 +115,51 @@ test('переключение раздела не показывает ошиб
   await settle(page);
   await expect(page.locator('#toast-host')).not.toContainText('Карточка уже закрыта');
 });
+
+test('возврат из дерева после смены списка фокусирует поиск вместо исчезнувшей строки', async ({ page }) => {
+  await prepare(page);
+  await page.route(guests, r => r.fulfill({ json: { rows: [row], total: 1 } }));
+  const item = '**/api/stays/guests/837';
+  await page.route(item + '/card', r => r.fulfill({ json: {
+    ...row, last_name: row.name, editable: false, preferences: {}, special_dates: [], fields: {}, links: [], stays: [],
+  } }));
+  await page.route(item + '/prefs', r => r.fulfill({ json: [] }));
+  await page.route(item + '/family', r => r.fulfill({ json: { people: [row], links: [], kin: [], parents: [] } }));
+  await open(page, 'guests');
+  await expect(page.locator('[data-gl-row="837"]')).toBeVisible();
+  const gate = Promise.withResolvers();
+  await page.route(guests, async r => { await gate.promise; await r.fulfill({ json: { rows: [other], total: 1 } }); });
+  const [req] = await Promise.all([page.waitForRequest(guests), page.locator('#gl-q').fill(other.name)]);
+  try {
+    await click(page, '[data-gl-row="837"]');
+    await expect(page.locator('[data-gc-family-edit]')).toHaveCount(0);
+    await click(page, '[data-gc-family-open]');
+    await expect(page.locator('[data-family-person="837"]')).toBeVisible();
+  } finally { gate.resolve(); }
+  await finish(req);
+  await expect(page.locator('[data-gl-row="838"]')).toHaveCount(1);
+  await page.getByRole('button', { name: /К списку гостей/ }).click();
+  await expect(page.locator('#gl-q')).toBeFocused();
+});
+
+test('запоздалое объединение гостей не закрывает следующий профиль', async ({ page }) => {
+  await prepare(page);
+  await page.route(guests, r => r.fulfill({ json: { rows: [row, other], total: 2 } }));
+  await open(page, 'guests');
+  await click(page, '[data-gl-pick="837"]');
+  await click(page, '[data-gl-pick="838"]');
+  await click(page, '#gl-merge');
+  const gate = Promise.withResolvers();
+  const url = '**/api/stays/guests/merge';
+  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: { ok: true } }); });
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '#modal [data-save]')]);
+  try {
+    await page.keyboard.press('Escape');
+    await page.locator('#gl-new').press('Enter');
+    await page.locator('#gf-last').fill('Орлов');
+  } finally { gate.resolve(); }
+  await finish(req);
+  await expect(page.locator('#toast-host')).toContainText('Гости объединены');
+  await expect(page.locator('#gf-last')).toHaveValue('Орлов');
+  await expect(page.locator('#gl-merge')).toBeDisabled();
+});

@@ -310,9 +310,9 @@ function openGuestMerge(a, b, onDone) {
         busy(true);
         try {
           await api('/api/stays/guests/merge', { method: 'POST', body: ids() });
-          closeModal();
+          if (out.isConnected) closeModal();
           toast('Гости объединены');
-          if (onDone) onDone();
+          onDone();
         } catch (e) { busy(false); toast(e.message, 'err'); }
       };
     },
