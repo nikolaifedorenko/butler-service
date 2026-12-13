@@ -16,6 +16,7 @@ class StateCollector:
         from app.core.db import SessionLocal
         from app.core.time import now
         from app.modules.exchange.application import documents
+        from app.modules.jobs.adapters.monitoring import SqlQueueMonitor
         from app.modules.jobs.application import stats
 
         lag = GaugeMetricFamily("tt_jobs_schedule_lag_seconds",
@@ -27,15 +28,16 @@ class StateCollector:
         overdue = GaugeMetricFamily("tt_jobs_overdue", "Расписаний, просроченных настолько, что воркер, вероятно, стоит")
         try:
             with SessionLocal() as db:
+                monitor = SqlQueueMonitor(db)
                 moment = now()
-                health = stats.schedule_health(db, now=moment)
+                health = stats.schedule_health(monitor, now=moment)
                 for name, seconds in health.lags.items():
                     lag.add_metric([name], seconds)
-                active = stats.active_queue(db, now=moment)
+                active = stats.active_queue(monitor, now=moment)
                 depth.add_metric(["queued"], active.queued)
                 depth.add_metric(["running"], active.running)
                 wait.add_metric([], active.oldest_ready_wait_seconds)
-                failed.add_metric([], stats.failed_since(db, now=moment))
+                failed.add_metric([], stats.failed_since(monitor, now=moment))
                 overdue.add_metric([], len(health.overdue))
         except Exception:                                # метрики не должны ронять скрейп
             log.exception("metrics: не удалось прочитать состояние очереди")
