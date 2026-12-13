@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut
 
 from ..application import night_notify
 from .night_common import DispatchIn, router
@@ -33,7 +34,11 @@ def dispatch_report(report_id: int, payload: DispatchIn,
                                          item_ids=payload.item_ids, service_ids=payload.service_ids)
 
 
-@router.get("/reports/{report_id}/dispatches", response_model=DispatchesOut)
+@router.get("/reports/{report_id}/dispatches", response_model=DispatchesOut, responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет доступа к ночным отчётам"},
+    404: {"model": ErrorOut, "description": "Отчёт не найден"},
+})
 def report_dispatches(report_id: int, limit: int = 50, principal: Principal = Depends(VIEW),
                       db: Session = Depends(get_db)):
     """Журнал отправок смены."""

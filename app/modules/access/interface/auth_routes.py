@@ -12,7 +12,7 @@ from app.core.db import get_db
 from app.core.errors import ServiceError
 from app.core.net import client_ip
 from app.core.permissions import require_perm
-from app.core.schemas import Ok
+from app.core.schemas import ErrorOut, Ok
 from app.core.sessions import session_context
 
 from ..application import auth
@@ -36,7 +36,11 @@ def _set_cookie(response: Response, token: str) -> None:
     _set_context_cookie(response, session_context(token))
 
 
-@router.post("/login", response_model=SessionOut)
+@router.post("/login", response_model=SessionOut, responses={
+    401: {"model": ErrorOut, "description": "Неверный логин или пароль"},
+    403: {"model": ErrorOut, "description": "Учётная запись отключена"},
+    429: {"model": ErrorOut, "description": "Превышен лимит попыток входа"},
+})
 def login(payload: LoginIn, response: Response, request: Request, db: Session = Depends(get_db)):
     principal, token = auth.login(db, client_ip(request), payload.username, payload.password)
     _set_cookie(response, token)
