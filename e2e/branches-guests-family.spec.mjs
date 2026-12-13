@@ -376,3 +376,61 @@ test('добавление ребёнка, завершившееся после
   await toast(page, 'Связь добавлена');
   await expect(page.locator('#modal [name=former]')).toBeChecked();
 });
+
+test('после обновления схемы без редактируемого союза отмена возвращает фокус к гостю', async ({ page }) => {
+  await open(page, 'guests');
+  await page.route(path, r => r.fulfill({ json: { ...family, people: people.slice(0, 2), links: [partner] } }));
+  const refresh = await page.evaluateHandle(async guest => {
+    const { mountFamilyCanvas } = await import('/static/js/modules/stays_family_canvas.js');
+    const host = document.querySelector('#view-guests .family-canvas');
+    host.classList.remove('hidden');
+    return mountFamilyCanvas(host, guest, { isCurrent: () => host.isConnected });
+  }, people[0]);
+  await click(page, '[data-family-control=union-90]');
+  await expect(page.locator('#modal [name=former]')).toBeVisible();
+  await page.route(path, r => r.fulfill({ json: { ...family, people: [people[0]], links: [] } }));
+  await refresh.evaluate(update => update());
+  await refresh.dispose();
+  await expect(page.locator('[data-family-control=union-90]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-family-person="1"]')).toBeFocused();
+});
+
+test('сохранение профиля после перехода из дерева не запускает обновление старой схемы', async ({ page }) => {
+  const person = { ...people[0], last_name: people[0].name, revision: 1, preferences: {}, fields: {}, special_dates: [], links: [], stays: [] };
+  const url = '**/api/stays/guests/1';
+  await page.route(url, r => r.fulfill({ json: person }));
+  await page.route(url + '/card', r => r.fulfill({ json: person }));
+  await page.route(url + '/prefs', r => r.fulfill({ json: [] }));
+  await root(page);
+  await click(page, '[data-family-card="1"]');
+  await click(page, '#gc-edit');
+  await page.locator('#gf-note').fill('Подушка');
+  let reads = 0;
+  await page.route(path + '*', r => { reads++; return r.fulfill({ json: family }); });
+  await open(page, 'guests');
+  await click(page, '#modal [data-save]');
+  await toast(page, 'Гость сохранён');
+  await expect(page.locator('#view-guests')).toBeVisible();
+  expect(reads).toBe(0);
+});
+
+test('после смены раздела сохранение новой брони не обновляет скрытую шахматку', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#stays-body .sb-grid')).toBeVisible();
+  await click(page, '#sb-new');
+  await page.locator('#rf-number').fill('R669');
+  await page.route(search, r => r.fulfill({ json: [{ ...people[0], short: people[0].name, vip_code_id: null }] }));
+  await page.locator('#rf-guest-q').fill('Алексей');
+  await click(page, '[data-pick-guest]');
+  let reads = 0;
+  await page.route('**/api/stays/board/units?*', r => { reads++; return r.continue(); });
+  const url = '**/api/stays/reservations';
+  await page.route(url, r => r.fulfill({ json: { result: { id: 669 }, diff: {} } }));
+  await open(page, 'guests');
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '#modal [data-save]')]);
+  await finish(req);
+  await toast(page, 'Бронь сохранена');
+  await expect(page.locator('#gl-q')).toBeVisible();
+  expect(reads).toBe(0);
+});
