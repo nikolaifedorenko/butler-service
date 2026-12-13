@@ -117,3 +117,54 @@ test('ошибка загрузки фонда после ухода с шахм
   await expect(page.locator('#view-today')).toBeVisible();
   await expect(page.locator('#stays-body')).not.toContainText('Ошибка прежней вкладки');
 });
+
+test('очистка даты возвращает табло к текущему дню сервера', async ({ page }) => {
+  const data = { date: day, arrivals: [], departures: [], attention: [], in_house: [], no_show: [], totals: {} };
+  await page.route(path, r => r.fulfill({ json: data }));
+  await tab(page, 'day');
+  const date = page.locator('#db-date');
+  await expect(date).toHaveValue(day);
+  const params = await request(page, path, () => date.clear());
+  expect(params.has('date')).toBe(false);
+  await expect(date).toHaveValue(day);
+});
+
+test('опоздавший справочник не запускает загрузку табло после смены вкладки', async ({ page }) => {
+  const gate = Promise.withResolvers();
+  await tab(page, 'day');
+  await expect(page.locator('#db-next')).toBeVisible();
+  let days = 0;
+  const fund = '**/api/stays/fund';
+  await page.route(path, r => { days++; return fail(r, 'Устаревшее табло'); });
+  await page.route(fund, async r => { await gate.promise; return r.continue(); });
+  const [req] = await Promise.all([page.waitForRequest(fund), page.evaluate(async () => {
+    const { invalidateStaysFund } = await import('/static/js/modules/stays.js');
+    invalidateStaysFund();
+    document.querySelector('#db-next').click();
+  })]);
+  try { await tab(page, 'bookings'); }
+  finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await expect(page.locator('#bk-total')).toBeVisible();
+  expect(days).toBe(0);
+});
+
+test('стрелка до завершения перехода к сегодняшней дате опирается на открытый день', async ({ page }) => {
+  const data = { date: day, arrivals: [], departures: [], attention: [], in_house: [], no_show: [], totals: {} };
+  await page.route(path, r => r.fulfill({ json: data }));
+  await tab(page, 'day');
+  const date = page.locator('#db-date');
+  await expect(date).toHaveValue(day);
+  const gate = Promise.withResolvers();
+  await page.route(path, async r => { await gate.promise; await r.fulfill({ json: data }); }, { times: 1 });
+  const [req] = await Promise.all([page.waitForRequest(path), click(page, '#db-today')]);
+  const next = '2026-12-10';
+  try {
+    await page.route(path, r => r.fulfill({ json: { ...data, date: next } }));
+    const params = await request(page, path, () => click(page, '#db-next'));
+    expect(params.get('date')).toBe(next);
+    await expect(date).toHaveValue(next);
+  } finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await expect(date).toHaveValue(next);
+});

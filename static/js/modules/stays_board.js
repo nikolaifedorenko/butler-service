@@ -194,7 +194,7 @@ export async function renderDayBoard(body) {
   render(html`
     <div class="sb-toolbar">
       <button class="btn btn-sm" id="db-prev" @click=${() => shift(-1)}>◀</button>
-      <input type="date" id="db-date" aria-label="Дата табло" .value=${boardState.day} @change=${e => go(e.target.value || null)}>
+      <input type="date" id="db-date" aria-label="Дата табло" @change=${e => go(e.target.value || null)}>
       <button class="btn btn-sm" id="db-next" @click=${() => shift(1)}>▶</button>
       <button class="btn btn-sm btn-ghost" id="db-today" @click=${() => go(null)}>Сегодня</button>
     </div>
@@ -214,6 +214,8 @@ export async function renderDayBoard(body) {
     ${boardState.tab === 'arrivals' && data.no_show.length ? html`<h4>Не заехали</h4>${data.no_show.map(r =>
       html`<div class="db-row" data-db-row=${r.reservation_id} @click=${names ? () => openReservationCard(r.reservation_id, rerender) : nothing}>
         <div class="db-unit">${names ? r.number || '#' + r.reservation_id : 'бронь'}</div></div>`)}` : nothing}`, mount(body));
+  // Когда поле очистили, сервер может вернуть ту же дату. Lit пропускает повторное значение.
+  $('#db-date', body).value = data.date;
 }
 
 /* ─────────────── Сводная загрузка (§6.1) ─────────────── */
