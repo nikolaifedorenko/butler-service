@@ -49,10 +49,24 @@ def _src(rel: str) -> str:
 
 
 # Статические импорты проекта, включая многострочные, побочные и реэкспорт.
-# Динамический import() не задаёт порядок инициализации модулей.
 _STATIC_IMPORT = re.compile(
     r"""^[ \t]*(?:import|export)\s+(?:[^;'"()]*?\s+from\s+)?['"]([^'"]+)['"]""", re.MULTILINE,
 )
+
+
+# В import() используем литерал, чтобы проверка не пропустила обратную связь.
+_DYNAMIC_CALL = re.compile(r"\bimport\s*\(")
+_DYNAMIC_PATH = re.compile(r"""\s*(['"`])([^'"`]+)\1\s*\)""")
+
+
+def _js_imports(source: str) -> list[str]:
+    paths = _STATIC_IMPORT.findall(source)
+    for call in _DYNAMIC_CALL.finditer(source):
+        match = _DYNAMIC_PATH.match(source, call.end())
+        if not match or "${" in match[2]:
+            raise ValueError(f"Укажите буквальный путь в import(): {source[call.start():call.start() + 80]}")
+        paths.append(match[2])
+    return paths
 
 
 def test_browser_imports_include_side_effects_and_reexports():
@@ -63,15 +77,24 @@ import {
 } from '../../core.js';
 export { screen } from './registry.js';
 const load = () => import('./lazy.js');
+const more = await import(
+  "../extra.js"
+);
 """
-    assert _STATIC_IMPORT.findall(source) == ["./side.js", "../../core.js", "./registry.js"]
+    assert _js_imports(source) == ["./side.js", "../../core.js", "./registry.js", "./lazy.js", "../extra.js"]
+
+
+@pytest.mark.parametrize("source", ["import(path)", "import(`./${name}.js`)", "import('./' + file)"])
+def test_browser_import_graph_rejects_unresolved_paths(source: str):
+    with pytest.raises(ValueError, match="буквальный путь"):
+        _js_imports(source)
 
 
 def _js_graph() -> dict[str, set[str]]:
     graph = {}
     for path in JS.rglob("*.js"):
         deps = set()
-        for specifier in _STATIC_IMPORT.findall(path.read_text(encoding="utf-8")):
+        for specifier in _js_imports(path.read_text(encoding="utf-8")):
             target = specifier.split("?", 1)[0]
             imported = BASE / target.lstrip("/") if target.startswith("/") else path.parent / target
             resolved = imported.resolve()
@@ -88,7 +111,7 @@ def test_core_auth_events_do_not_introduce_import_cycles():
 
 
 def test_browser_import_cycles_do_not_spread():
-    """Статические импорты и реэкспорты не должны образовывать циклов."""
+    """Статические и динамические импорты вместе с реэкспортами не должны образовывать циклов."""
     graph = _js_graph()
     paths = {}
     for file, imports in graph.items():
@@ -100,7 +123,7 @@ def test_browser_import_cycles_do_not_spread():
                 reached.add(target)
                 pending.extend(graph[target])
         paths[file] = reached
-    assert not _STATIC_IMPORT.search(_src("registry.js"))
+    assert not _js_imports(_src("registry.js"))
     for file, imports in paths.items():
         if file == "core.js" or file.startswith("ui/"):
             assert "app.js" not in imports and not any(i.startswith("modules/") for i in imports), file
