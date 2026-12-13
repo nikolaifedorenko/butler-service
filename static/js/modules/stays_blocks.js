@@ -68,8 +68,12 @@ export function staysSearchView(id, placeholder, st, rerender) {
   let timer = null;
   return html`<input type="search" id=${id} placeholder=${placeholder} value=${st.q} @input=${e => {
     clearTimeout(timer);
-    const value = e.target.value;
-    timer = setTimeout(() => { st.q = value; rerender(); }, 350);
+    const input = e.currentTarget;
+    timer = setTimeout(() => {
+      if (!input.isConnected) return;
+      st.q = input.value;
+      rerender();
+    }, 350);
   }}>`;
 }
 /* выпадающий список флажков категорий (как «Статусы» во вкладке «Брони»); раскрытие — staysFilterOpen */
