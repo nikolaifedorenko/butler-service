@@ -31,11 +31,19 @@ def test_every_job_has_a_resolvable_handler(app_stack):
 
 
 def test_outbox_job_marks_interrupted_and_sends_the_queue(app_stack, db, monkeypatch):
+    from app.modules.notify.adapters.orm import NotifyDispatch
     from app.modules.notify.application import jobs
+    from app.modules.notify.application.dispatch import UNKNOWN_DELIVERY
 
+    outcomes = [
+        NotifyDispatch(status="sent"),
+        NotifyDispatch(status="failed", error="Сервер отклонил письмо"),
+        NotifyDispatch(status="failed", error=UNKNOWN_DELIVERY),
+        NotifyDispatch(status="failed", smtp_pending=["retry@example.invalid"]),
+    ]
     monkeypatch.setattr(jobs, "fail_stale_sending", lambda s: 2)
-    monkeypatch.setattr(jobs, "run_outbox", lambda s: ["a", "b", "c"])
-    assert jobs.outbox_job(db, {}) == {"stale": 2, "sent": 3}
+    monkeypatch.setattr(jobs, "run_outbox", lambda s: outcomes)
+    assert jobs.outbox_job(db, {}) == {"stale": 2, "sent": 1}
 
 
 def test_night_sync_job_returns_sync_result(app_stack, db, monkeypatch):
