@@ -79,5 +79,5 @@ test('ошибка журнала и незаполненная пара отм�
   });
   await click(page, '#modal [data-save]');
   await expect(page.locator('#pj-body')).toContainText('Иванов');
-  await expect(page.locator('#mk-body .presence-card.late')).toContainText('Смирнов');
+  await expect(page.locator('#mk-body .presence-card.late').filter({ hasText: 'Смирнов' })).toBeVisible();
 });
