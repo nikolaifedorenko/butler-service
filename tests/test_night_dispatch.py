@@ -512,6 +512,9 @@ def test_padenie_posle_ocheredi_ne_dubliruet(employee_client, admin_client, open
 
 def test_partial_telegram_failure_stays_in_dispatch_journal(employee_client, admin_client, open_shift,
                                                             channels, fake_telegram):
+    import csv
+    import io
+
     png = b"\x89PNG\r\n\x1a\n" + b"\x01" * 64
     with open_shift() as rep:
         items = _report_item_ids(employee_client, rep, "Вилла 4003")
@@ -528,6 +531,13 @@ def test_partial_telegram_failure_stays_in_dispatch_journal(employee_client, adm
         assert first.status_code == 200, first.text
         failed = first.json()["dispatches"][0]
         assert failed["status"] == "failed" and failed["can_retry"]
+        assert failed["status_title"] == "частично отправлено"
+        assert employee_client.post(f"/api/notify/dispatches/{failed['id']}/resend").status_code == 403
+        export = admin_client.get("/api/notify/dispatches/export.csv?domain=night")
+        assert export.status_code == 200
+        rows = csv.DictReader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";")
+        assert any("трещина на витраже" in row["Состав отправки"] and row["Статус"] == failed["status_title"]
+                   for row in rows)
         assert first.json()["marked"] == 1
         assert employee_client.post(send_url, json=selected).status_code == 422
 

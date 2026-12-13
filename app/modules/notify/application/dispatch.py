@@ -189,7 +189,7 @@ def dispatch_dict(d: NotifyDispatch) -> dict:
     status_title = STATUS_TITLES.get(d.status, d.status)
     if _delivery_unknown(d):
         status_title = "итог неизвестен"
-    elif d.status == "failed" and d.smtp_pending:
+    elif d.status == "failed" and not is_definite_failure(d):
         status_title = "частично отправлено"
     return {
         "id": d.id, "domain": d.domain, "ref_id": d.ref_id,
