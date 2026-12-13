@@ -8,7 +8,7 @@ const setRange = page => click(page, '#modal [data-ok]');
 const input = (page, id, value) => page.locator('#' + id).fill(value);
 test.beforeEach(async ({ page }) => prepare(page));
 
-async function setup(page) {
+async function setup(page, group = 'Администрация') {
   const year = 2026, month = 11;
   await page.evaluate(({ year, month }) => { Object.assign(window.state, { year, month }); }, { year, month });
   const data = await (await page.request.get('/api/schedule?year=2026&month=11')).json();
@@ -21,7 +21,7 @@ async function setup(page) {
   data.rows = data.rows.slice(0, 4);
   const [first, second, third, fourth] = data.rows;
   delete first.blocks;
-  Object.assign(first.employee, { schedule_group: 'Администрация', short_name: '', position: '', full_name: 'Савельев Олег' });
+  Object.assign(first.employee, { schedule_group: group, short_name: '', position: '', full_name: 'Савельев Олег' });
   first.cells = {
     [dates[0]]: { tabel: { code: 'Я' }, shifts: [{ source: 'manual', start_hm: '09:00', end_hm: '18:00', note: 'Замена' }],
       absences: [{ id: 31, start_hm: '10:00', end_hm: '11:00' }] },
@@ -229,4 +229,13 @@ test('неудачная загрузка словаря не мешает пр�
   await open(page, 'schedule');
   await expect(page.locator('#grid-host table')).toBeVisible();
   expect(await page.evaluate(() => window.state.shiftTypes)).toEqual([]);
+});
+
+test('название группы constructor отображается и печатается как обычный текст', async ({ page }) => {
+  await setup(page, 'constructor');
+  await expect(page.locator('#grid-host .group-row').filter({ hasText: 'constructor' })).toBeVisible();
+  const url = '**/api/docs/print';
+  await page.route(url, r => fail(r, 'Без печати'));
+  const [request] = await Promise.all([page.waitForRequest(url), click(page, '#btn-print')]);
+  expect(request.postDataJSON().body).toContain('constructor');
 });

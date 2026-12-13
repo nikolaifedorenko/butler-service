@@ -125,7 +125,7 @@ test('без действующей версии добавление групп
   await expect(page.locator('#b-save')).toBeEnabled();
 });
 
-for (const next of ['template', 'screen']) {
+for (const next of ['template', 'screen', 'back', 'change', 'repeat', 'reject']) {
   test('ответ старого предпросмотра после переключения не открывает модальное окно, вариант ' + next, async ({ page }) => {
     const gate = Promise.withResolvers();
     const templates = '**/api/notify/templates';
@@ -135,16 +135,25 @@ for (const next of ['template', 'screen']) {
       { domain: 'night', text: 'Текст ночи', title: 'Ночная служба' },
       { domain: 'tasks', text: 'Текст задачи', title: 'Поручения' },
     ] }));
+    await page.route(url, response({ text: 'Актуальный просмотр' }));
     await page.route(url, async r => {
       await gate.promise;
-      await r.fulfill({ json: { text: 'Предпросмотр ночи' } });
-    });
+      if (next === 'reject') await fail(r, 'Устаревший отказ');
+      else await r.fulfill({ json: { text: 'Предпросмотр ночи' } });
+    }, { times: 1 });
     await open(page, 'notify');
     const [request] = await Promise.all([page.waitForRequest(url), click(page, '#np-preview')]);
     try {
-      if (next === 'template') {
+      if (next === 'change' || next === 'reject') {
+        await page.fill('#np-text', 'Обновлённый текст');
+      } else if (next === 'repeat') {
+        await page.locator('#np-preview').press('Enter');
+        await expect(page.locator('#modal')).toContainText('Актуальный просмотр');
+        await page.keyboard.press('Escape');
+      } else if (next === 'template' || next === 'back') {
         await page.selectOption('#np-domain', 'tasks');
         await expect(page.locator('#np-text')).toHaveValue('Текст задачи');
+        if (next === 'back') await page.selectOption('#np-domain', 'night');
       } else {
         await page.locator('[data-st=docs]').press('Enter');
         await expect(page.locator('#d-company')).toBeVisible();
@@ -153,5 +162,6 @@ for (const next of ['template', 'screen']) {
     await (await request.response()).finished();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(page.locator('#modal-backdrop')).toBeHidden();
+    await expect(page.locator('#toast-host')).not.toContainText('Устаревший отказ');
   });
 }

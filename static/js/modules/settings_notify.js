@@ -120,7 +120,9 @@ async function settingsScreenNotify(host) {
         : 'Почтовый сервер не подтвердил приём письма';
     } catch (e) { result.textContent = e.message; }
   };
+  let previewRequest = 0;
   const selectTemplate = e => {
+    previewRequest++;
     // Список уже загружен. Пока ждём повторный GET, можно записать текст не в тот раздел.
     tpl = tpls[e.target.selectedIndex];
     notifyDomain = tpl.domain;
@@ -136,16 +138,20 @@ async function settingsScreenNotify(host) {
     } catch (e) { toast(e.message, 'err'); }
   };
   const previewTpl = async () => {
+    const request = ++previewRequest;
+    const field = $('#np-text', host);
+    const text = field.value;
+    const current = () => field.isConnected && state.view === 'settings' && request === previewRequest && field.value === text;
     try {
       const selected = tpl;
       const r = await api(`/api/notify/templates/${selected.domain}/preview`,
-        { method: 'POST', body: { text: $('#np-text', host).value } });
-      if (!host.isConnected || state.view !== 'settings' || selected !== tpl) return;
+        { method: 'POST', body: { text } });
+      if (!current()) return;
       openModal({ title: 'Предпросмотр сообщения', subtitle: selected.title || '',
         body: html`<pre style="white-space:pre-wrap;font:inherit;margin:0">${r.text}</pre>`,
         footer: html`<button class="btn btn-ghost" data-cancel>Закрыть</button>`,
         onMount(m) { m.querySelector('[data-cancel]').onclick = closeModal; } });
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { if (current()) toast(e.message, 'err'); }
   };
   const resetTpl = () => {
     confirmDialog('Вернуть текст по умолчанию?', 'Сохранённый шаблон раздела будет заменён исходным текстом.',

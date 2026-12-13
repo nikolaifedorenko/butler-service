@@ -118,7 +118,7 @@ function filteredRows() {
 
 /* Экран и печать используют одни блоки, включая старые записи с группой у сотрудника. */
 function groupedRows(rows) {
-  const groups = {};
+  const groups = Object.create(null);
   for (const r of rows) {
     const blocks = r.blocks?.length ? r.blocks : r.employee.schedule_group
       ? [{ group: r.employee.schedule_group, start: '0000-01-01', end: null }] : [null];
