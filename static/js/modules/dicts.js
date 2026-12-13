@@ -198,10 +198,7 @@ export function openKindModal(kind) {
   });
 }
 
-export function fmtGdValue(name, v) {
-  if (name === 'plan_equals_fact') return { yes: 'Да', no: 'Нет', auto: 'Авто' }[v] || String(v);
-  return (v === true || v === 'true' || v === 1) ? 'Да' : 'Нет';
-}
+export { fmtGdValue } from './timesheet_common.js';
 
 /* ══════════════════════════════════════════════════════════════════
    ДНИ ДВОЙНОЙ ОПЛАТЫ: производственный календарь + ВИП-гости
