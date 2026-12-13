@@ -190,6 +190,7 @@ def test_worker_retries_only_transient_delivery_errors(db, app_stack, push_devic
 
     from sqlalchemy import select
 
+    from app.modules.jobs.adapters.queue import SqlWorkerSessions
     from app.modules.jobs.application import runner
     from app.modules.task_push.adapters.orm import PushSubscription
     from app.modules.task_push.application import assignment
@@ -206,7 +207,7 @@ def test_worker_retries_only_transient_delivery_errors(db, app_stack, push_devic
 
     monkeypatch.setattr(assignment, "send_push", send)
     worker = partial(assignment.deliver_assignment, assignment_is_current=lambda *_: True)
-    result = runner.run_pending(app_stack["SessionLocal"], {assignment.ASSIGNMENT_JOB: worker})
+    result = runner.run_pending(SqlWorkerSessions(app_stack["SessionLocal"]), {assignment.ASSIGNMENT_JOB: worker})
     assert result.retried == retried
     assert result.done == 1 - retried
     assert calls == [309]
@@ -349,6 +350,7 @@ def test_real_tasks_enqueue_only_current_assignment_delivery(
     from app.core.db import SessionLocal
     from app.core.manifest import registered
     from app.modules.jobs.adapters.orm import Job
+    from app.modules.jobs.adapters.queue import SqlWorkerSessions
     from app.modules.jobs.application.runner import run_pending
     from app.modules.task_push.application import assignment
 
@@ -391,7 +393,7 @@ def test_real_tasks_enqueue_only_current_assignment_delivery(
     path, name = spec.handler.split(":")
     handler = getattr(import_module(path), name)
     caplog.set_level("INFO", logger="uvicorn.error")
-    run_pending(SessionLocal, {assignment.ASSIGNMENT_JOB: handler}, limit=len(jobs))
+    run_pending(SqlWorkerSessions(SessionLocal), {assignment.ASSIGNMENT_JOB: handler}, limit=len(jobs))
     assert sent == [push_device[1]["endpoint"]]
     events = [loads(entry.message) for entry in caplog.records if entry.message.startswith("{")]
     tracked = [event for event in events if event.get("job_id") == jobs[0].id]

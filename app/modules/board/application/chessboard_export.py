@@ -6,18 +6,13 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date
 
-from sqlalchemy.orm import Session
-
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transaction
 from app.core.errors import UpstreamError
-from app.core.permissions import principal_permissions
 from app.modules.exchange.application import chessboard
 from app.modules.stays.application.reservations import STATUS_TITLES
 from app.modules.stays.application.view_filters import BoardFilters, ViewError
-from app.modules.stays.application.visibility import required_level
 
+from ..ports.export import ExportOperation
 from . import views
 
 NEUTRAL = "A9C5F4"
@@ -147,18 +142,18 @@ def _workbook(data: dict, first: date, last: date) -> chessboard.Chessboard:
     )
 
 
-def export_view(db: Session, reader: views.Views, principal: Principal, first: date, last: date, filters: BoardFilters,
+def export_view(operation: ExportOperation[views.Views], principal: Principal, first: date, last: date, filters: BoardFilters,
                 kind: str, *, for_print: bool = False) -> bytes:
     month_end = date(first.year, first.month, monthrange(first.year, first.month)[1])
     if first.day != 1 or last != month_end:
         raise ViewError("Для выгрузки шахматки выберите один месяц")
-    with transaction(db):
-        level = required_level(db, principal)
-        perms = principal.gate_permissions if principal.gate_permissions is not None else principal_permissions(db, principal)
+    with operation.transaction():
+        level = operation.reader.required_level(principal)
+        perms = principal.gate_permissions if principal.gate_permissions is not None else operation.permissions(principal)
         # Просмотр фамилий сам по себе не даёт выгружать их в Excel.
         if kind == "xlsx" and "stays.export" not in perms:
             level = "occupancy"
-        data = views.units_board(reader, first, last, filters, level, for_export=True)
+        data = views.units_board(operation.reader, first, last, filters, level, for_export=True)
         workbook = _workbook(data, first, last)
     # Некоторые просмотрщики рисуют значки примечаний даже в предпросмотре печати.
     content, notes = chessboard.write(workbook, include_notes=not (kind == "pdf" and for_print))
@@ -167,8 +162,8 @@ def export_view(db: Session, reader: views.Views, principal: Principal, first: d
             content = chessboard.to_pdf(content, notes)
         except chessboard.PdfUnavailable as exc:
             raise UpstreamError(f"Не удалось собрать PDF шахматки: {exc} Можно выгрузить XLSX.") from exc
-    with transaction(db):
-        audit(db, principal, "stays_export", f"board:{kind}", {
+    with operation.transaction():
+        operation.record(principal, f"board:{kind}", {
             "kind": kind, "visibility": level, "first": first.isoformat(), "last": last.isoformat(),
         })
     return content

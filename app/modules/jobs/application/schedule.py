@@ -10,53 +10,39 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Sequence
 
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
-
-from app.core.db import affected_rows
 from app.core.manifest import JobSpec
 from app.core.time import now as _now
 
-from ..adapters.orm import QUEUED, Job, Schedule
+from ..ports.schedule import ScheduleStore
 
 
-def sync(db: Session, specs: Sequence[JobSpec], *, now: dt.datetime | None = None) -> None:
+def sync(store: ScheduleStore, specs: Sequence[JobSpec], *, now: dt.datetime | None = None) -> None:
     """Привести расписание к списку задач с периодом: новые — запускаются сразу, изменённый период
     обновляется, исчезнувшие — отключаются (история остаётся)."""
     moment = now or _now()
     wanted = {s.name: s.every_seconds for s in specs if s.every_seconds}
-    have = {r.name: r for r in db.scalars(select(Schedule))}
+    have = store.load_names()
     for name, every in wanted.items():
-        row = have.get(name)
-        if row is None:
-            db.add(Schedule(name=name, every_seconds=every, next_run_at=moment, enabled=True))
+        if name not in have:
+            store.create(name, every, moment)
         else:
-            row.every_seconds = every
-            row.enabled = True
-    for name, row in have.items():
+            store.enable(name, every)
+    for name in have:
         if name not in wanted:
-            row.enabled = False
-    db.commit()
+            store.disable(name)
+    store.commit()
 
 
-def tick(db: Session, specs: Sequence[JobSpec], *, now: dt.datetime | None = None) -> int:
+def tick(store: ScheduleStore, specs: Sequence[JobSpec], *, now: dt.datetime | None = None) -> int:
     """Положить в очередь задачи расписаний, чей срок наступил. Возвращает, сколько поставлено."""
     moment = now or _now()
     by_name = {s.name: s for s in specs}
-    due = list(db.scalars(select(Schedule).where(Schedule.enabled.is_(True), Schedule.next_run_at <= moment)
-                          .order_by(Schedule.next_run_at).with_for_update(skip_locked=True)))
+    due = store.lock_due(moment)
     put = 0
     for row in due:
         spec = by_name.get(row.name)
         if spec is not None:
-            added = db.execute(pg_insert(Job).values(
-                name=row.name, payload={}, status=QUEUED, run_at=moment, attempts=0,
-                max_attempts=spec.max_attempts, schedule_name=row.name, last_error="", created_at=moment,
-            ).on_conflict_do_nothing(index_elements=["schedule_name"],
-                                     index_where=(Job.schedule_name.is_not(None)) & Job.status.in_(("queued", "running"))))
-            put += affected_rows(added)
-        row.last_run_at = moment
-        row.next_run_at = moment + dt.timedelta(seconds=row.every_seconds)
-    db.commit()
+            put += store.enqueue_once(row.name, moment, spec.max_attempts)
+        store.advance(row.name, moment, moment + dt.timedelta(seconds=row.every_seconds))
+    store.commit()
     return put

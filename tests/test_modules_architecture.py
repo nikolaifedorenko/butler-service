@@ -408,7 +408,6 @@ _STORAGE_IMPORTS = {
     "ORM": {
         "fund": "catalog fund_drafts fund_screen fund_versions fund_xlsx",
         "guests": "catalog family guest_fields guests vip_codes",
-        "jobs": "queue runner schedule",
         "night": "catalog checks dictionaries night night_export night_notify shift",
         "notify": "catalog chats checks dispatch recipients settings templates",
         "people": "catalog employment",
@@ -430,7 +429,6 @@ _STORAGE_IMPORTS = {
         "employees": "directory lifecycle",
         "fund": "fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
-        "jobs": "queue schedule",
         "night": "checks dictionaries night night_notify shift",
         "notify": "chats checks config dispatch recipients secrets settings templates",
         "people": "employment",
@@ -449,11 +447,9 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "board": "booking_screen chessboard_export export_screen",
         "employees": "directory lifecycle",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
-        "jobs": "queue runner schedule stats",
         "night": "checks dictionaries jobs night night_export night_notify shift",
         "notify": "chats checks config dispatch jobs recipients secrets settings templates",
         "people": "employment",
@@ -577,3 +573,25 @@ def test_read_scenarios_use_ports(module, scenario):
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name in {"app.core.audit.AuditLog", "app.modules.stays.application.context.load_context"}]
     assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
+
+
+def test_job_operations_use_ports():
+    """Очередь, запуск, расписание и метрики не зависят от конкретной базы."""
+    root = _mod_root("jobs") / "application"
+    for path in _py_files(root):
+        imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+        assert not _storage_imports(imports), path
+        assert not [name for name in imports if name.startswith(("app.core.db", "app.modules.jobs.adapters"))], path
+
+
+def test_board_exports_use_operation_port():
+    """SQL, транзакции, вычисление прав из БД и запись аудита находятся за портом."""
+    root = _mod_root("board") / "application"
+    forbidden = ("app.core.db", "app.core.audit", "app.core.permissions",
+                 "app.modules.stays.application.visibility.required_level", "app.modules.board.adapters")
+    for path in _py_files(root):
+        imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+        assert not _storage_imports(imports), path
+        assert not [name for name in imports if name.startswith(forbidden)], path
+        if path.stem in {"booking_screen", "export_screen", "chessboard_export"}:
+            assert "app.modules.board.ports.export.ExportOperation" in imports, path

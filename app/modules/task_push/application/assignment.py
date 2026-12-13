@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.identity import User, UserSession
 from app.core.time import now
 from app.modules.jobs.application.queue import enqueue
+from app.modules.jobs.ports.queue import JobWriter
 from app.modules.people.application import Employee
 
 from ..adapters.orm import PushSubscription
@@ -20,6 +21,14 @@ from .subscriptions import has_task_access
 ASSIGNMENT_JOB = "task_assignment_push"
 log = logging.getLogger("uvicorn.error")
 type AssignmentIsCurrent = Callable[[Session, int, int, int | None], bool]
+
+
+_job_writer: Callable[[Session], JobWriter]
+
+
+def set_job_writer(factory: Callable[[Session], JobWriter]) -> None:
+    global _job_writer
+    _job_writer = factory
 
 
 def _active_devices(assignee_id: int, public_key: str) -> Select[PushSubscription]:
@@ -50,7 +59,7 @@ def enqueue_assignment(db: Session, task_id: int, assignee_id: int, *, assignmen
         return 0
     devices = list(db.scalars(_active_devices(assignee_id, config.public_key)))
     for device in devices:
-        enqueue(db, ASSIGNMENT_JOB, {
+        enqueue(_job_writer(db), ASSIGNMENT_JOB, {
             "task_id": task_id, "assignee_id": assignee_id, "assignment_id": assignment_id,
             "subscription_id": device.id, "session_id": device.session_id,
         }, commit=False, subject_id=task_id)

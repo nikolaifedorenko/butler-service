@@ -27,5 +27,5 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 def export(first: dt.date, last: dt.date, kind: Literal["full", "anon"] = "anon",
            principal: Principal = Depends(require_perm("stays.occupancy", "stays.view", "stays.export")),
            db: Session = Depends(get_db)):
-    content, filename = export_screen.export(db, readers.export(db), principal, first, last, kind)
+    content, filename = export_screen.export(readers.export(db), principal, first, last, kind)
     return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})

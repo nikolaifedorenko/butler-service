@@ -10,7 +10,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base, Json
 from app.core.time import Moment, now
 
-QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
+from ..domain.status import DONE as DONE
+from ..domain.status import FAILED as FAILED
+from ..domain.status import QUEUED as QUEUED
+from ..domain.status import RUNNING as RUNNING
 
 
 class Job(Base):
