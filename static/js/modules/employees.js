@@ -36,8 +36,7 @@ async function loadEmployees() {
           ${e.telegram ? html`<small>tg: ${e.telegram}</small>` : nothing}</td>
         <td data-label="Должность">${e.position || '—'}</td>
         <td data-label="Блок">${e.schedule_group || '—'}</td>
-        <td data-label="Статус">${e.deleted ? html`<span class="badge muted">удалён (в истории)</span>`
-          : e.dismissed_at ? html`<span class="badge muted">уволен ${dateRu(e.dismissed_at)}</span>`
+        <td data-label="Статус">${e.dismissed_at ? html`<span class="badge muted">уволен ${dateRu(e.dismissed_at)}</span>`
           : e.active ? html`<span class="badge ok">работает</span>` : html`<span class="badge muted">неактивен</span>`}</td>
         <td class="num row-go" aria-hidden="true">→</td>
       </tr>`)}
@@ -327,11 +326,9 @@ async function rehireModal(emp) {
     onMount(m) {
       const sel = m.querySelector('#rh-group');
       const host = m.querySelector('#rh-pattern');
-      let kind = '';
+      const selectedKind = () => groups.find(g => g.name === sel.value)?.kind || 'base';
       if (sel) sel.onchange = () => {
-        const g = groups.find(x => x.name === sel.value) || {};
-        kind = sel.value ? (g.kind || 'base') : '';
-        render(sel.value ? patternFields('rh', kind, values, today) : nothing, host);
+        render(sel.value ? patternFields('rh', selectedKind(), values, today) : nothing, host);
       };
       m.querySelector('[data-cancel]').onclick = closeModal;
       m.querySelector('[data-ok]').onclick = async () => {
@@ -339,7 +336,7 @@ async function rehireModal(emp) {
         const body = { date, position: $('#rh-position', m).value.trim() };
         if (sel && sel.value) {
           body.group = sel.value;
-          Object.assign(body, collectPatternFields(m, 'rh', kind || 'base', date));
+          Object.assign(body, collectPatternFields(m, 'rh', selectedKind(), date));
         }
         try {
           await api(`/api/employees/${emp.id}/rehire`, { method: 'POST', body });
