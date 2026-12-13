@@ -284,3 +284,30 @@ test('возврат мыши к исходному узлу без перено
   await expect(source).toBeVisible();
   expect(writes).toEqual([]);
 });
+
+test('ответ на вывод узла не сбрасывает выбор соседнего узла', async ({ page }) => {
+  await setup(page);
+  await click(page, '[data-fund-node="2"]');
+  await click(page, '#fund-node-retire');
+  const gate = Promise.withResolvers();
+  const url = base + '/draft/groups/2?*';
+  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: { ok: true } }); });
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '#modal [data-yes]')]);
+  const other = page.locator('[data-fund-node="3"]');
+  try {
+    await other.press('Enter');
+    await expect(other).toHaveClass(/active/);
+    await page.route(base + '/snapshot?*', r => r.fulfill({ json: { ...snapshot, groups: snapshot.groups.slice(1), version: draft } }));
+  } finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await toast(page, 'Узел выведен');
+  await expect(page.locator('[data-fund-node="2"]')).toHaveCount(0);
+  await expect(other).toHaveClass(/active/);
+});
+
+test('при перетаскивании текста на узел не предлагается перенос поддерева', async ({ page }) => {
+  await setup(page);
+  const target = page.locator('[data-fund-node="2"]');
+  await expect(target.drop({ data: { 'text/plain': '3' } })).rejects.toThrow(/did not accept the drop/);
+  await expect(target).not.toHaveClass(/drop/);
+});
