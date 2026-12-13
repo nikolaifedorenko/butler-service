@@ -11,8 +11,8 @@ export function taskContextAction(source) {
     try {
       const { openTaskForm } = await import('./tasks.js');
       if (current()) await openTaskForm({ source, returnFocusTo: () => trigger });
-    } catch (error) {
-      if (current()) toast(error.message, 'err');
+    } catch {
+      if (current()) toast('Не удалось открыть форму задачи. Обновите страницу и попробуйте ещё раз.', 'err');
     }
   }
   return html`<button type="button" class="btn btn-ghost task-context-action" aria-haspopup="dialog" @click=${open}>Поставить задачу</button>`;
