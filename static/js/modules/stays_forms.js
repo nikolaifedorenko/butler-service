@@ -386,8 +386,10 @@ export async function openReservationForm(id, opts = {}) {
         if (val('#rf-check-in') !== d) return;            // дату успели сменить — этот ответ устарел
         fillCats(snapCats[d], $('#rf-category', m).value, $('#rf-paid', m).value);
       };
-      $('#rf-check-in', m).onchange = () => { follow(); if (!opts.mine) reloadCats(); };
-      if (r?.check_in && !opts.mine) reloadCats();
+      if (!opts.mine) {
+        $('#rf-check-in', m).onchange = () => { follow(); reloadCats(); };
+        if (r?.check_in) reloadCats();
+      }
       $('#rf-check-out', m).onchange = follow;
       /* «оплата за» следует за категорией, пока её не выбрали отдельно */
       let paidTouched = !!r && (r.paid_category_id ?? r.category_id) !== r.category_id;

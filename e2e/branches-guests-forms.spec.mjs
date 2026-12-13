@@ -98,7 +98,7 @@ test('архивный код виден в профиле, проверка б�
 async function profile(page, editable = true) {
   await fund(page);
   await page.route('**/api/stays/fund/snapshot?*', r => r.fulfill({ json: {
-    groups: [{ id: 42, title: 'Юг', path: [42] }], flags: [], units: [], categories: [], kinds: [],
+    groups: [{ id: 42, title: 'Юг', path: [45, 42] }, { id: 0, title: 'Без узла', path: [0] }], flags: [], units: [], categories: [], kinds: [],
   } }));
   await page.route(guestUrl + '/card', r => r.fulfill({ json: {
     ...guest, editable, vip_code: vip, note: 'Для встречи', links: [{ kind: 'driver', name: 'Зимов', label: 'водитель', id: 91 }],
@@ -125,6 +125,11 @@ test('чужой профиль доступен только для просм�
 test('повтор пожелания не сохраняется, пустой справочник блокирует добавление', async ({ page }) => {
   await prepare(page);
   await profile(page);
+  await expect(page.locator('[data-pref-ref] option[value="42"]')).toHaveText('/ Юг');
+  await page.locator('[data-pref-ref]').selectOption('0');
+  await click(page, '[data-pref-add]');
+  await expect(page.locator('[data-pref-row]')).toHaveCount(1);
+  await page.locator('[data-pref-ref]').selectOption('42');
   await click(page, '[data-pref-add]');
   await toast(page, 'Такое пожелание уже есть');
   await page.locator('[data-pref-kind]').selectOption('flag');
@@ -314,10 +319,11 @@ test('среди связанных гостей нет уже проживаю�
   await existingBooking(page);
   await page.route(guestUrl, r => r.fulfill({ json: { links: [{ guest_id: 730, name: 'Яров' }, { guest_id: 731, name: 'Громов' }] } }));
   await page.route('**/api/stays/guests/730', r => r.fulfill({ json: { links: [] } }));
-  await page.route('**/api/stays/guests/*/family', r => r.fulfill({ json: { people: [], kin: [] } }));
+  await page.route('**/api/stays/guests/*/family', r => r.fulfill({ json: { people: [], kin: [{ person_id: 733, title: 'Внук' }] } }));
   await page.evaluate(async () => { await (await import('/static/js/modules/stays_forms.js')).openReservationForm(804, { mine: true }); });
   await expect(page.locator('#rf-pins')).toContainText('Объект #91');
-  await expect(page.locator('#rf-linked option')).toHaveCount(1);
+  await expect(page.locator('#rf-linked option')).toHaveCount(2);
+  await expect(page.locator('#rf-linked option[value="733"]')).toContainText('#733');
   await expect(page.locator('#rf-linked')).toHaveValue('731');
 });
 
@@ -353,7 +359,7 @@ test('номер записи заменяет пустой номер брон�
 test('общий подвал проверки передаёт параметры команды и различает ошибки записи и овербукинга', async ({ page }) => {
   await prepare(page);
   const endpoint = '**/api/stays/fund/versions/22?published=1';
-  await page.route(endpoint + '&preview=1', r => r.fulfill({ json: { diff: {} } }));
+  await page.route(endpoint + '&preview=1', r => r.fulfill({ json: {} }));
   await page.route(endpoint, r => r.fulfill({ json: { result: {} } }));
   await page.route(endpoint, r => fail(r, { message: 'Нет мест', overbook: true }, 409), { times: 1 });
   await page.route(endpoint, r => fail(r, 'Не удалось записать'), { times: 1 });
@@ -424,4 +430,36 @@ test('код нового гостя из более свежего справо
   await click(page, '[data-pick-guest]');
   await expect(page.locator('[data-occ-role="0"]')).toHaveValue('main');
   await expect(page.locator('#rf-vip-code')).toHaveValue('3');
+});
+
+test('смена главного гостя без кода в ответе оставляет вручную заданный VIP-код', async ({ page }) => {
+  const data = await existingBooking(page);
+  await fund(page, { vip_codes: [{ ...vip, archived: false }] });
+  data.occupants[1].name = '';
+  await page.route(url, r => r.fulfill({ json: data }));
+  await form(page, 'openReservationForm', 804);
+  await page.locator('#rf-vip-code').selectOption('3');
+  await page.locator('[data-occ-role="0"]').selectOption('guest');
+  await page.locator('[data-occ-role="1"]').selectOption('main');
+  await expect(page.locator('#rf-vip-code')).toHaveValue('3');
+  const result = await submit(page, url + '?preview=1');
+  expect(result.occupants[1]).toMatchObject({ role: 'main', guest_id: 730 });
+  expect(result.vip_code_id).toBe(3);
+});
+
+test('результат без идентификатора не отправляет связь, повторный поиск доступен', async ({ page }) => {
+  await prepare(page);
+  await profile(page);
+  const q = page.locator('#gc-link-q');
+  const search = '**/api/stays/guests?details=1*';
+  await page.route(search, r => r.fulfill({ json: [{ id: 890, short: 'Яров' }] }));
+  await page.route(search, r => r.fulfill({ json: [{ id: null, short: 'Иванов' }] }), { times: 1 });
+  let writes = 0;
+  await page.route(guestUrl + '/links', r => { writes++; return fail(r, 'Лишняя запись'); });
+  await q.fill('Иванов');
+  await page.locator('#gc-link-res button').click();
+  await click(page, '#gc-link-add');
+  await q.fill('Яров');
+  await expect(page.locator('[data-link-pick="890"]')).toBeVisible();
+  expect(writes).toBe(0);
 });
