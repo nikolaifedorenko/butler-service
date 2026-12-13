@@ -166,3 +166,19 @@ test('после изменения состава месяца не показ�
   await expect(page.locator('#modal')).toContainText('Сотрудник');
   await expect(page.locator('#modal')).not.toContainText('Савельев Олег');
 });
+
+test('пустые ответы справочников не ломают легенду и выбор сотрудников на период', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/shift-types', r => r.fulfill({ status: 204 }));
+  await page.route('**/api/employees', r => r.fulfill({ status: 204 }));
+  await page.evaluate(async () => (await import('/static/js/app.js')).loadDirectory());
+  await input(page, 'f-text', 'Савельев');
+  await expect(page.locator('#grid-host .emp-row')).toHaveCount(1);
+  await page.route('**/api/shift-types', r => r.fulfill({ json: [] }));
+  await page.evaluate(async () => {
+    await (await import('/static/js/app.js')).loadDirectory();
+    (await import('/static/js/modules/timesheet_layers.js')).openRangeModal('tabel');
+  });
+  await expect(page.locator('#rg-emps')).toBeVisible();
+  await expect(page.locator('#rg-emps input')).toHaveCount(0);
+});

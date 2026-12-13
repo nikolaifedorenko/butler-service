@@ -136,6 +136,9 @@ test('кар сотрудника и закреплённый кар разли�
   await refresh(page);
   await expect(strip).toContainText('Вы держите кар №Б13');
   await expect(strip).not.toContainText('ключ у вас');
+  Object.assign(data.cars[0], { status: 'reserved', status_title: 'Зарезервирован' });
+  await refresh(page);
+  await expect(strip.locator('.badge.muted')).toHaveText('Зарезервирован');
   data = {};
   await refresh(page);
   await expect(strip).toContainText('Свободных каров нет');
@@ -161,3 +164,12 @@ for (const error of [false, true]) {
     await expect(page.locator('#punch-btn')).toContainText('Пришёл на работу');
   });
 }
+
+test('пустой ответ списка сотрудников скрывает ввод за другого в журнале и оставляет фильтр', async ({ page }) => {
+  await prepare(page);
+  await page.route('**/api/employees', r => r.fulfill({ status: 204 }));
+  await page.evaluate(async () => (await import('/static/js/app.js')).loadDirectory());
+  await open(page, 'marks');
+  await expect(page.locator('#pj-emp option')).toHaveText('Все сотрудники');
+  await expect(page.locator('#pj-add')).toHaveCount(0);
+});
