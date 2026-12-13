@@ -146,3 +146,27 @@ test('запоздалое удаление не закрывает другую
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(page.locator('#bg-title')).toHaveValue('Другая конференция');
 });
+
+test('после обновления блока без дат не остаются ночи, а нехватка показывается по номеру категории', async ({ page }) => {
+  await card(page);
+  const short = [{ category_id: 992, first: block.start, last: block.start, missing: 1 }];
+  await page.route(path + '/708', r => r.fulfill({ json: r.request().method() === 'GET'
+    ? { ...block, start: null, end: null, short } : { result: { id: block.id } } }));
+  await click(page, '#modal [data-save]');
+  await expect(page.locator('[data-block-short]')).toContainText('#992: не хватает 1');
+  await expect(page.locator('[data-bg-c]')).toHaveCount(0);
+});
+
+test('при изменении дат с нажатой кнопкой мыши выделение начинается в новой сетке', async ({ page }) => {
+  await card(page);
+  await page.locator('[data-r="0"][data-i="0"]').hover();
+  await page.mouse.down();
+  try {
+    await page.locator('#bg-start').fill('2026-12-04');
+    await expect(page.locator('#bg-note')).toContainText('Ночей вне дат блока: 1');
+    const next = page.locator('[data-r="1"][data-i="1"]');
+    await next.hover();
+    await expect(next).toHaveClass(/sel/);
+    await expect(page.locator('.bg-table td.sel')).toHaveCount(1);
+  } finally { await page.mouse.up(); }
+});
