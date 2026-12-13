@@ -266,8 +266,9 @@ export async function openBlockCard(id, onChanged) {
       <div id="rf-preview-out" class="sp-out"></div>`,
     footer: html`${edit && st.id ? html`<button class="btn btn-danger" id="bg-delete">Удалить…</button>` : nothing}
       ${edit ? formFootView() : html`<button class="btn btn-ghost" data-close>Закрыть</button>`}`,
-    onMount(m) {
-      m.classList.add('v4-xl');
+    onMount(modal) {
+      modal.classList.add('v4-xl');
+      const m = modal.firstElementChild; // Отдельное дерево формы, даже если #modal уже открыт для другого блока.
       const wrap = $('#bg-wrap', m);
       const out = () => $('#rf-preview-out', m);
       let cells = [];
@@ -315,7 +316,7 @@ export async function openBlockCard(id, onChanged) {
         paintGrid();
       };
       const readQty = id => {
-        const q = Number($(id, m).value);
+        const q = $(id, m).valueAsNumber;
         if (!Number.isInteger(q) || q < 0 || q > 500) { toast('Остаток — целое число от 0 до 500', 'warn'); return null; }
         return q;
       };
