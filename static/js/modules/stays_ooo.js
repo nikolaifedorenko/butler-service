@@ -14,9 +14,10 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, selectField, textInput } from '../ui/form.js';
 import { formFootView, previewThenSave, renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { staysPeriodBarView, staysPeriodRange, staysSearchView } from './stays_blocks.js';
-import { staysFilterView, staysSortHeader } from './stays.js';
+import { staysFilterView } from './stays_filters.js';
 import { staysFund, staysFundParams, staysOoo } from './stays_state.js';
 import { staysToday } from './stays_values.js';
+import { staysSortHeader } from './stays_views.js';
 
 export { staysOoo, staysOooEmpty } from './stays_state.js';
 

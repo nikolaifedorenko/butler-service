@@ -285,3 +285,7 @@ export function staysSortRows(rows, { by = 'tree', dir = 'asc', grouped = true }
     || (by === 'floor' ? emptyLast(a.floor, b.floor) : 0)
     || sign * key(a, b) || byTree(a, b) || a.unit_id - b.unit_id);
 }
+
+/* панель фильтров вида шаблоном: изменение — новые фильтры и перерисовка вида */
+export const staysFilterView = (fund, rerender, opts) => filterPanelTemplate(fund, staysState.filters,
+  f => { staysState.filters = f; rerender(); }, opts);

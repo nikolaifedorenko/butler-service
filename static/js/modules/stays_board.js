@@ -10,13 +10,13 @@
 import { can } from '../app.js';
 import { $, $$, api, closeModal, dateRu, loadGenerationFor, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { relativesView } from './stays_forms.js';
+import {
+  relativesView, staysCodeTagView, staysDayHeadView, staysGuestMarkView, staysMonthNavView, staysFocusDay,
+} from './stays_views.js';
 import { STAYS_STATUS, staysAddDays, staysToday, staysWeight } from './stays_values.js';
 import { openOooForm } from './stays_ooo.js';
-import {
-  staysCodeTagView, staysDayHeadView, staysFilterView, staysGuestMarkView, loadStays, staysMonthNavView,
-  openReservationCard, staysFocusDay,
-} from './stays.js';
+import { staysFilterView } from './stays_filters.js';
+import { openReservationCard } from './stays_card.js';
 import { staysFund, staysFundParams, staysMonthRange, staysPeopleParams, staysState, boardState } from './stays_state.js';
 
 export { boardState } from './stays_state.js';
@@ -275,7 +275,7 @@ const OC_ROWS = [['total', 'Всего объектов'], ['living', 'Прож�
 const ocHeat = pct => (pct == null ? '' : pct >= 1 ? 'heat3' : pct >= 0.8 ? 'heat2' : pct >= 0.5 ? 'heat1' : '');
 const ocIsOpen = key => staysState.ocOpen[key] ?? key === 'total';
 
-export async function renderOccupancyGrid(body) {
+export async function renderOccupancyGrid(body, openNodeDay) {
   const fund = await staysFund();
   const { first, last } = staysMonthRange();
   const q = staysFundParams(new URLSearchParams({ first, last }));
@@ -283,7 +283,7 @@ export async function renderOccupancyGrid(body) {
   const fresh = loadGenerationFor(body);
   const data = await api('/api/stays/occupancy?' + q, { silent: true });
   if (!fresh()) return;
-  const rerender = () => renderOccupancyGrid(body);
+  const rerender = () => renderOccupancyGrid(body, openNodeDay);
   const draw = () => render(html`
     <div class="sb-toolbar">
       ${staysMonthNavView(body, rerender)}
@@ -304,7 +304,7 @@ export async function renderOccupancyGrid(body) {
       return;
     }
     const cell = e.target.closest('[data-oc-living]');
-    if (cell) staysOpenNodeDay(cell.dataset.ocNode, cell.dataset.day, fund.groups);
+    if (cell) openNodeDay(cell.dataset.ocNode, cell.dataset.day, fund.groups);
   };
   draw();
   staysFocusDay(body);
@@ -339,22 +339,4 @@ function ocGrid(data) {
   return html`<div class="bb-row sb-head oc-head"><div class="sb-unit">Узел</div>${data.days.map(d => staysDayHeadView(d, today))}</div>
     ${data.nodes.length ? html`${nodeView(data.total, 'total')}${data.nodes.map(n => nodeView(n, n.group_id == null ? 'none' : String(n.group_id)))}`
       : html`<div class="empty">Фонд пуст</div>`}`;
-}
-
-/* клик по «Проживают» (§6.1): шахматка объектов узла, раздел узла развёрнут, докрутка к дню */
-function staysOpenNodeDay(node, day, groups) {
-  if (node) {
-    const gid = Number(node);
-    staysState.filters = { ...staysState.filters, group_ids: [gid] };
-    const ancestors = groups.find(group => group.id === gid)?.path || [];
-    groups.forEach(g => {
-      if (g.path.includes(gid) || ancestors.includes(g.id)) {
-        staysState.collapsed[String(g.id)] = false;
-      }
-    });
-    staysState.collapsed[node] = false;
-  }
-  staysState.focusDay = day;
-  staysState.tab = 'units';
-  loadStays();
 }

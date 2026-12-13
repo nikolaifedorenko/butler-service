@@ -20,7 +20,7 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { STAYS_LINK, STAYS_SPECIAL_MARK } from './stays_values.js';
 import { openGuestCard, openGuestForm } from './stays_forms.js';
 import { mountGuestFamily } from './stays_family_canvas.js';
-import { staysGuestMarkView, staysSortHeader } from './stays.js';
+import { staysGuestMarkView, staysSortHeader } from './stays_views.js';
 
 /* колонки: ключ сортировки сервера (null — без сортировки) — заголовок */
 const STAYS_GUEST_COLS = [['name', 'Гость'], ['special', 'VIP-код'], [null, 'Телефон'], ['last_stay', 'Последний заезд'],

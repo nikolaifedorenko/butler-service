@@ -17,10 +17,8 @@ import {
   STAYS_ROLE, STAYS_STATUS, guestPreferenceLabel, STAYS_SPECIAL_MARK, staysAddDays, staysPos, staysToday, staysWeight,
 } from './stays_values.js';
 import { openGuestCard, openGuestForm } from './stays_forms.js';
-import {
-  openOwnReservationCard, openReservationCard, staysCodeTagView, staysDayHeadView, staysFocusDay, staysGuestMarkView,
-  staysMonthNavView,
-} from './stays.js';
+import { openOwnReservationCard, openReservationCard } from './stays_card.js';
+import { staysCodeTagView, staysDayHeadView, staysFocusDay, staysGuestMarkView, staysMonthNavView } from './stays_views.js';
 import { staysFund, staysMonthRange, mineState } from './stays_state.js';
 
 export { mineState } from './stays_state.js';

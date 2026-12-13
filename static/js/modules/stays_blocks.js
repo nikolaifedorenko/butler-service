@@ -20,7 +20,7 @@ import { formFootView, renderPreview, staysBindGatedFoot } from './stays_forms.j
 import { staysFilterOpen } from './stays_filters.js';
 import { staysAddDays, staysToday } from './stays_values.js';
 import { staysFund, staysMonthRange, staysBlock } from './stays_state.js';
-import { staysMonthNavView, staysSortHeader } from './stays.js';
+import { staysMonthNavView, staysSortHeader } from './stays_views.js';
 
 export { staysBlock, staysBlockEmpty } from './stays_state.js';
 

@@ -26,12 +26,10 @@ import {
 import { staysFund } from './stays_state.js';
 
 export { STAYS_COMPANION, STAYS_GENDER, STAYS_LINK, STAYS_ROLE, STAYS_STATUS, guestPreferenceLabel } from './stays_values.js';
+export { relativesView } from './stays_views.js';
 
 /* семейные связи правятся в дереве (stays_family.js); в «Прочих связях» карточки — остальные виды */
 const STAYS_FAMILY_LINK = new Set(['spouse', 'spouse_former', 'partner', 'partner_former', 'parent']);
-
-/* родственники среди проживающих (§4): «мать — Петрова М.» */
-export const relativesView = rel => (rel?.length ? html`<div class="muted">${rel.map((x, i) => html`${i ? ', ' : ''}${x.title} — ${x.name}`)}</div>` : nothing);
 
 /* настраиваемые поля (§3.5): элемент ввода по типу поля; attr — data-атрибут с кодом (у двух форм — свой) */
 function fieldControl(f, v, attr) {

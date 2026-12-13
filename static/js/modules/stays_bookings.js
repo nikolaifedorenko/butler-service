@@ -11,12 +11,11 @@
 import { can } from '../app.js';
 import { api, dateRu, downloadBlob, loadGenerationFor, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import {
-  staysCodeTagView, staysFilterView, staysGuestMarkView, staysMonthNavView, openReservationCard, staysSortHeader,
-} from './stays.js';
+import { staysCodeTagView, staysGuestMarkView, staysMonthNavView, staysSortHeader } from './stays_views.js';
+import { staysFilterView, staysFilterOpen } from './stays_filters.js';
+import { openReservationCard } from './stays_card.js';
 import { staysAddDays, staysColor } from './stays_values.js';
 import { staysFund, staysFundParams, staysMonthRange, staysPeopleParams, staysState, staysBook } from './stays_state.js';
-import { staysFilterOpen } from './stays_filters.js';
 
 export { staysBook, staysBookEmpty } from './stays_state.js';
 
