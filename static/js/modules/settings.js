@@ -121,8 +121,12 @@ export const settingsUI = {
 };
 
 export async function settingsEngine() {
-  if (!settingsUI.engine) settingsUI.engine = await api('/api/engine-settings');
-  return settingsUI.engine;
+  if (settingsUI.engine) return settingsUI.engine;
+  const gen = settingsRenderGen, auth = authContextSnapshot();
+  const engine = await api('/api/engine-settings');
+  // Запоздалый ответ не должен заменить основу черновика нового экрана.
+  if (gen === settingsRenderGen && authContextIsCurrent(auth)) settingsUI.engine = engine;
+  return engine;
 }
 export async function settingsHealth() {
   if (!settingsUI.health) settingsUI.health = await api('/api/engine-settings/health', { silent: true });
@@ -208,7 +212,6 @@ let settingsShellData;
 
 export async function loadSettings() {
   const host = $('#view-settings');
-  if (!host) return;
   const fresh = loadGenerationFor(host), auth = authContextSnapshot();
   const current = () => fresh() && authContextIsCurrent(auth) && state.view === 'settings';
   const route = location.hash.match(/^#\/settings\/([a-z_-]+)(?:\/([a-z_-]+))?$/);
@@ -251,8 +254,9 @@ export function settingsRenderNav(health = navCache.health, errors = navCache.er
   if (!nav) return;
   Object.assign(navCache, { health, errors });
   const s = health?.stats || {};
+  const checks = health?.checks || [];
   const counters = {
-    overview: errors ? { n: (health?.checks || []).length, bad: true } : null,
+    overview: errors ? { n: checks.length, bad: true } : null,
     pay: s.rules_active ? { n: s.rules_active } : null,
     codes: s.codes ? { n: s.codes } : null,
     shifts: { n: (state.shiftTypes || []).filter(x => !x.archived).length },
@@ -289,9 +293,9 @@ export function settingsRenderNav(health = navCache.health, errors = navCache.er
 const navCache = { health: null, errors: 0 };
 
 export function settingsGo(id, { tab, section, focus = false } = {}) {
+  // settingsScreens заново проверяет права манифеста, включая отозванные после отрисовки меню.
   const item = settingsScreens().find(s => s.id === id);
   if (!item) return;
-  if (item.perm && !can(item.perm)) { toast(`Нет права на экран «${item.title}»`, 'warn'); return; }
   if (item.external) { navigate(item.external); return; }
   const show = () => {
     if (id === settingsUI.screen && !tab && section && focusSettingsSection($('#st-body'), section)) return;
@@ -357,7 +361,7 @@ export async function settingsRenderScreen({ tab, section, focus = false } = {})
     || settingsScreens().find(s => s.id);
   if (!item) return;
   settingsUI.screen = item.id;
-  if (history.replaceState) history.replaceState(null, '', `#/settings/${item.id}`);
+  history.replaceState(null, '', `#/settings/${item.id}`);
   settingsRenderNav();
   render(html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`, mount(body));
   body.scrollTop = 0;
@@ -385,7 +389,7 @@ export function settingsUpdateDraftBars() {
   $$('[data-draft-bar]').forEach(bar => {
     bar.classList.toggle('idle', !dirty);
     const t = $('.t', bar);
-    if (t) t.textContent = n ? `Не опубликовано ${n} ${plural(n, 'изменение', 'изменения', 'изменений')}`
+    t.textContent = n ? `Не опубликовано ${n} ${plural(n, 'изменение', 'изменения', 'изменений')}`
       : (dirty ? 'Есть неопубликованные изменения' : '');
     $$('[data-draft-act]', bar).forEach(b => { b.disabled = !dirty; });
   });
@@ -515,12 +519,12 @@ export function settingsAppliesFrom(validFrom, granularity) {
 }
 
 function settingsPublishModal() {
-  const draft = settingsDraft();
-  if (!draft) return;
+  const draft = settingsUI.draft;
+  // Без действующей версии или черновика settingsDiff также вернёт пустой список.
   const lines = settingsDiff(settingsPayload(), draft);
   if (!lines.length) return toast('Черновик не отличается от действующей версии', 'warn');
   const today = todayISO();
-  const first = settingsAppliesFrom(today, draft.period_granularity) || today;
+  const first = settingsAppliesFrom(today, draft.period_granularity);
   const gran = draft.period_granularity || 'month';
   openModal({
     title: 'Опубликовать версию справочников', wide: true,
@@ -671,7 +675,7 @@ function settingsSearchIndex() {
     title: i.description || i.key, hint: 'правила объекта', screen: 'docs', section: `rule-${i.key}` }));
   (state.shiftTypes || []).forEach(s => out.push({
     title: `${s.kind === 'work' ? 'Смена' : 'Отсутствие'} «${s.name}»`, hint: `${s.code}`, screen: 'shifts' }));
-  (state.docKinds || []).forEach(k => out.push({
+  state.docKinds.forEach(k => out.push({
     title: `Вид заявления «${k.name}»`, hint: k.code, screen: 'docs' }));
   return out.filter(x => allowed.has(x.screen));
 }
