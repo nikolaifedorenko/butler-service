@@ -37,13 +37,11 @@ async function settingsScreenCalc(host) {
     d.categories = [{ code: 'ДЯ', start_minute: s, end_minute: e }, { code: 'ДН', start_minute: e, end_minute: s }];
     touch();
   };
-  const move = (field, code, dir) => {
-    const list = d[field] || [];
-    const i = list.indexOf(code);
+  const move = (field, i, dir) => {
+    // Индекс соответствует кнопке в списке, у крайних элементов нет хода за границу.
+    const list = d[field];
     const j = i + dir;
-    if (i < 0 || j < 0 || j >= list.length) return;
     [list[i], list[j]] = [list[j], list[i]];
-    d[field] = list;
     touch();
   };
 
@@ -119,10 +117,10 @@ async function settingsScreenCalc(host) {
     ${settingsPanelView('Порядок учёта часов', html`
       <div class="opt-group-title">Каскад гашения недостачи и долга</div>
       <p class="hint" style="margin:0 0 8px">Сначала используется банк часов, затем коды в указанном порядке. Укажите все коды с весом 1 и 2.</p>
-      ${settingsOrderListView('cascade', d.cascade_order || [], edit, (c, dir) => move('cascade_order', c, dir))}
+      ${settingsOrderListView('cascade', d.cascade_order || [], edit, (i, dir) => move('cascade_order', i, dir))}
       <div class="opt-group-title" style="margin-top:16px">Порядок размещения переработки по кодам</div>
       <p class="hint" style="margin:0 0 8px">В этом порядке часы переработки распределяются по кодам.</p>
-      ${settingsOrderListView('placement', d.placement_order || [], edit, (c, dir) => move('placement_order', c, dir))}`)}
+      ${settingsOrderListView('placement', d.placement_order || [], edit, (i, dir) => move('placement_order', i, dir))}`)}
     ${settingsDraftBarView()}`, mount(host));
   };
   draw();
@@ -150,7 +148,7 @@ function settingsOrderListView(key, order, edit, onMove) {
   return html`<div class="order-list" data-order=${key}>${order.map((code, i) => html`
     <span class="item">
       <span class="n">${i + 1}</span>${code}
-      ${edit ? html`<button data-move=${code} data-dir="-1" ?disabled=${i === 0} title="Раньше" @click=${() => onMove(code, -1)}>‹</button>
-      <button data-move=${code} data-dir="1" ?disabled=${i === order.length - 1} title="Позже" @click=${() => onMove(code, 1)}>›</button>` : nothing}
+      ${edit ? html`<button data-move=${code} data-dir="-1" ?disabled=${i === 0} title="Раньше" @click=${() => onMove(i, -1)}>‹</button>
+      <button data-move=${code} data-dir="1" ?disabled=${i === order.length - 1} title="Позже" @click=${() => onMove(i, 1)}>›</button>` : nothing}
     </span>${i < order.length - 1 ? html`<span class="arrow">→</span>` : nothing}`)}</div>`;
 }
