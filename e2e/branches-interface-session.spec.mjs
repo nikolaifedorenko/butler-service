@@ -176,3 +176,18 @@ test('опрос видимого раздела останавливается 
   await page.clock.fastForward(1500);
   expect(await page.evaluate(() => window.count)).toBe(0);
 });
+
+test('справочник без кодов не препятствует повторному открытию редактора смены', async ({ page }) => {
+  await login(page, 'admin');
+  await page.route('**/api/shift-types/tabel-codes', r => r.fulfill({ json: {} }));
+  await page.evaluate(async () => {
+    const { loadDirectory } = await import('/static/js/app.js');
+    const { closeModal } = await import('/static/js/core.js');
+    const { shiftModal } = await import('/static/js/modules/dicts.js');
+    await loadDirectory();
+    await shiftModal();
+    closeModal();
+    await shiftModal();
+  });
+  await expect(page.locator('#modal')).toContainText('Новая смена');
+});

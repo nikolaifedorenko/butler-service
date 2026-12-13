@@ -350,7 +350,7 @@ export async function shiftModal(st) {
      загружен, добираем его, иначе редактор предложит только «не задан». */
   if (!state.tabelCodes.length) {
     try {
-      state.tabelCodes = (await api('/api/shift-types/tabel-codes', { silent: true })).codes;
+      state.tabelCodes = (await api('/api/shift-types/tabel-codes', { silent: true })).codes || [];
     } catch { /* сохраняем текущий справочник до следующей загрузки */ }
   }
   const isNew = !st;
