@@ -669,8 +669,7 @@ function fundPropagationLines(result) {
 }
 
 function openFundPublish({ versions, draftSnap }, onDone) {
-  const draft = draftSnap?.version;
-  if (!draft) return;
+  const draft = draftSnap.version;
   const later = versions.filter(v => v.status === 'published' && v.valid_from > draft.valid_from);
   /* брони без объекта и в категории без объектов — кандидаты на перевод; список копится
      между проверками: переведённая бронь из предупреждений уходит, но галочка остаётся */

@@ -136,11 +136,12 @@ test('объекты без узла с общей категорией объе
 test('при смене версии показаны выведенные узел и категория, для прежних ссылок виден номер', async ({ page }) => {
   const retired = (id, before) => ({ id, kind: 'retired', before, after: {} });
   const diff = {
-    categories: [retired(32, { ...category, id: 32, code: 'МН' })],
+    categories: [retired(32, { ...category, id: 32, code: 'МН' }),
+      { kind: 'changed', id: 31, before: { kind_id: 77, alias: 'Л' }, after: { kind_id: 1, alias: 'С' } }],
     groups: [retired(4, { title: 'Река' }), { kind: 'changed', id: 2, before: { parent_id: 4 }, after: { parent_id: null } }],
     units: [retired(23, { label: 'Дом 23', category_id: 32, group_id: 4, floor: '' }),
       { kind: 'changed', id: 21, before: { category_id: 32, label: 'Дом 21' }, after: { category_id: 31, label: 'Дом 21' } }],
-    flags: [],
+    flags: [{ id: 23, before: { flags: [72] }, after: { flags: [] } }],
   };
   await setup(page, snapshot, diff);
   await click(page, '#fund-draft-bar summary');
@@ -149,6 +150,9 @@ test('при смене версии показаны выведенные уз�
   await expect(bar).toContainText('Узел Река — выведен');
   await expect(bar).toContainText('родитель: #4 → без узла');
   await expect(bar).toContainText('категория: #32 → СТ');
+  await expect(bar).toContainText('вид: #77 → Домик');
+  await expect(bar).toContainText('alias: Л → С');
+  await expect(bar).toContainText('Флаги объекта #23: −#72');
   await expect(page.locator('[data-fund-unit="23"]')).toContainText('Дом 23');
   await expect(page.locator('[data-fund-unit="23"] td').nth(2)).toHaveText('—');
 });
@@ -259,12 +263,13 @@ test('поле с собственной правкой будущей верс�
   await setup(page, snapshot, empty, [past, active, draft, later]);
   const change = { entity: 'unit', id: 21, field: 'floor', name: 'Дом 21', value: '3', valid_from: later.valid_from };
   const result = {
-    version: { ...draft, status: 'published' }, fund_diff: empty, transfers: [], propagated: [], kept: [change], skipped: [],
+    version: { ...draft, status: 'published' }, fund_diff: empty, transfers: [], propagated: [], kept: [change], skipped: [{ entity: 'zone', id: 34, reason: 'нет в версии', valid_from: later.valid_from }],
     affected: { unassigned: [], category_missing: [] },
   };
   await page.route(base + '/draft/publish?preview=1', r => r.fulfill({ json: { preview: true, result, diff: {} } }));
   await click(page, '#fund-preview');
-  await expect(page.locator('#fp-out li')).toHaveText(/объект Дом 21 \(floor\) — оставлено её значение$/);
+  await expect(page.locator('#fp-out li')).toContainText(['zone #34 — не перенесено: нет в версии']);
+  await expect(page.locator('#fp-out li').filter({ hasText: 'Дом 21' })).toHaveText(/объект Дом 21 \(floor\) — оставлено её значение$/);
 });
 
 test('возврат мыши к исходному узлу без переноса не меняет дерево', async ({ page }) => {
@@ -367,4 +372,39 @@ test('при снятии отметки объединение проверяе
   await (await req.response()).finished();
   await expect(merge).toBeDisabled();
   await expect(merge).toContainText('(1)');
+});
+
+test('черновик без сравнения и с неполным справочником открывается для проверки', async ({ page }) => {
+  const unit = { ...snapshot.units[0], group_id: 2, path: [99, 2], flags: [72], label: '' };
+  await setup(page, { ...snapshot, groups: [{ ...group, path: unit.path }], units: [unit] }, null);
+  await expect(page.locator('#fund-draft-bar')).toContainText('изменений: 0');
+  const row = page.locator('[data-fund-unit="21"]');
+  await expect(row.locator('[title=" / Лес"]')).toHaveText('Лес');
+  await expect(row.locator('td').nth(5)).toBeEmpty();
+  await click(page, '[data-fund-retire="21"]');
+  await expect(page.locator('#modal')).toContainText('Вывести объект');
+  await page.keyboard.press('Escape');
+  await expect(row).toBeVisible();
+});
+
+test('события переноса без узла-источника не записывают дерево в черновике и опубликованной версии', async ({ page }) => {
+  await setup(page);
+  let requests = 0;
+  await page.route(base + '/draft/groups/**', r => { requests++; return fail(r, 'Перенос не ожидался'); });
+  const source = page.locator('[data-fund-node=""]');
+  const target = page.locator('[data-fund-node="2"]');
+  for (const version of ['draft', 'current']) {
+    if (version === 'current') {
+      await page.locator('#fund-view').selectOption('current');
+      await expect(page.locator('#fund-node-add')).toHaveCount(0);
+      await expect(target).not.toHaveAttribute('draggable', 'true');
+    }
+    const transfer = await page.evaluateHandle(() => new DataTransfer());
+    await source.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await target.dispatchEvent('drop', { dataTransfer: transfer });
+    await transfer.dispose();
+    await expect(target).not.toHaveClass(/drop/);
+    await expect(page.locator('#toast-host')).not.toContainText('Дерево изменено');
+  }
+  expect(requests).toBe(0);
 });
