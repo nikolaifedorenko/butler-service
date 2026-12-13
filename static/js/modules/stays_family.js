@@ -14,7 +14,7 @@ const STAYS_FAMILY_ADD_TITLE = { parent: 'Добавить родителя', sp
 
 /* кто вокруг центра c: родители, дети, супруги и партнёры (со связями — для кнопок) и сиблинги */
 function staysFamilyAround(fam, c) {
-  const links = fam.links || [];
+  const links = fam.links;
   const parents = links.filter(l => l.kind === 'parent' && l.b === c).map(l => ({ id: l.a, link: l }));
   const children = links.filter(l => l.kind === 'parent' && l.a === c).map(l => ({ id: l.b, link: l }));
   const spouses = links.filter(l => l.kind === 'spouse' && (l.a === c || l.b === c))
@@ -36,7 +36,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
   const name = id => fam.people.find(person => person.id === id)?.name || '#' + id;
   const lookup = () => ({ query: '', results: null, request: 0, timer: null });
 
-  const link = (kind, target, extra, source = centre) => api(`/api/stays/guests/${source}/links`, { method: 'POST', body: {
+  const link = (kind, target, extra, source) => api(`/api/stays/guests/${source}/links`, { method: 'POST', body: {
     ...target, kind: kind === 'parent' || kind === 'child' ? 'parent' : kind,
     other_is_parent: kind === 'parent', ...extra } });
 

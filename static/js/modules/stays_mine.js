@@ -246,7 +246,7 @@ async function openMineGuest(gid, onChanged, options = {}) {
     onMount(m) {
       $('[data-close]', m).onclick = closeModal;
       const reopen = async () => {
-        if (onChanged) await onChanged();
+        await onChanged();
         await openMineGuest(gid, onChanged, { ...options, isCurrent: reopenCurrent }).catch(e => toast(e.message, 'err'));
       };
       $('#mg-family', m).onclick = () => openGuestCard(gid, onChanged).catch(e => toast(e.message, 'err'));
