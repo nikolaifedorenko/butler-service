@@ -58,7 +58,11 @@ test('меню операций поддерживает переходы по �
   await trigger.click();
   await page.locator('#cars-list .who').click();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  await trigger.evaluate(b => { b.click(); b.click(); });
+  await trigger.evaluate(async b => {
+    b.click();
+    b.click();
+    await new Promise(requestAnimationFrame);
+  });
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
 
