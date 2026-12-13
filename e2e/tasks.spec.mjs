@@ -224,3 +224,72 @@ test('переход из палитры закрывает старую кар�
     release.resolve();
   }
 });
+
+const reject = (route, status, detail) => route.fulfill({ status, json: { detail } });
+
+test('после отзыва прав раздел задач не оставляет предыдущий список на экране', async ({ page }) => {
+  await mockTasks(page);
+  await login(page, 'admin');
+  await nav(page).click();
+  await expect(team(page).locator('[data-team-task="31"]')).toBeVisible();
+  await page.evaluate(async () => {
+    const { MODULE_VIEWS } = await import('/static/js/registry.js');
+    window.state.perms = window.state.perms.filter(key => !key.startsWith('tasks.'));
+    MODULE_VIEWS.tasks();
+  });
+  await expect(team(page)).toContainText('Задачи недоступны');
+  await expect(team(page).locator('[data-team-task]')).toHaveCount(0);
+  await expect(team(page).locator('[data-new-task]')).toHaveCount(0);
+});
+
+test('неполный ответ командного списка позволяет повторить запрос и отфильтровать по сроку', async ({ page }) => {
+  await mockTasks(page);
+  await page.route('**/api/tasks?scope=team', r => r.fulfill({ json: { tasks: [] } }), { times: 1 });
+  await login(page, 'admin');
+  await nav(page).click();
+  const list = team(page);
+  await expect(list).toContainText('Не удалось загрузить задачи');
+  await list.getByRole('button', { name: 'Повторить' }).click();
+  const due = list.getByRole('combobox', { name: 'Срок' });
+  await due.selectOption('upcoming');
+  await expect(list.locator('.task-row-title')).toHaveText(['Подготовить поздравление']);
+  await due.selectOption('today');
+  await expect(list.locator('.task-row-title')).toHaveText(['Согласовать трансфер', 'Передать ключи']);
+});
+
+test('после ошибки на экране «Сегодня» постановщик открывает сначала свои задачи, затем командные', async ({ page }) => {
+  await mockTasks(page);
+  await page.route('**/api/tasks?scope=mine&active_only=true', r => reject(r, 503, 'Нет связи'), { times: 1 });
+  await login(page, 'ivanov');
+  const own = page.locator('#today-my-tasks');
+  await own.getByRole('button', { name: 'Повторить загрузку задач' }).click();
+  await expect(own.locator('[data-my-task="31"]')).toBeVisible();
+  await own.getByRole('button', { name: 'Все мои задачи' }).click();
+  const list = team(page);
+  await expect(list.locator('[data-team-task="31"]')).toBeVisible();
+  await expect(list.getByLabel('Исполнитель')).toHaveCount(0);
+  const [request] = await Promise.all([
+    page.waitForRequest('**/api/tasks?scope=team'), list.getByRole('button', { name: 'Командные задачи' }).click(),
+  ]);
+  expect(request.method()).toBe('GET');
+  await expect(list.getByLabel('Исполнитель')).toBeVisible();
+});
+
+test('ошибка статуса сохраняет действие, а конфликт обновляет список на «Сегодня»', async ({ page }) => {
+  await mockTasks(page, { assign: false });
+  await login(page, 'ivanov');
+  const own = page.locator('#today-my-tasks');
+  const action = own.locator('[data-my-task="31"] [data-my-task-progress]');
+  await expect(action).toHaveText('Взять в работу');
+  await page.route('**/api/tasks/31', r => reject(r, 422, 'Изменение отклонено'), { times: 1 });
+  await action.click();
+  await expect(own.getByRole('status')).toContainText('Изменение отклонено');
+  await expect(action).toBeFocused();
+  await page.route('**/api/tasks/31', r => reject(r, 409, 'Конфликт'), { times: 1 });
+  await page.route('**/api/tasks?scope=mine&active_only=true', r => r.fulfill({ json: { today, tasks: [] } }));
+  await action.click();
+  await expect(own.getByRole('status')).toContainText('Список обновлён');
+  await expect(action).toHaveCount(0);
+  await expect(own.locator('h3')).toBeFocused();
+  await expect(own).toContainText('Срочных задач нет');
+});
