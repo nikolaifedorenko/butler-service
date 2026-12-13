@@ -543,3 +543,13 @@ def test_modules_import_only_lower_layers():
     bad = [(mod, dep) for mod, deps in _module_imports().items() for dep in sorted(deps)
            if layer[dep] >= layer[mod]]
     assert bad == [], "импорт не вниз по слоям: " + ", ".join(f"{a} → {b}" for a, b in bad)
+
+
+def test_day_board_reads_via_port():
+    """Табло не может вернуть себе модели через каталог или общий контекст размещения."""
+    path = _mod_root("board") / "application" / "boards.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name.startswith("app.modules.stays.application.context.")]
+    assert "app.modules.board.ports.day.DayReader" in imports
