@@ -80,12 +80,20 @@ test('временная потеря видимости и сообщения �
   });
   const frame = page.locator('iframe[title="Печать"]');
   await expect(frame).toHaveCount(1);
+  const requests = [];
+  page.on('request', req => { if (new URL(req.url()).pathname === '/api/auth/context') requests.push(req); });
   const gate = Promise.withResolvers();
   await page.route(context, async r => { await gate.promise; await r.fulfill({ json: { auth_context } }); });
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+  });
   try {
     await frame.contentFrame().locator('body').evaluate(() => parent.postMessage({ type: 'loaded' }, parent.location.origin));
     await Promise.all([page.waitForRequest(context), frame.contentFrame().locator('body')
       .evaluate(() => parent.postMessage({ butler_print_ready: true }, parent.location.origin))]);
+    expect(requests).toHaveLength(1);
     await page.clock.fastForward(5100);
     await frame.evaluate(f => { f.srcdoc = '<p>Заменено</p>'; });
     await expect(frame.contentFrame().locator('body')).toHaveText('Заменено');
