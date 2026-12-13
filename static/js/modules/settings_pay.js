@@ -198,11 +198,11 @@ export function settingsWizard(modName, selectedDay) {
       };
       const draw = () => {
         const n = nameSel.value;
-        const title = (SETTINGS_MODS.find(x => x.name === n) || {}).title || n;
+        const title = nameSel.selectedOptions[0].textContent;
         const scope = scopeSel.value;
         const who = scope === 'all' ? 'все сотрудники'
           : scope.startsWith('g:') ? `группа «${scope.slice(2)}»`
-            : ((emps.find(e => e.id === +scope.slice(2)) || {}).full_name || scope);
+            : (emps.find(e => e.id === +scope.slice(2))?.full_name || scope);
         if (!dateInp.value) { render(html`<span>Укажите дату</span>`, preview); return; }
         const when = whenSel.value === 'day' ? dateInp.value
           : `${dateInp.value.slice(0, 7)}-01`;

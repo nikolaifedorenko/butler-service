@@ -66,7 +66,7 @@ function codesCards(codes, d, edit) {
      в модалке «Изменить» — дублирование в списке убрано; окна и значения — на
      вкладке «Окна и значения». Логика и сервер не менялись. */
   const del = code => {
-    const row = d.day_code_policy[code] || {};
+    const row = d.day_code_policy[code];
     const winKeys = Object.keys(d.windows || {}).filter(k => k.split(' ')[0] === code);
     confirmDialog('Удалить код Табеля?',
       `«${code}»${row.title ? ' (' + row.title + ')' : ''} исчезнет из справочника вместе со значениями/окнами: `
@@ -136,7 +136,7 @@ export function settingsCodeModal(code) {
   if (!draft) return;
   const isNew = !code;
   const row = isNew ? null : draft.day_code_policy[code];
-  const docKinds = state.docKinds || [];
+  const docKinds = state.docKinds;
   const flag = (id, label, on) => html`<label style="display:flex;gap:9px;align-items:center;font-size:13.5px;color:var(--muted);margin-bottom:6px">
     <input type="checkbox" id=${id} .checked=${on} style="width:17px;height:17px;accent-color:var(--primary)"> ${label}</label>`;
   openModal({

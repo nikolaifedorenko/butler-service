@@ -19,7 +19,7 @@ async function settingsScreenDocs(host) {
   const data = settingsUI.data || {};
   const loaded = !!data.doc;
   const edit = can('settings.edit');
-  let docsInfo = { kinds: state.docKinds || [], placeholders: state.docPlaceholders || {} };
+  let docsInfo = { kinds: state.docKinds, placeholders: state.docPlaceholders };
   try { docsInfo = await api('/api/docs/kinds', { silent: true }); } catch { /* работаем с кешем */ }
   state.docKinds = docsInfo.kinds || []; state.docPlaceholders = docsInfo.placeholders || {};
   const input = item => {

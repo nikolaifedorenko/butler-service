@@ -33,7 +33,7 @@ async function settingsScreenGroups(host) {
   const dropGroup = g => confirmDialog('Исключить группу из реестра?',
     `Группа «${g}» перестанет существовать для расчёта. Перед удалением переведите сотрудников в другую группу.`,
     () => {
-      d.groups = (d.groups || []).filter(x => x !== g);
+      d.groups = d.groups.filter(x => x !== g);
       settingsRenderScreen();
     }, 'Исключить из черновика');
   const addGroup = () => {

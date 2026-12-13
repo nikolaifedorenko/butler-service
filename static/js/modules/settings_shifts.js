@@ -38,7 +38,7 @@ async function settingsScreenShifts(host) {
 
 function renderShiftList(host, shiftList, loadError) {
   const edit = can('settings.edit');
-  const tab = settingsUI.shiftTab || 'work';
+  const tab = settingsUI.shiftTab;
   const lists = {
     work: shiftList.filter(s => !s.archived && s.kind === 'work'),
     absence: shiftList.filter(s => !s.archived && s.kind !== 'work'),
