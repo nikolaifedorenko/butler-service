@@ -22,9 +22,8 @@ const STAYS_FIELD_KINDS = { text: 'текст', choice: 'список', bool: '�
 
 const staysFormFootView = () => html`<button class="btn btn-ghost" data-close>Отмена</button><button class="btn btn-primary" data-save>Сохранить</button>`;
 
-/* форма-модалка: rows — шаблон полей, кнопка [data-save] вызывает save(окно);
-   mountForm(окно) — по желанию, после отрисовки */
-function staysForm(title, rows, save, mountForm) {
+/* форма-модалка: rows — шаблон полей, кнопка [data-save] вызывает save(окно) */
+function staysForm(title, rows, save) {
   openModal({
     title,
     body: html`${rows}`,
@@ -34,7 +33,6 @@ function staysForm(title, rows, save, mountForm) {
       m.querySelector('[data-save]').onclick = async () => {
         try { await save(m); closeModal(); } catch (e) { toast(e.message, 'err'); }
       };
-      if (mountForm) mountForm(m);
     },
   });
 }
@@ -57,7 +55,7 @@ async function renderStaysEscort(host) {
   const rerender = () => { host.dataset.escortDate = $('#se-date', host)?.value || date; renderStaysEscort(host); };
   const on = Object.fromEntries(fund.escorts.map(e => [e.employee_id, e.active]));
   const s = fund.settings;
-  const codes = fund.vip_codes || [];
+  const codes = fund.vip_codes;
   const escCats = snap ? snap.categories.filter(c => c.escorted) : [];
   const escGroups = snap ? snap.groups.filter(g => g.escorted) : [];
   const refresh = () => { invalidateStaysFund(); rerender(); };
