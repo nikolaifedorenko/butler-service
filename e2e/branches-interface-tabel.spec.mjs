@@ -107,3 +107,17 @@ for (const [view, url, selector] of [['timesheet', table, '#tb-body'], ['mgmt', 
     await expect(page.locator(selector)).not.toContainText('Запоздалый отказ');
   });
 }
+
+test('переход из графика в табель не открывает ячейку удалённого из периода сотрудника', async ({ page }) => {
+  await open(page, 'schedule');
+  await page.locator('#grid-host .cellbtn:enabled').first().click();
+  await page.route(table, async route => {
+    const data = await (await route.fetch()).json();
+    const employee = await page.evaluate(() => window.state.pendingTabelCell.emp);
+    data.rows = data.rows.filter(r => r.employee.id !== employee).map(r => ({ ...r, missing_days: null }));
+    await route.fulfill({ json: data });
+  });
+  await click(page, '#cell-tabel');
+  await expect(page.locator('#tb-body table')).toBeVisible();
+  await expect(page.locator('#modal-backdrop')).toBeHidden();
+});

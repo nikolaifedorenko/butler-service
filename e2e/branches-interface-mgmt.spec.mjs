@@ -93,3 +93,20 @@ test('повторное закрытие учитывает пропущенн�
   await click(page, '[data-yes]');
   await expect(page.locator('#modal')).toContainText('период пересчитается у всех сразу');
 });
+
+test('предыдущий период и подробности сотрудника из окна ошибок закрытия', async ({ page }) => {
+  const data = await setup(page);
+  data.granularity = 'half_month';
+  data.half = null;
+  data.blocking = { previous_period: { year: 2026, month: 10, half: 2, start: '2026-10-16', end: '2026-10-31' } };
+  await page.route('**/api/mgmt/close', r => r.fulfill({ json: {
+    ok: false, stage: 'check', total: 1, errors: [{ employee_id: 742, name: 'Никитин', error: 'Ошибка' }],
+  } }));
+  await open(page, 'mgmt');
+  await expect(page.locator('.mgmt-blocking button')).toBeVisible();
+  await click(page, '#ut-close');
+  const [res] = await Promise.all([page.waitForResponse(period), click(page, '[data-yes]')]);
+  await res.finished();
+  await click(page, '#modal tr[data-emp="742"]');
+  await expect(page.locator('#modal')).toContainText('Никитин Андрей');
+});

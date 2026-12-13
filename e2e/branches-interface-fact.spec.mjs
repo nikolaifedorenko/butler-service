@@ -119,3 +119,19 @@ for (const [name, url, button, result] of [['numbers', day, '#fd-prev', '#fd-bod
     });
   }
 }
+
+test('правило План=Факт видно в дне, сессии без тела не показывают прежние данные', async ({ page }) => {
+  await page.route(day, async r => {
+    const data = await (await r.fetch()).json();
+    data.rows = [{ employee: { id: 74, short_name: 'Антонов' }, marks: [], segments: [], card: {
+      plan_equals_fact: true, timesheet_value: 'К', plan_minutes: 0, work_minutes: 0, fact_minutes: 0, flags: [],
+    } }];
+    await r.fulfill({ json: data });
+  });
+  await open(page, 'fact');
+  await mode(page, 'numbers');
+  await expect(page.locator('#fd-body .badge.info')).toHaveText('П=Ф');
+  await page.route(sessions, r => r.fulfill({ status: 204 }));
+  await mode(page, 'sessions');
+  await expect(page.locator('#fc-body')).toBeEmpty();
+});
