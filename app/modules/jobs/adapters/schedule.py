@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import AbstractContextManager
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.core.db import affected_rows
+from app.core.db import affected_rows, transaction
 
 from ..domain.monitoring import ScheduleTiming
 from ..domain.status import QUEUED, RUNNING
@@ -53,5 +54,5 @@ class SqlScheduleStore:
         row.last_run_at = moment
         row.next_run_at = next_run
 
-    def commit(self) -> None:
-        self.db.commit()
+    def transaction(self) -> AbstractContextManager[None]:
+        return transaction(self.db)

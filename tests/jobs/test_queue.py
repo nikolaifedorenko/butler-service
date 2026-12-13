@@ -366,7 +366,7 @@ def test_job_result_is_logged_only_after_commit(db, caplog):
     caplog.set_level("INFO", logger="uvicorn.error")
     with pytest.raises(RuntimeError, match="ошибка коммита"):
         queue.finish(SqlQueueStore(db), claim, now=at(1))
-    db.rollback()
+    assert not db.in_transaction()
     assert _job(db, job_id).status == RUNNING
     assert "job_finished" not in caplog.text
 
@@ -462,3 +462,39 @@ def test_schedule_tick_skips_locked_schedule_and_runs_after_rollback(db):
         assert schedule.tick(SqlScheduleStore(worker), SPECS, now=at()) == 0
         owner.rollback()
         assert schedule.tick(SqlScheduleStore(worker), SPECS, now=at()) == 1
+
+
+def test_failed_enqueue_rolls_back_flush(db):
+    def fail_commit(_session):
+        raise RuntimeError("Сбой постановки")
+
+    event.listen(db, "before_commit", fail_commit, once=True)
+    with pytest.raises(RuntimeError, match="Сбой постановки"):
+        queue.enqueue(SqlQueueStore(db), "uncommitted")
+    assert not db.in_transaction()
+    assert db.scalar(select(Job.id)) is None
+
+
+def test_tick_rollback_preserves_due_time_and_releases_schedule(db):
+    schedule.sync(SqlScheduleStore(db), SPECS, now=at())
+
+    def fail_commit(_session):
+        raise RuntimeError("Сбой расписания")
+
+    event.listen(db, "before_commit", fail_commit, once=True)
+    with pytest.raises(RuntimeError, match="Сбой расписания"):
+        schedule.tick(SqlScheduleStore(db), SPECS, now=at())
+    assert not db.in_transaction()
+    with SessionLocal() as other:
+        assert other.scalar(select(Job.id)) is None
+        assert schedule.tick(SqlScheduleStore(other), SPECS, now=at()) == 1
+
+
+@pytest.mark.parametrize("commit", [False, True])
+def test_stopped_claim_releases_lock_without_advancing_attempt(db, commit):
+    job_id = queue.enqueue(SqlQueueStore(db), "stopped", run_at=at())
+    assert queue.claim_next(SqlQueueStore(db), now=at(), commit=commit, stop_requested=lambda: True) is None
+    assert not db.in_transaction()
+    with SessionLocal() as other:
+        job = queue.claim_next(SqlQueueStore(other), now=at())
+        assert job is not None and job.id == job_id and job.attempts == 1

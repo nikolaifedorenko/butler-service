@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import AbstractContextManager
 from typing import Protocol
 
 from ..domain.monitoring import ScheduleTiming
@@ -15,7 +16,7 @@ class ScheduleStore(Protocol):
     def lock_due(self, moment: dt.datetime) -> list[ScheduleTiming]: ...
     def enqueue_once(self, name: str, moment: dt.datetime, max_attempts: int) -> int: ...
     def advance(self, name: str, moment: dt.datetime, next_run: dt.datetime) -> None: ...
-    def commit(self) -> None: ...
+    def transaction(self) -> AbstractContextManager[None]: ...
 
 
 class QueueMonitor(Protocol):
