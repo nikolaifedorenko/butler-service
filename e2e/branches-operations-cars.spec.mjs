@@ -202,3 +202,42 @@ test('пропавший список статусов не подставляе
   await expect(page.locator('#cs-status option')).toHaveCount(0);
   await expect(page.locator('#cs-status')).toHaveValue('');
 });
+
+test('самостоятельные формы кара работают без внешнего обработчика обновления', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await expect(page.locator(menu)).toBeVisible();
+  const show = name => page.evaluate(async ({ name, car }) => {
+    const forms = await import('/static/js/modules/cars.js');
+    if (name === 'carAddModal') forms.carAddModal();
+    else forms[name](car);
+  }, { name, car });
+  const save = async (url, message) => {
+    await page.route(url, r => r.fulfill({ json: { ok: true } }), { times: 1 });
+    await page.locator(ok).click();
+    await toast(page, message);
+    await expect(page.locator('#modal-backdrop')).toBeHidden();
+  };
+  await show('carAddModal');
+  await page.locator('#ca-number').fill('Т-52');
+  await save(api, 'Кар №Т-52 добавлен');
+  await show('carEditModal');
+  await save(api + '/751', 'Карточка обновлена');
+  await show('carHandoverModal');
+  await page.locator('#ch-name').fill('Крылова');
+  await save(path + 'handover', 'Кар №Т-51 передан');
+  await show('carReturnModal');
+  await save(path + 'return', 'Кар №Т-51 возвращён');
+});
+
+test('нулевой срок хранения медиа означает отсутствие ограничения', async ({ page }) => {
+  const limits = '**/api/photos/limits';
+  await page.route(limits, r => r.fulfill({ json: { photo_retention_days: 0, video_retention_days: 0 } }));
+  await page.route('**/api/health', r => r.abort());
+  await setup(page);
+  await go(page);
+  await expect(page.locator('#cars-body')).toContainText('по часовому поясу объекта.');
+  await page.evaluate(async () => { await (await import('/static/js/core.js')).loadMediaLimits(); });
+  await act(page, 'return');
+  await expect(page.locator('#modal')).toContainText('Хранение: фото бессрочно, видео бессрочно.');
+});
