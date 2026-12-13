@@ -83,9 +83,9 @@ function fundForm(title, body, save, onSaved, mountForm) {
     onMount(m) {
       const saveButton = $('[data-save]', m);
       saveButton.onclick = async () => {
-        try { await save(m); closeModal(); if (onSaved) onSaved(); }
+        try { await save(m); if (saveButton.isConnected) closeModal(); onSaved(); }
         catch (e) {
-          if (staleDraft(e)) {
+          if (staleDraft(e) && saveButton.isConnected) {
             saveButton.disabled = true;
             const message = $('[data-fund-conflict]', m);
             message.textContent = e.message;

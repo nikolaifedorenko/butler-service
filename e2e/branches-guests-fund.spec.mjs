@@ -208,3 +208,27 @@ test('устаревшая ревизия при переносе узла об�
   await expect(page.locator('#fund-view')).toHaveValue('current');
   expect(requests).toEqual(['write', 'reload']);
 });
+
+test('запоздалая запись объекта не закрывает новую форму и не переносит в неё конфликт', async ({ page }) => {
+  await setup(page);
+  for (const error of [false, true]) {
+    const gate = Promise.withResolvers();
+    const url = base + '/draft/units/21';
+    await page.route(url, async r => {
+      await gate.promise;
+      return error ? fail(r, { message: 'Ревизия изменилась', code: 'stale_fund_draft' }, 409) : r.fulfill({ json: { rev: 2 } });
+    }, { times: 1 });
+    await click(page, '[data-fund-edit="21"]');
+    const [req] = await Promise.all([page.waitForRequest(url), click(page, '#modal [data-save]')]);
+    try {
+      await page.keyboard.press('Escape');
+      await page.locator('#fund-unit-add').press('Enter');
+      await page.locator('#fu-label').fill('Новый номер');
+    } finally { gate.resolve(); }
+    await (await req.response()).finished();
+    await expect(page.locator('#toast-host')).toContainText(error ? 'Ревизия изменилась' : 'Объект сохранён');
+    await expect(page.locator('#fu-label')).toHaveValue('Новый номер');
+    await expect(page.locator('#modal [data-fund-conflict]')).toBeHidden();
+    await close(page);
+  }
+});
