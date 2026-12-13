@@ -6,16 +6,12 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
-
 from app.modules.exchange.application.tables import Align, Cell, Column, Fill, Sheet, write_xlsx
-from app.modules.stays.application.catalog import Logistics, Reservation
-from app.modules.stays.application.context import load_context
 from app.modules.stays.application.reservations import STATUS_TITLES
 from app.modules.stays.application.visibility import Level
 
-from .views import BoardFilters, check_window, units_board
+from ..ports.export import ExportReader
+from .views import BoardFilters, Views, check_window, units_board
 
 ESCORT_TITLES = {"rules": "по правилам", "required": "требуется", "declined": "отказался"}
 BUSY = Fill("DCE6F5")
@@ -58,10 +54,10 @@ def _bar_index(bars: list[dict], first: dt.date, last: dt.date) -> BarIndex:
     return {key: tuple(entries) for key, entries in at.items()}
 
 
-def export_xlsx(db: Session, first: dt.date, last: dt.date, kind: Literal["full", "anon"]) -> bytes:
+def export_xlsx(reader: ExportReader[Views], first: dt.date, last: dt.date, kind: Literal["full", "anon"]) -> bytes:
     days = check_window(first, last)
     level: Level = "full" if kind == "full" else "occupancy"
-    board = units_board(db, first, last, BoardFilters(), level, include_overlays=False)
+    board = units_board(reader.board, first, last, BoardFilters(), level, include_overlays=False)
     day_titles = [d.strftime("%d.%m") for d in days]
 
     at = _bar_index(board["bars"], first, last)
@@ -92,20 +88,16 @@ def export_xlsx(db: Session, first: dt.date, last: dt.date, kind: Literal["full"
                  "Логистика"]
     labels = {u["unit_id"]: u for u in board["units"]}
     rids = sorted(by_rid)
-    res = {r.id: r for r in db.scalars(select(Reservation).where(Reservation.id.in_(rids)))} if rids else {}
+    res = reader.reservations(rids) if rids else {}
     butlers: dict[int, dict[str, list[str]]] = {}
     logistics: dict[int, list[str]] = {}
     occupants: dict[int, list[str]] = {}
     if kind == "full" and rids:
-        ctx = load_context(db, first, last, None, fund_window_only=True)
-        for d in ctx.days():
-            for (rid, _g), emps in ctx.cover(d).by_guest.items():
-                for e in emps:
-                    butlers.setdefault(rid, {}).setdefault(ctx.name(e), []).append(d.strftime("%d.%m"))
-        for rid in rids:
-            occupants[rid] = sorted({ctx.guest_name(o.guest_id) for o in ctx.occ.get(rid, [])})
-        for lg in db.scalars(select(Logistics).where(Logistics.reservation_id.in_(rids),
-                                                    or_(Logistics.date.is_(None), Logistics.date.between(first, last)))):
+        details = reader.details(rids, first, last)
+        for d, rid, name in details.assignments:
+            butlers.setdefault(rid, {}).setdefault(name, []).append(d.strftime("%d.%m"))
+        occupants = details.occupants
+        for lg in details.logistics:
             logistics.setdefault(lg.reservation_id, []).append(
                 f"{lg.date.strftime('%d.%m') if lg.date else ''} {lg.time} {lg.description}".strip())
     bookings = []
@@ -131,8 +123,7 @@ def export_xlsx(db: Session, first: dt.date, last: dt.date, kind: Literal["full"
         totals[u["category"]] = totals.get(u["category"], 0) + 1
     summary = [[cat, total, *[counts.get(cat, {}).get(d.isoformat(), 0) for d in days]]
                for cat, total in sorted(totals.items())]
-    no_show = db.scalars(select(Reservation.check_in).where(Reservation.status == "no_show",
-                                                            Reservation.check_in >= first, Reservation.check_in <= last))
+    no_show = reader.no_shows(first, last)
     per_day: dict[dt.date, int] = {}
     for d in no_show:
         per_day[d] = per_day.get(d, 0) + 1

@@ -5,54 +5,33 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
 from app.core.time import local_date
-from app.modules.fund.application.catalog import UnitFlag
 from app.modules.fund.application.fund_versions import (
     CategoryInfo,
     FundSnapshot,
     FundTimeline,
     UnitInfo,
     fund_day,
-    fund_for,
-    fund_for_stays,
-    version_cuts,
 )
-from app.modules.guests.application import family
-from app.modules.guests.application.catalog import Guest, VipCode
-from app.modules.guests.application.guests import TextSearch, short_name, text_search
+from app.modules.guests.application.guests import TextSearch, text_search
 from app.modules.stays.application import allocation
-from app.modules.stays.application.catalog import (
-    Assignment,
-    Block,
-    BlockNight,
-    Companion,
-    Label,
-    Logistics,
-    Move,
-    Occupant,
-    Ooo,
-    Reservation,
-)
-from app.modules.stays.application.context import StaysContext, butlers_on, load_context, nights, reservation_escort
-from app.modules.stays.application.reservations import STATUS_TITLES, vip_code_of
+from app.modules.stays.application.context import nights
+from app.modules.stays.application.reservations import STATUS_TITLES
 from app.modules.stays.application.rules import (
-    PIECE_BASE,
     PM,
     Piece,
     natural_key,
     ooo_span,
-    pieces,
     pos,
-    scorer,
     segments,
 )
 from app.modules.stays.application.view_filters import BoardFilters, ViewError, fund_match
 from app.modules.stays.application.visibility import Level, at_least, serialize_bar
-from app.modules.stays.ports.duty import DutyPort
 
+from ..ports.placement import Reservation
+from ..ports.views import Card, Stays, ViewReader
+
+type Views = ViewReader[FundTimeline, allocation.AllocationState, TextSearch, Piece]
 MAX_DAYS = 62
 
 
@@ -165,45 +144,7 @@ def _glued(ps: list[Piece], unit_of) -> list[list[Piece]]:
     return runs
 
 
-@dataclass
-class _Stays:
-    """Брони диапазона, занимающие объекты, с переездами, объектами частей и составом — пакетом."""
-    res: list[Reservation]
-    moves: dict[int, list]
-    asg: dict[tuple[int, int], int | None]
-    occ: dict[int, list[Occupant]]
-    segs: dict[int, list]
-    parts: dict[int, list[Piece]]           # части сегментов (границы версий фонда)
-
-
-def _load_stays(db: Session, first: dt.date, last: dt.date, cuts: list[int] | None) -> _Stays:
-    res = list(db.scalars(select(Reservation).where(Reservation.status.in_(allocation.OCCUPYING),
-                                                    Reservation.check_in <= last,
-                                                    Reservation.check_out >= first)
-                         .order_by(Reservation.id)))
-    if cuts is None:
-        cuts = version_cuts(db, (min(r.check_in for r in res), max(r.check_out for r in res))) if res else []
-    rids = [r.id for r in res]
-    moves: dict[int, list] = {rid: [] for rid in rids}
-    asg: dict[tuple[int, int], int | None] = {}
-    starts: dict[int, list[int]] = {}
-    occ: dict[int, list[Occupant]] = {rid: [] for rid in rids}
-    if rids:
-        for m in db.scalars(select(Move).where(Move.reservation_id.in_(rids))):
-            moves[m.reservation_id].append((m.move_date, m.category_id))
-        for a in db.scalars(select(Assignment).where(Assignment.reservation_id.in_(rids))):
-            asg[(a.reservation_id, a.seg_index)] = a.unit_id
-            if a.start_pos is not None:
-                starts.setdefault(a.reservation_id, []).append(a.start_pos)
-        for o in db.scalars(select(Occupant).where(Occupant.reservation_id.in_(rids))
-                            .order_by(Occupant.date_from, Occupant.id)):
-            occ[o.reservation_id].append(o)
-    segs = {r.id: segments(r.check_in, r.check_out, r.early, r.late, r.category_id, moves[r.id]) for r in res}
-    return _Stays(res, moves, asg, occ, segs,
-                  {r.id: pieces(segs[r.id], allocation.own_cuts(cuts, starts, r.id)) for r in res})
-
-
-def _occupied(st: _Stays, first: dt.date, last: dt.date) -> dict[tuple[int, dt.date], int]:
+def _occupied(st: Stays[Piece], first: dt.date, last: dt.date) -> dict[tuple[int, dt.date], int]:
     """(объект, ночь) → бронь. Ночь d брони — её часть, покрывающая вечер d (как ctx.unit_of)."""
     one = dt.timedelta(days=1)
     out: dict[tuple[int, dt.date], int] = {}
@@ -227,12 +168,12 @@ def _load(row: BoardRow, occupied: dict[tuple[int, dt.date], int]) -> float:
     return round(sum((row.id, d) in occupied for d in row.in_fund) / len(row.in_fund), 3)
 
 
-def _export_criteria(db: Session, fund: FundTimeline, f: BoardFilters, vip_codes: dict) -> str:
+def _export_criteria(reader: Views, fund: FundTimeline, f: BoardFilters, vip_codes: dict) -> str:
     parts = list(reversed(list(fund.snapshots())))
     groups = {i: group.title for snap in parts for i, group in snap.groups.items()}
     cats = {i: cat.code for snap in parts for i, cat in snap.categories.items()}
     kinds = {cat.kind_id: cat.kind_title for snap in parts for cat in snap.categories.values()}
-    flags = dict(db.execute(select(UnitFlag.id, UnitFlag.title).where(UnitFlag.id.in_(f.flag_ids))).all()) if f.flag_ids else {}
+    flags = reader.flags(f.flag_ids) if f.flag_ids else {}
     criteria = []
     for title, ids, labels in (("Где", f.group_ids, groups), ("Категории", f.category_ids, cats),
                                ("Флаги", f.flag_ids, flags), ("Вид", f.kind_ids, kinds),
@@ -251,38 +192,30 @@ def _export_criteria(db: Session, fund: FundTimeline, f: BoardFilters, vip_codes
     return " · ".join(criteria)
 
 
-def units_board(db: Session, first: dt.date, last: dt.date, f: BoardFilters, level: Level,
+def units_board(reader: Views, first: dt.date, last: dt.date, f: BoardFilters, level: Level,
                 mine_ids: set[int] | None = None, *, include_overlays: bool = True, for_export: bool = False) -> dict:
     days = check_window(first, last)
     f = f.for_level(level)
-    fund = fund_for(db, first, last)
+    fund = reader.fund(first, last)
     units = _board_rows(fund, days, f)
     unit_ids = {u.id for u in units}
     visible_cats = {cid for u in units for _, cid, _ in u.categories}
-    cuts = version_cuts(db) if include_overlays else None
-    st = _load_stays(db, first, last, cuts)
+    names = level != "occupancy"
+    ts = text_search(f.q, level == "full")  # ниже полного — только ФИО и номер
+    today = local_date()
+    st = reader.stays(first, last, fund, window_only=not include_overlays, names=names,
+                      search=ts, on_day=today if names and first <= today <= last else None)
     res, asg, occ = st.res, st.asg, st.occ
     occupied = _occupied(st, first, last)
-    names = level != "occupancy"
-    guests = {}
-    labels = {}
-    if names:
-        gids = {o.guest_id for os in occ.values() for o in os}
-        guests = {g.id: g for g in db.scalars(select(Guest).where(Guest.id.in_(gids)))} if gids else {}
-        labels = {lb.id: lb for lb in db.scalars(select(Label))}
+    guests, labels, on_duty = st.guests, st.labels, st.on_duty
     code_ids = {r.vip_code_id for r in res if r.vip_code_id is not None} if names else set()
     if for_export:
         code_ids.update(f.vip_code_ids)
-    codes = dict(db.execute(select(VipCode.id, VipCode.code).where(VipCode.id.in_(code_ids))).all()) if code_ids else {}
-    ts = text_search(f.q, level == "full")         # ниже полного — только ФИО и номер (решение 8)
+    codes = reader.codes(code_ids) if code_ids else {}
     match = _search(ts, res, occ, guests, units, asg) if ts is not None else None
-    today = local_date()
-    on_duty: dict[int, list[str]] = {}
-    if names and first <= today <= last:
-        on_duty = butlers_on(db, today, res, st.parts, asg, occ, guests, fund)
     # Выгрузке нужны только объекты и брони периода. Слоты блоков, OOO и овербукинг
     # нужны экрану шахматки и требуют расчёта распределения за пределами периода.
-    state = allocation.current_state(db) if include_overlays else None
+    state = reader.state() if include_overlays else None
 
     bars = []
     for r in res:
@@ -292,15 +225,15 @@ def units_board(db: Session, first: dt.date, last: dt.date, f: BoardFilters, lev
         special = any(guests[o.guest_id].special for o in rocc if o.guest_id in guests)
         if (f.special and not special) or (f.vip_code_ids and r.vip_code_id not in f.vip_code_ids):
             continue
-        segs = st.segs[r.id]
+        start_pos, end_pos = st.bounds[r.id]
         mains = [o for o in rocc if o.role == "main"]
         on_day = max(r.check_in, first)
         main_now = next((o for o in mains if o.date_from <= on_day < o.date_to), mains[0] if mains else None)
         lb = labels.get(r.label_id) if r.label_id is not None else None
         base = {"reservation_id": r.id, "status": r.status, "guests_count": len({o.guest_id for o in rocc}),
                 "number": r.number, "label": {"title": lb.title, "color": lb.color} if lb else None,
-                "main_guest": short_name(guests[main_now.guest_id]) if main_now and main_now.guest_id in guests else "",
-                "mains": [{"guest": short_name(guests[o.guest_id]), "from": _d(o.date_from), "to": _d(o.date_to)}
+                "main_guest": guests[main_now.guest_id].short if main_now and main_now.guest_id in guests else "",
+                "mains": [{"guest": guests[o.guest_id].short, "from": _d(o.date_from), "to": _d(o.date_to)}
                           for o in mains if o.guest_id in guests],
                 "special": special, "vip_code": codes.get(r.vip_code_id or 0, ""), "butlers_today": on_duty.get(r.id, []),
                 "customer": r.customer, "paid_category_id": r.paid_category_id or r.category_id,
@@ -317,10 +250,10 @@ def units_board(db: Session, first: dt.date, last: dt.date, f: BoardFilters, lev
                                  "overbooked": over,
                                  "start": _d(p0.start), "end": _d(p1.end), "start_pos": p0.start_pos,
                                  "end_pos": p1.end_pos, "early": r.early and p0.index == 0,
-                                 "late": r.late and p1.end_pos == segs[-1].end_pos}, level)
+                                 "late": r.late and p1.end_pos == end_pos}, level)
             if for_export:
-                bar["booking_start_pos"] = segs[0].start_pos
-                bar["booking_end_pos"] = segs[-1].end_pos
+                bar["booking_start_pos"] = start_pos
+                bar["booking_end_pos"] = end_pos
                 if names:
                     guest = guests.get(main_now.guest_id) if main_now else None
                     bar["surname"] = guest.last_name if guest else ""
@@ -335,7 +268,7 @@ def units_board(db: Session, first: dt.date, last: dt.date, f: BoardFilters, lev
                   # причина OOO — без персональных данных: видна всем уровням
                   "title": h.reason,
                   **dict(zip(("start_pos", "end_pos"), ooo_span(h.start, h.start_half, h.end, h.end_half), strict=True))}
-                 for h in db.scalars(select(Ooo).where(Ooo.start <= last, Ooo.end >= first))
+                 for h in reader.holds(first, last)
                  if h.unit_id in unit_ids]
     warnings = []
     if names and state is not None:
@@ -349,7 +282,7 @@ def units_board(db: Session, first: dt.date, last: dt.date, f: BoardFilters, lev
         warnings = [{"kind": w.kind, "reservation_ids": state.members[w.key], "text": w.text}
                     for w in state.warnings if shown & set(state.members[w.key]) or w.key in shown_holds
                     or block_short(w)]
-    export_meta = {"criteria": _export_criteria(db, fund, f, codes)} if for_export else {}
+    export_meta = {"criteria": _export_criteria(reader, fund, f, codes)} if for_export else {}
     return {**export_meta, "days": [_d(d) for d in days], "visibility": level,
             "units": [{"unit_id": u.id, "label": u.label,
                        "labels": [{"from": _d(d), "label": lb} for d, lb in u.labels],
@@ -359,7 +292,7 @@ def units_board(db: Session, first: dt.date, last: dt.date, f: BoardFilters, lev
                        "group_path": list(u.group_path), "group": u.group, "floor": u.info.floor,
                        "flags": sorted(u.info.flags), "load": _load(u, occupied), "off": u.off}
                       for u in units],
-            "bars": bars, "holds": holds, "blocks": _block_bars(db, state, unit_ids, first, last) if state is not None else [],
+            "bars": bars, "holds": holds, "blocks": _block_bars(reader, state, unit_ids, first, last) if state is not None else [],
             "warnings": warnings}
 
 
@@ -369,7 +302,7 @@ def _is_overbooked(state: allocation.AllocationState, rid: int, start_pos: int, 
                if start_pos <= 2 * n + 1 <= end_pos)
 
 
-def _block_bars(db: Session, state: allocation.AllocationState, unit_ids: set[int],
+def _block_bars(reader: Views, state: allocation.AllocationState, unit_ids: set[int],
                 first: dt.date, last: dt.date) -> list[dict]:
     """Полосы слотов блоков: соседние ночи одного слота в одном объекте — одна полоса. Слот без
     объекта (нехватка) полосы не имеет — о нём говорит предупреждение. Название блока — без ПД,
@@ -384,7 +317,7 @@ def _block_bars(db: Session, state: allocation.AllocationState, unit_ids: set[in
         else:
             runs.append([block, cat, slot, uid, night, night])
     runs = [r for r in runs if r[5] >= lo and r[4] <= hi]
-    titles = dict(db.execute(select(Block.id, Block.title).where(Block.id.in_({r[0] for r in runs}))).all()) if runs else {}
+    titles = reader.block_titles({r[0] for r in runs}) if runs else {}
     return [{"block_id": b, "category_id": c, "slot": k, "unit_id": u, "title": titles.get(b, ""),
              "start": _d(dt.date.fromordinal(a)), "end": _d(dt.date.fromordinal(z + 1)),
              "start_pos": 2 * a + 1, "end_pos": 2 * (z + 1)}
@@ -392,66 +325,53 @@ def _block_bars(db: Session, state: allocation.AllocationState, unit_ids: set[in
 
 
 def _search(ts: TextSearch, res, occ, guests, units, asg) -> set[int]:
-    hits = {r.id for r in res if ts.reservation(r)}
-    hits |= {rid for rid, os in occ.items() if any(ts.guest(guests[o.guest_id]) for o in os if o.guest_id in guests)}
+    hits = {r.id for r in res if r.matched}
+    hits |= {rid for rid, os in occ.items() if any(guests[o.guest_id].matched for o in os if o.guest_id in guests)}
     unit_hit = {u.id for u in units if ts.text(u.label)}
     hits |= {rid for (rid, _), uid in asg.items() if uid in unit_hit}
     return hits
 
 
-def card_coverage(ctx: StaysContext, r: Reservation) -> list[dict]:
-    """Покрытие брони по ночам: кто кого ведёт и предупреждения дня против Графика (§4.4)."""
+def card_coverage(data: Card[FundTimeline]) -> list[dict]:
+    """Покрытие брони по ночам и предупреждения по графику (§4.4)."""
+    r = data.reservation
+    if data.nights is None:
+        return [{"day": d.isoformat(), "butlers": [], "warnings": []} for d in nights(r.check_in, r.check_out)]
     out = []
-    for d in nights(r.check_in, r.check_out):
-        cover = ctx.cover(d)
+    for night in data.nights:
+        d = night.day
         who: dict[int, list[int]] = {}
-        for (rid, g), emps in cover.by_guest.items():
-            if rid == r.id:
-                for e in emps:
-                    who.setdefault(e, []).append(g)
-        lines = [ln for ln in ctx.lines_on(d) if ln.reservation_id == r.id
-                 or (ln.group_id is not None and ln.group_id == r.group_id)]
-        butlers = [{"employee_id": e, "name": ctx.name(e), "guest_ids": sorted(gs),
+        for g, emps in night.by_guest.items():
+            for e in emps:
+                who.setdefault(e, []).append(g)
+        lines = night.lines
+        butlers = [{"employee_id": e, "name": data.staff.get(e, ""), "guest_ids": sorted(gs),
                     "line_id": next((ln.id for ln in lines if ln.employee_id == e), None),
                     "overnight": any(ln.overnight for ln in lines if ln.employee_id == e)}
                    for e, gs in sorted(who.items())]
         mine = set(who)
-        warns = [{"kind": w.kind, "employee_id": w.employee_id, "text": ctx.warning_text(w)}
-                 for w in ctx.warnings(d) if w.reservation_id == r.id
+        warns = [{"kind": w.kind, "employee_id": w.employee_id, "text": w.text}
+                 for w in night.warnings if w.reservation_id == r.id
                  or (w.reservation_id is None and w.employee_id in mine)]
         out.append({"day": d.isoformat(), "butlers": butlers, "warnings": warns})
     return out
 
 
-def _relatives_in_house(db: Session, r: Reservation, guests: dict[int, Guest]) -> dict[int, list[dict]]:
-    """Родственники гостей брони среди всех, кто проживает в те же даты (§4)."""
-    if not guests:
-        return {}
-    present = set(db.scalars(select(Occupant.guest_id).join(Reservation, Reservation.id == Occupant.reservation_id)
-                             .where(Reservation.status.in_(allocation.OCCUPYING),
-                                    Occupant.date_from < r.check_out, Occupant.date_to > r.check_in)))
-    kin = family.kin_among(db, present | set(guests), set(guests))
-    others = {o for rel in kin.values() for o, _ in rel} - set(guests)
-    known = {**{g.id: g for g in db.scalars(select(Guest).where(Guest.id.in_(others)))}, **guests} if others else guests
-    return {gid: [{"guest_id": o, "title": t, "name": short_name(known[o])} for o, t in rel] for gid, rel in kin.items()}
-
-
-def _pref_status(db: Session, r: Reservation, fund: FundTimeline) -> dict | None:
+def _pref_status(reader: Views, r: Reservation, fund: FundTimeline) -> dict | None:
     """«Пожелание выполнено / нет» (часть 2 §5): у главного гостя есть пожелания. Оценивается каждая
     часть назначения (объект по фонду её начала): все удовлетворяют хотя бы одному пожеланию —
     выполнено, часть — «частично», ни одна — не выполнено. Отменённая и не заехавшая — «—».
     Подписей пожеланий нет — персональных данных строка не содержит."""
-    prefs, heirs = allocation.load_prefs(db, [r.id])
-    if r.id not in prefs:
+    score = reader.preference_score(r.id)
+    if score is None:
         return None
     if r.status in ("cancelled", "no_show"):
         return {"met": None, "partial": False, "title": "—"}
-    score = scorer(prefs[r.id], heirs)
-    rows = list(db.scalars(select(Assignment).where(Assignment.reservation_id == r.id)))
+    rows = reader.assignments(r.id)
     ok = 0
-    for a in rows:
-        snap = fund.on(fund_day(a.start_pos if a.start_pos is not None else pos(r.check_in, PM)))
-        u = snap.units.get(a.unit_id) if a.unit_id is not None else None
+    for start_pos, unit_id in rows:
+        snap = fund.on(fund_day(start_pos if start_pos is not None else pos(r.check_in, PM)))
+        u = snap.units.get(unit_id) if unit_id is not None else None
         ok += u is not None and score(u.id, snap.unit_path(u.id), u.flags) > 0
     met = bool(rows) and ok == len(rows)
     partial = 0 < ok < len(rows)
@@ -460,29 +380,19 @@ def _pref_status(db: Session, r: Reservation, fund: FundTimeline) -> dict | None
             else "пожелание не выполнено"}
 
 
-def reservation_card(db: Session, rid: int, level: Level, duty: DutyPort | None = None) -> dict:
+def reservation_card(reader: Views, rid: int, level: Level) -> dict:
     """Карточка брони (§6.5): уровень «с фамилиями» — состав по датам; «полный» — плюс
     заказчик, примечания, сопровождающие, логистика, настраиваемые поля."""
-    r = db.get(Reservation, rid)
-    if r is None:
+    data = reader.card(rid, relatives=at_least(level, "names"))
+    if data is None:
         raise LookupError("Бронь не найдена")
-    moves = sorted((m.move_date, m.category_id) for m in db.scalars(select(Move).where(Move.reservation_id == rid)))
-    # объект сегмента — его первой части (части режутся границами версий фонда)
-    asg = {a.seg_index // PIECE_BASE: a.unit_id for a in db.scalars(
-        select(Assignment).where(Assignment.reservation_id == rid)) if a.seg_index % PIECE_BASE == 0}
-    fund = fund_for_stays(db, r.check_in, r.check_out)
+    r, moves, asg, fund = data.reservation, data.moves, data.assignments, data.fund
+    occ, guests, lb, relatives = data.occupants, data.guests, data.label, data.relatives
     segs = segments(r.check_in, r.check_out, r.early, r.late, r.category_id, moves)
     category = fund.category(r.category_id, r.check_in)
-    occ = list(db.scalars(select(Occupant).where(Occupant.reservation_id == rid)
-                          .order_by(Occupant.date_from, Occupant.id)))
-    guests = {g.id: g for g in db.scalars(select(Guest).where(Guest.id.in_({o.guest_id for o in occ})))} if occ else {}
     paid_id = r.paid_category_id or r.category_id
     paid = fund.category(paid_id, r.check_in)
     paid_code = paid.code if paid else "?"
-    lb = db.get(Label, r.label_id) if r.label_id else None
-    relatives = _relatives_in_house(db, r, guests) if at_least(level, "names") else {}
-    ctx = (load_context(db, r.check_in, r.check_out - dt.timedelta(days=1), duty)
-           if r.status in allocation.OCCUPYING else None)
     card = {
         "id": r.id, "number": r.number, "status": r.status, "status_title": STATUS_TITLES[r.status],
         "check_in": _d(r.check_in), "check_out": _d(r.check_out), "early": r.early, "late": r.late,
@@ -494,24 +404,21 @@ def reservation_card(db: Session, rid: int, level: Level, duty: DutyPort | None 
         "segments": [{"index": s.index, "start": _d(s.start), "end": _d(s.end), "unit_id": asg.get(s.index),
                       "unit": u.label if (u := fund.unit(asg.get(s.index), fund_day(s.start_pos))) else None}
                      for s in segs],
-        "occupants": [{"guest_id": o.guest_id, "guest": short_name(guests[o.guest_id]),
+        "occupants": [{"guest_id": o.guest_id, "guest": guests[o.guest_id].short,
                        "special": bool(guests[o.guest_id].special), "date_from": _d(o.date_from),
                        "date_to": _d(o.date_to), "role": o.role,
                        "relatives": relatives.get(o.guest_id, [])} for o in occ if o.guest_id in guests],
         # код и сопровождение — признаки гостя: карточка доступна с уровня «с фамилиями» (§7)
-        "vip_code": vip_code_of(db, r.vip_code_id), "escort_mode": r.escort_mode,
-        "escort": reservation_escort(db, r, ctx),
-        "coverage": card_coverage(ctx, r) if ctx is not None else [
-            {"day": d.isoformat(), "butlers": [], "warnings": []} for d in nights(r.check_in, r.check_out)],
+        "vip_code": data.vip_code, "escort_mode": r.escort_mode,
+        "escort": data.escort,
+        "coverage": card_coverage(data),
     }
-    card["pref"] = _pref_status(db, r, fund)
+    card["pref"] = _pref_status(reader, r, fund)
     if at_least(level, "full"):
         card |= {"customer": r.customer, "note": r.note, "fields": r.fields,
-                 "companions": [{"kind": c.kind, "description": c.description} for c in
-                                db.scalars(select(Companion).where(Companion.reservation_id == rid))],
+                 "companions": reader.companions(rid),
                  "logistics": [{"kind": lg.kind, "date": _d(lg.date), "time": lg.time, "description": lg.description}
-                               for lg in db.scalars(select(Logistics).where(Logistics.reservation_id == rid)
-                                                    .order_by(Logistics.date, Logistics.id))]}
+                               for lg in reader.trips(rid)]}
     return card
 
 
@@ -546,7 +453,7 @@ def _pct(living: int, blocks: int, total: int, ooo: int) -> float | None:
     return round((living + blocks) / (total - ooo), 3) if total - ooo > 0 else None
 
 
-def _unplaced_demand(state: allocation.AllocationState, st: _Stays, first: dt.date,
+def _unplaced_demand(state: allocation.AllocationState, st: Stays[Piece], first: dt.date,
                      last: dt.date) -> dict[tuple[int, dt.date], int]:
     """(категория, ночь) → сколько объектов не хватило: брони без объекта (овербукинг) и слоты
     блоков без объекта (block_short)."""
@@ -567,20 +474,20 @@ def _unplaced_demand(state: allocation.AllocationState, st: _Stays, first: dt.da
     return out
 
 
-def occupancy_grid(db: Session, first: dt.date, last: dt.date, f: BoardFilters) -> dict:
+def occupancy_grid(reader: Views, first: dt.date, last: dt.date, f: BoardFilters) -> dict:
     """Сводная загрузка (§6.1): узлы дерева × дни и «Итого по выбранному» (объекты всех узлов —
     без двойного счёта, если выбраны узел и его потомок). Всё — по фонду дня; данных гостей
     нет, только числа: поиск, «Особый гость» и VIP-код не применяются."""
     days = check_window(first, last)
     one = dt.timedelta(days=1)
     f = f.for_level("occupancy")
-    fund = fund_for(db, first - one, last)           # выезд в first — по объекту ночи накануне
+    fund = reader.fund(first - one, last)           # выезд в first — по объекту ночи накануне
     if not fund.parts:
         empty = dict.fromkeys(("total", "living", "guests", "arrivals", "departures", "free", "ooo", "blocks"), 0)
         return {"days": [_d(d) for d in days], "nodes": [],
                 "total": {"group_id": None, "path": [TOTAL], "days": [{**empty, "pct": None} for _ in days]}}
     nodes = _nodes(fund, f)
-    st = _load_stays(db, first - one, last, version_cuts(db))
+    st = reader.stays(first - one, last, fund, window_only=False, names=False, search=None, on_day=None)
     occupied = _occupied(st, first - one, last)
     unit_of = {(rid, d): uid for (uid, d), rid in occupied.items()}
     # OOO — по половинкам: ночь d занята, если занята половинка PM дня d (последний день с «до утра»
@@ -588,13 +495,13 @@ def occupancy_grid(db: Session, first: dt.date, last: dt.date, f: BoardFilters) 
     # сегодняшней ночи: прошлое запасов не держит), поэтому категория, разнесённая по узлам, не
     # считается дважды
     ooo_days: set[tuple[int, dt.date]] = set()
-    for h in db.scalars(select(Ooo).where(Ooo.start <= last, Ooo.end >= first)):
+    for h in reader.holds(first, last):
         d = max(h.start, first)
         while d <= min(h.end, last):
             if not (d == h.end and h.end_half == "AM"):
                 ooo_days.add((h.unit_id, d))
             d += one
-    state = allocation.current_state(db)
+    state = reader.state()
     slot_days = {(uid, dt.date.fromordinal(n)) for (_b, _c, _k, n), uid in state.slots.items()
                  if uid is not None and first.toordinal() <= n <= last.toordinal()}
     unplaced = _unplaced_demand(state, st, first, last)
@@ -603,10 +510,7 @@ def occupancy_grid(db: Session, first: dt.date, last: dt.date, f: BoardFilters) 
     today = local_date()
     past_blocks: dict[tuple[int, dt.date], int] = {}
     if first < today:
-        for cid, night, qty in db.execute(select(BlockNight.category_id, BlockNight.night, func.sum(BlockNight.quantity))
-                                          .where(BlockNight.night >= first, BlockNight.night < min(today, last + one))
-                                          .group_by(BlockNight.category_id, BlockNight.night)):
-            past_blocks[(cid, night)] = qty
+        past_blocks = reader.past_blocks(first, min(today, last + one))
     arrive: dict[dt.date, list[int | None]] = {}
     leave: dict[dt.date, list[int | None]] = {}
     for r in st.res:                                   # выезд + заезд в тот же объект — в обеих строках

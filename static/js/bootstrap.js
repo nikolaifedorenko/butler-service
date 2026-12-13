@@ -6,6 +6,12 @@ import { resetNight } from './modules/night.js';
 import { resetSettings } from './modules/settings.js';
 import { staysResetUserState } from './modules/stays_filters.js';
 import { staysGuestsResetUserState } from './modules/stays_guests.js';
+import { configureTaskContext } from './modules/task_context.js';
+
+/* Ошибка загрузки задач не должна блокировать вход и карточки гостей.
+   Загрузчик вызывается по ссылке на задачу или нажатию «Поставить задачу». */
+const loadTaskActions = () => import('./modules/tasks.js');
+configureTaskContext(loadTaskActions);
 
 startApp(() => {
   staysResetUserState();
@@ -13,4 +19,4 @@ startApp(() => {
   resetCars();
   resetNight();
   resetSettings();
-});
+}, loadTaskActions);

@@ -85,7 +85,7 @@ def test_butlers_board_memoizes_days(monkeypatch, db):
     """I4: контекст считает stays_on и warnings один раз на день, а не на каждого батлера."""
     from app.core.time import local_date
     from app.modules.board.application.board_screen import butlers_board
-    from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
+    from app.modules.board.interface import readers
     from app.modules.stays.application import context as ctxmod
     calls = {"n": 0}
     orig = ctxmod.StaysContext._stays_on
@@ -95,7 +95,7 @@ def test_butlers_board_memoizes_days(monkeypatch, db):
         return orig(self, day)
     monkeypatch.setattr(ctxmod.StaysContext, "_stays_on", counted)
     first = local_date()
-    body = butlers_board(db, first, first + dt.timedelta(days=6), TimesheetDuty(db))
+    body = butlers_board(readers.butlers(db), first, first + dt.timedelta(days=6))
     assert len(body["rows"]) >= 5
     assert calls["n"] <= 7 * 2
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.modules.board.application import chessboard_export as ce
+from app.modules.board.interface import readers
 from app.modules.stays.application.view_filters import ViewError
 
 D1 = dt.date(2093, 4, 1)
@@ -96,4 +97,4 @@ def test_workbook_occupancy_hides_titles_and_default_legend():
 
 def test_export_view_requires_single_month(db):
     with pytest.raises(ViewError, match="выберите один месяц"):
-        ce.export_view(db, SimpleNamespace(), D1 + dt.timedelta(days=4), D30, None, "xlsx")
+        ce.export_view(db, readers.views(db), SimpleNamespace(), D1 + dt.timedelta(days=4), D30, None, "xlsx")

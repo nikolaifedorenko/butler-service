@@ -11,6 +11,7 @@ from app.core.auth import Principal
 from app.core.errors import Forbidden
 from app.core.identity import Role, User
 from app.modules.board.application import export_screen
+from app.modules.board.interface import readers
 
 
 def test_anon_export_requires_any_view_permission(db):
@@ -23,7 +24,7 @@ def test_anon_export_requires_any_view_permission(db):
     db.flush()
     try:
         with pytest.raises(Forbidden, match="Недостаточно прав"):
-            export_screen.export(db, Principal(user, None), dt.date(2029, 3, 1), dt.date(2029, 3, 7),
+            export_screen.export(db, readers.export(db), Principal(user, None), dt.date(2029, 3, 1), dt.date(2029, 3, 7),
                                  "anon")
     finally:
         db.rollback()

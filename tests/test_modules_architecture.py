@@ -428,8 +428,6 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "audit": "journal",
-        "board": "bookings export views",
         "cars": "cars",
         "employees": "directory lifecycle",
         "fund": "fund_drafts fund_screen fund_versions locking",
@@ -453,11 +451,7 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "audit": "journal",
-        "board": (
-            "board_screen booking_screen bookings chessboard_export export export_screen "
-            "guest_screen mine_screen view_screen views"
-        ),
+        "board": "booking_screen chessboard_export export_screen",
         "cars": "cars",
         "employees": "directory lifecycle",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
@@ -566,3 +560,23 @@ def test_document_operations_use_ports():
     assert {name for name in imports if name.startswith(exchange)} <= {f"{exchange}.{item}" for item in allowed}
     assert {"app.modules.docs.ports.statements.StatementResources",
             "app.modules.docs.ports.statements.TemplateSettings"} <= imports
+
+
+@pytest.mark.parametrize(("module", "scenario"), [
+    ("audit", "journal"),
+    ("board", "guest_screen"),
+    ("board", "mine_screen"),
+    ("board", "board_screen"),
+    ("board", "view_screen"),
+    ("board", "bookings"),
+    ("board", "views"),
+    ("board", "export"),
+])
+def test_read_scenarios_use_ports(module, scenario):
+    """Включая косвенное получение моделей через публичные каталоги."""
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name in {"app.core.audit.AuditLog", "app.modules.stays.application.context.load_context"}]
+    assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)

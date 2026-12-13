@@ -147,7 +147,7 @@ def _workbook(data: dict, first: date, last: date) -> chessboard.Chessboard:
     )
 
 
-def export_view(db: Session, principal: Principal, first: date, last: date, filters: BoardFilters,
+def export_view(db: Session, reader: views.Views, principal: Principal, first: date, last: date, filters: BoardFilters,
                 kind: str, *, for_print: bool = False) -> bytes:
     month_end = date(first.year, first.month, monthrange(first.year, first.month)[1])
     if first.day != 1 or last != month_end:
@@ -158,7 +158,7 @@ def export_view(db: Session, principal: Principal, first: date, last: date, filt
         # Просмотр фамилий сам по себе не даёт выгружать их в Excel.
         if kind == "xlsx" and "stays.export" not in perms:
             level = "occupancy"
-        data = views.units_board(db, first, last, filters, level, for_export=True)
+        data = views.units_board(reader, first, last, filters, level, for_export=True)
         workbook = _workbook(data, first, last)
     # Некоторые просмотрщики рисуют значки примечаний даже в предпросмотре печати.
     content, notes = chessboard.write(workbook, include_notes=not (kind == "pdf" and for_print))

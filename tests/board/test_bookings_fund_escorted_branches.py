@@ -8,6 +8,7 @@ import datetime as dt
 import pytest
 
 from app.modules.board.application.bookings import BookingQuery, find_bookings
+from app.modules.board.interface import readers
 from tests.stays.helpers import API, create_res, make_category, make_guest
 
 FIRST = dt.date(2029, 2, 1)
@@ -23,7 +24,7 @@ def _total(client, params):
 def test_bookings_reject_level_below_names(db):
     """Список броней без фамилий (уровень «занятость») не показывается."""
     with pytest.raises(PermissionError, match="без фамилий"):
-        find_bookings(db, BookingQuery(FIRST, LAST), "occupancy")
+        find_bookings(readers.bookings(db), BookingQuery(FIRST, LAST), "occupancy")
 
 
 def test_escorted_filter_without_occupying_stays(manager_role_client, manager_client):
