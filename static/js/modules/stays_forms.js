@@ -210,7 +210,7 @@ export async function openReservationForm(id, opts = {}) {
     return html`${list.map(c => optionView(c.id, `${c.code} · ${c.title}`, cur))}`;
   };
   /* VIP-коды: действующие; архивный — только уже стоящий в брони, с пометкой (§3) */
-  const codeList = (extraArchived, cur) => html`${optionView('', '—', cur)}${(fund.vip_codes || [])
+  const codeList = (extraArchived, cur) => html`${optionView('', '—', cur)}${fund.vip_codes
     .filter(c => !c.archived || c.id === r?.vip_code_id || String(c.id) === String(extraArchived ?? ''))
     .map(c => optionView(c.id, `${c.code}${c.title ? ' — ' + c.title : ''}${c.archived ? ' (в архиве)' : ''}`, cur))}`;
   const escortHint = e => (e ? `по правилам: ${e.rule_reasons?.length ? 'нужен — ' + e.rule_reasons.join(', ') : 'не нужен'}` : '');
@@ -268,7 +268,7 @@ export async function openReservationForm(id, opts = {}) {
       if (opts.mine) {
         ['#rf-number', '#rf-category', '#rf-check-in', '#rf-check-out', '#rf-early', '#rf-late', '#rf-vip-code', '#rf-escort',
           '#rf-label', '#rf-customer', '#rf-paid', '#rf-new-add', '#rf-new-last']
-          .forEach(sel => { const el = $(sel, m); if (el) el.disabled = true; });
+          .forEach(sel => { $(sel, m).disabled = true; });
       }
       /* главный гость выбран — VIP-код брони из его профиля (§3.1); можно поменять вручную */
       const takeCode = o => {
@@ -852,7 +852,7 @@ export async function openGuestForm(id, onSaved, opts = {}) {
   const locked = !!opts.mine && !!g;
   const butlerCreate = !!opts.mine && !g;
   /* «◆ Особый гость» и VIP-код — право stays.edit; архивный код виден, пока он стоит у гостя */
-  const codes = (fund.vip_codes || []).filter(c => !c.archived || c.id === g?.vip_code_id);
+  const codes = fund.vip_codes.filter(c => !c.archived || c.id === g?.vip_code_id);
   const codeOptions = [['', '—'], ...codes.map(c => [c.id, `${c.code}${c.title ? ' — ' + c.title : ''}${c.archived ? ' (в архиве)' : ''}`])];
   const text = (id2, v, type = 'text') => html`<input id=${id2} type=${type} .value=${String(v ?? '')} ?disabled=${locked}>`;
   /* существующему гостю (не батлеру) — «Проверить»: смена кода идёт в брони той же операцией (§3.1) */

@@ -692,8 +692,8 @@ function gridTemplate(data, fund, byUnit, holdsBy, blocksBy, names) {
   const dayIdx = Object.fromEntries(days.map((d, i) => [d, i]));
   const cats = Object.fromEntries(fund.categories.map(c => [c.id, c]));
   const groups = Object.fromEntries(fund.groups.map(g => [g.id, g]));
-  const flags = Object.fromEntries((fund.flags || []).map(f => [f.id, f]));
-  const expanded = new Set((fund.kinds || []).filter(k => k.expanded).map(k => k.id));
+  const flags = Object.fromEntries(fund.flags.map(f => [f.id, f]));
+  const expanded = new Set(fund.kinds.filter(k => k.expanded).map(k => k.id));
   const st = staysState.sort;
   const rows = staysSortRows(data.units, st, fund);
   const pathOf = u => (u.group_path.length ? u.group_path.map(String) : ['none']);

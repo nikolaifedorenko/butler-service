@@ -187,7 +187,7 @@ export async function renderDayBoard(body) {
   boardState.day = data.date;
   const names = data.visibility !== 'occupancy';
   const t = data.totals;
-  const list = data[boardState.tab] || data.arrivals;
+  const list = data[boardState.tab];
   const rerender = () => renderDayBoard(body);
   const go = d => { boardState.day = d; rerender(); };
   const shift = days => go(staysAddDays(boardState.day || data.date, days));
@@ -209,7 +209,7 @@ export async function renderDayBoard(body) {
     </div>
     <div class="layer-tabs">${DAY_TABS.map(([id, title]) => html`<button class="btn btn-sm${boardState.tab === id ? ' btn-primary' : ''}" data-dtab=${id}
       @click=${() => { boardState.tab = id; rerender(); }}>${title}
-      ${(data[id] || []).length}</button>`)}</div>
+      ${data[id].length}</button>`)}</div>
     <div class="db-list">${list.length ? list.map(r => dayRow(r, names, rerender)) : html`<div class="empty">Нет броней</div>`}</div>
     ${boardState.tab === 'arrivals' && data.no_show.length ? html`<h4>Не заехали</h4>${data.no_show.map(r =>
       html`<div class="db-row" data-db-row=${r.reservation_id} @click=${names ? () => openReservationCard(r.reservation_id, rerender) : nothing}>
@@ -273,7 +273,7 @@ function ocGrid(data) {
     const sub = n.path.slice(0, -1).join(' / ');
     const isOpen = ocIsOpen(key);
     const label = extra => html`<div class="sb-unit"><button class="oc-name" data-oc-toggle=${key} title="Свернуть / развернуть">
-      ${isOpen ? '▾' : '▸'} ${name}</button>${sub ? html`<small>${sub}</small>` : nothing}${extra ? html`<small>${extra}</small>` : nothing}</div>`;
+      ${isOpen ? '▾' : '▸'} ${name}</button>${sub ? html`<small>${sub}</small>` : nothing}<small>${extra}</small></div>`;
     /* «Проживают» узла ведёт в шахматку объектов; «Без группы» фильтром «Где» не выбрать */
     const node = key === 'total' ? '' : n.group_id == null ? null : String(n.group_id);
     if (!isOpen) {

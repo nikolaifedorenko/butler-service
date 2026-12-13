@@ -55,7 +55,7 @@ async function renderStaysEscort(host) {
   const rerender = () => { host.dataset.escortDate = $('#se-date', host)?.value || date; renderStaysEscort(host); };
   const on = Object.fromEntries(fund.escorts.map(e => [e.employee_id, e.active]));
   const s = fund.settings;
-  const codes = fund.vip_codes || [];
+  const codes = fund.vip_codes;
   const escCats = snap ? snap.categories.filter(c => c.escorted) : [];
   const escGroups = snap ? snap.groups.filter(g => g.escorted) : [];
   const refresh = () => { invalidateStaysFund(); rerender(); };
