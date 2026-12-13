@@ -1168,8 +1168,11 @@ button.sb-bar:focus-visible { outline: 2px solid currentColor; outline-offset: -
 tr.fund-retired td { color: var(--muted); text-decoration: line-through; }
 tr.fund-retired td .badge { text-decoration: none; }
 .bb-row { display: grid; grid-template-columns: 150px repeat(var(--days), minmax(80px, 1fr)); border-bottom: 1px solid var(--line-soft); }
-.bb-row > div:not(.sb-unit) { padding: 6px; border-left: 1px solid var(--line-soft); font-size: 12px; }
-.bb-cell { cursor: pointer; min-height: var(--target-touch); }
+.bb-row > :not(.sb-unit) { padding: 6px; border-left: 1px solid var(--line-soft); font-size: 12px; }
+.bb-cell { cursor: pointer; min-height: var(--target-touch); border: 0; text-align: start; background: transparent;
+  display: flex; flex-direction: column; align-items: start; overflow-wrap: anywhere; }
+.bb-context { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bb-cell:focus-visible, .db-row:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .bb-cell.duty-shift { background: var(--ok-bg); }
 .bb-cell.duty-off { background: var(--surface-2); color: var(--muted); }
 .bb-cell.duty-absent { background: var(--warn-bg); }
@@ -1180,7 +1183,8 @@ tr.fund-retired td .badge { text-decoration: none; }
 .db-sum > div { padding: 6px 10px; border-radius: 8px; background: var(--surface-1); }
 .db-sum .danger { background: var(--danger-bg); } .db-sum .warn { background: var(--warn-bg); }
 .db-row { display: grid; grid-template-columns: 70px 130px 1fr 1.3fr 1fr; gap: 8px; padding: 8px 6px;
-  border-bottom: 1px solid var(--info-line); cursor: pointer; align-items: start; }
+  border-bottom: 1px solid var(--info-line); align-items: start; }
+.db-row[role="button"] { cursor: pointer; }
 @media (max-width: 640px) { .db-row { grid-template-columns: 1fr; gap: 2px; } }
 .oc-grid .bb-row { grid-template-columns: 180px repeat(var(--days), minmax(40px, 1fr)); }
 .oc-grid .bb-row > div:not(.sb-unit) { padding: 4px 2px; }
