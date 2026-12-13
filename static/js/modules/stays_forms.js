@@ -57,13 +57,22 @@ function fieldControl(f, v, attr) {
     : html`<input type=${type} data-gf-field=${f.code} .value=${String(v ?? '')}>`;
 }
 const fieldInputs = (defs, values, attr) => defs.map(f => fieldRow(f.title, fieldControl(f, values?.[f.code], attr)));
-function staysFieldValues(m, attr) {
-  const out = {};
-  $$(`[${attr}]`, m).forEach(el => {
-    const v = el.type === 'checkbox' ? el.checked : el.value;
-    if (v !== '') out[el.getAttribute(attr)] = v;
-  });
-  return out;
+function bindFieldValues(m, attr, original) {
+  const controls = $$(`[${attr}]`, m);
+  // Пустой список выбора может означать, что прежний вариант убрали из справочника.
+  // Убираем сохранённое значение только при явной очистке поля пользователем.
+  const edited = new Set();
+  controls.forEach(el => el.addEventListener('input', () => edited.add(el)));
+  return () => {
+    const out = { ...original };
+    controls.forEach(el => {
+      const key = el.getAttribute(attr);
+      const value = el.type === 'checkbox' ? el.checked : el.value;
+      if (value !== '') out[key] = value;
+      else if (edited.has(el)) delete out[key];
+    });
+    return out;
+  };
 }
 
 /* картина «что изменится»; extra — шаблон, который форма ставит перед списком (смена VIP-кода и т. п.) */
@@ -256,6 +265,7 @@ export async function openReservationForm(id, opts = {}) {
     footer: formFootView(),
     onMount(m) {
       const val = sel => $(sel, m).value;
+      const readFields = bindFieldValues(m, 'data-rf-field', r?.fields);
       /* списки с содержимым, которое форма перерисовывает сама, — пустые в шаблоне, наполняются здесь */
       const fillCats = (cats, cat, paid) => {
         render(catOptions(cats, cat), $('#rf-category', m));
@@ -428,7 +438,7 @@ export async function openReservationForm(id, opts = {}) {
         };
         return {
           ...terms, note: val('#rf-note'),
-          group_id: r?.group_id ?? null, fields: { ...(r?.fields || {}), ...staysFieldValues(m, 'data-rf-field') },
+          group_id: r?.group_id ?? null, fields: readFields(),
           occupants: form.occupants.map(({ id: oid, guest_id, role, date_from, date_to }) => ({ id: oid, guest_id, role, date_from, date_to })),
           moves: moves.map(({ move_date, category_id }) => ({ move_date, category_id })),
           logistics: form.logistics, companions: form.companions,
@@ -879,6 +889,7 @@ export async function openGuestForm(id, onSaved, opts = {}) {
       : html`<button class="btn btn-ghost" data-close>Отмена</button><button class="btn btn-primary" data-save>Сохранить</button>`,
     onMount(m) {
       const v = sel => $(sel, m).value;
+      const readFields = bindFieldValues(m, 'data-gf-field', g?.fields);
       const codeId = () => (v('#gf-code') ? Number(v('#gf-code')) : null);
       const body = () => ({ last_name: v('#gf-last'), first_name: v('#gf-first'), middle_name: v('#gf-middle'),
         phone: v('#gf-phone'), email: v('#gf-email'), birth_date: v('#gf-birth') || null, gender: v('#gf-gender'),
@@ -887,7 +898,7 @@ export async function openGuestForm(id, onSaved, opts = {}) {
         ...(g ? { revision: g.revision, update_reservations: $('#gf-upd', m).checked } : {}),
         preferences: { ...(g?.preferences || {}), allergy: v('#gf-allergy'), food: v('#gf-food'), habits: v('#gf-habits') },
         special_dates: dates.filter(d => d.date && d.what),
-        fields: { ...(g?.fields || {}), ...staysFieldValues(m, 'data-gf-field') }, note: v('#gf-note') });
+        fields: readFields(), note: v('#gf-note') });
       /* галочка «обновить в бронях: N» — только когда код сменился и есть куда обновлять */
       const syncUpd = () => { $('#gf-upd-row', m).hidden = !(g && g.main_current > 0 && codeId() !== (g.vip_code_id ?? null)); };
       const codeSel = $('#gf-code', m);
