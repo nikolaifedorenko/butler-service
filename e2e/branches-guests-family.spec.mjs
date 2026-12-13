@@ -319,3 +319,60 @@ test('устаревшая ошибка чтения семьи не меняе�
   await expect(page.locator('[data-family-canvas-editor]')).toHaveCount(0);
   await expect(page.locator('[data-family-person="1"]')).toBeVisible();
 });
+
+test('удаление связи не перехватывает фокус, если пользователь уже перешёл к масштабу', async ({ page }) => {
+  await root(page);
+  const gate = Promise.withResolvers();
+  await page.route('**/api/stays/guest-links/90', r => r.fulfill({ json: { ok: true } }));
+  await page.route(path, async r => {
+    await gate.promise;
+    await r.fulfill({ json: { ...family, links: [former], people: people.filter(p => p.id !== 2) } });
+  });
+  await click(page, '[data-family-control=union-remove-90]');
+  const [req] = await Promise.all([page.waitForRequest(path), click(page, '#modal button[type=submit]')]);
+  const zoom = page.getByRole('button', { name: 'Увеличить масштаб' });
+  try { await zoom.focus(); } finally { gate.resolve(); }
+  await finish(req);
+  await expect(page.locator('[data-family-person="2"]')).toHaveCount(0);
+  await expect(zoom).toBeFocused();
+});
+
+test('поздняя ошибка перехода к исходному гостю не вытесняет другой выбор после разрыва связи', async ({ page }) => {
+  const gate = Promise.withResolvers();
+  await root(page);
+  const focus = path + '?focus_id=2';
+  await Promise.all([page.waitForResponse(focus), click(page, '[data-family-person="2"]')]);
+  await page.route('**/api/stays/guest-links/90', r => r.fulfill({ json: { ok: true } }));
+  await page.route(focus, r => fail(r, 'Гость отсоединён', 404));
+  await page.route(path, async r => { await gate.promise; await fail(r, 'Повторное чтение устарело'); });
+  await page.route(path + '?focus_id=3', r => r.fulfill({ json: { ...family, links: [former], people: people.filter(p => p.id !== 2) } }));
+  await click(page, '[data-family-control=union-remove-90]');
+  const [req] = await Promise.all([page.waitForRequest(path), click(page, '#modal button[type=submit]')]);
+  const active = page.locator('[data-family-person="3"]');
+  try {
+    await active.press('Enter');
+    await expect(page.locator('[data-family-person="2"]')).toHaveCount(0);
+  } finally { gate.resolve(); }
+  await finish(req);
+  await expect(active).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#toast-host')).not.toContainText('Повторное чтение устарело');
+});
+
+test('добавление ребёнка, завершившееся после Escape, не закрывает новый редактор', async ({ page }) => {
+  await root(page);
+  const gate = Promise.withResolvers();
+  const url = '**/api/stays/guests/1/links';
+  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: { id: 109 } }); });
+  await click(page, '[data-family-control=union-add-90]');
+  await click(page, '[data-ft-child-mode=new]');
+  await page.locator('[data-ft-last]').fill('Серов');
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '[data-ft-create]')]);
+  try {
+    await page.keyboard.press('Escape');
+    await page.locator('[data-family-control=union-91]').press('Enter');
+    await expect(page.locator('#modal [name=former]')).toBeChecked();
+  } finally { gate.resolve(); }
+  await finish(req);
+  await toast(page, 'Связь добавлена');
+  await expect(page.locator('#modal [name=former]')).toBeChecked();
+});
