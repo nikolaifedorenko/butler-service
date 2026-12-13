@@ -186,3 +186,26 @@ for (const selector of ['#today-punch', '#punch-btn', '[data-reservation="813"]'
     expect(writes).toEqual([]);
   });
 }
+
+for (const [section, button] of [['today', '#today-punch'], ['me', '#punch-btn']]) {
+  test('подтверждённый уход открывает описание переработки на экране ' + section, async ({ page }) => {
+    await prepare(page, 'ivanov');
+    const status = { now: date + 'T19:05:00', today: date, shift, session_start: date + 'T09:00:00' };
+    await page.route(statusUrl, r => r.fulfill({ json: { ...status, on_shift: true, punch_out_allowed: true } }));
+    await page.route('**/api/punches', r => r.fulfill({ json: {
+      status: { ...status, on_shift: false }, message: 'Уход подтверждён', punch: { id: 801, kind: 'OUT' },
+    } }));
+    await open(page, section);
+    await expect(page.locator(button)).toContainText('Ушёл');
+    await click(page, button);
+    await expect(page.locator('#modal .modal-head h3')).toHaveText('Описание переработки');
+  });
+}
+
+test('сводка показывает первых пятерых опоздавших и число остальных', async ({ page }) => {
+  await prepare(page, 'gromova');
+  const late = Array.from({ length: 7 }, (_, i) => ({ employee_id: 711 + i, already_started: true }));
+  await page.route(boardUrl, r => r.fulfill({ json: { at_work_now: 0, expected_now: 7, yet_to_come: late } }));
+  await open(page, 'today');
+  await expect(page.locator('#view-today [data-late]')).toContainText('711, 712, 713, 714, 715 и ещё 2');
+});
