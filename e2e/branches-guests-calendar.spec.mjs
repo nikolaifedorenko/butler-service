@@ -80,3 +80,28 @@ test('календарь под диалогом не открывает кар�
   await expect(trigger).toBeVisible();
   expect(reads).toBe(0);
 });
+
+test('ответ нового месяца после ухода с экрана не перерисовывает календарь', async ({ page }) => {
+  await open(page, 'guestevents');
+  await expect(page.locator(selected)).toHaveAccessibleName(/3 события/);
+  const gate = Promise.withResolvers();
+  const next = u => u.pathname === '/api/stays/guest-events' && u.searchParams.get('month') === '2027-01-01';
+  await page.route(next, async route => {
+    await gate.promise;
+    await route.fulfill({ json: { ...data, month: '2027-01-01', events: [] } });
+  });
+  const grid = page.locator('#view-guestevents [role="grid"]');
+  const reply = page.waitForResponse(response => next(new URL(response.url())));
+  try {
+    await Promise.all([page.waitForRequest(request => next(new URL(request.url()))), page.locator(selected).press('PageDown')]);
+    await expect(grid).toHaveAttribute('aria-busy', 'true');
+    await open(page, 'today');
+    await expect(page.locator('#view-today')).toBeVisible();
+  } finally {
+    gate.resolve();
+  }
+  await (await reply).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(grid).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('#view-today')).toBeVisible();
+});
