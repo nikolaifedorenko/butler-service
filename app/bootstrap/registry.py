@@ -34,14 +34,18 @@ def wire() -> None:
     permissions.load_catalog(p for m in found for p in m.permissions)
     manifest.set_overview_checks(modules.overview_checks(found))
     from app.core import media
+    from app.modules.board.adapters.day import SqlDayReader
+    from app.modules.board.interface.boards_api import set_day_reader
     from app.modules.docs.application.catalog import statement_kind_exists
     from app.modules.night.application.night import photo_delete_blocker
     from app.modules.night.application.night_notify import register_dispatch_hooks
     from app.modules.people.adapters.orm import Employee
     from app.modules.stays.application import guest_merge
+    from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
     from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
+    set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))
     media.set_rules_provider(schedule_helpers.load_rules)
     media.set_delete_guard(photo_delete_blocker)
     register_dispatch_hooks()

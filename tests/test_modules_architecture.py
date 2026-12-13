@@ -429,7 +429,7 @@ _STORAGE_IMPORTS = {
     "SQLAlchemy": {
         "access": "auth rights",
         "audit": "journal",
-        "board": "boards bookings export views",
+        "board": "bookings export views",
         "cars": "cars",
         "docs": "catalog doc_templates statements",
         "employees": "directory lifecycle",
@@ -456,7 +456,7 @@ _STORAGE_IMPORTS = {
         "access": "auth rights",
         "audit": "journal",
         "board": (
-            "board_screen boards booking_screen bookings chessboard_export export export_screen "
+            "board_screen booking_screen bookings chessboard_export export export_screen "
             "guest_screen mine_screen view_screen views"
         ),
         "cars": "cars",
@@ -543,3 +543,13 @@ def test_modules_import_only_lower_layers():
     bad = [(mod, dep) for mod, deps in _module_imports().items() for dep in sorted(deps)
            if layer[dep] >= layer[mod]]
     assert bad == [], "импорт не вниз по слоям: " + ", ".join(f"{a} → {b}" for a, b in bad)
+
+
+def test_day_board_reads_via_port():
+    """Табло не может вернуть себе модели через каталог или общий контекст размещения."""
+    path = _mod_root("board") / "application" / "boards.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name.startswith("app.modules.stays.application.context.")]
+    assert "app.modules.board.ports.day.DayReader" in imports

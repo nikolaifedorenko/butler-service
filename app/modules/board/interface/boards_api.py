@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -19,8 +20,10 @@ from app.core.time import local_date
 from app.modules.stays.application import guest_events
 from app.modules.stays.application import mine as mine_app
 from app.modules.stays.application.duty import timesheet_duty
+from app.modules.stays.application.visibility import required_level
 
-from ..application import board_screen, boards, mine_screen, views
+from ..application import board_screen, mine_screen, views
+from ..ports.day import DayFilters, DayReader
 from .schemas import (
     ButlersBoardOut,
     DayBoardOut,
@@ -34,6 +37,13 @@ from .schemas import (
 from .views_api import fund_filters
 
 router = APIRouter(prefix="/api/stays", tags=["stays"])
+_day_reader: Callable[[Session], DayReader]
+
+
+def set_day_reader(factory: Callable[[Session], DayReader]) -> None:
+    """Фабрика регистрируется в bootstrap, чтение выполняется в сессии текущего запроса."""
+    global _day_reader
+    _day_reader = factory
 
 
 @router.get("/board/butlers", response_model=ButlersBoardOut)
@@ -47,9 +57,10 @@ def day_board(date: dt.date | None = None, dims: dict = Depends(fund_filters), e
               vip_code_ids: list[int] = Query(default=[]), employee_id: int | None = None, q: str = "",
               principal: Principal = Depends(require_perm("stays.view", "stays.occupancy")),
               db: Session = Depends(get_db)):
-    f = boards.DayFilters(**dims, escorted_only=escorted_only, special=special, vip_code_ids=tuple(vip_code_ids),
-                          employee_id=employee_id, q=q)
-    return board_screen.day_board(db, principal, date or local_date(), f, timesheet_duty(db))
+    f = DayFilters(**dims, escorted_only=escorted_only, special=special, vip_code_ids=tuple(vip_code_ids),
+                   employee_id=employee_id, q=q)
+    level = required_level(db, principal)
+    return board_screen.day_board(_day_reader(db), date or local_date(), level, f)
 
 
 @router.get("/occupancy", response_model=OccupancyOut)

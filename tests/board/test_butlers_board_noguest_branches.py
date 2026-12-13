@@ -1,4 +1,4 @@
-"""Ветви шахматки батлеров (board/application/boards.py): покрытие брони без гостей
+"""Ветви шахматки батлеров (board/application/board_screen.py): покрытие брони без гостей
 идёт в объект ячейки без имени, следующая запись с гостем продолжает цикл."""
 from __future__ import annotations
 
@@ -23,3 +23,7 @@ def test_butlers_board_noguest_entry_keeps_looping(manager_role_client, manager_
                               params={"first": day.isoformat(), "last": day.isoformat()}).json()
     cell = next(r for r in body["rows"] if r["employee_id"] == a)["cells"][0]
     assert {bare["id"], with_guest["id"]} <= {u["reservation_id"] for u in cell["units"]}
+    tab = manager_client.get(f"{API}/day", params={"date": day.isoformat()}).json()
+    rows = {row["reservation_id"]: row for row in tab["in_house"]}
+    assert rows[bare["id"]]["covered"][0]["guests"] == []
+    assert rows[with_guest["id"]]["covered"][0]["guests"] == ["ГостьЯчейки"]

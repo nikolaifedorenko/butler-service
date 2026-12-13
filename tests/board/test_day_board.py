@@ -181,3 +181,35 @@ def test_day_board_ooo_and_overbook_attention(manager_role_client, manager_clien
     assert not {"guests", "details", "cover_status", "covered", "candidates", "number"} & set(row)
     assert "ТаблоОвер" not in r2.text
     assert o2["totals"]["overbooked"] == b2["totals"]["overbooked"] == 1 and b1["totals"]["overbooked"] == 0
+
+
+def test_day_details_by_level_and_date(manager_role_client, manager_client, names_client, occupancy_client, sql_counter):
+    """Скрытые подробности не выбираются из БД. Без даты трансфер виден и в день выезда."""
+    day = dt.date(2048, 5, 15)
+    tomorrow = day + dt.timedelta(days=1)
+    cat = make_category(manager_role_client, n_units=1)
+    guest = make_guest(manager_client, "ТаблоЛогистика")
+    res = create_res(manager_client, cat, _iso(day), _iso(tomorrow), [(guest["id"], "main", None, None)],
+                     logistics=[{"date": _iso(day), "time": "16:30"}, {"time": "13:00"},
+                                {"date": _iso(tomorrow), "time": "09:00"}],
+                     companions=[{"kind": "pet", "description": "Корги"}])
+
+    def read(client, date, section, level):
+        with sql_counter() as sql:
+            response = client.get(f"{API}/day", params={"date": _iso(date)})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["visibility"] == level
+        for table in ("stays_logistics", "stays_companions"):
+            reads = sum(n for stmt, n in sql["by_statement"].items() if table in stmt)
+            assert reads == (1 if level == "full" else 0)
+        return _row(body[section], res["id"])
+
+    for date, section, expected in ((day, "arrivals", ["13:00", "16:30"]), (tomorrow, "departures", ["09:00", "13:00"])):
+        details = read(manager_client, date, section, "full")["details"]
+        assert [entry["time"] for entry in details["logistics"]] == expected
+        assert details["companions"] == [{"kind": "pet", "description": "Корги"}]
+        names = read(names_client, date, section, "names")
+        assert names["number"] == res["number"] and "details" not in names
+        occupancy = read(occupancy_client, date, section, "occupancy")
+        assert not {"guests", "number", "details"} & occupancy.keys()
