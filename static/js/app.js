@@ -607,7 +607,10 @@ $('#change-pass-btn').onclick = () => openModal({
           // Foreground validation may have cleared the shell while the issuer body was in flight.
           try {
             const me = await api('/api/auth/me');
-            if (!authContextIsCurrent(started) || me.auth_context !== started.context) return;
+            if (!authContextIsCurrent(started) || me.auth_context !== started.context) {
+              await expireAuthContext(started);
+              return;
+            }
             state.user = me.user;
             await enterApp(me, view);
           } catch { await expireAuthContext(started); return; }
