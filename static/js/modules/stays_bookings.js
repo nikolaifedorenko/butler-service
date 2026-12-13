@@ -126,7 +126,7 @@ export async function renderBookings(body) {
       <select id="bk-mode" title="Какие брони попадают в период" @change=${e => { b.mode = e.target.value; rerender(); }}>${STAYS_BOOK_MODES.map(([v, t]) =>
         html`<option value=${v} ?selected=${v === b.mode}>${t}</option>`)}</select>
       ${pick('status', 'Статусы', STAYS_BOOK_STATUSES, b.statuses, 'statuses', String)}
-      ${pick('label', 'Метки', (fund.labels || []).map(l => [l.id, l.title]), b.label_ids, 'label_ids', Number)}
+      ${pick('label', 'Метки', fund.labels.map(l => [l.id, l.title]), b.label_ids, 'label_ids', Number)}
       <label class="chk"><input type="checkbox" id="bk-unassigned" .checked=${b.unassigned}
         @change=${e => { b.unassigned = e.target.checked; rerender(); }}> без объекта</label>
       <label class="chk"><input type="checkbox" id="bk-warn" .checked=${b.with_warnings}
