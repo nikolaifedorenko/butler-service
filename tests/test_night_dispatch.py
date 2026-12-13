@@ -512,6 +512,9 @@ def test_padenie_posle_ocheredi_ne_dubliruet(employee_client, admin_client, open
 
 def test_partial_telegram_failure_stays_in_dispatch_journal(employee_client, admin_client, open_shift,
                                                             channels, fake_telegram):
+    import csv
+    import io
+
     png = b"\x89PNG\r\n\x1a\n" + b"\x01" * 64
     with open_shift() as rep:
         items = _report_item_ids(employee_client, rep, "Вилла 4003")
@@ -528,6 +531,13 @@ def test_partial_telegram_failure_stays_in_dispatch_journal(employee_client, adm
         assert first.status_code == 200, first.text
         failed = first.json()["dispatches"][0]
         assert failed["status"] == "failed" and failed["can_retry"]
+        assert failed["status_title"] == "частично отправлено"
+        assert employee_client.post(f"/api/notify/dispatches/{failed['id']}/resend").status_code == 403
+        export = admin_client.get("/api/notify/dispatches/export.csv?domain=night")
+        assert export.status_code == 200
+        rows = csv.DictReader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";")
+        assert any("трещина на витраже" in row["Состав отправки"] and row["Статус"] == failed["status_title"]
+                   for row in rows)
         assert first.json()["marked"] == 1
         assert employee_client.post(send_url, json=selected).status_code == 422
 
@@ -612,6 +622,13 @@ def test_background_releases_only_groups_that_definitively_failed(
 
 def test_partial_smtp_retries_only_refused_cc(employee_client, admin_client, open_shift, channels, monkeypatch):
     refused = "night@resort.example"
+    services = admin_client.get("/api/night/services").json()["services"]
+    service = next(row for row in services if row["name"] == "Хозяйственная служба")
+    update = {k: service[k] for k in SERVICE_FIELDS}
+    update.update(email_to=f"{channels['hoz']}; {channels['hoz']}",
+                  email_copy=f"{channels['hoz']}, {refused}, {refused}", chat_ids=[])
+    saved = admin_client.put(f"/api/night/services/{service['id']}", json=update)
+    assert saved.status_code == 200, saved.text
     calls = []
 
     def mailer(config, msg):
@@ -624,6 +641,10 @@ def test_partial_smtp_retries_only_refused_cc(employee_client, admin_client, ope
     with open_shift() as rep:
         item_id = _report_item_ids(employee_client, rep, "Вилла 4003")[HOZ_IDX]["id"]
         _answer(employee_client, item_id, "bad", "Проверка копии письма")
+        groups = _defects(employee_client, rep)["groups"]
+        group = next(g for g in groups if g["service_id"] == service["id"])
+        assert group["email_to"] == [channels["hoz"]]
+        assert group["email_copy"] == [refused]
         url = f"/api/night/reports/{rep.id}/dispatch"
         payload = {"mode": "selected", "item_ids": [item_id]}
         response = employee_client.post(url, json=payload)
@@ -632,6 +653,7 @@ def test_partial_smtp_retries_only_refused_cc(employee_client, admin_client, ope
         failed = outcome["dispatches"][0]
         assert outcome["failed"] == 1 and outcome["marked"] == 1, outcome
         assert failed["status_title"] == "частично отправлено" and refused in failed["error"]
+        assert failed["target"] == channels["hoz"]
         assert failed["external_id"]
         assert employee_client.post(url, json=payload).status_code == 422
         retry = admin_client.post(f"/api/notify/dispatches/{failed['id']}/resend")
@@ -674,3 +696,36 @@ def test_smtp_disconnect_with_uncertain_receipt_does_not_release_night_items(
             assert not run_outbox(db, ids=[failed["id"]])
         assert employee_client.post(url, json=payload).status_code == 422
         assert calls == [channels["hoz"]]
+
+
+def test_duplicate_chat_receives_once_per_service(employee_client, admin_client, open_shift, channels,
+                                                  fake_telegram, fake_smtp):
+    """Повтор ID в одной службе не размножает сообщения, общий чат у разных служб допустим."""
+    services = admin_client.get("/api/night/services").json()["services"]
+    common, other = channels["tech"], channels["sec"]
+    for name, chats in [("Техническая служба", [common, other, common]), ("Хозяйственная служба", [common])]:
+        svc = next(s for s in services if s["name"] == name)
+        update = {k: svc[k] for k in SERVICE_FIELDS}
+        update.update(use_telegram=True, use_email=False, chat_ids=chats)
+        result = admin_client.put(f"/api/night/services/{svc['id']}", json=update)
+        assert result.status_code == 200, result.text
+
+    with open_shift() as rep:
+        items = _report_item_ids(employee_client, rep, "Вилла 4003")
+        ids = [items[i]["id"] for i in (TECH_IDX, HOZ_IDX)]
+        for item_id in ids:
+            _answer(employee_client, item_id, "bad", "Общий чат двух служб")
+        groups = _defects(employee_client, rep)["groups"]
+        tech = next(g for g in groups if g["service_name"] == "Техническая служба")
+        result = employee_client.post(f"/api/night/reports/{rep.id}/dispatch",
+                                      json={"mode": "selected", "item_ids": ids})
+        assert result.status_code == 200, result.text
+        response = result.json()
+        deliveries = [(row["recipient_name"], int(row["target"])) for row in response["dispatches"]]
+        assert sorted(deliveries) == sorted([
+            ("Техническая служба", common), ("Техническая служба", other), ("Хозяйственная служба", common),
+        ])
+        assert tech["chat_ids"] == [common, other]
+        assert response["sent"] == 3 and response["marked"] == 2
+        assert sorted(call["payload"]["chat_id"] for call in fake_telegram["calls"]) == sorted([common, common, other])
+        assert not fake_smtp["sent"]

@@ -252,3 +252,82 @@ def test_telegram_worker_expiry_preserves_receipts_without_replaying(db, rows, m
     row = _row(db, rid)
     assert row.status == "failed" and "неизвестен" in row.error
     assert row.attempts == 1 and row.external_id == "91"
+
+
+def test_partial_mail_keeps_only_pending_recipients_across_timeout(db, rows, admin_client, monkeypatch):
+    """После частичного приёма неизвестный итог касается лишь оставшихся адресов."""
+    from app.modules.notify.application.config import NotifyConfig
+    from app.modules.notify.application.dispatch import is_definite_failure, run_outbox
+    from app.modules.notify.ports.transports import UnknownDelivery
+
+    cfg = NotifyConfig(smtp_host="smtp.example.invalid", email_from="sender@example.invalid")
+    first, second, copy = "one@example.invalid", "two@example.invalid", "copy@example.invalid"
+    rid = rows("queued", target=f"{first}, {second}, {first}", cc=[first, copy, copy])
+    row = _row(db, rid)
+    row.channel = "email"
+    db.commit()
+    sent = []
+
+    def mailer(config, msg):
+        sent.append((str(msg["To"] or ""), str(msg["Cc"] or ""), str(msg["Message-ID"])))
+        if len(sent) == 1:
+            return {second: (450, b"busy"), copy: (450, b"busy")}
+        if len(sent) == 2:
+            return {copy: (450, b"busy")}
+        if len(sent) == 3:
+            raise UnknownDelivery("Ответ после DATA не получен")
+        return {}
+
+    monkeypatch.setattr("app.modules.notify.adapters.transports.email.smtp_mailer", mailer)
+    monkeypatch.setattr("app.modules.notify.application.settings.load_config", lambda db: cfg)
+    run_outbox(db, ids=[rid], cfg=cfg)
+    assert _row(db, rid).smtp_pending == [second, copy]
+    url = f"/api/notify/dispatches/{rid}/resend"
+    for attempt, title in enumerate(["частично отправлено", "итог неизвестен", "отправлено"], start=2):
+        result = admin_client.post(url)
+        assert result.status_code == 200, result.text
+        dispatch = result.json()["dispatch"]
+        assert dispatch["attempts"] == attempt and dispatch["status_title"] == title
+        assert dispatch["external_id"] == sent[0][2]
+        assert dispatch["can_retry"] == (attempt < 4)
+        row = _row(db, rid)
+        assert not is_definite_failure(row)
+        assert row.smtp_pending == ([copy] if attempt < 4 else [])
+        assert run_outbox(db, ids=[rid], cfg=cfg) == []
+    assert admin_client.post(url).status_code == 409
+    assert [(to, cc) for to, cc, _ in sent] == [(f"{first}, {second}", copy), (second, copy), ("", copy), ("", copy)]
+
+
+def test_telegram_unknown_part_has_priority_over_receipts(db, rows, admin_client, monkeypatch):
+    """Потеря ответа после первой квитанции не аннулирует её и не разрешает автоматический повтор."""
+    from app.modules.notify.application.config import NotifyConfig
+    from app.modules.notify.application.dispatch import dispatch_dict, is_definite_failure, run_outbox
+    from app.modules.notify.ports.transports import UnknownDelivery
+
+    cfg = NotifyConfig(telegram_token="test")
+    rid = rows("queued")
+    first, tail = "я" * 4096, "Вторая часть"
+    _row(db, rid).message = first + tail
+    db.commit()
+    calls = []
+
+    def sender(url, payload, files, timeout):
+        calls.append(payload["text"])
+        if len(calls) == 2:
+            raise UnknownDelivery("Разрыв связи")
+        return {"ok": True, "result": {"message_id": 300 + len(calls)}}
+
+    monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", sender)
+    monkeypatch.setattr("app.modules.notify.application.settings.load_config", lambda db: cfg)
+    run_outbox(db, ids=[rid], cfg=cfg)
+    row = _row(db, rid)
+    assert dispatch_dict(row)["status_title"] == "итог неизвестен"
+    assert row.telegram_progress["receipts"] == {"text:0": 301}
+    assert not is_definite_failure(row)
+    assert run_outbox(db, ids=[rid], cfg=cfg) == []
+    result = admin_client.post(f"/api/notify/dispatches/{rid}/resend")
+    assert result.status_code == 200, result.text
+    dispatch = result.json()["dispatch"]
+    assert dispatch["status"] == "sent" and dispatch["external_id"] == "301"
+    assert calls == [first, tail, tail]
+    assert _row(db, rid).telegram_progress["receipts"] == {"text:0": 301, "text:1": 303}

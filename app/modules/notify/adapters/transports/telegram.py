@@ -108,7 +108,11 @@ class TelegramBot:
         if not isinstance(data, dict) or not isinstance(data.get("ok"), bool):
             raise UnknownDelivery("Telegram вернул неполный ответ")
         if not data["ok"]:
-            raise TransportError(_friendly(data.get("description") or "", data.get("error_code", "—")))
+            # Отказ уже подтверждён. Некорректное описание от прокси не должно
+            # оставить доставку в sending до истечения срока попытки.
+            description = data.get("description")
+            raise TransportError(_friendly(description if isinstance(description, str) else "",
+                                           data.get("error_code", "—")))
         return data
 
     # ── проверка и каталог ──

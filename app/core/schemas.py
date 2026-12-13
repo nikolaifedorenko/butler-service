@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ApiModel(BaseModel):
@@ -43,7 +43,8 @@ class RequestIssue(BaseModel):
     type: str
     loc: list[str | int]
     msg: str
-    input: Any                    # отклонённое значение (url FastAPI обрезает: errors(include_url=False))
+    input: Any                    # отклонённое значение
+    ctx: dict[str, Any] = Field(default_factory=dict)  # параметры ограничения, если они есть
 
 
 class ValidationErrorOut(ApiModel):

@@ -22,7 +22,13 @@ from ..application.schemas import (
     TaskScope,
 )
 
-router = APIRouter(prefix="/api/tasks", tags=["tasks"])
+router = APIRouter(prefix="/api/tasks", tags=["tasks"], responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет доступа к операции с задачами"},
+})
+_TASK_MISSING = {"model": ErrorOut, "description": "Задача недоступна"}
+_TASK_INVALID = {"model": ValidationErrorOut, "description": "Некорректные поля или данные задачи"}
+
 VIEW = require_perm("tasks.view", "tasks.assign")
 ASSIGN = require_perm("tasks.assign")
 RULES = require_perm("tasks.rules")
@@ -34,7 +40,10 @@ def list_tasks(scope: TaskScope = "mine", active_only: bool = False,
     return tasks.list_tasks(db, principal, scope, active_only=active_only)
 
 
-@router.post("", response_model=TaskDetailOut)
+@router.post("", response_model=TaskDetailOut, responses={
+    404: {"model": ErrorOut, "description": "Гость или бронь не найдены"},
+    422: _TASK_INVALID,
+})
 def create_task(payload: TaskCreateIn, principal: Principal = Depends(ASSIGN), db: Session = Depends(get_db)):
     return tasks.create(db, principal, payload)
 
@@ -49,27 +58,31 @@ def rules(principal: Principal = Depends(RULES), db: Session = Depends(get_db)):
     return tasks.rules(db)
 
 
-@router.put("/rules", response_model=TaskRulesOut)
+@router.put("/rules", response_model=TaskRulesOut, responses={
+    422: {"model": ValidationErrorOut, "description": "Некорректные поля или роли в правилах назначения"},
+})
 def replace_rules(payload: TaskRulesIn, principal: Principal = Depends(RULES), db: Session = Depends(get_db)):
     return tasks.replace_rules(db, principal, payload)
 
 
-@router.get("/{task_id}", response_model=TaskDetailOut)
+@router.get("/{task_id}", response_model=TaskDetailOut, responses={404: _TASK_MISSING})
 def task_detail(task_id: int, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     return tasks.detail(db, principal, task_id)
 
 
 @router.patch("/{task_id}", response_model=TaskDetailOut, responses={
-    401: {"model": ErrorOut, "description": "Требуется вход"},
     403: {"model": ErrorOut, "description": "Изменение запрещено"},
-    404: {"model": ErrorOut, "description": "Задача недоступна"},
+    404: _TASK_MISSING,
     409: {"model": ErrorOut, "description": "Ревизия задачи уже изменилась"},
-    422: {"model": ValidationErrorOut, "description": "Некорректные поля или данные задачи"},
+    422: _TASK_INVALID,
 })
 def update_task(task_id: int, payload: TaskChangeIn, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     return tasks.update(db, principal, task_id, payload)
 
 
-@router.post("/{task_id}/comments", response_model=TaskDetailOut)
+@router.post("/{task_id}/comments", response_model=TaskDetailOut, responses={
+    404: _TASK_MISSING,
+    422: {"model": ValidationErrorOut, "description": "Некорректные поля или пустой комментарий"},
+})
 def add_comment(task_id: int, payload: TaskCommentIn, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     return tasks.add_comment(db, principal, task_id, payload)

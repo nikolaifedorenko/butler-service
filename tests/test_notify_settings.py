@@ -235,7 +235,7 @@ def test_testovoe_pismo_cherez_exchange(admin_client, fake_smtp):
     _put(admin_client, notify_smtp_host="smtp.resort.local", notify_smtp_port="25",
          notify_smtp_security="none", notify_email_from="butler@resort.local",
          notify_email_reply_to="night@resort.local")
-    r = admin_client.post("/api/notify/email/test", json={"to": "tech@resort.local, sec@resort.local"})
+    r = admin_client.post("/api/notify/email/test", json={"to": "tech@resort.local, sec@resort.local; <tech@resort.local>"})
     assert r.status_code == 200, r.text
     assert r.json()["message_id"]
     assert len(fake_smtp) == 1
@@ -243,7 +243,7 @@ def test_testovoe_pismo_cherez_exchange(admin_client, fake_smtp):
     assert sent["host"] == "smtp.resort.local" and sent["port"] == 25
     assert sent["security"] == "none"                       # релей без авторизации
     assert sent["from"] == "butler@resort.local"
-    assert "tech@resort.local" in sent["to"] and "sec@resort.local" in sent["to"]
+    assert str(sent["to"]) == "tech@resort.local, sec@resort.local"
     assert "Тестовое письмо" in sent["subject"]
     assert "butler@resort.local" in sent["body"]
 
