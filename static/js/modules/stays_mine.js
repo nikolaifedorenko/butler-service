@@ -184,16 +184,20 @@ async function renderMineGuests(body) {
   let rows = [];
   let total = 0;
   const page = offset => api(`/api/stays/mine/guests?q=${encodeURIComponent(mineState.q.trim())}&offset=${offset}&limit=${MINE_PAGE}`, { silent: true });
-  const paint = () => {
+  const paint = fresh => {
     const more = async e => {
-      e.currentTarget.disabled = true;
-      const fresh = loadGenerationFor(result);
+      const button = e.currentTarget;
+      if (!fresh()) return;
+      button.disabled = true;
       try {
         const next = await page(rows.length);
         if (!fresh()) return;
         rows = rows.concat(next.rows); total = next.total;
-      } catch (err) { toast(err.message, 'warn'); }
-      paint();
+      } catch (err) {
+        if (fresh()) toast(err.message, 'warn');
+        return;
+      } finally { button.disabled = false; }
+      paint(fresh);
     };
     render(html`<div class="muted" id="mg-total">Гостей: ${total}</div>
       ${rows.length ? rows.map(mineGuestRow) : html`<div class="empty">Своих гостей по запросу нет</div>`}
@@ -202,12 +206,14 @@ async function renderMineGuests(body) {
   const reload = async () => {
     const fresh = loadGenerationFor(result);
     try {
-      ({ rows, total } = await page(0));
+      const first = await page(0);
+      if (!fresh()) return;
+      ({ rows, total } = first);
     } catch (e) {
       if (fresh()) render(html`<p class="muted">${e.message}</p>`, result);
       return;
     }
-    if (fresh()) paint();
+    paint(fresh);
   };
   await reload();
 }
