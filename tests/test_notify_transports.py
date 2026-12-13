@@ -194,6 +194,7 @@ def test_http_sender_non_json_reply_is_unknown(monkeypatch):
 
 
 @pytest.mark.parametrize(("reply", "text"), [
+    ({"ok": False, "error_code": 400, "description": {"text": "не строка"}}, "Telegram вернул ошибку"),
     ({"ok": False, "error_code": 401}, "отклонил токен бота"),
     ({"ok": False, "description": "Forbidden: bot was blocked by the user", "error_code": 403},
      "Получатель заблокировал бота"),

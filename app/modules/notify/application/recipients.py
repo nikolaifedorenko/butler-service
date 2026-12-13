@@ -20,7 +20,9 @@ from ..adapters.transports.email import split_addresses
 
 def service_chat_ids(svc: ResponsibilityService) -> list[int]:
     """Закреплённые за службой чаты (id из общего каталога Telegram)."""
-    return [int(cid) for cid in svc.chat_ids]
+    # Старые привязки и запрошенный через API список могут повторять ID.
+    # Порядок важен для журнала, один чат разных служб получает сообщение от каждой.
+    return list(dict.fromkeys(int(cid) for cid in svc.chat_ids))
 
 
 def group_by_service(db: Session, rows: list[dict]) -> list[dict]:
@@ -43,7 +45,7 @@ def group_by_service(db: Session, rows: list[dict]) -> list[dict]:
             svc = svcs.get(sid) if sid is not None else None
             chats = service_chat_ids(svc) if svc is not None else []
             to = split_addresses(svc.email_to) if svc is not None else []
-            cc = split_addresses(svc.email_copy) if svc is not None else []
+            cc = [a for a in split_addresses(svc.email_copy) if a not in to] if svc is not None else []
             problems: list[str] = []
             if svc is None:
                 problems.append("служба не задана — закрепите её за пунктом чек-листа")
