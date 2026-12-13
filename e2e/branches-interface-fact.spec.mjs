@@ -1,0 +1,121 @@
+import { expect, test } from './fixtures.mjs';
+import { click, fail, open, prepare, toast } from './worktime.mjs';
+
+test.use({ serviceWorkers: 'block' });
+
+const month = '**/api/fact/month?*';
+const day = '**/api/fact/day?*';
+const sessions = '**/api/fact/sessions?*';
+const mode = (page, value) => click(page, '#fc-mode [data-mode=' + value + ']');
+
+test.beforeEach(async ({ page }) => prepare(page));
+
+test('категории одинаковой длины сохраняют порядок, у единственной категории тон нулевой', async ({ page }) => {
+  const list = await page.evaluate(async () => {
+    const { fgCategoryBands } = await import('/static/js/modules/fact.js');
+    const categories = [{ code: 'Утро', start: '00:00', end: '12:00' }, { code: 'Вечер', start: '12:00', end: '00:00' }];
+    return [fgCategoryBands(categories), fgCategoryBands(categories.slice(0, 1))];
+  });
+  expect(list[0].map(x => [x.code, x.tone])).toEqual([['Утро', 0], ['Вечер', 1]]);
+  expect(list[1][0].tone).toBe(0);
+});
+
+test('месячная диаграмма с ночным окном, открытой сессией и днём вне штата', async ({ page }) => {
+  await page.route(month, async r => {
+    const data = await (await r.fetch()).json();
+    const [first, second] = data.days;
+    data.categories = [{ code: 'День', start: '08:00', end: '20:00' }];
+    data.rows = [{ employee: { short_name: 'Белов' }, days: {
+      [first.date]: { out_of_staff: true, tabel: 'Скрыто' },
+      [second.date]: { window: ['22:00', '06:00'], tabel: 'Н 8' },
+    }, sessions: [{ start: second.date + 'T22:00:00', end: null }] }];
+    await r.fulfill({ json: data });
+  });
+  await open(page, 'fact');
+  await expect(page.locator('#fm-names')).toContainText('Белов');
+  await expect(page.locator('#fm-body')).not.toContainText('Скрыто');
+  await expect(page.locator('#fm-body rect[stroke-dasharray="4 3"] title')).toContainText('идёт сейчас');
+  await mode(page, 'month');
+  await expect(page.locator('#fm-meta')).toContainText('День 08:00–20:00');
+});
+
+test('суточная таблица показывает часть ночной сессии, недостачу и отдельную переработку', async ({ page }) => {
+  await page.route(day, async r => {
+    const data = await (await r.fetch()).json();
+    const card = { timesheet_value: 'Я 8', plan_minutes: 480, work_minutes: 450, fact_minutes: 450, debt_minutes: 30 };
+    const row = { employee: { id: 197, short_name: 'Серова' }, marks: [{ kind: 'out', at: '07:30', rounded: '07:30' }],
+      segments: [{ start: '00:00', end: '07:30', crosses_midnight: true }], card };
+    data.granularity = 'half_month';
+    data.rows = [row, { ...row, employee: { id: 198 }, segments: [], card: {
+      ...card, debt_minutes: 0, codes: { ДЯ: 60 }, overtime_minutes: 60,
+    } }, { ...row, employee: { id: 199 }, card: { ...card, overtime_minutes: 30, pays_overtime: true } },
+    { ...row, employee: { id: 200 }, card: null }];
+    await r.fulfill({ json: data });
+  });
+  await open(page, 'fact');
+  await mode(page, 'numbers');
+  const table = page.locator('#fd-body');
+  for (const text of ['−0,5', 'ДЯ 1', 'перераб. 0,5', 'Нет данных расчёта', 'половина месяца']) await expect(table).toContainText(text);
+  await expect(table.locator('.seg-chip').first()).toHaveAttribute('title', /пересекает полночь/);
+  await page.locator('#fd-date').fill('');
+  await expect(table).toContainText('Серова');
+});
+
+test('пустые месяц, день и сессии различаются от отсутствующего выбора сотрудника', async ({ page }) => {
+  await page.route(month, r => r.fulfill({ json: { rows: [] } }));
+  let all = true;
+  await page.route(day, async r => {
+    const data = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...data, all_employees: all, rows: [] } });
+  });
+  await open(page, 'fact');
+  await expect(page.locator('#fm-body')).toContainText('Нет сотрудников в периоде');
+  await mode(page, 'numbers');
+  await expect(page.locator('#fd-body')).toContainText('никто не трудоустроен');
+  all = false;
+  await click(page, '#fd-prev');
+  await expect(page.locator('#fd-body')).toContainText('Нет данных');
+  await page.evaluate(() => { window.state.employees = []; });
+  await page.route('**/api/employees', r => r.fulfill({ json: [] }));
+  await mode(page, 'sessions');
+  await expect(page.locator('#fc-body')).toContainText('Выберите сотрудника');
+  await mode(page, 'month');
+  await page.route('**/api/employees', r => r.fulfill({ json: [{ id: 92, full_name: 'Петров Иван' }] }));
+  await page.route(sessions, r => r.fulfill({ json: { employee: {}, sessions: [] } }));
+  await mode(page, 'sessions');
+  await expect(page.locator('#fc-body')).toContainText('Сессий в диапазоне нет');
+  await expect(page.locator('#fc-emp')).toHaveValue('92');
+});
+
+test('сессия за пределами выбранных дат показывает обе границы и полное имя', async ({ page }) => {
+  await page.route(sessions, r => r.fulfill({ json: { employee: { full_name: 'Анна Смирнова' }, sessions: [
+    { start_local: '2026-09-30T22:30:00', end_local: '2026-10-02T06:00:00',
+      started_before_range: true, closed_after_range: true, minutes: 1890 },
+  ] } }));
+  await open(page, 'fact');
+  await mode(page, 'sessions');
+  const table = page.locator('#fc-body');
+  await expect(table).toContainText('Анна Смирнова');
+  await expect(table).toContainText('закрыта после диапазона');
+  await expect(table.locator('.badge')).toHaveCount(2);
+});
+
+for (const [name, url, button, result] of [['numbers', day, '#fd-prev', '#fd-body'], ['sessions', sessions, '#fc-go', '#fc-body']]) {
+  for (const error of [false, true]) {
+    test('повтор запроса ' + name + ' отбрасывает поздний ' + (error ? 'отказ' : 'ответ'), async ({ page }) => {
+      const gate = Promise.withResolvers();
+      await open(page, 'fact');
+      await page.route(url, async route => {
+        await gate.promise;
+        return error ? fail(route, 'Прежняя ошибка') : route.fulfill({ json: null });
+      }, { times: 1 });
+      const [req] = await Promise.all([page.waitForRequest(url), mode(page, name)]);
+      try {
+        await page.route(url, route => fail(route, 'Второй запрос'));
+        await Promise.all([page.waitForResponse(url), page.locator(button).press('Enter')]);
+      } finally { gate.resolve(); }
+      await (await req.response()).finished();
+      await expect(page.locator(result)).toContainText('Второй запрос');
+    });
+  }
+}
