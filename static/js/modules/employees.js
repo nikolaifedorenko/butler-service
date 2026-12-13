@@ -56,7 +56,7 @@ async function loadEmployees() {
 export async function openEmployeeCard(empId) {
   const started = authContextSnapshot();
   if (!can('employees.view')) return;
-  let emp = (state.employees || []).find(e => e.id === empId);
+  let emp = state.employees.find(e => e.id === empId);
   if (!emp) {
     try {
       const all = await api('/api/employees?include_deleted=true', { silent: true });
@@ -176,7 +176,7 @@ function patternFields(prefix, kind, values, today) {
     <label class="field" style="margin-top:8px"><span>Значение рабочего дня</span>
       <select id=${`${prefix}-value`}>
         <option value="">— значение блока по умолчанию —</option>
-        ${(values || []).map(v => html`<option value=${v.value}>${v.value} · ${v.title} · ${v.start_hm}–${v.end_hm}</option>`)}
+        ${values.map(v => html`<option value=${v.value}>${v.value} · ${v.title} · ${v.start_hm}–${v.end_hm}</option>`)}
       </select></label>`;
   if (kind === 'week5') return html`
     <div class="opt-group-title" style="margin-top:8px">Выходные дни этого сотрудника (пятидневка)</div>
@@ -415,13 +415,13 @@ async function employeeModal(emp) {
   let departments = null;
   try { departments = await api('/api/departments'); } catch { /* оставляем текущий департамент */ }
   try { state.subdivisions = await api('/api/subdivisions', { silent: true }); }
-  catch { state.subdivisions = state.subdivisions || []; }
+  catch { /* Оставляем ранее загруженные службы. */ }
   if (!authContextIsCurrent(started)) return;
   const isNew = !emp;
   // Роли, которые текущий пользователь вправе назначать, — с сервера (иерархия ролей там же,
   // ADR-0011), от младшей к старшей; новому сотруднику по умолчанию — «Сотрудник».
   // Текущая роль сотрудника видна всегда: менять её запретит сервер, если нельзя.
-  const roleOptions = [...new Set([...(state.assignableRoles || []).slice().reverse(),
+  const roleOptions = [...new Set([...state.assignableRoles.slice().reverse(),
                                    ...(emp?.role ? [emp.role] : [])])];
   /* контакты близких — список в памяти окна; строки рисуются из него */
   const rows = (emp?.contacts?.length ? emp.contacts
@@ -455,8 +455,8 @@ async function employeeModal(emp) {
         <label class="field"><span>Гражданство</span><input type="text" id="e-nat" .value=${emp?.nationality || ''} placeholder="Российская Федерация"></label>
         <label class="field"><span>Подразделение / служба (для документов)</span><select id="e-subdiv">
           <option value="">— не указано —</option>
-          ${(state.subdivisions || []).map(s => html`<option value=${s.name} ?selected=${emp?.subdivision === s.name}>${s.name}</option>`)}
-          ${emp?.subdivision && !(state.subdivisions || []).some(s => s.name === emp.subdivision)
+          ${state.subdivisions.map(s => html`<option value=${s.name} ?selected=${emp?.subdivision === s.name}>${s.name}</option>`)}
+          ${emp?.subdivision && !state.subdivisions.some(s => s.name === emp.subdivision)
             ? html`<option value=${emp.subdivision} selected>${emp.subdivision}</option>` : nothing}
         </select><div class="hint" style="margin-top:2px">Справочник — в «Настройки → Департаменты и службы».</div></label>
         <label class="field"><span>Департамент</span><select id="e-dep" ?disabled=${!departments}>
@@ -517,7 +517,7 @@ async function employeeModal(emp) {
         const pass = m.querySelector('#e-pass').value;
         const pass2 = m.querySelector('#e-pass2').value;
         if (pass && pass !== pass2) return toast('Пароли не совпадают', 'warn');
-        const color = m.querySelector('#e-colors input:checked')?.value || '#8a94a6';
+        const color = m.querySelector('#e-colors input:checked')?.value || cssColor(emp?.group_color);
         const contactList = rows.map(c => ({ name: c.name.trim(), phone: c.phone.trim(), relation: c.relation.trim() }))
           .filter(c => c.name);
         const body = {

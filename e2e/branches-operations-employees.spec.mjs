@@ -130,3 +130,34 @@ test('при создании с заданным паролем показыв�
   await toast(page, 'Создан: Сотрудник, логин new-staff');
   await expect(page.locator('#ip-pass')).toHaveCount(0);
 });
+
+test('редактор понимает имена групп прежнего формата и сохраняет нестандартный цвет должности', async ({ page }) => {
+  await page.route(groups, r => r.fulfill({ json: ['Архив'] }));
+  await page.route(directory, r => r.fulfill({ json: [{ ...base, schedule_group: 'Архив', group_color: '#6a7b8c' }] }));
+  await action(page, 'edit');
+  await expect(page.locator('#e-group')).toHaveValue('Архив');
+  await expect(page.locator('#e-colors input:checked')).toHaveCount(0);
+  const body = await request(page, employee, '#modal [data-save]');
+  expect(body).toMatchObject({ schedule_group: 'Архив', group_color: '#6a7b8c' });
+});
+
+for (const [name, path] of [['block', values], ['rehire', values], ['edit', '**/api/subdivisions'],
+  ['directory', '**/api/shift-types/tabel-codes']]) {
+  test('после выхода задержанный ответ не открывает раздел сотрудника — ' + name, async ({ page }) => {
+    const gate = Promise.withResolvers();
+    await page.route(path, async r => {
+      await gate.promise;
+      await r.fulfill({ status: 503, json: { detail: 'Справочник недоступен' } });
+    }, { times: 1 });
+    const [req] = await Promise.all([page.waitForRequest(path), name === 'directory'
+      ? page.evaluate(() => { window.navigate('employees'); }) : action(page, name)]);
+    try {
+      await page.locator('#logout-btn').click();
+      await expect(page.locator('#login-screen')).toBeVisible();
+    } finally { gate.resolve(); }
+    await (await req.response()).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page.locator('#modal-backdrop')).toBeHidden();
+    await expect(page.locator('#view-employees [data-card]')).toHaveCount(0);
+  });
+}
