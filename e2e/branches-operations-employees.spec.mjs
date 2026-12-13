@@ -161,3 +161,31 @@ for (const [name, path] of [['block', values], ['rehire', values], ['edit', '**/
     await expect(page.locator('#view-employees [data-card]')).toHaveCount(0);
   });
 }
+
+test('блок без специального режима использует обычный рабочий день', async ({ page }) => {
+  await page.route(groups, r => r.fulfill({ json: [{ name: 'Основной' }] }));
+  await action(page, 'block');
+  await expect(page.locator('#da-group')).toHaveValue('Основной');
+  const body = await request(page, employee + '/block-change', '#modal [data-ok]');
+  expect(body).toMatchObject({ group: 'Основной', kind: 'base' });
+});
+
+test('для департамента без названия из недоступного каталога сохраняется идентификатор', async ({ page }) => {
+  await page.route(directory, r => r.fulfill({ json: [{ ...base, department: null, department_id: 67 }] }));
+  await page.route('**/api/departments', r => r.abort());
+  await action(page, 'edit');
+  await expect(page.locator('#e-dep')).toBeDisabled();
+  await expect(page.locator('#e-dep option:checked')).toHaveText('#67');
+  const body = await request(page, employee, '#modal [data-save]');
+  expect(body.department_id).toBe(67);
+});
+
+test('при истечении сессии во время перехода к сотруднику успех не показывается', async ({ page }) => {
+  await page.unroute('**/api/employees/**');
+  await page.evaluate(() => window.navigate('employees'));
+  await page.locator('#view-employees tr[data-card]').filter({ hasText: 'Иванов' }).first().click();
+  await page.route('**/api/auth/me', r => r.fulfill({ status: 401, json: {} }));
+  await page.locator('#modal [data-imp]').click();
+  await expect(page.locator('#login-screen')).toBeVisible();
+  await expect(page.locator('#toast-host')).not.toContainText('Вы смотрите интерфейс глазами сотрудника');
+});
