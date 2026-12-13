@@ -401,3 +401,15 @@ test('из карточки в дереве можно изменить проф
   await expect(page.locator('#toast-host')).not.toContainText('Поздняя ошибка чтения');
   await expect(page.locator('#gc-edit')).toHaveCount(0);
 });
+
+test('загрузка категорий после закрытия брони не меняет другую форму', async ({ page }) => {
+  await booking(page);
+  await form(page, 'openReservationForm', null);
+  await delayed(page, snapshotUrl + card.check_in, () => page.locator('#rf-check-in').fill(card.check_in), async () => {
+    await page.keyboard.press('Escape');
+    await form(page, 'openStatusForm', { ...card, status: 'confirmed', status_title: 'подтверждена' });
+    await expect(page.locator('#rf-check-in')).toHaveCount(0);
+  }, r => r.fulfill({ json: snapshot }));
+  await expect(page.locator('#rs-status')).toBeVisible();
+  await expect(page.locator('#toast-host')).not.toContainText('Не удалось завершить действие');
+});

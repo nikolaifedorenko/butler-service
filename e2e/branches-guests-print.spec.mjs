@@ -58,6 +58,7 @@ test('несколько событий возврата к окну печат�
   expect(await page.evaluate(() => window.displayed)).toBe(true);
   const gate = Promise.withResolvers();
   let reads = 0;
+  const validation = page.waitForResponse(session);
   await page.route(session, async r => {
     reads++;
     await gate.promise;
@@ -73,11 +74,19 @@ test('несколько событий возврата к окну печат�
       document.dispatchEvent(new Event('visibilitychange'));
     })]);
   } finally { gate.resolve(); }
+  await (await validation).finished();
+  expect(reads).toBe(1);
+  // Повторная проверка начнётся только после завершения первой. Если первая
+  // отклонила сессию, обработчик уже снят и повторный запрос не состоится.
+  await expect.poll(async () => {
+    if (reads < 2) await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    return reads;
+  }).toBe(2);
+  expect(await page.evaluate(() => window.preview.closed)).toBe(false);
   await page.evaluate(() => {
     window.preview.close();
     window.dispatchEvent(new Event('focus'));
   });
-  expect(reads).toBe(1);
 });
 
 test('печать по дням отсекает записи вне месяца и отмечает периоды вне фильтра', async ({ page }) => {
@@ -98,4 +107,12 @@ test('печать по дням отсекает записи вне месяц
   const { body } = request.postDataJSON();
   for (const value of ['с сопровождением', 'Вне фильтра', 'Занято']) expect(body).toContain(value);
   expect(body).not.toContain('ремонт');
+});
+
+test('проверка сессии после открытия PDF закрывает предпросмотр при потере подтверждения', async ({ page }) => {
+  await preview(page);
+  expect(await page.evaluate(() => window.displayed)).toBe(true);
+  await page.route(session, r => r.fulfill({ status: 503 }));
+  await Promise.all([page.waitForResponse(session), page.evaluate(() => window.dispatchEvent(new Event('focus')))]);
+  await expect.poll(() => page.evaluate(() => window.preview.closed)).toBe(true);
 });
