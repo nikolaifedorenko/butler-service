@@ -125,3 +125,13 @@ for (const screen of ['access', 'rules', 'save', 'audit']) {
     });
   }
 }
+
+test('загрузка правил без открытой панели не обращается к серверу', async ({ page }) => {
+  const reads = [];
+  page.on('request', r => { if (r.url().includes('/api/engine-settings')) reads.push(r.url()); });
+  await page.evaluate(async () => {
+    const { renderEngineSettings } = await import('/static/js/modules/engine_settings.js');
+    await renderEngineSettings(document.querySelector('#st-expert'));
+  });
+  expect(reads).toEqual([]);
+});
