@@ -49,6 +49,7 @@ def wire() -> None:
     from app.modules.docs.application.catalog import statement_kind_exists
     from app.modules.docs.interface.docs_api import set_statement_resources
     from app.modules.docs.ports.statements import StatementResources
+    from app.modules.jobs.adapters.queue import SqlQueueStore
     from app.modules.night.application.night import photo_delete_blocker
     from app.modules.night.application.night_notify import register_dispatch_hooks
     from app.modules.people.adapters.orm import Employee
@@ -56,8 +57,10 @@ def wire() -> None:
     from app.modules.stays.application import guest_merge
     from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
+    from app.modules.task_push.application.assignment import set_job_writer
     from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
+    set_job_writer(SqlQueueStore)
     set_journal_reader(SqlJournalReader)
     readers.export = lambda db: SqlExportReader(db, SqlViewReader(db, timesheet_duty(db)))
     readers.views = lambda db: SqlViewReader(db, timesheet_duty(db))

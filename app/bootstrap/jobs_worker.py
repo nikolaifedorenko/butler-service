@@ -29,15 +29,17 @@ def run_once(manifests: list[ModuleManifest], *, limit: int = 100,
     """Один оборот цикла: расписание → зависшие → готовые задачи. Возвращает счётчики."""
     from app.core.config import settings
     from app.core.db import SessionLocal
+    from app.modules.jobs.adapters.queue import SqlQueueStore, SqlWorkerSessions
+    from app.modules.jobs.adapters.schedule import SqlScheduleStore
     from app.modules.jobs.application import queue, runner, schedule
 
     from . import modules
 
     specs = modules.job_specs(manifests)
     with SessionLocal() as db:
-        scheduled = schedule.tick(db, specs)
-        stale = queue.requeue_stale(db)
-    report = runner.run_pending(SessionLocal, modules.job_handlers(manifests), limit=limit,
+        scheduled = schedule.tick(SqlScheduleStore(db), specs)
+        stale = queue.requeue_stale(SqlQueueStore(db))
+    report = runner.run_pending(SqlWorkerSessions(SessionLocal), modules.job_handlers(manifests), limit=limit,
                                 lease_seconds=settings.jobs_lease_seconds, stop_requested=stop_requested)
     return {"scheduled": scheduled, "requeued": stale, "done": report.done, "retried": report.retried,
             "failed": report.failed}
@@ -47,6 +49,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     from app.core.config import settings
     from app.core.db import SessionLocal
+    from app.modules.jobs.adapters.schedule import SqlScheduleStore
     from app.modules.jobs.application import schedule
 
     from . import modules, registry, schema_version
@@ -55,7 +58,7 @@ def main() -> None:
     schema_version.ensure_current()
     manifests = modules.discover()
     with SessionLocal() as db:
-        schedule.sync(db, modules.job_specs(manifests))
+        schedule.sync(SqlScheduleStore(db), modules.job_specs(manifests))
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
@@ -76,11 +79,12 @@ def check() -> int:
     """Проверка живости для healthcheck контейнера: 0 — расписания тикают, 1 — какое-то просрочено
     (воркер не работает или завис) либо база недоступна. Печатает причину."""
     from app.core.db import SessionLocal
+    from app.modules.jobs.adapters.monitoring import SqlQueueMonitor
     from app.modules.jobs.application import stats
 
     try:
         with SessionLocal() as db:
-            late = stats.overdue(db)
+            late = stats.overdue(SqlQueueMonitor(db))
     except Exception as exc:                              # база недоступна — воркеру тоже нечего делать
         print(f"jobs: проверка не удалась: {type(exc).__name__}")
         return 1
