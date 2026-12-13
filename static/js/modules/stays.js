@@ -674,9 +674,11 @@ async function renderUnitsBoard(body, { retry = false, refreshFund = false } = {
     ${data.warnings.length ? html`<div class="dict-banner gold" data-sb-data><span>⚠</span><span>${data.warnings.map((w, i) => html`${i ? html`<br>` : nothing}${w.text}`)}</span></div>` : nothing}
     <div class="sb-grid" data-sb-data role="group" tabindex="0" style=${`--days:${data.days.length}`} aria-label="Шахматка объектов"
       @click=${gridClick} @keydown=${gridKey} @focusin=${onGridFocus}>${gridTemplate(data, fund, byUnit, holdsBy, blocksBy, names)}</div>
-    ${(byUnit.none || []).length ? html`<div class="panel" data-sb-data><h3 class="panel-title">Не распределено</h3>${byUnit.none.map(b =>
-      html`<div class="sb-unassigned${b.overbooked ? ' overbooked' : ''}" data-bar=${b.reservation_id}
-        @click=${names ? () => openReservationCard(b.reservation_id, rerender) : nothing}>${b.overbooked ? html`<span class="badge danger">овербукинг</span> ` : nothing}${names ? (b.number + ' · ' + (b.main_guest || '')) : 'бронь'} · ${dateRu(b.start)}–${dateRu(b.end)}</div>`)}</div>` : nothing}
+    ${(byUnit.none || []).length ? html`<div class="panel" data-sb-data><h3 class="panel-title">Не распределено</h3>${byUnit.none.map(b => {
+      const label = html`${b.overbooked ? html`<span class="badge danger">овербукинг</span> ` : nothing}${names ? (b.number + ' · ' + (b.main_guest || '')) : 'бронь'} · ${dateRu(b.start)}–${dateRu(b.end)}`;
+      return html`<div class="sb-unassigned${b.overbooked ? ' overbooked' : ''}" data-bar=${b.reservation_id}>
+        ${names ? html`<button type="button" class="inline-action" @click=${() => openReservationCard(b.reservation_id, rerender)}>${label}</button>` : label}</div>`;
+    })}</div>` : nothing}
     ${can('stays.edit') ? html`<button class="fab only-mobile" id="sb-new-fab" aria-label="Новая бронь" title="Новая бронь"
       @click=${() => openReservationForm(null, { onSaved: rerender })}>+</button>` : nothing}`;
   draw();

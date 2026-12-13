@@ -1103,7 +1103,9 @@ button.sb-bar:focus-visible { outline: 2px solid currentColor; outline-offset: -
 .sb-block { position: absolute; top: 3px; bottom: 3px; box-sizing: border-box; cursor: pointer; border-radius: 4px; font-size: 11px; padding: 4px 6px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; --bh: 262;
   color: hsl(var(--bh), 55%, 28%); background: hsl(var(--bh), 70%, 92%); border: 1px dashed hsl(var(--bh), 45%, 45%); }
-.sb-unassigned { padding: 6px 0; cursor: pointer; }
+.sb-unassigned, .sb-unassigned > button { padding: 6px 0; }
+.sb-unassigned:has(> button) { padding: 0; }
+.sb-unassigned > button { width: 100%; }
 .sb-unassigned.overbooked { color: var(--danger, var(--danger-fg)); font-weight: 600; }
 .sb-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 /* вкладка «Брони»: плоский список, строка открывает карточку */
