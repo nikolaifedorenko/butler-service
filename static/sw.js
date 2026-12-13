@@ -99,8 +99,11 @@ self.addEventListener('fetch', e => {
   // навигация (index.html): сначала сеть — чтобы сразу получать новую версию; офлайн — из кэша
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).then(res => {
-      const copy = res.clone();
-      caches.open(VERSION).then(c => c.put('/', copy));
+      // Страница ошибки прокси не должна заменять последнюю рабочую копию.
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(VERSION).then(c => c.put('/', copy));
+      }
       return res;
     }).catch(() => caches.match('/')));
     return;
