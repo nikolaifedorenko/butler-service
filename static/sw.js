@@ -1,14 +1,14 @@
 /* Service Worker «Батлер Сервис».
    Статика (оболочка приложения) — из кэша, с фоновым обновлением; API — всегда сеть:
    отметки и табель никогда не берутся из кэша. Версию меняйте вместе с ?v= в index.html. */
-const VERSION = 'tt-2026-12-12f';
-// содержимое оболочки: 73bbc8d7b24abb8c
+const VERSION = 'tt-2026-12-13a';
+// содержимое оболочки: 2e678b080c44ca72
 const SHELL = [
   '/',
-  '/static/css/app.css?v=2026-12-12f',
-  '/static/css/base.css?v=2026-12-12f',
-  '/static/css/components.css?v=2026-12-12f',
-  '/static/css/tokens.css?v=2026-12-12f',
+  '/static/css/app.css?v=2026-12-13a',
+  '/static/css/base.css?v=2026-12-13a',
+  '/static/css/components.css?v=2026-12-13a',
+  '/static/css/tokens.css?v=2026-12-13a',
   '/static/js/app.js',
   '/static/js/core.js',
   '/static/js/modules/access.js',
@@ -63,7 +63,7 @@ const SHELL = [
   '/static/js/modules/timesheet_common.js',
   '/static/js/modules/timesheet_layers.js',
   '/static/js/modules/today.js',
-  '/static/js/print-page.js?v=2026-12-12f',
+  '/static/js/print-page.js?v=2026-12-13a',
   '/static/js/registry.js',
   '/static/js/ui/data_state.js',
   '/static/js/ui/design_demo.js',
@@ -72,7 +72,7 @@ const SHELL = [
   '/static/js/ui/html.js',
   '/static/js/ui/palette.js',
   '/static/js/ui/period_nav.js',
-  '/static/js/ui/theme.js?v=2026-12-12f',
+  '/static/js/ui/theme.js?v=2026-12-13a',
   '/static/vendor/lit-html/directive.js',
   '/static/vendor/lit-html/lit-html.js',
   '/manifest.webmanifest',
