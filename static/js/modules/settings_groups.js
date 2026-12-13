@@ -79,8 +79,8 @@ async function settingsScreenGroups(host) {
         <td class="num">${edit ? html`<button class="btn btn-sm btn-ghost" data-gdel=${g} title="Исключить из реестра" @click=${() => dropGroup(g)}>✕</button>` : nothing}</td>
       </tr>`)}</tbody></table></div>
       ${edit ? html`<div class="v4-filters" style="margin-top:10px">
-        <label class="field"><span>Новая группа</span><input type="text" id="g-new" placeholder="например: Смена 3"></label>
-        <button class="btn btn-sm" id="g-add" @click=${addGroup}>Добавить в черновик</button></div>` : nothing}
+        <label class="field"><span>Новая группа</span><input type="text" id="g-new" ?disabled=${!d} placeholder="например: Смена 3"></label>
+        <button class="btn btn-sm" id="g-add" ?disabled=${!d} @click=${addGroup}>Добавить в черновик</button></div>` : nothing}
       <p class="hint">Изменения групп вступают в силу после публикации версии. Сотрудники, чьей группы нет в реестре:
         ${strays.length ? strays.map(g => html`<span class="badge danger">${g} · ${perGroup[g]}</span> `) : 'нет — реестр полный'}</p>`)}
     ${settingsPanelView('Базовый цикл объекта · «Смена 1» и «Смена 2»', html`
