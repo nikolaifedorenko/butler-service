@@ -451,7 +451,6 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "board": "booking_screen chessboard_export export_screen",
         "cars": "cars",
         "employees": "directory lifecycle",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
