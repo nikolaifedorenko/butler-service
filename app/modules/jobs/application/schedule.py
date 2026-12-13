@@ -21,28 +21,28 @@ def sync(store: ScheduleStore, specs: Sequence[JobSpec], *, now: dt.datetime | N
     обновляется, исчезнувшие — отключаются (история остаётся)."""
     moment = now or _now()
     wanted = {s.name: s.every_seconds for s in specs if s.every_seconds}
-    have = store.load_names()
-    for name, every in wanted.items():
-        if name not in have:
-            store.create(name, every, moment)
-        else:
-            store.enable(name, every)
-    for name in have:
-        if name not in wanted:
-            store.disable(name)
-    store.commit()
+    with store.transaction():
+        have = store.load_names()
+        for name, every in wanted.items():
+            if name not in have:
+                store.create(name, every, moment)
+            else:
+                store.enable(name, every)
+        for name in have:
+            if name not in wanted:
+                store.disable(name)
 
 
 def tick(store: ScheduleStore, specs: Sequence[JobSpec], *, now: dt.datetime | None = None) -> int:
     """Положить в очередь задачи расписаний, чей срок наступил. Возвращает, сколько поставлено."""
     moment = now or _now()
     by_name = {s.name: s for s in specs}
-    due = store.lock_due(moment)
-    put = 0
-    for row in due:
-        spec = by_name.get(row.name)
-        if spec is not None:
-            put += store.enqueue_once(row.name, moment, spec.max_attempts)
-        store.advance(row.name, moment, moment + dt.timedelta(seconds=row.every_seconds))
-    store.commit()
+    with store.transaction():
+        due = store.lock_due(moment)
+        put = 0
+        for row in due:
+            spec = by_name.get(row.name)
+            if spec is not None:
+                put += store.enqueue_once(row.name, moment, spec.max_attempts)
+            store.advance(row.name, moment, moment + dt.timedelta(seconds=row.every_seconds))
     return put
