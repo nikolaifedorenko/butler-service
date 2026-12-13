@@ -169,8 +169,7 @@ export function statementLayerOk(p, layer) {
   return false;
 }
 
-function triggerDownload(blob, name) {
-  const url = URL.createObjectURL(blob);
+function triggerDownload(url, name) {
   const a = document.createElement('a');
   a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
@@ -220,18 +219,18 @@ export async function downloadAbsenceDoc(empId, dateISO, fmt, layer = '', absenc
     requireAuthOwnership(started);
     const name = (res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1]
       || `document_${empId}.${fmt}`;
+    const url = URL.createObjectURL(blob);
     if (fmt === 'pdf') {
-      const url = URL.createObjectURL(blob);
       const w = window.open(url, '_blank');
       if (!w) {
         toast('Браузер заблокировал новое окно — PDF скачан файлом; разрешите всплывающие окна для печати', 'warn');
-        triggerDownload(blob, name);
+        triggerDownload(url, name);
       } else {
         setTimeout(() => URL.revokeObjectURL(url), 120000);
         toast('PDF готов — открыт в новой вкладке, можно печатать', 'ok');
       }
     } else {
-      triggerDownload(blob, name);
+      triggerDownload(url, name);
       toast('Документ DOCX скачан — откройте его в Word и печатайте', 'ok');
     }
   } catch (e) { toast(e.message, 'err'); }
