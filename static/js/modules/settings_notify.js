@@ -3,7 +3,7 @@
    Модуль на lit-html (ADR-0013, раздел 7). */
 'use strict';
 
-import { registerModule } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, closeModal, confirmDialog, dateRu, downloadBlob, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { settingsGo, settingsHeadView, settingsPanelView } from './settings.js';

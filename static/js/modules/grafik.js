@@ -9,7 +9,8 @@
    Модуль на lit-html (ADR-0013, раздел 7): панели слоёв — постоянные контейнеры обёртки, их
    содержимое рисуют модули слоёв через mount().
    ══════════════════════════════════════════════════════════════════ */
-import { can, navigate, registerModule } from '../app.js';
+import { can, navigate } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, state } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { loadFact } from './fact.js';

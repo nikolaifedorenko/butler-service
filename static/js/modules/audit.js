@@ -4,7 +4,8 @@
    ЖУРНАЛ АУДИТА — отдельная вкладка с фильтрами и выгрузкой
    Модуль на lit-html (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
-import { can, registerModule } from '../app.js';
+import { can } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, authContextIsCurrent, authContextSnapshot, downloadBlob, loadGenerationFor, state } from '../core.js';
 import { html, mount, render } from '../ui/html.js';
 

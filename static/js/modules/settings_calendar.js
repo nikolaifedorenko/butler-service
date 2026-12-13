@@ -3,7 +3,8 @@
    Модуль на lit-html (ADR-0013, раздел 7). */
 'use strict';
 
-import { can, navigate, registerModule } from '../app.js';
+import { can, navigate } from '../app.js';
+import { registerModule } from '../registry.js';
 import { api, dateRu, MONTHS, state, todayISO, WD_SHORT } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { periodNav } from '../ui/period_nav.js';
