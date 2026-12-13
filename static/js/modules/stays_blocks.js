@@ -438,7 +438,7 @@ export async function openBlockCard(id, onChanged) {
       let foot = { reset() {} };
       if (edit) {
         foot = staysBindGatedFoot(m, { preview: () => mode.preview(), save: () => mode.save() }, {
-          okText: 'Блок сохранён', out,
+          okText: 'Блок сохранён', out, onSaved: onChanged,
           done: r => (mode === editFlow ? reload(r).catch(err => toast(err.message, 'warn')) : (closeModal(), onChanged && onChanged())),
         });
       } else {

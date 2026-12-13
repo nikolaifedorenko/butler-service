@@ -126,3 +126,23 @@ test('поиск блоков, пустой справочник категор�
   await (await req.response()).finished();
   await expect(page.locator('#bl-total')).not.toContainText('20');
 });
+
+test('запоздалое удаление не закрывает другую карточку блока', async ({ page }) => {
+  await card(page);
+  const url = path + '/708?*';
+  await page.route(url, r => r.fulfill({ json: { diff: {} } }));
+  await click(page, '#bg-delete');
+  await expect(modal(page).locator('[data-save]')).toHaveText('Удалить');
+  const gate = Promise.withResolvers();
+  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: { ok: true } }); });
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '#modal [data-save]')]);
+  try {
+    await page.keyboard.press('Escape');
+    await expect(modal(page)).toBeHidden();
+    await card(page);
+    await page.locator('#bg-title').fill('Другая конференция');
+  } finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator('#bg-title')).toHaveValue('Другая конференция');
+});

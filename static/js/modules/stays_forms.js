@@ -157,7 +157,11 @@ export function staysBindGatedFoot(m, flow, { onSaved, okText = 'Готово', 
     try {
       const r = await flow.save();
       toast(okText);
-      if (done) done(r); else { closeModal(); if (onSaved) onSaved(); }
+      if (done && save.isConnected) done(r);
+      else {
+        if (save.isConnected) closeModal();
+        onSaved?.();
+      }
     } catch (e) {
       if (e.status === 409 && e.payload?.overbook) {
         renderPreview(e.payload.diff || {}, out(), e.message);
