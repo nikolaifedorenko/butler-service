@@ -17,6 +17,7 @@ registerModule({ screens: { docs: { render: settingsScreenDocs, icon: 'doc' } } 
    ══════════════════════════════════════════════════════════════════════ */
 async function settingsScreenDocs(host) {
   const data = settingsUI.data || {};
+  const loaded = !!data.doc;
   const edit = can('settings.edit');
   let docsInfo = { kinds: state.docKinds || [], placeholders: state.docPlaceholders || {} };
   try { docsInfo = await api('/api/docs/kinds', { silent: true }); } catch { /* работаем с кешем */ }
@@ -68,11 +69,12 @@ async function settingsScreenDocs(host) {
     ${settingsHeadView('Документы и справочники',
       'Реквизиты для печати, виды заявлений и бланки, департаменты и службы, прочие правила объекта.')}
     ${settingsPanelView('Реквизиты организации', html`
+      ${loaded ? nothing : html`<p role="alert">Настройки не загрузились. Обновите страницу перед сохранением.</p>`}
       <div class="grid-2">
-        <label class="field"><span>Организация</span><input type="text" id="d-company" .value=${data.doc?.company || ''} ?disabled=${!edit}></label>
-        <label class="field"><span>Кому (шапка заявления)</span><input type="text" id="d-director" .value=${data.doc?.director || ''} ?disabled=${!edit}></label>
+        <label class="field"><span>Организация</span><input type="text" id="d-company" .value=${data.doc?.company || ''} ?disabled=${!edit || !loaded}></label>
+        <label class="field"><span>Кому (шапка заявления)</span><input type="text" id="d-director" .value=${data.doc?.director || ''} ?disabled=${!edit || !loaded}></label>
       </div>
-      ${edit ? html`<button class="btn btn-primary btn-sm" id="d-save" @click=${saveDoc}>Сохранить реквизиты</button>` : nothing}`)}
+      ${edit ? html`<button class="btn btn-primary btn-sm" ?disabled=${!loaded} id="d-save" @click=${saveDoc}>Сохранить реквизиты</button>` : nothing}`)}
     ${settingsPanelView('Виды заявлений и шаблоны', html`
       <p class="hint" style="margin:-4px 0 12px">Виды заявлений — расширяемый справочник: у каждого свой текст
         с плейсхолдерами и (по желанию) фирменный бланк .docx. Вид привязывается к отсутствию в словаре смен —

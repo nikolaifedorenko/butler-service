@@ -156,7 +156,7 @@ export function settingsHm(min) {
 }
 export function settingsMin(hhmm) {
   const [h, m] = String(hhmm || '').split(':').map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
   return h * 60 + m;
 }
 export function settingsSnap(min, step) {

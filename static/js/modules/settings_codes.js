@@ -269,11 +269,11 @@ export function settingsWindowModal(key) {
         const k = newKey();
         const s = settingsSnap(settingsMin(startInp.value) ?? 0, step);
         const e = settingsSnap(settingsMin(endInp.value) ?? 0, step);
-        if (!k.trim() || k.split(' ').length !== 2) return toast('Заполните код и часы значения', 'warn');
+        if (!codeSel.value || !hoursInp.value.trim() || k.split(' ').length !== 2) return toast('Заполните код и часы значения', 'warn');
         if (!(e > s)) return toast('Конец окна должен быть позже начала: окно не пересекает полночь', 'warn');
         if (!draft.day_code_policy[k.split(' ')[0]]) return toast('Такого кода нет в справочнике — сначала добавьте код', 'warn');
         if (!draft.day_code_policy[k.split(' ')[0]].carries_hours) return toast('Окно положено только коду, который несёт часы', 'warn');
-        if (isNew && draft.windows[k]) return toast(`Значение «${k}» уже есть`, 'warn');
+        if (k !== key && draft.windows?.[k]) return toast(`Значение «${k}» уже есть`, 'warn');
         if (!isNew && k !== key) delete draft.windows[key];
         draft.windows = { ...draft.windows, [k]: { start_minute: s, end_minute: e } };
         closeModal();
