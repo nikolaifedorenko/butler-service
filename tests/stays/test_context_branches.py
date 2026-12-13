@@ -112,3 +112,14 @@ def test_butlers_on_collects_names_once(db):
         db.delete(line)
         db.delete(r)
         db.commit()
+
+
+def test_warnings_reuse_daily_result_within_context(db):
+    """Повторное чтение предупреждений за день не пересчитывает их даже при пустом результате."""
+    from unittest.mock import patch
+
+    ctx = _ctx(db, {}, {}, {})
+    with patch.object(context, "day_warnings", wraps=context.day_warnings) as calculate:
+        assert ctx.warnings(DAY) == []
+        assert ctx.warnings(DAY) == []
+    calculate.assert_called_once()
