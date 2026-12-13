@@ -6,17 +6,13 @@ exchange; при заполнении сохраняются шрифты, ст�
 from __future__ import annotations
 
 import datetime as dt
-import re
-from pathlib import Path
 
 from app.core.format import hours_text
 from app.core.time import local_date
-from app.modules.exchange.application import documents
-from app.modules.exchange.application.documents import Document, text
+from app.modules.exchange.application.documents import Document, pdf_error, pdf_mode, text, write_docx
 from app.modules.people.application import suggest_genitive
 
-# допустимый код вида заявления (он же — имя файла бланка templates/<code>.docx)
-CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+from ..ports.statements import EmployeeDetails
 
 DOC_TYPES = {
     "vacation_paid": "Заявление на ежегодный оплачиваемый отпуск",
@@ -114,29 +110,6 @@ def date_ru(d: dt.date) -> str:
     return f"{d.day:02d}.{d.month:02d}.{d.year}"
 
 
-# ─────────────────────────── хранение шаблонов ───────────────────────────
-def template_path(doc_type: str) -> Path | None:
-    return documents.template_path(doc_type)
-
-
-def save_template(doc_type: str, data: bytes) -> dict:
-    # код вида заявления из БД (statement_kinds); формат жёстко ограничиваем —
-    # имя файла бланка строится из кода, посторонние символы недопустимы
-    if not CODE_RE.match(doc_type or ""):
-        raise ValueError(f"Некорректный код вида заявления: {doc_type!r}")
-    path = documents.save_template(doc_type, data)
-    return {"type": doc_type, "filename": path.name, "size": path.stat().st_size,
-            "placeholders": sorted(scan_placeholders(path))}
-
-
-def delete_template(doc_type: str) -> bool:
-    return documents.delete_template(doc_type)
-
-
-def scan_placeholders(path: Path) -> set[str]:
-    return documents.template_placeholders(path)
-
-
 def period_text(d1: dt.date, d2: dt.date) -> str:
     return date_ru(d1) if d1 == d2 else f"с {date_ru(d1)} по {date_ru(d2)}"
 
@@ -145,14 +118,10 @@ def period_text_words(d1: dt.date, d2: dt.date) -> str:
     return date_ru_words(d1) if d1 == d2 else f"с {date_ru_words(d1)} по {date_ru_words(d2)}"
 
 
-def build_values(employee, date_from: dt.date, date_to: dt.date, extra: dict | None = None) -> dict:
+def build_values(employee: EmployeeDetails, date_from: dt.date, date_to: dt.date, extra: dict | None = None) -> dict:
     days = (date_to - date_from).days + 1
     today = local_date()
     extra = dict(extra or {})
-    dep_name = ""
-    dep = getattr(employee, "department", None)
-    if dep is not None:
-        dep_name = getattr(dep, "name", "") or ""
     try:
         hours_val = float(extra.get("hours") or 0)
     except (TypeError, ValueError):
@@ -161,7 +130,7 @@ def build_values(employee, date_from: dt.date, date_to: dt.date, extra: dict | N
         "company": extra.get("company", "") if extra else "",
         "director": extra.get("director", "") if extra else "",
         "full_name": employee.full_name,
-        "full_name_genitive": (getattr(employee, "full_name_genitive", "") or "").strip()
+        "full_name_genitive": (employee.full_name_genitive or "").strip()
                               or suggest_genitive(employee.full_name),
         "short_name": employee.short_name or employee.full_name,
         "position": employee.position or "",
@@ -172,9 +141,9 @@ def build_values(employee, date_from: dt.date, date_to: dt.date, extra: dict | N
         "email": employee.email or "",
         "emergency_name": employee.emergency_name or "",
         "emergency_phone": employee.emergency_phone or "",
-        "nationality": (getattr(employee, "nationality", "") or "").strip(),
-        "department": dep_name,
-        "subdivision": (getattr(employee, "subdivision", "") or "").strip(),
+        "nationality": (employee.nationality or "").strip(),
+        "department": employee.department_name,
+        "subdivision": (employee.subdivision or "").strip(),
         "date_from": date_ru(date_from),
         "date_to": date_ru(date_to),
         "date_from_ru": date_ru_words(date_from),
@@ -196,10 +165,6 @@ def build_values(employee, date_from: dt.date, date_to: dt.date, extra: dict | N
         for k, v in extra.items():
             values.setdefault(k, v)
     return values
-
-
-def render_docx(doc_type: str, values: dict, fallback_text: str) -> bytes:
-    return documents.fill_template(doc_type, values, fallback_text)
 
 
 # ─────────────────────────── образец шаблона ───────────────────────────
@@ -229,10 +194,10 @@ def build_sample_docx(doc_type: str, body_text: str = "") -> bytes:
     вида: сразу видно, как документ выглядит без фирменного бланка."""
     custom = doc_type not in SAMPLE_BODIES and (body_text or "").strip()
     if custom:
-        return documents.write_docx(Document([text(line) for line in body_text.split("\n")]))
+        return write_docx(Document([text(line) for line in body_text.split("\n")]))
     head = ("{director}", "{company}", "от {position} {full_name_genitive}",
             "{subdivision} · {department}", "табельный номер {tab_number}, гражданство: {nationality}")
-    return documents.write_docx(Document([
+    return write_docx(Document([
         *[text(line, align="right") for line in head],
         text("ЗАЯВЛЕНИЕ", bold=True, align="center"),
         text(SAMPLE_BODIES.get(doc_type, SAMPLE_BODIES["vacation_paid"])),
@@ -243,11 +208,11 @@ def build_sample_docx(doc_type: str, body_text: str = "") -> bytes:
 
 # ─────────────────────────── PDF ───────────────────────────
 def pdf_available() -> bool:
-    return documents.pdf_mode() != "none"
+    return pdf_mode() != "none"
 
 
 def pdf_status() -> dict:
-    mode = documents.pdf_mode()
+    mode = pdf_mode()
     return {"mode": mode,
             "title": {"gotenberg": "сервис Gotenberg", "none": "недоступно"}.get(mode, mode),
-            "error": documents.pdf_error() if mode == "none" else ""}
+            "error": pdf_error() if mode == "none" else ""}

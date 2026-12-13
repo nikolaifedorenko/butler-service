@@ -17,6 +17,7 @@ from app.core.identity import User
 from app.core.settings_store import Setting
 from app.core.time import local_date
 from app.modules.docs.application.doc_templates import load_doc_templates, save_doc_templates
+from app.modules.docs.ports.statements import TemplateSettings
 from app.modules.people.application import Employee
 from app.modules.timesheet.application.base_schedule import (
     DEFAULT_BASE,
@@ -93,7 +94,7 @@ def defaults_of(db: Session, on: dt.date) -> dict:
     }
 
 
-def view(db: Session) -> dict:
+def view(db: Session, templates: TemplateSettings) -> dict:
     """Экран «Настройки»: правила, базовый цикл, реквизиты, счётчики данных и глобальные
     значения движка. Движок показан по версии, действующей сегодня; версии, которые вступят
     позже, перечислены отдельно — иначе завтрашние значения принимали бы за текущие."""
@@ -116,13 +117,13 @@ def view(db: Session) -> dict:
         "period_closings": db.scalar(select(func.count(PeriodClosing.id))) or 0,
     }
     return {"rules": rules, "items": items, "counts": counts, "base": load_base_config(db),
-            "doc": load_doc_templates(db), "engine_defaults": defaults}
+            "doc": load_doc_templates(templates), "engine_defaults": defaults}
 
 
 @transactional
-def update_doc(db: Session, principal: Principal, data: DocIn) -> dict:
+def update_doc(db: Session, principal: Principal, data: DocIn, templates: TemplateSettings) -> dict:
     """Сохранить реквизиты организации и тексты заявлений для печати документов."""
-    doc = save_doc_templates(db, data.model_dump())
+    doc = save_doc_templates(templates, data.model_dump())
     audit(db, principal, "doc_templates_update", "settings", {})
     return doc
 
