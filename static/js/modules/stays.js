@@ -908,7 +908,7 @@ export async function openReservationCard(rid, onChanged, { isCurrent = () => tr
           /* загружено — только при успехе: после ошибки следующий клик запросит дерево снова */
           if (!box.hidden && box.dataset.loaded !== '1') {
             renderFamilyTree(box, Number(b.dataset.family)).then(ok => { if (ok) box.dataset.loaded = '1'; })
-              .catch(e => toast(e.message, 'err'));
+              .catch(() => render(html`<p role="alert">Некорректные данные семейного дерева. Откройте дерево заново.</p>`, mount(box)));
           }
         };
       });

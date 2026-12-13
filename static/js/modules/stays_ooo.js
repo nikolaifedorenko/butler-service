@@ -54,6 +54,7 @@ export async function renderOooTab(body) {
   try {
     ({ rows, total } = await page(0));
   } catch (e) {
+    if (!fresh()) return;
     error = e.message;
     toast(error, 'warn');
   }
@@ -72,7 +73,10 @@ export async function renderOooTab(body) {
       if (!fresh()) return;
       rows = rows.concat(next.rows);
       total = next.total;
-    } catch (e) { toast(e.message, 'warn'); }
+    } catch (e) {
+      if (!fresh()) return;
+      toast(e.message, 'warn');
+    }
     loadingMore = false;
     draw();
   };
@@ -131,7 +135,9 @@ export async function openOooForm(src, onChanged) {
       <div class="muted" data-hf-hint>без имён гостей — видно всем</div>
       <div id="rf-preview-out" class="sp-out"></div>`,
     footer: html`${isNew ? nothing : html`<button class="btn btn-danger" id="hf-delete">Удалить…</button>`}${formFootView()}`,
-    onMount(m) {
+    onMount(modal) {
+      // Контейнер #modal общий. Проверка относится только к текущему экземпляру формы.
+      const m = modal.firstElementChild;
       const out = () => $('#rf-preview-out', m);
       const body = () => ({ unit_id: Number($('#hf-unit', m).value),
         start: $('#hf-start', m).value, end: $('#hf-end', m).value,
@@ -149,17 +155,40 @@ export async function openOooForm(src, onChanged) {
         save: () => api(del, { method: 'DELETE' }),
       };
       let mode = edit;
-      staysBindGatedFoot(m, { preview: () => mode.preview(), save: () => mode.save() },
+      const preview = async operation => {
+        m.inert = true;
+        try { return await operation.preview(); }
+        finally { m.inert = false; }
+      };
+      const foot = staysBindGatedFoot(m, { preview: () => preview(mode), save: () => mode.save() },
         { onSaved: onChanged, okText: 'Готово', out });
       const delBtn = $('#hf-delete', m);
-      if (delBtn) delBtn.onclick = async () => {
-        mode = remove;
-        $('[data-save]', m).textContent = 'Удалить';
-        try {
-          const r = await remove.preview();
-          if (r.overbook_refused) $('[data-save]', m).disabled = true;
-        } catch (e) { toast(e.message, 'err'); }
-      };
+      if (delBtn) {
+        const save = $('[data-save]', m);
+        const label = save.textContent;
+        const reset = () => {
+          mode = edit;
+          save.textContent = label;
+          render(nothing, out());
+        };
+        m.addEventListener('input', reset);
+        m.addEventListener('change', reset);
+        delBtn.onclick = async () => {
+          reset();
+          foot.reset();
+          save.disabled = true;
+          try {
+            const r = await preview(remove);
+            if (!r.overbook_refused) {
+              mode = remove;
+              save.textContent = 'Удалить';
+              save.disabled = false;
+            }
+          } catch (e) {
+            if (m.isConnected) toast(e.message, 'err');
+          }
+        };
+      }
     },
   });
 }
