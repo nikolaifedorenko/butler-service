@@ -25,14 +25,14 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { MODULE_SCREENS, can, navigate, registerModule } from '../app.js';
+import { can, navigate } from '../app.js';
+import { MODULE_SCREENS, registerModule } from '../registry.js';
 import {
   $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, cssColor, dateRu, hours, loadGenerationFor, openModal, plural, state, toast, todayISO,
   withAlpha,
 } from '../core.js';
 import { html, mount, nothing, render, svg } from '../ui/html.js';
-import { v4CodeColor } from './timesheet_common.js';
-import { fmtGdValue } from './dicts.js';
+import { fmtGdValue, v4CodeColor } from './timesheet_common.js';
 
 /* ─────────────────────────── реестр под-разделов ─────────────────────────── */
 const SETTINGS_ICONS = {
@@ -78,14 +78,7 @@ export function settingsScreens() {
 }
 function settingsTitle(id) { return settingsScreens().find(s => s.id === id)?.title; }
 
-/* Открыть конкретный экран Настроек из другого раздела:
-   «Справочник» в «Ночном отчёте» и «+ Кар»/«Места» в «Электрокарах» больше не
-   открывают свои модалки — единственное место правки справочника здесь.
-   Hash читает loadSettings при входе в раздел. */
-export function settingsOpen(screenId) {
-  history.replaceState(null, '', `#/settings/${screenId}`);
-  navigate('settings');
-}
+export { settingsOpen } from '../app.js';
 
 /* Карточки правил: описание и пример для пользователя. */
 export const SETTINGS_MODS = [
@@ -108,7 +101,7 @@ export const SETTINGS_LEVEL_FORMS = { 1: 'сотрудник + день', 2: 'с
 /* ─────────────────────────── состояние раздела ─────────────────────────── */
 /* Отдельный объект, а не поля глобального `state`: здесь живут черновик версии
    справочников и кеши запросов экрана, которые не нужны остальным разделам. */
-export const settingsUI = {
+const emptySettings = () => ({
   screen: null,
   data: null,          // /api/settings
   health: null,        // /api/engine-settings/health
@@ -117,8 +110,12 @@ export const settingsUI = {
   calYear: 0, calMonth: 0,
   shiftTab: 'work',
   payFilter: '',
-  searchBound: false,
-};
+});
+export const settingsUI = { ...emptySettings(), searchBound: false };
+
+export function resetSettings() {
+  Object.assign(settingsUI, emptySettings());
+}
 
 export async function settingsEngine() {
   if (settingsUI.engine) return settingsUI.engine;
