@@ -12,11 +12,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Батлер Сервис">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23141a25'/%3E%3Ccircle cx='16' cy='16' r='9.2' stroke='%23cbb05b' stroke-width='1.4' fill='none'/%3E%3Cpath d='M16 10.4V16l4 2.6' stroke='%23cbb05b' stroke-width='1.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='16' r='1.1' fill='%23cbb05b'/%3E%3C/svg%3E">
-  <script src="/static/js/ui/theme.js?v=2026-12-13k"></script>
-  <link rel="stylesheet" href="/static/css/tokens.css?v=2026-12-13k">
-  <link rel="stylesheet" href="/static/css/base.css?v=2026-12-13k">
-  <link rel="stylesheet" href="/static/css/components.css?v=2026-12-13k">
-  <link rel="stylesheet" href="/static/css/app.css?v=2026-12-13k">
+  <script src="/static/js/ui/theme.js?v=2026-12-13n"></script>
+  <link rel="stylesheet" href="/static/css/tokens.css?v=2026-12-13n">
+  <link rel="stylesheet" href="/static/css/base.css?v=2026-12-13n">
+  <link rel="stylesheet" href="/static/css/components.css?v=2026-12-13n">
+  <link rel="stylesheet" href="/static/css/app.css?v=2026-12-13n">
 </head>
 <body>
 
@@ -141,10 +141,11 @@
 <div id="toast-host" class="toast-host"></div>
 <div id="loading" class="loading hidden"><div class="spinner"></div></div>
 
-<!-- скрипты: список генерирует tools/bump_version.py — core.js, app.js, затем все
+<!-- скрипты: список генерирует tools/bump_version.py — core.js, app.js, bootstrap.js, затем все
      static/js/modules/*.js по алфавиту; порядок файлов разделов не важен (ADR-0008, шаг 5.4) -->
 <script type="module" src="/static/js/core.js"></script>
 <script type="module" src="/static/js/app.js"></script>
+<script type="module" src="/static/js/bootstrap.js"></script>
 <script type="module" src="/static/js/modules/access.js"></script>
 <script type="module" src="/static/js/modules/audit.js"></script>
 <script type="module" src="/static/js/modules/cars.js"></script>
@@ -177,6 +178,7 @@
 <script type="module" src="/static/js/modules/stays_blocks.js"></script>
 <script type="module" src="/static/js/modules/stays_board.js"></script>
 <script type="module" src="/static/js/modules/stays_bookings.js"></script>
+<script type="module" src="/static/js/modules/stays_card.js"></script>
 <script type="module" src="/static/js/modules/stays_edit_lease.js"></script>
 <script type="module" src="/static/js/modules/stays_family.js"></script>
 <script type="module" src="/static/js/modules/stays_family_canvas.js"></script>
@@ -189,6 +191,9 @@
 <script type="module" src="/static/js/modules/stays_ooo.js"></script>
 <script type="module" src="/static/js/modules/stays_print.js"></script>
 <script type="module" src="/static/js/modules/stays_settings.js"></script>
+<script type="module" src="/static/js/modules/stays_state.js"></script>
+<script type="module" src="/static/js/modules/stays_values.js"></script>
+<script type="module" src="/static/js/modules/stays_views.js"></script>
 <script type="module" src="/static/js/modules/tabel.js"></script>
 <script type="module" src="/static/js/modules/task_context.js"></script>
 <script type="module" src="/static/js/modules/task_push.js"></script>

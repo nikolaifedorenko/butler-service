@@ -20,6 +20,7 @@ from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.errors import Forbidden
 from app.core.permissions import require_perm
+from app.core.schemas import ErrorOut
 from app.core.time import local_date
 from app.core.uploads import read_upload
 
@@ -174,7 +175,23 @@ def export_fund(date: dt.date, principal: Principal = Depends(SETUP), db: Sessio
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
-@router.post("/fund/import", response_model=FundImportOut)
+@router.post("/fund/import", response_model=FundImportOut, responses={
+    409: {"model": ErrorOut, "description": "Черновик уже открыт или состояние фонда изменилось"},
+    413: {"model": ErrorOut, "description": "Размер файла превышает допустимый"},
+    422: {
+        "description": "Некорректные поля запроса или ошибки файла фонда",
+        "content": {"application/json": {"schema": {"anyOf": [
+            {"$ref": "#/components/schemas/ValidationErrorOut"},
+            {"type": "object", "required": ["errors"], "properties": {"errors": {"type": "array", "items": {
+                "type": "object", "required": ["sheet", "row", "message"],
+                "properties": {
+                    "sheet": {"type": "string"}, "message": {"type": "string"},
+                    "row": {"type": "integer", "description": "Номер строки или 0 для ошибки листа или файла целиком"},
+                },
+            }}}},
+        ]}}},
+    },
+})
 def import_fund(valid_from: dt.date = Form(...), file: UploadFile = File(...),
                 principal: Principal = Depends(SETUP), db: Session = Depends(get_db)):
     """«Загрузить как черновик с даты» (§9.3). Ошибки файла — 422 {errors: [{sheet, row, message}]},

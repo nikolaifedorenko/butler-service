@@ -9,7 +9,6 @@ import {
   plural, scrollBehavior, state, toast, todayISO, WD, withAlpha,
 } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { loadTabel } from './tabel.js';
 import { V4_CODE_COLORS } from './timesheet_common.js';
 import { periodNav } from '../ui/period_nav.js';
 import { downloadAbsenceDoc, printAbsenceRequest, printWindow } from './docs.js';
@@ -88,7 +87,7 @@ function layerTemplate() {
       @input=${e => { state.filterText = e.target.value; draw(); }}>
     <div class="spacer" style="flex:1"></div>
     ${ro ? nothing : html`<button class="btn btn-sm" id="btn-range" title="Выходной за счёт часов сохраняет явку в Табеле"
-        @click=${() => openRangeModal('schedule')}>Выходной за часы</button>
+        @click=${() => openRangeModal('schedule', loadSchedule)}>Выходной за часы</button>
       <button class="btn btn-sm" id="btn-clear" title="Убрать ручные смены и согласованные отсутствия месяца, перегенерировать График из Табеля; Табель не меняется"
         @click=${resetMonth}>Сбросить месяц</button>
       <button class="btn btn-sm" id="btn-xlsx"
@@ -399,7 +398,7 @@ function printGrid() {
    Табель остаётся явкой, недостачу гасит банк (EX-29);
    mode='tabel' — из «Табеля»: виды с кодом Табеля (ОТ, ДО, Б, ОВ, НН…) — отсутствие
    это код первичного документа, там же печатаются заявления. */
-export function openRangeModal(mode = 'tabel') {
+export function openRangeModal(mode, onSaved) {
   const fromSchedule = mode === 'schedule';
   const first = `${state.year}-${String(state.month).padStart(2, '0')}-01`;
   const rows = (fromSchedule ? state.grid : state.tabel)?.rows || [];
@@ -491,7 +490,7 @@ export function openRangeModal(mode = 'tabel') {
             state.year = d0.getFullYear();
             state.month = d0.getMonth() + 1;
           }
-          if (fromSchedule) loadSchedule(); else loadTabel();
+          onSaved();
         } catch (e) { toast(e.message, 'err'); }
       };
     },

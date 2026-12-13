@@ -1,4 +1,5 @@
-import { can, navigate, registerModule } from '../app.js';
+import { can, navigate } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, authContextIsCurrent, authContextSnapshot, loadGenerationFor, state, subscribeAuthContext } from '../core.js';
 import { dataState } from '../ui/data_state.js';
 import { mountTaskPush } from './task_push.js';

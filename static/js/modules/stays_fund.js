@@ -13,14 +13,17 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { can, registerModule } from '../app.js';
-import { $, $$, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading, openModal,
-  requireAuthOwnership, subscribeAuthContext, subscribeSessionRejection, toast } from '../core.js';
+import { can } from '../app.js';
+import { registerModule } from '../registry.js';
+import {
+  $, $$, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading,
+  openModal, requireAuthOwnership, subscribeAuthContext, subscribeSessionRejection, toast,
+} from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, optionView, selectField, textInput } from '../ui/form.js';
 import { renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { settingsHeadView, settingsPanelView } from './settings.js';
-import { staysAddDays, staysToday } from './stays.js';
+import { staysAddDays, staysToday } from './stays_values.js';
 
 registerModule({ screens: { stays_fund: { render: renderStaysFund, icon: 'home' } } });
 

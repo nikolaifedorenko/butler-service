@@ -9,6 +9,11 @@ import { cssColor, hours, MONTHS, state, todayISO, WD_SHORT } from '../core.js';
 import { html, nothing } from '../ui/html.js';
 import { periodNav } from '../ui/period_nav.js';
 
+export function fmtGdValue(name, v) {
+  if (name === 'plan_equals_fact') return { yes: 'Да', no: 'Нет', auto: 'Авто' }[v] || String(v);
+  return (v === true || v === 'true' || v === 1) ? 'Да' : 'Нет';
+}
+
 /* Цвета кодов Табеля — только подстраховка: основной источник — блок presentation
    версии справочников (payload.day_code_policy[code].color), если он заполнен.
    Кодов «С», «НВ» и «НБ» здесь нет: из справочника Табеля они исключены

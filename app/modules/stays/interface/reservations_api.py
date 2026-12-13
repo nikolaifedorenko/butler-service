@@ -55,12 +55,30 @@ def reservation_editor(rid: int, principal: Principal = Depends(EDIT_OR_MINE), d
     return reservation_edit.editor(db, principal, rid, leases=SqlEditLeaseStore(db))
 
 
-@router.post("/reservations/{rid}/edit-lease", response_model=EditLeaseGrantedOut)
+_EDIT_CONFLICT = {
+    "description": "Бронь уже редактируют или срок редактирования истёк",
+    "content": {"application/json": {"schema": {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {"detail": {
+            "type": "object",
+            "required": ["message", "edit_lease", "editor"],
+            "properties": {
+                "message": {"type": "string"},
+                "edit_lease": {"type": "boolean", "const": True},
+                "editor": {"type": ["string", "null"], "description": "Имя редактора или null после истечения срока"},
+            },
+        }},
+    }}},
+}
+
+
+@router.post("/reservations/{rid}/edit-lease", response_model=EditLeaseGrantedOut, responses={409: _EDIT_CONFLICT})
 def start_edit(rid: int, principal: Principal = Depends(EDIT_OR_MINE), db: Session = Depends(get_db)):
     return reservation_edit.start_edit(db, principal, rid, leases=SqlEditLeaseStore(db))
 
 
-@router.put("/reservations/{rid}/edit-lease", response_model=Ok)
+@router.put("/reservations/{rid}/edit-lease", response_model=Ok, responses={409: _EDIT_CONFLICT})
 def renew_edit(rid: int, payload: EditLeaseIn, principal: Principal = Depends(EDIT_OR_MINE),
                db: Session = Depends(get_db)):
     reservation_edit.renew_edit(db, principal, rid, payload.token, leases=SqlEditLeaseStore(db))

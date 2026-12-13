@@ -5,12 +5,13 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { registerModule } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, closeModal, confirmDialog, openModal, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, selectField, textInput } from '../ui/form.js';
 import { settingsHeadView, settingsOpen, settingsPanelView } from './settings.js';
-import { invalidateStaysFund, staysToday } from './stays.js';
+import { invalidateStaysFund } from './stays_state.js';
+import { staysToday } from './stays_values.js';
 
 registerModule({ screens: {
   stays_escort: { render: renderStaysEscort, icon: 'people' },

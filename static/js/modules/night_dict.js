@@ -4,7 +4,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { navigate, registerModule } from '../app.js';
+import { navigate } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, $$, api, closeModal, confirmDialog, openModal, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { nightState } from './night.js';

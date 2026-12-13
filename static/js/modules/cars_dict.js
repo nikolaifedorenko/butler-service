@@ -4,7 +4,8 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { navigate, registerModule } from '../app.js';
+import { navigate } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, confirmDialog, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { CAR_BADGE, carAddModal, carEditModal, carsState } from './cars.js';

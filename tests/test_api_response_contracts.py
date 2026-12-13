@@ -245,3 +245,74 @@ def test_print_csrf_error_is_json_despite_html_success(app_stack, employee_clien
     assert set(responses["200"]["content"]) == {"text/html"}
     for status in ("401", "403"):
         assert set(responses[status]["content"]) == {"application/json"}
+
+
+def test_form_redirects_match_declared_location(app_stack, client):
+    path = "/api/auth/login-form"
+    methods = app_stack["app"].openapi()["paths"][path]
+    for method, response in [
+        ("get", client.get(path, follow_redirects=False)),
+        ("post", client.post(path, data={}, follow_redirects=False)),
+    ]:
+        assert response.status_code == 303 and response.headers["location"].startswith("/")
+        responses = methods[method]["responses"]
+        assert "307" not in responses
+        assert responses["303"]["headers"]["Location"]["schema"]["type"] == "string"
+
+
+def test_board_export_headers_binary_formats_and_conversion_error(app_stack, manager_role_client, monkeypatch):
+    from app.modules.exchange.application import chessboard
+
+    contract = app_stack["app"].openapi()
+    path = "/api/stays/board/units/export"
+    query = {"first": "2029-02-01", "last": "2029-02-28"}
+    expected = contract["paths"][path]["get"]["responses"]["200"]
+    context = manager_role_client.get("/api/auth/context").json()["auth_context"]
+    monkeypatch.setattr(chessboard, "to_pdf", lambda *_: b"%PDF-1.7")
+    for fmt, prefix, media in [
+        ("xlsx", b"PK", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ("pdf", b"%PDF", "application/pdf"),
+    ]:
+        result = manager_role_client.get(path, params={**query, "format": fmt})
+        assert result.status_code == 200 and result.content.startswith(prefix)
+        assert result.headers["content-type"] == media
+        assert result.headers["content-disposition"] == f'attachment; filename="shakhmatka_2029-02.{fmt}"'
+        assert result.headers["x-butler-auth-context"] == context
+        assert result.headers["cache-control"] == "no-store"
+        assert expected["content"][media]["schema"] == {"type": "string", "format": "binary"}
+        for name in ("Content-Disposition", "Cache-Control", "X-Butler-Auth-Context"):
+            assert expected["headers"][name]["schema"]["type"] == "string"
+
+    def unavailable(*_):
+        raise chessboard.PdfUnavailable("Нет конвертера")
+
+    monkeypatch.setattr(chessboard, "to_pdf", unavailable)
+    failure = manager_role_client.get(path, params={**query, "format": "pdf", "for_print": "true"})
+    _json_error(contract, "get", path, 502, failure)
+    assert "XLSX" in failure.json()["detail"]
+    _json_error(contract, "get", path, 422, manager_role_client.get(path, params={**query, "last": "2029-02-27"}))
+
+
+def test_fund_upload_validation_forms_and_size_limit(app_stack, admin_client, monkeypatch):
+    from app.modules.fund.application import fund_xlsx
+
+    contract = app_stack["app"].openapi()
+    for path in ("/api/stays/fund/import", "/api/stays/fund/reset"):
+        responses = contract["paths"][path]["post"]["responses"]
+        missing = admin_client.post(path)
+        assert missing.status_code == 422 and isinstance(missing.json()["detail"], list)
+        schema = responses["422"]["content"]["application/json"]["schema"]
+        field_error, file_error = schema["anyOf"]
+        assert field_error["$ref"] == "#/components/schemas/ValidationErrorOut"
+        assert "ValidationErrorOut" in contract["components"]["schemas"]
+        assert file_error["required"] == ["errors"]
+        items = file_error["properties"]["errors"]["items"]
+        assert set(items["required"]) == {"sheet", "row", "message"}
+        assert items["properties"]["row"]["type"] == "integer"
+        assert items["properties"]["sheet"]["type"] == items["properties"]["message"]["type"] == "string"
+        with monkeypatch.context() as patch:
+            patch.setattr(fund_xlsx, "MAX_FILE_BYTES", 8)
+            too_big = admin_client.post(path, data={"valid_from": "2030-02-01"},
+                                        files={"file": ("sample.xlsx", b"123456789")})
+        _json_error(contract, "post", path, 413, too_big)
+        assert responses["409"]["content"]["application/json"]["schema"]["$ref"] == "#/components/schemas/ErrorOut"

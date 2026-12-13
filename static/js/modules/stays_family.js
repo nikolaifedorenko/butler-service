@@ -6,7 +6,7 @@ import { can } from '../app.js';
 import { $, api, loadGenerationFor, toast } from '../core.js';
 import { guestPickContent } from '../ui/guest_picker.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { STAYS_GENDER } from './stays_forms.js';
+import { STAYS_GENDER } from './stays_values.js';
 
 const STAYS_FAMILY_ADD = { parent: '+ родитель', spouse: '+ супруг(а)', partner: '+ партнёр', child: '+ ребёнок' };
 const STAYS_FAMILY_ADD_TITLE = { parent: 'Добавить родителя', spouse: 'Добавить супруга(у)',

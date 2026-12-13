@@ -12,14 +12,16 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { can, registerModule } from '../app.js';
+import { can } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, $$, api, closeDrawer, closeModal, dateRu, loadGenerationFor, openModal, state, toast } from '../core.js';
 import { registerPaletteProvider } from '../registry.js';
 import { guestPickDetails, guestPickName } from '../ui/guest_picker.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { STAYS_LINK, openGuestCard, openGuestForm } from './stays_forms.js';
+import { STAYS_LINK, STAYS_SPECIAL_MARK } from './stays_values.js';
+import { openGuestCard, openGuestForm } from './stays_forms.js';
 import { mountGuestFamily } from './stays_family_canvas.js';
-import { STAYS_SPECIAL_MARK, staysGuestMarkView, staysSortHeader } from './stays.js';
+import { staysGuestMarkView, staysSortHeader } from './stays_views.js';
 
 /* колонки: ключ сортировки сервера (null — без сортировки) — заголовок */
 const STAYS_GUEST_COLS = [['name', 'Гость'], ['special', 'VIP-код'], [null, 'Телефон'], ['last_stay', 'Последний заезд'],

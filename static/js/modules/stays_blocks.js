@@ -18,18 +18,17 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { fieldRow } from '../ui/form.js';
 import { formFootView, renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { staysFilterOpen } from './stays_filters.js';
-import { staysAddDays, staysFund, staysMonthNavView, staysMonthRange, staysToday, staysSortHeader } from './stays.js';
+import { staysAddDays, staysToday } from './stays_values.js';
+import { staysFund, staysMonthRange, staysBlock } from './stays_state.js';
+import { staysMonthNavView, staysSortHeader } from './stays_views.js';
+
+export { staysBlock, staysBlockEmpty } from './stays_state.js';
 
 /* колонки: ключ сортировки сервера (null — без сортировки) — заголовок */
 const STAYS_BLOCK_COLS = [['title', 'Название'], ['start', 'С'], ['end', 'По'], ['nights', 'Ночей'],
   [null, 'Остаток по категориям'], ['placed', 'Разложено'], ['short', 'Нехватка']];
 const STAYS_BLOCK_PAGE = 200;
 const STAYS_BLOCK_MAX_NIGHTS = 366;       // как MAX_NIGHTS сервера: поля дат это ограничивают
-
-export function staysBlockEmpty() {
-  return { mode: 'month', first: '', last: '', category_ids: [], short_only: false, q: '', sort: 'start', dir: 'asc' };
-}
-export const staysBlock = staysBlockEmpty();
 
 /* ─────────────── Общие помощники списков блоков и OOO ─────────────── */
 /* период: месяц разделов, свой диапазон или все даты; null — без ограничения */

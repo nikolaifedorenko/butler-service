@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Сверка литеральных вызовов интерфейса с OpenAPI.
 
-Поддерживаются обычные вызовы, mutate(path, method, body) карточки задач,
+Поддерживаются прямые вызовы, формы шахматки, команды фонда и карточки задач,
 шаблонные строки и простые тернарные выражения.
 Для прочих литеральных путей проверяется наличие маршрута без проверки метода.
 
@@ -22,7 +22,11 @@ JS_DIR = BASE / "static" / "js"
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-CALL_METHOD = {"api": "GET", "fetch": "GET", "multipartApi": "POST", "downloadBlob": "GET", "open": "GET"}
+CALL_METHOD = {
+    "api": "GET", "fetch": "GET", "multipartApi": "POST", "downloadBlob": "GET", "open": "GET",
+    "fundPostFile": "POST", "staysConfirmDelete": "DELETE",
+}
+CUSTOM_CALLS = {"mutate", "fundWrite", "previewThenSave"}
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 DYNAMIC = "{}"
 TEMPLATE = "`"
@@ -131,29 +135,38 @@ def _url(tokens: list[str]) -> str | None:
     return literal if literal is not None and literal.startswith("/api/") else None
 
 
-def _method_expression(name: str, args: list[list[str]]) -> list[str]:
-    if name == "mutate":  # tasks_cards.js передаёт второй аргумент как api(path, { method, body }).
-        return args[1] if len(args) > 1 else []
-    if name not in {"api", "fetch"} or len(args) == 1:
-        return [repr(CALL_METHOD[name])]
-    opts = args[1]
+def _option(opts: list[str], key: str, default: list[str]) -> list[str]:
     if len(opts) < 2 or opts[0] != "{" or opts[-1] != "}":
         return []
-    method = [repr(CALL_METHOD[name])]
+    result = default
     for prop in _split(opts[1:-1], ","):
         if not prop:
             continue
-        if prop[0] in {".", "[", "method", "'method'", '"method"'}:
-            # Раскрытие другого объекта или динамический ключ может изменить метод.
-            method = prop[2:] if len(prop) > 2 and prop[1] == ":" and prop[0] not in {".", "["} else []
-    return method
+        if prop[0] in {".", "["}:
+            # Раскрытие объекта или динамический ключ может изменить значение.
+            result = []
+        elif prop[0] == key or _literal(prop[:1]) == key:
+            result = prop[2:] if len(prop) > 2 and prop[1] == ":" else []
+    return result
 
 
 def _request_choices(name: str, args: list[list[str]]) -> list[tuple[str, str]]:
     if not args:
         return []
     urls = args[0]
-    methods = _method_expression(name, args)
+    if name == "fundWrite":  # fundWrite(draft, method, url, body)
+        if len(args) < 3:
+            return []
+        methods, urls = args[1:3]
+    elif name == "previewThenSave":  # сохранение формы, предпросмотр доступен не всегда
+        urls = _option(args[0], "url", [])
+        methods = _option(args[0], "method", [])
+    elif name == "mutate":  # mutate(path, method, body)
+        methods = args[1] if len(args) > 1 else []
+    else:
+        methods = [repr(CALL_METHOD[name])]
+        if name in {"api", "fetch"} and len(args) > 1:
+            methods = _option(args[1], "method", methods)
     path_split, method_split = _ternary(urls), _ternary(methods)
     if path_split and method_split:
         if path_split[0] != method_split[0]:
@@ -169,13 +182,15 @@ def _request_choices(name: str, args: list[list[str]]) -> list[tuple[str, str]]:
     for url, method in choices:
         path, verb = _url(url), _literal(method)
         if path is not None and verb is not None:
+            if name == "staysConfirmDelete":
+                path += "/" + DYNAMIC
             found.append((verb.upper(), path))
     return found
 
 
 def _calls_in(tokens: list[str]) -> Iterator[list[tuple[str, str]]]:
     for index, name in enumerate(tokens[:-1]):
-        if (name not in CALL_METHOD and name != "mutate") or tokens[index + 1] != "(":
+        if (name not in CALL_METHOD and name not in CUSTOM_CALLS) or tokens[index + 1] != "(":
             continue
         if name == "open" and tokens[max(0, index - 2):index] != ["window", "."]:
             continue

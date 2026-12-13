@@ -105,3 +105,39 @@ test('после возврата из режима сотрудника ран�
   await expect(page.locator('#fund-merge')).toBeDisabled();
   await expect(page.locator('[data-fund-pick]:checked')).toHaveCount(0);
 });
+
+test('холодный запуск оболочки запрашивает профиль и часы ровно один раз', async ({ page }) => {
+  const calls = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (['/api/auth/me', '/api/health'].includes(path)) calls.push(path);
+  });
+  await Promise.all([page.waitForResponse('**/api/auth/me'), page.waitForResponse('**/api/health'), page.goto('/')]);
+  await expect(page.locator('#login-screen')).toBeVisible();
+  await expect(page.locator('script[src="/static/js/bootstrap.js"]')).toHaveCount(1);
+  await page.evaluate(async () => {
+    await import('/static/js/bootstrap.js');
+    await import('/static/js/app.js');
+  });
+  expect(calls.sort()).toEqual(['/api/auth/me', '/api/health']);
+});
+
+test('выход очищает состояние разделов и останавливает опрос до нового входа', async ({ page }) => {
+  await login(page, 'admin');
+  await open(page, 'settings');
+  await expect(page.locator('#st-nav [data-st]').first()).toBeVisible();
+  await open(page, 'night');
+  await page.waitForFunction(() => window.state.timers.length === 1);
+  await open(page, 'cars');
+  await page.waitForFunction(() => window.state.timers.length === 1);
+  const snapshot = () => page.evaluate(async () => {
+    const { carsState } = await import('/static/js/modules/cars.js');
+    const { nightState } = await import('/static/js/modules/night.js');
+    const { settingsUI } = await import('/static/js/modules/settings.js');
+    return [!!carsState.data, !!nightState.today, !!settingsUI.screen, window.state.timers.length];
+  });
+  expect(await snapshot()).toEqual([true, true, true, 1]);
+  await click(page, '#logout-btn');
+  await expect(page.locator('#login-screen')).toBeVisible();
+  expect(await snapshot()).toEqual([false, false, false, 0]);
+});
