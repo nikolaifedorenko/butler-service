@@ -10,7 +10,8 @@
 
 import { state, toast } from '../core.js';
 import { html, liveHidden, nothing } from '../ui/html.js';
-import { staysEmptyFilters, staysState } from './stays.js';
+import { invalidateStaysFund, staysEmptyFilters, staysState } from './stays.js';
+import { mineState } from './stays_mine.js';
 import { boardState } from './stays_board.js';
 import { staysBook, staysBookEmpty } from './stays_bookings.js';
 import { staysBlock, staysBlockEmpty } from './stays_blocks.js';
@@ -31,6 +32,8 @@ export function staysResetUserState() {
   Object.assign(staysState, { tab: 'units', fund: null, filters: staysEmptyFilters(),
     sort: { by: 'tree', dir: 'asc', grouped: true }, collapsed: {}, ocOpen: {}, ocMode: 'pct', focusDay: null,
     nextDayBoard: false, shortcutReturn: null, familyReturnFocus: null });
+  invalidateStaysFund();
+  Object.assign(mineState, { tab: 'today', q: '' });
   Object.assign(boardState, { day: null, tab: 'arrivals' });
   Object.assign(staysBook, staysBookEmpty());
   Object.assign(staysBlock, staysBlockEmpty());

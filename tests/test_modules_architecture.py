@@ -364,19 +364,151 @@ def test_stays_reads_fund_only_via_timeline():
     assert offenders == [], f"фонд мимо FundTimeline: {offenders}"
 
 
+def _import_paths(source: str, module: str) -> list[str]:
+    """Полный путь до импортируемого имени, включая локальные и относительные импорты."""
+    names = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names.extend(item.name for item in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = _resolve(node, module)
+            names.extend(f"{base}.{item.name}" for item in node.names)
+    return names
+
+
+def _storage_imports(names: list[str]) -> set[str]:
+    found = set()
+    for name in names:
+        if name == "sqlalchemy.orm.Session":
+            found.add("Session")
+        elif name.split(".")[0] == "sqlalchemy":
+            found.add("SQLAlchemy")
+        elif ".adapters.orm." in f".{name}.":
+            found.add("ORM")
+    return found
+
+
+def test_import_paths_resolve_local_and_relative_aliases():
+    source = """
+from ..adapters import orm as models
+from sqlalchemy.orm import Session as DB
+def read():
+    from ...people import application as people
+    import sqlalchemy as sa
+"""
+    paths = _import_paths(source, "app.modules.stays.application.operation")
+    assert "app.modules.people.application" in paths
+    assert _storage_imports(paths) == {"ORM", "Session", "SQLAlchemy"}
+
+
+# Действующие прямые зависимости application. При переносе за порт удаляем файл из
+# соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
+_STORAGE_IMPORTS = {
+    "ORM": {
+        "cars": "cars catalog",
+        "docs": "catalog statements",
+        "fund": "catalog fund_drafts fund_screen fund_versions fund_xlsx",
+        "guests": "catalog family guest_fields guests vip_codes",
+        "jobs": "queue runner schedule",
+        "night": "catalog checks dictionaries night night_export night_notify shift",
+        "notify": "catalog chats checks dispatch recipients settings templates",
+        "people": "catalog employment",
+        "stays": (
+            "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
+            "fund_reset guest_events guest_merge guests_list history mine ooo ooo_edit preview "
+            "reservation_edit reservations stays_catalog"
+        ),
+        "task_push": "assignment subscriptions",
+        "tasks": "catalog sources tasks",
+        "timesheet": (
+            "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
+            "engine_settings fact_screen punch_plan punches schedule_edit schedule_grid shift_dictionary "
+            "shiftrev tabel_fill tabel_screen"
+        ),
+    },
+    "SQLAlchemy": {
+        "access": "auth rights",
+        "audit": "journal",
+        "board": "boards bookings export views",
+        "cars": "cars",
+        "docs": "catalog doc_templates statements",
+        "employees": "directory lifecycle",
+        "fund": "fund_drafts fund_screen fund_versions locking",
+        "guests": "family guest_fields guests vip_codes",
+        "jobs": "queue schedule",
+        "night": "checks dictionaries night night_notify shift",
+        "notify": "chats checks config dispatch recipients secrets settings templates",
+        "people": "employment",
+        "settings": "rules",
+        "stays": (
+            "allocation blocks context coverage demo fund_publish fund_reset guest_events guest_merge "
+            "guests_list history mine ooo preview reservations stays_catalog"
+        ),
+        "task_push": "assignment subscriptions",
+        "tasks": "catalog sources tasks",
+        "timesheet": (
+            "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
+            "fact_screen presence_screen punch_plan punches schedule_edit schedule_grid schedule_helpers "
+            "shift_dictionary shiftrev tabel_fill tabel_screen"
+        ),
+    },
+    "Session": {
+        "access": "auth rights",
+        "audit": "journal",
+        "board": (
+            "board_screen boards booking_screen bookings chessboard_export export export_screen "
+            "guest_screen mine_screen view_screen views"
+        ),
+        "cars": "cars",
+        "docs": "doc_templates statements",
+        "employees": "directory lifecycle",
+        "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
+        "guests": "family guest_fields guests vip_codes",
+        "jobs": "queue runner schedule stats",
+        "night": "checks dictionaries jobs night night_export night_notify shift",
+        "notify": "chats checks config dispatch jobs recipients secrets settings templates",
+        "people": "employment",
+        "settings": "rules",
+        "stays": (
+            "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
+            "fund_reset guest_access guest_card guest_edit guest_events guest_merge guests_list history "
+            "mine ooo ooo_edit preview previewed reservation_edit reservations stays_catalog "
+            "stays_directories visibility"
+        ),
+        "task_push": "assignment subscriptions",
+        "tasks": "catalog notifications sources tasks",
+        "timesheet": (
+            "absence_statement bank_entries base_schedule bulk doublepay doublepay_edit employee_card "
+            "engine_common engine_settings fact_screen mgmt_screen presence_screen punch_plan punches "
+            "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev tabel_fill tabel_screen"
+        ),
+    },
+}
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_application_storage_dependencies(mod):
+    root = _mod_root(mod) / "application"
+    dependencies = {
+        path.relative_to(root).with_suffix("").as_posix():
+        _storage_imports(_import_paths(path.read_text(encoding="utf-8"), _module_of(path)))
+        for path in _py_files(root)
+    }
+    for kind, legacy in _STORAGE_IMPORTS.items():
+        actual = {path for path, kinds in dependencies.items() if kind in kinds}
+        assert actual == set(legacy.get(mod, "").split()), f"{mod}/application: {kind}"
+
+
 # ── слои и циклы между модулями (ADR-0013, раздел 5) ───────────────────────────
 def _module_imports() -> dict[str, set[str]]:
     """Модуль → модули, которые он импортирует (любые импорты, в том числе внутри функций)."""
     graph: dict[str, set[str]] = {m: set() for m in MODULES}
     for mod in MODULES:
         for path in (ROOT / "app" / "modules" / mod).rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                names = ([node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level
-                         else [a.name for a in node.names] if isinstance(node, ast.Import) else [])
-                for name in names:
-                    parts = name.split(".")
-                    if parts[:2] == ["app", "modules"] and len(parts) > 2 and parts[2] != mod:
-                        graph[mod].add(parts[2])
+            for name in _import_paths(path.read_text(encoding="utf-8"), _module_of(path)):
+                parts = name.split(".")
+                if parts[:2] == ["app", "modules"] and len(parts) > 2 and parts[2] != mod:
+                    graph[mod].add(parts[2])
     return graph
 
 
