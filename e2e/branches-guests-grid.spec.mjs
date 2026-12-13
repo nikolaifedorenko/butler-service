@@ -143,3 +143,60 @@ test('старая ошибка шахматки не заменяет свеж�
   await expect(page.locator('#bk-total')).toBeVisible();
   await expect(page.locator('#sb-retry')).toHaveCount(0);
 });
+
+test('успех и отказ чтения карточки не заменяют новый поисковый запрос на шахматке', async ({ page }) => {
+  const guestUrl = '**/api/stays/guests/738';
+  const search = '**/api/stays/guests?details=1*';
+  await page.route(search, r => r.fulfill({ json: [{ id: 738, short: 'Серов' }] }));
+  await page.route(guestUrl + '/prefs', r => r.fulfill({ json: [] }));
+  await open(page);
+  await click(page, '#sb-find-guest');
+  const input = page.locator('#sg-q');
+  for (const error of [true, false]) {
+    const gate = Promise.withResolvers();
+    const url = guestUrl + '/card';
+    await page.route(url, async r => {
+      await gate.promise;
+      return error ? fail(r, 'Гость удалён') : r.fulfill({ json: { id: 738, last_name: 'Серов', links: [],
+        fields: {}, preferences: {}, stays: [], special_dates: [] } });
+    }, { times: 1 });
+    await input.fill('Серов');
+    const [req] = await Promise.all([page.waitForRequest(url), click(page, '[data-sg-guest="738"]')]);
+    try { await input.clear(); } finally { gate.resolve(); }
+    await (await req.response()).finished();
+    await after(page);
+    await expect(page.locator('[data-sg-res]')).toContainText('хотя бы два');
+    await expect(page.locator('#drawer')).toBeHidden();
+  }
+});
+
+test('повторное чтение из найденной карточки обновляет её только на той же шахматке', async ({ page }) => {
+  const url = '**/api/stays/guests/738';
+  const profile = { id: 738, editable: true, last_name: 'Серов', links: [], fields: {}, preferences: {}, stays: [], special_dates: [] };
+  await page.route('**/api/stays/guests?details=1*', r => r.fulfill({ json: [{ id: 738, short: 'Серов' }] }));
+  await page.route(url + '/prefs', r => r.fulfill({ json: [] }));
+  await page.route(url + '/card', r => r.fulfill({ json: profile }));
+  await page.route(url, r => r.fulfill({ json: profile }));
+  await open(page);
+  await click(page, '#sb-find-guest');
+  await page.locator('#sg-q').fill('Серов');
+  await click(page, '[data-sg-guest="738"]');
+  await click(page, '#gc-edit');
+  await page.locator('#gf-last').fill('Седов');
+  await page.route(url + '/card', r => r.fulfill({ json: { ...profile, last_name: 'Седов' } }));
+  await click(page, '#modal [data-save]');
+  await expect(page.locator('#drawer-title')).toHaveText('Седов');
+});
+
+test('переход к дню вне сетки снимает запрос подсветки и показывает предупреждение', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('#stays-body .sb-grid')).toBeVisible();
+  const remaining = await page.evaluate(async () => {
+    const { staysState, staysFocusDay } = await import('/static/js/modules/stays.js');
+    staysState.focusDay = '2099-12-01';
+    staysFocusDay(document.querySelector('#stays-body'));
+    return staysState.focusDay;
+  });
+  expect(remaining).toBeNull();
+  await toast(page, 'День не входит в открытый месяц');
+});
