@@ -14,7 +14,8 @@
 'use strict';
 
 import { can, registerModule } from '../app.js';
-import { $, $$, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading, openModal, requireAuthOwnership, toast } from '../core.js';
+import { $, $$, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading, openModal,
+  requireAuthOwnership, subscribeAuthContext, subscribeSessionRejection, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, optionView, selectField, textInput } from '../ui/form.js';
 import { renderPreview, staysBindGatedFoot } from './stays_forms.js';
@@ -27,7 +28,11 @@ const FUND_STATUS = { draft: 'черновик', future: 'будущая', curre
 const FUND_ENTITY = { unit: 'объект', group: 'узел', category: 'категория' };
 const FUND_TABS = [['units', 'Объекты'], ['flags', 'Флаги объектов'], ['cats', 'Категории'], ['kinds', 'Виды']];
 /* что открыто на экране: view — 'current' | 'draft' | id версии; node — узел дерева */
-const fundUI = { view: null, node: null, tab: 'units', picked: new Set(), host: null, data: null, drag: null };
+const initialFundUI = () => ({ view: null, node: null, tab: 'units', picked: new Set(), host: null, data: null, drag: null });
+const fundUI = initialFundUI();
+const clearFundUI = () => Object.assign(fundUI, initialFundUI());
+subscribeAuthContext(clearFundUI);
+subscribeSessionRejection(clearFundUI);
 
 /* ─────────────── данные ─────────────── */
 function fundVersionStatus(v, versions, today) {

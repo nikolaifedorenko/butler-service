@@ -16,7 +16,9 @@ import { downloadAbsenceDoc, printAbsenceRequest, printWindow } from './docs.js'
 import { openEmployeeCard } from './employees.js';
 
 export async function loadSchedule() {
-  draw();                        // каркас с «Загрузка…», пока идут запросы
+  // Под заголовком нового месяца нельзя показывать и печатать сетку предыдущего.
+  if (state.grid && (state.grid.year !== state.year || state.grid.month !== state.month)) state.grid = null;
+  draw();
   const fresh = loadGeneration('schedule');
   if (!state.shiftTypes.length) {
     // легенде сетки нужен словарь смен (без employees.view справочник не грузится — app.js)
@@ -60,6 +62,7 @@ function resetMonth() {
 }
 
 function layerTemplate() {
+  const rows = filteredRows();
   const ro = !can('schedule.edit');   // без права «Редактирование графика» — только просмотр
   return html`
   <div class="page-head">
@@ -95,8 +98,8 @@ function layerTemplate() {
       @click=${() => downloadBlob(`/api/schedule/pdf?year=${state.year}&month=${state.month}`, 'grafik.pdf')}>PDF</button>
   </div>
 
-  <div class=${`grid-scroll${ro ? ' ro' : ''}`} id="grid-host">${gridTemplate()}</div>
-  <div class="legend" id="grid-legend">${legendTemplate()}</div>`;
+  <div class=${`grid-scroll${ro ? ' ro' : ''}`} id="grid-host">${gridTemplate(rows)}</div>
+  <div class="legend" id="grid-legend">${legendTemplate(rows)}</div>`;
 }
 
 const GROUP_ORDER_UI = ['Смена 1', 'Смена 2', 'Пятидневка', 'Другие смены'];
@@ -129,10 +132,9 @@ function groupedRows(rows) {
   return { groups, keys };
 }
 
-function gridTemplate() {
+function gridTemplate(rows) {
   const g = state.grid;
   if (!g) return html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`;
-  const rows = filteredRows();
   if (!rows.length) return html`<div class="empty">Сотрудники не найдены</div>`;
   const { groups, keys } = groupedRows(rows);
   return html`<table class="sched"><thead><tr><th class="corner">ФИО</th>${g.days.map(d => html`<th
@@ -154,9 +156,8 @@ function gridTemplate() {
 /* Легенда соответствует цвету ячеек: показываем, что реально использовано
    в месяце, — смены словаря (по времени окна), коды отсутствий, плашку
    «Выходной за часы». */
-function legendTemplate() {
+function legendTemplate(rows) {
   if (!state.grid) return nothing;
-  const rows = filteredRows();
   const usedTypes = new Map();
   rows.forEach(r => Object.values(r.cells).forEach(c => {
     if (c.employed === false) return;

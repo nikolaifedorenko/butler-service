@@ -760,7 +760,7 @@ function defectGroup(g, selectedIds, again) {
   </div>`;
 }
 
-function defectJournal(rows, showMessage) {
+function defectJournal(rows, showMessage, canManage) {
   if (!rows.length) return html`<div class="empty">Отправок пока не было</div>`;
   return html`<div class="table-wrap" tabindex="0"><table class="data"><thead><tr>
       <th>Время</th><th>Кто</th><th>Служба</th><th>Канал</th><th>Получатель</th>
@@ -771,20 +771,22 @@ function defectJournal(rows, showMessage) {
       <td>${d.channel_title}</td><td><code>${d.target}</code></td>
       <td class="num">${d.items_count}</td><td class="num">${d.media_count}</td>
       <td>${d.status === 'sent' ? html`<span class="badge ok">отправлено${d.attempts > 1 ? ` (попыток: ${d.attempts})` : ''}</span>`
-        : d.status === 'failed' ? html`<span class="badge danger" title=${d.error}>${d.status_title}</span>`
+        : d.status === 'failed' ? html`<span class="badge danger">${d.status_title}</span><small>${d.error}</small>`
         : html`<span class="badge warn">${d.status_title}</span>`}</td>
       <td class="num"><button class="btn btn-sm btn-ghost" data-msg=${d.id} @click=${() => showMessage(d)}>текст</button>
-        ${d.can_retry ? html`<button class="btn btn-sm" data-retry=${d.id}>повторить</button>` : nothing}</td></tr>`)}
+        ${canManage && d.can_retry ? html`<button class="btn btn-sm" data-retry=${d.id}>повторить</button>` : nothing}</td></tr>`)}
     </tbody></table></div>`;
 }
 
 async function nightDefectsModal(reportId) {
   const sel = nightState.defectsSelected;
 
-  const draw = async () => {
+  const draw = async origin => {
     let d;
     try { d = await api(`/api/night/reports/${reportId}/defects`); }
     catch (e) { return toast(e.message, 'err'); }
+    // Пока шёл повтор, пользователь мог закрыть журнал или открыть другое окно.
+    if (origin && !origin.isConnected) return;
     const c = d.counts || {};
     const transport = d.transport || {};
     const groups = d.groups || [];
@@ -799,6 +801,7 @@ async function nightDefectsModal(reportId) {
         onMount(mm) { mm.querySelector('[data-cancel]').onclick = () => { closeModal(); draw(); }; } });
     };
     const canSend = can('night.dispatch');
+    const canManage = can('settings.edit');
     openModal({
       title: `Недостатки смены · ${dateRu(d.report.date)}`,
       subtitle: `Ночные батлеры смены: ${d.duty} · к отправке ${c.sendable || 0} из ${c.total || 0}`
@@ -820,10 +823,11 @@ async function nightDefectsModal(reportId) {
         ${sendableGroups.length ? nothing : html`<div class="empty">Недостатков к отправке нет</div>`}
         ${groups.filter(g => nightState.defectsShowSent || g.counts.sendable > 0).map(g => defectGroup(g, sel, draw))}
         <div class="opt-group-title">Журнал отправок смены</div>
-        <div class="row-actions" style="margin-bottom:6px">
-          <button class="btn btn-sm btn-ghost" id="df-csv">Выгрузить журнал (CSV)</button>
-          <span class="hint" style="margin:0">журнал общий для всех разделов приложения</span></div>
-        ${defectJournal(d.dispatches || [], showMessage)}`,
+        ${canManage ? html`<div class="row-actions" style="margin-bottom:6px">
+          <button class="btn btn-sm btn-ghost" id="df-csv" @click=${() => downloadBlob(
+            '/api/notify/dispatches/export.csv?domain=night', `otpravki-${d.report.date}.csv`)}>Выгрузить журнал (CSV)</button>
+          <span class="hint" style="margin:0">журнал общий для всех разделов приложения</span></div>` : nothing}
+        ${defectJournal(d.dispatches || [], showMessage, canManage)}`,
       footer: html`<button class="btn btn-ghost" data-cancel>Закрыть</button>`,
       onMount(m) {
         m.querySelector('[data-cancel]').onclick = closeModal;
@@ -886,16 +890,16 @@ async function nightDefectsModal(reportId) {
             });
           } catch (e) { toast(e.message, 'err'); }
         };
-        const csv = $('#df-csv', m);
-        csv.onclick = () => downloadBlob(
-          `/api/notify/dispatches/export.csv?domain=night`, `otpravki-${d.report.date}.csv`);
         $$('[data-retry]', m).forEach(b => b.onclick = async () => {
+          b.disabled = true;
           try {
             const r = await api(`/api/notify/dispatches/${b.dataset.retry}/resend`, { method: 'POST', timeout: 300000 });
             toast(r.dispatch.status === 'sent' ? 'Доставлено при повторе' : `Повтор не удался: ${r.dispatch.error}`,
               r.dispatch.status === 'sent' ? 'ok' : 'err');
-            draw();
+            fetchNight(true);
+            await draw(b);
           } catch (e) { toast(e.message, 'err'); }
+          finally { b.disabled = false; }
         });
       },
     });

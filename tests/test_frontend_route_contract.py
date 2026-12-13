@@ -89,3 +89,30 @@ def test_real_call_inside_template_ignores_comments_and_uses_upload_method(monke
         html`<button @click=${() => multipartApi('/api/attachments', fd)}>Save</button>`;
     """, {"/api/attachments": {"post": {}}})
     assert status == 0, output
+
+
+def test_task_mutation_checks_method_and_template_path(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        async function mutate(path, method, body) { await api(path, { method, body }); }
+        mutate(`/api/tasks/${id}`, 'PATCH', { revision });
+        mutate(`/api/tasks/${id}/comments`, 'DELETE', { text });
+    """, {
+        "/api/tasks/{task_id}": {"patch": {}},
+        "/api/tasks/{task_id}/comments": {"post": {}},
+    }, verbose=True)
+    assert status == 1
+    assert "DELETE /api/tasks/{}/comments" in output
+    assert "PATCH  /api/tasks/{task_id}" not in output
+
+
+def test_dynamic_mutation_method_is_not_assumed_to_be_get(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        mutate(`/api/tasks/${id}`, method, data);
+        mutate(`/api/tasks/${id}/comments`);
+    """, {
+        "/api/tasks/{task_id}": {"patch": {}},
+        "/api/tasks/{task_id}/comments": {"post": {}},
+    }, verbose=True)
+    assert status == 0
+    assert "Вызовов без определённого пути или метода: 2" in output
+    assert "POST   /api/tasks/{task_id}/comments" in output
