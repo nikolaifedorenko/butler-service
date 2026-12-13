@@ -33,10 +33,10 @@ async function loadMarks() {
   await fetchMarks();
   if (!current()) return;
   poll('marks', () => fetchMarks(true));
-  await loadPunchJournal();          // журнал отметок для менеджера — не опрашивается
+  await loadPunchJournal(() => fetchMarks(true));          // журнал отметок для менеджера — не опрашивается
 }
 
-export async function fetchMarks(silent) {
+async function fetchMarks(silent) {
   const current = startRead('marks-board');
   let d;
   try { d = await api('/api/presence/board', { silent: !!silent }); } catch (e) {
