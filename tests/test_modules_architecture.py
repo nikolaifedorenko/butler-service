@@ -553,3 +553,22 @@ def test_day_board_reads_via_port():
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name.startswith("app.modules.stays.application.context.")]
     assert "app.modules.board.ports.day.DayReader" in imports
+
+
+@pytest.mark.parametrize(("module", "scenario"), [
+    ("audit", "journal"),
+    ("board", "guest_screen"),
+    ("board", "mine_screen"),
+    ("board", "board_screen"),
+    ("board", "view_screen"),
+    ("board", "bookings"),
+    ("board", "views"),
+])
+def test_read_scenarios_use_ports(module, scenario):
+    """Включая косвенное получение моделей через публичные каталоги."""
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name in {"app.core.audit.AuditLog", "app.modules.stays.application.context.load_context"}]
+    assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
