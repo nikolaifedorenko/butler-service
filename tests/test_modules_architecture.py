@@ -111,9 +111,10 @@ def test_domain_is_pure(mod):
 def test_ports_import_only_stdlib_domain_core(mod):
     offenders = []
     for path in _py_files(_mod_root(mod) / "ports"):
-        for imp in _imports(path):
+        for imp in _import_paths(path.read_text(encoding="utf-8"), _module_of(path)):
             root = imp.split(".")[0]
-            ok = (root in STDLIB_OK or imp.startswith("app.core")
+            # Порт описывает время жизни транзакции, не создавая её в домене.
+            ok = (root in STDLIB_OK or imp == "contextlib.AbstractContextManager" or imp.startswith("app.core")
                   or imp.startswith(f"app.modules.{mod}.domain")
                   or imp.startswith(f"app.modules.{mod}.ports"))
             if not ok:
@@ -406,7 +407,6 @@ def read():
 _STORAGE_IMPORTS = {
     "ORM": {
         "cars": "cars catalog",
-        "docs": "catalog statements",
         "fund": "catalog fund_drafts fund_screen fund_versions fund_xlsx",
         "guests": "catalog family guest_fields guests vip_codes",
         "jobs": "queue runner schedule",
@@ -431,7 +431,6 @@ _STORAGE_IMPORTS = {
         "audit": "journal",
         "board": "bookings export views",
         "cars": "cars",
-        "docs": "catalog doc_templates statements",
         "employees": "directory lifecycle",
         "fund": "fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
@@ -460,7 +459,6 @@ _STORAGE_IMPORTS = {
             "guest_screen mine_screen view_screen views"
         ),
         "cars": "cars",
-        "docs": "doc_templates statements",
         "employees": "directory lifecycle",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
@@ -553,3 +551,18 @@ def test_day_board_reads_via_port():
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name.startswith("app.modules.stays.application.context.")]
     assert "app.modules.board.ports.day.DayReader" in imports
+
+
+def test_document_operations_use_ports():
+    """Не возвращать БД, модели через чужие каталоги и файловые пути в сценарии заявлений."""
+    imports = {name for path in _py_files(_mod_root("docs") / "application")
+               for name in _import_paths(path.read_text(encoding="utf-8"), _module_of(path))}
+    forbidden = ("app.core.db", "app.core.settings_store", "app.core.audit", "app.modules.docs.adapters",
+                 "app.modules.people.application.Employee", "app.modules.people.application.catalog",
+                 "app.modules.timesheet.application.catalog", "pathlib")
+    assert not [name for name in imports if name.startswith(forbidden)]
+    exchange = "app.modules.exchange.application.documents"
+    allowed = {"Document", "text", "write_docx", "pdf_error", "pdf_mode", "DOCX_MEDIA_TYPE", "docx_to_pdf"}
+    assert {name for name in imports if name.startswith(exchange)} <= {f"{exchange}.{item}" for item in allowed}
+    assert {"app.modules.docs.ports.statements.StatementResources",
+            "app.modules.docs.ports.statements.TemplateSettings"} <= imports
