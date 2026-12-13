@@ -14,7 +14,7 @@ import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, selectField, textInput } from '../ui/form.js';
 import { formFootView, previewThenSave, renderPreview, staysBindGatedFoot } from './stays_forms.js';
 import { staysPeriodBarView, staysPeriodRange, staysSearchView } from './stays_blocks.js';
-import { staysFilterView, staysFund, staysFundParams, staysToday } from './stays.js';
+import { staysFilterView, staysFund, staysFundParams, staysToday, staysSortHeader } from './stays.js';
 
 /* колонки: ключ сортировки сервера — заголовок */
 const STAYS_OOO_COLS = [['unit', 'Объект'], ['category', 'Категория'], ['start', 'С'], ['end', 'По'],
@@ -80,7 +80,6 @@ export async function renderOooTab(body) {
     loadingMore = false;
     draw();
   };
-  const arrow = key => (o.sort === key ? (o.dir === 'asc' ? ' ↑' : ' ↓') : '');
   const open = r => { if (editable) openOooForm(r, rerender).catch(err => toast(err.message, 'warn')); };
   const rowView = r => html`<tr class=${editable ? 'bk-row' : ''} data-oo-row=${r.id} tabindex=${editable ? '0' : nothing}
       @click=${() => open(r)} @keydown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } }}>
@@ -90,8 +89,10 @@ export async function renderOooTab(body) {
     <td>${r.created_at.slice(0, 16).replace('T', ' ')}</td></tr>`;
   const result = () => (error ? html`<div class="panel"><p class="muted">${error}</p></div>`
     : html`<div class="muted" id="oo-total">Найдено OOO: ${total}${rows.length < total ? ` · показано ${rows.length}` : ''}</div>
-      <div class="sb-scroll"><table class="bk-table"><thead><tr>${STAYS_OOO_COLS.map(([k, t]) =>
-        html`<th data-oo-sort=${k} title="Сортировать" style="cursor:pointer" @click=${() => sortBy(k)}>${t}${arrow(k)}</th>`)}</tr></thead>
+      <div class="sb-scroll"><table class="bk-table"><thead><tr>${STAYS_OOO_COLS.map(([k, t]) => {
+        const { direction, button } = staysSortHeader(o, k, t);
+        return html`<th data-oo-sort=${k} aria-sort=${direction} title="Сортировать" style="cursor:pointer" @click=${() => sortBy(k)}>${button}</th>`;
+      })}</tr></thead>
       <tbody>${rows.length ? rows.map(rowView) : html`<tr><td colspan=${STAYS_OOO_COLS.length} class="empty">OOO по фильтру нет</td></tr>`}</tbody></table></div>
       ${rows.length < total ? html`<button class="btn" id="oo-more" ?disabled=${loadingMore} @click=${more}>Показать ещё ${Math.min(STAYS_OOO_PAGE, total - rows.length)}</button>` : nothing}`);
   const screen = () => html`<div class="sb-toolbar">${staysPeriodBarView(o, body, rerender)}

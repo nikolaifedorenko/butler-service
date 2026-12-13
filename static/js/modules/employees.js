@@ -32,7 +32,7 @@ async function loadEmployees() {
       </tr></thead><tbody>
       ${state.employees.map(e => html`<tr data-card=${e.id} class="row-card" @click=${() => employeeCard(e)}>
         <td class="who" data-label="Сотрудник">
-          <span class="dot-pos" style=${`display:inline-block;width:9px;height:9px;border-radius:3px;background:${cssColor(e.group_color)};margin-right:7px`}></span>${e.full_name}
+          <span class="dot-pos" style=${`display:inline-block;width:9px;height:9px;border-radius:3px;background:${cssColor(e.group_color)};margin-right:7px`}></span><button type="button" class="inline-action" aria-haspopup="dialog">${e.full_name}</button>
           ${e.telegram ? html`<small>tg: ${e.telegram}</small>` : nothing}</td>
         <td data-label="Должность">${e.position || '—'}</td>
         <td data-label="Блок">${e.schedule_group || '—'}</td>

@@ -996,6 +996,11 @@ tr.v4-click:hover td { background: var(--surface-1); }
 .schema-banner .icon-btn { color: var(--danger-fg); }
 .schema-banner .icon-btn:hover { color: var(--danger-fg); background: rgba(122, 46, 29, .08); border-color: transparent; }
 .dict-md { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* Кнопка в строке или заголовке сохраняет оформление текста. */
+.inline-action { padding: 0; border: 0; background: transparent; text-align: inherit; cursor: pointer;
+  text-transform: inherit; letter-spacing: inherit; }
+.inline-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
 .dict-zones { background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 12px; }
 .dict-zones .panel-title { margin: 2px 4px 10px; }

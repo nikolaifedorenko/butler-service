@@ -13,7 +13,7 @@ import { api, dateRu, downloadBlob, loadGenerationFor, toast } from '../core.js'
 import { html, mount, nothing, render } from '../ui/html.js';
 import {
   staysCodeTagView, staysFilterView, staysGuestMarkView, staysMonthNavView, openReservationCard, staysAddDays, staysColor, staysFund, staysFundParams,
-  staysMonthRange, staysPeopleParams, staysState,
+  staysMonthRange, staysPeopleParams, staysSortHeader, staysState,
 } from './stays.js';
 import { staysFilterOpen } from './stays_filters.js';
 
@@ -166,12 +166,13 @@ export async function renderBookings(body) {
     loadingMore = false;
     draw();
   };
-  const arrow = key => (b.sort === key ? (b.dir === 'asc' ? ' ↑' : ' ↓') : '');
   const result = () => (error
     ? html`<div class="panel"><p class="muted">${error}</p></div>`
     : html`<div class="muted" id="bk-total">Найдено броней: ${total}${rows.length < total ? ` · показано ${rows.length}` : ''}</div>
-      <div class="sb-scroll"><table class="bk-table"><thead><tr>${STAYS_BOOK_COLS.map(([k, t]) =>
-        html`<th data-bk-sort=${k} title="Сортировать" style="cursor:pointer" @click=${() => sortBy(k)}>${t}${arrow(k)}</th>`)}</tr></thead>
+      <div class="sb-scroll"><table class="bk-table"><thead><tr>${STAYS_BOOK_COLS.map(([k, t]) => {
+        const { direction, button } = staysSortHeader(b, k, t);
+        return html`<th data-bk-sort=${k} aria-sort=${direction} title="Сортировать" style="cursor:pointer" @click=${() => sortBy(k)}>${button}</th>`;
+      })}</tr></thead>
       <tbody>${rows.length ? rows.map(rowView) : html`<tr><td colspan=${STAYS_BOOK_COLS.length} class="empty">Броней по фильтру нет</td></tr>`}</tbody></table></div>
       ${rows.length < total ? html`<button class="btn" id="bk-more" ?disabled=${loadingMore} @click=${loadMore}>Показать ещё ${Math.min(STAYS_BOOK_PAGE, total - rows.length)}</button>` : nothing}`);
   const screen = () => html`${toolbar()}${staysFilterView(fund, rerender, { people: true })}<div id="bk-result">${result()}</div>`;

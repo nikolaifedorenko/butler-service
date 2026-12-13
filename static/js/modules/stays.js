@@ -47,6 +47,14 @@ const STAYS_TABS = [['units', 'Объекты'], ['butlers', 'Батлеры'], 
 /* «Особый гость» — ◆ у имени; VIP-код брони — рядом с главным гостем (правила сопровождения §6) */
 export const STAYS_SPECIAL_MARK = '◆ ';
 export const STAYS_ESCORT_MODE = { rules: 'по правилам', required: 'требуется', declined: 'не требуется (гость отказался)' };
+/* Направление объявляет заголовок таблицы. Стрелка внутри кнопки нужна только зрительно. */
+export function staysSortHeader(list, key, title) {
+  const direction = list.sort === key ? (list.dir === 'asc' ? 'ascending' : 'descending') : nothing;
+  const arrow = direction === nothing ? '' : direction === 'ascending' ? ' ↑' : ' ↓';
+  const button = html`<button type="button" class="inline-action">${title}<span aria-hidden="true">${arrow}</span></button>`;
+  return { direction, button };
+}
+
 export const staysGuestMarkView = special => (special ? html`<span class="sb-star">${STAYS_SPECIAL_MARK}</span>` : nothing);
 export const staysCodeTagView = code => (code ? html` <span class="badge muted" data-vip-code>${code}</span>` : nothing);
 
