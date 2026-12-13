@@ -469,9 +469,13 @@ def test_assignment_and_push_rollback_after_enqueue(admin_client, manager_client
     task_id = task["id"]
     add = SqlQueueStore.add
 
-    def fail_after_enqueue(store, job, *, commit):
-        assert not commit
-        job_id = add(store, job, commit=commit)
+    def unexpected_transaction(store):
+        pytest.fail("При назначении очередь не должна открывать собственную транзакцию")
+
+    monkeypatch.setattr(SqlQueueStore, "transaction", unexpected_transaction)
+
+    def fail_after_enqueue(store, job):
+        job_id = add(store, job)
         assert store.db.get(Job, job_id).subject_id == task_id
         assert store.db.get(Task, task_id).assignee_id == target
         assert store.db.get(TaskEvent, job.payload["assignment_id"]).kind == "assigned"

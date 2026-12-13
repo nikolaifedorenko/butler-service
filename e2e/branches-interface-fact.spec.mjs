@@ -39,6 +39,28 @@ test('месячная диаграмма с ночным окном, откры
   await expect(page.locator('#fm-meta')).toContainText('День 08:00–20:00');
 });
 
+test('ночная сессия из прошлого месяца не мешает показать выход без плановой смены', async ({ page }) => {
+  await page.route(month, async route => {
+    const data = await (await route.fetch()).json();
+    const [first, second] = data.days;
+    const previous = new Date(Date.parse(first.date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+    // Месячный API возвращает полное время сессии, а календарь — только за выбранный месяц.
+    data.categories = [{ code: 'День', start: '08:00', end: '20:00' }];
+    const days = Object.fromEntries(data.days.map(day => [day.date, {
+      tabel: '', window: null, absences: [], out_of_staff: false, color: '#607080',
+    }]));
+    data.rows = [{ employee: { short_name: 'Котов' }, days, sessions: [
+      { start: previous + 'T22:00+03:00', end: first.date + 'T06:00+03:00', open: false },
+      { start: second.date + 'T09:00+03:00', end: second.date + 'T12:00+03:00', open: false },
+    ] }];
+    await route.fulfill({ json: data });
+  });
+  await open(page, 'fact');
+  const title = page.locator('#fm-body rect title').filter({ hasText: '09:00–12:00' });
+  await expect(title).toHaveText(/^Котов · .+ · 09:00–12:00$/);
+  await expect(page.locator('#fm-body rect[stroke-dasharray="4 3"]')).toHaveCount(0);
+});
+
 test('суточная таблица показывает часть ночной сессии, недостачу и отдельную переработку', async ({ page }) => {
   await page.route(day, async r => {
     const data = await (await r.fetch()).json();
