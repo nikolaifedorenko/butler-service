@@ -141,8 +141,7 @@ function tabelCellModal(empId, day) {
      (выходной за часы)» — данные Графика, его заявление печатается из ячейки Графика. */
   /* Шаблон заявления — атрибут КАРТОЧКИ кода Табеля (doc_type строки
      CFG-DAY-CODES); словарь смен в заявлениях слоя 0 больше не участвует. */
-  const docOfCode = code => ((d.codes || []).find(x => x.code === code) || {}).doc_type || '';
-  const statementNameByDoc = doc => (state.docKinds || []).find(x => x.code === doc)?.name || doc;
+  const statementNameByDoc = doc => state.docKinds.find(x => x.code === doc)?.name || doc;
   /* Значение — только плашкой из справочников: код без
      часов (CFG-DAY-CODES) — одна плашка, код с часами — по плашке на строку CFG-WINDOWS
      («Я 12», «Я 9»…). Плашка и есть значение, поэтому часы, которых нет в справочнике,
@@ -198,14 +197,14 @@ function tabelCellModal(empId, day) {
     footer: html`<button class="btn btn-ghost" data-cancel>Закрыть</button><button class="btn btn-primary" data-save>Сохранить</button>`,
     onMount(m) {
       const chipEls = $$('.tc-chip[data-code]', m);
-      const chipValue = b => !b.dataset.code ? ''
-        : (b.dataset.hours === '0' ? b.dataset.code : `${b.dataset.code} ${b.dataset.hours}`);
+      const chipValue = b => b.dataset.hours === '0' ? b.dataset.code : `${b.dataset.code} ${b.dataset.hours}`;
       /* Предвыбор — то, что уже в ячейке; старое значение вне справочника не совпадёт
          ни с одной плашкой — показываем его подсказкой и требуем явного выбора */
       let selChip = chipEls.find(b => b.dataset.code && cur && chipValue(b) === cur.value) || null;
       const applySel = () => {
         chipEls.forEach(b => b.classList.toggle('sel', b === selChip));
         const selLine = $('#tc-sel', m);
+        let doc;
         if (!selChip) {
           render(cur
             ? html`Сейчас в ячейке: <b>«${cur.value}»</b>${cur.source === 'cycle' ? ' (из циклов)' : ' (вручную)'} — выберите значение или «Очистить»`
@@ -214,13 +213,13 @@ function tabelCellModal(empId, day) {
           render(html`Ячейка будет очищена: день станет незаполненным (расчёт не запустится, пока Табель не покрывает период)`, selLine);
         } else {
           const c = d.codes.find(x => x.code === selChip.dataset.code);
+          doc = c?.doc_type;
           const v = chipValue(selChip);
           const w = winOf(v);
           render(html`Выбрано: <b>«${v}»</b>${c && c.title ? ' — ' + c.title : ''}${w ? ` · окно ${w[0]}–${w[1]}` : ''}`, selLine);
         }
         /* пустой код («Очистить») заявления не имеет: заявления «за счёт часов»
            печатаются из Графика, а слой 0 — по коду отсутствия и его карточке */
-        const doc = selChip && selChip.dataset.code ? docOfCode(selChip.dataset.code) : '';
         $('#tc-doc-wrap', m).style.display = doc ? '' : 'none';
         if (doc) $('#tc-doc-name', m).textContent = statementNameByDoc(doc);
       };
@@ -291,7 +290,7 @@ function tabelFillModal(d) {
             body: { year: d.year, month: d.month, overwrite: $('#tf-mode', m).value === 'all' } });
           closeModal();
           toast(`Заполнено ячеек: ${r.written}, пропущено: ${r.skipped}`,
-            r.warnings.length ? 'warn' : 'ok', (r.warnings || []).slice(0, 8));
+            r.warnings.length ? 'warn' : 'ok', r.warnings.slice(0, 8));
           loadTabel();
         } catch (e) { toast(e.message, 'err'); }
       };
@@ -302,7 +301,7 @@ function tabelFillModal(d) {
 /* «Сбросить»: убирает введённые вручную коды
    периода и возвращает автозаполнение из циклов; закрытых периодов не касается. */
 function tabelResetModal(d) {
-  const rows = d.rows || [];
+  const rows = d.rows;
   const manual = rows.reduce((n, r) => n + Object.values(r.cells)
     .filter(c => c.source === 'manual').length, 0);
   openModal({

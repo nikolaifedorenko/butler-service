@@ -153,3 +153,13 @@ test('собственные сессии без справочника сотр
   await expect(page.locator('#fc-emp option')).toHaveText('я');
   await expect(page.locator('#fc-body')).toContainText('открыта');
 });
+
+test('ошибка перечитывания списка не стирает сохранённый справочник', async ({ page }) => {
+  await page.route('**/api/employees', r => r.fulfill({ json: [{ id: 92, active: false, full_name: 'Петров Иван' }] }));
+  await page.evaluate(async () => (await import('/static/js/app.js')).loadDirectory());
+  await page.route('**/api/employees', r => fail(r, 'Список временно недоступен'));
+  await open(page, 'fact');
+  await mode(page, 'sessions');
+  await expect(page.locator('#fc-body')).toContainText('Выберите сотрудника');
+  expect(await page.evaluate(() => window.state.employees.map(e => e.id))).toEqual([92]);
+});
