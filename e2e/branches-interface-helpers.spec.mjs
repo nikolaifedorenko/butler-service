@@ -135,3 +135,37 @@ test('длинная боковая панель без подвала сохр�
   await page.locator('#drawer-backdrop').click({ position: { x: 2, y: 2 } });
   await expect(page.locator('#drawer-backdrop')).toBeHidden();
 });
+
+test('категории можно получить до отрисовки навигации, диалог без подложки не перехватывает Tab после удаления', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#login-screen').waitFor();
+  const result = await page.evaluate(async () => {
+    const { renderCategoryFooter } = await import('/static/js/app.js');
+    const { pushOverlay, removeOverlay, state } = await import('/static/js/core.js');
+    renderCategoryFooter([{ code: 'Н', start: '22:00', end: '06:00' }]);
+    const modal = document.createElement('dialog');
+    modal.id = 'hint-dialog';
+    document.body.append(modal);
+    pushOverlay(modal.id, () => modal.close(), () => false);
+    modal.remove();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
+    document.dispatchEvent(tab);
+    removeOverlay(modal.id);
+    return [state.timeCategories[0].code, tab.defaultPrevented, document.querySelector('#app').inert];
+  });
+  expect(result).toEqual(['Н', false, false]);
+});
+
+test('палитра сохраняет описание результата без идентификатора и пустое имя не совпадает с запросом', async ({ page }) => {
+  await login(page, 'admin');
+  await page.evaluate(async () => {
+    const { registerPaletteProvider } = await import('/static/js/registry.js');
+    const { paletteRegister } = await import('/static/js/ui/palette.js');
+    paletteRegister({ id: 'empty', title: '', hint: 'Без названия', run() {} });
+    registerPaletteProvider({ id: 'note', search: () => [{ detail: 'Текст примечания' }], activate() {} });
+  });
+  await page.keyboard.press('Control+k');
+  await page.locator('#palette-q').fill('примечание');
+  await expect(page.locator('.palette-list')).toContainText('Текст примечания');
+  await expect(page.locator('.palette-list')).not.toContainText('Без названия');
+});

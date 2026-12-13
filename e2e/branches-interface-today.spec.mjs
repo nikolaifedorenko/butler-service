@@ -130,3 +130,56 @@ test('при сохранении в «Моих отметках» повтор�
   await toast(page, 'Приход сохранён');
   await expect(page.locator('#view-today.active')).toBeVisible();
 });
+
+test('повтор всех блоков с клавиатуры отправляется один раз и возвращает фокус приветствию', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  await page.evaluate(async () => (await import('/static/js/app.js')).applyMe({}));
+  const gate = Promise.withResolvers();
+  let attempts = 0;
+  await page.route(statusUrl, async r => {
+    if (++attempts === 1) return fail(r, 'Нет связи');
+    await gate.promise;
+    return r.fulfill({ json: { on_shift: false, now: date + 'T09:00:00', today: date } });
+  });
+  await open(page, 'today');
+  const retry = page.locator('[data-today-retry=all]');
+  try {
+    await retry.press('Enter');
+    await expect(retry).toHaveAttribute('aria-disabled', 'true');
+    await retry.press('Enter');
+  } finally { gate.resolve(); }
+  await expect(page.locator('.today-hello')).toBeFocused();
+  expect(attempts).toBe(2);
+});
+
+test('если при обновлении исчезают все блоки, фокус переходит с брони на приветствие', async ({ page }) => {
+  await prepare(page, 'gromova');
+  await page.evaluate(async () => (await import('/static/js/app.js')).applyMe({ permissions: ['stays.mine'] }));
+  await page.route(mineUrl, r => r.fulfill({ json: { date, reservations: [reservation] } }));
+  await page.route(statusUrl, r => fail(r, 'Нет статуса'));
+  await open(page, 'today');
+  await expect(page.locator('[data-today-retry=status]')).toBeVisible();
+  await page.locator('[data-reservation="813"]').focus();
+  await page.route(mineUrl, r => fail(r, 'Нет броней'));
+  await refresh(page);
+  await expect(page.locator('[data-today-retry=all]')).toBeVisible();
+  await expect(page.locator('.today-hello')).toBeFocused();
+});
+
+for (const selector of ['#today-punch', '#punch-btn', '[data-reservation="813"]']) {
+  test('смена пользователя в другой вкладке непосредственно перед нажатием ' + selector, async ({ page }) => {
+    await prepare(page, 'gromova');
+    await page.route(mineUrl, r => r.fulfill({ json: { date, reservations: [reservation] } }));
+    await page.route(statusUrl, r => r.fulfill({ json: { on_shift: false, now: date + 'T09:00:00', today: date } }));
+    await page.route('**/api/auth/context', r => r.fulfill({ status: 401, json: {} }));
+    const writes = [];
+    page.on('request', r => { if (r.method() === 'POST' || r.url().includes('/813/card')) writes.push(r.url()); });
+    await open(page, selector === '#punch-btn' ? 'me' : 'today');
+    await page.locator(selector).evaluate(button => {
+      document.cookie = 'tt_auth_context=signed-out; path=/';
+      button.click();
+    });
+    await expect(page.locator('#login-screen')).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+}
