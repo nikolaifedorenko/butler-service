@@ -158,7 +158,9 @@ export function mountFamilyCanvas(host, guest, { onBack, onPerson, onChanged, is
       renderFamilyTree(editor, source, {
         editable: true, initialAdd, onCancel: closeModal,
         onChange: () => { if (editor.isConnected) closeModal(); changed(); },
-      }).catch(err => { if (editor.isConnected) toast(err.message, 'err'); });
+      }).catch(() => {
+        if (editor.isConnected) render(html`<p role="alert">Некорректные данные семейного дерева. Откройте редактор заново.</p>`, mount(editor));
+      });
     },
   });
 
@@ -326,7 +328,7 @@ export function mountFamilyCanvas(host, guest, { onBack, onPerson, onChanged, is
         data = await api(base + (active === guest.id ? '' : `?focus_id=${active}`), { silent: true });
       } catch (err) {
         if (!live()) return;
-        if (err.status !== 404 || active === guest.id || !layoutDirty) throw err;
+        if (err.statusCode !== 404 || active === guest.id || !layoutDirty) throw err;
         active = guest.id;      // удалённая связь могла отсоединить выбранного гостя
         data = await api(base, { silent: true });
       }

@@ -179,13 +179,18 @@ function renderGuestsTab(body, openCard) {
   const paint = fresh => {
     rows.forEach(r => known.set(r.id, r));
     const more = async e => {
-      e.currentTarget.disabled = true;
+      const button = e.currentTarget;
+      if (!fresh()) return;
+      button.disabled = true;
       try {
         const next = await page(rows.length);
         if (!fresh()) return;
         rows = rows.concat(next.rows);
         total = next.total;
-      } catch (err) { toast(err.message, 'warn'); }
+      } catch (err) {
+        if (fresh()) toast(err.message, 'warn');
+        return;
+      } finally { button.disabled = false; }
       paint(fresh);
     };
     render(error ? html`<div class="panel"><p class="muted">${error}</p></div>` : staysGuestsTable(rows, total, more), result);
@@ -193,12 +198,15 @@ function renderGuestsTab(body, openCard) {
   const reload = async () => {
     const fresh = loadGenerationFor(result);
     try {
-      ({ rows, total } = await page(0));
+      const first = await page(0);
+      if (!fresh()) return;
+      ({ rows, total } = first);
       error = '';
     } catch (e) {
+      if (!fresh()) return;
       rows = []; total = 0; error = e.message;
     }
-    if (fresh()) paint(fresh);
+    paint(fresh);
   };
 
   result.onclick = e => {
@@ -286,8 +294,8 @@ function openGuestMerge(a, b, onDone) {
       };
       $$('[name="gm-keep"]', m).forEach(x => { x.onchange = () => render(nothing, out); });
       $('[data-close]', m).onclick = closeModal;
-      /* пока запрос идёт, обе кнопки заперты: двойной клик не отправит объединение дважды */
-      const buttons = [$('#gm-preview', m), $('[data-save]', m)];
+      /* Пока запрос идёт, нельзя сменить профиль или отправить объединение дважды. */
+      const buttons = [$('#gm-preview', m), $('[data-save]', m), ...$$('[name="gm-keep"]', m)];
       const busy = on => buttons.forEach(x => { x.disabled = on; });
       $('#gm-preview', m).onclick = async () => {
         busy(true);

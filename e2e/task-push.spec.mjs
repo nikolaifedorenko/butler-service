@@ -212,3 +212,55 @@ test('после смены ключа уведомления переподкл
   expect(calls[0][0]).toBe('PUT');
   expect(calls[0][1].endpoint).not.toBe(endpoint);
 });
+
+for (const [reason, response] of [
+  ['отказ сервера', { status: 503 }],
+  ['повреждённый ключ', { json: { enabled: true, public_key: '%%%' } }],
+  ['неполный ключ', { json: { enabled: true, public_key: 'BAAA' } }],
+  ['нет ключа', { json: { enabled: true, public_key: null } }],
+]) {
+  test('подписка недоступна без корректных настроек — ' + reason, async ({ page }) => {
+    const calls = await fixture(page);
+    await page.route(CONFIG, route => route.fulfill(response));
+    const section = await mount(page);
+    await expect(section.getByRole('status')).toContainText('недоступны');
+    await expect(section.getByRole('button')).toBeDisabled();
+    expect(await page.evaluate(() => window.permissionCalls)).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+}
+
+for (const permission of ['default', 'denied']) {
+  test('после ' + (permission === 'denied' ? 'запрета' : 'отмены') + ' браузер не привязывает подписку к сеансу', async ({ page }) => {
+    const calls = await fixture(page, { permission });
+    const section = await mount(page);
+    const enable = section.getByRole('button', { name: 'Включить уведомления о задачах' });
+    await enable.click();
+    if (permission === 'denied') {
+      await expect(enable).toBeDisabled();
+      await expect(section.getByRole('status')).toContainText('в настройках браузера');
+    } else {
+      await expect(enable).toBeEnabled();
+      await enable.click();
+      expect(await page.evaluate(() => window.permissionCalls)).toEqual([true, true]);
+    }
+    expect(calls).toEqual([]);
+    expect(await page.evaluate(() => localStorage.getItem('butler.task-push.v1'))).toBeNull();
+  });
+}
+
+test('при потере ответа на включение уведомлений можно отозвать неподтверждённую подписку', async ({ page }) => {
+  const calls = await fixture(page);
+  await page.route(SUBSCRIPTION, route => route.abort('failed'), { times: 1 });
+  const section = await mount(page);
+  const [sent] = await Promise.all([
+    page.waitForRequest(SUBSCRIPTION), section.getByRole('button', { name: 'Включить уведомления о задачах' }).click(),
+  ]);
+  expect(sent.method()).toBe('PUT');
+  await expect(section.getByRole('status')).toContainText('Не удалось включить');
+  await section.getByRole('button', { name: 'Отключить уведомления о задачах' }).click();
+  await expect(section.getByRole('status')).toContainText('отключены');
+  expect(calls).toEqual([['DELETE', { endpoint: sent.postDataJSON().endpoint }]]);
+  expect(await page.evaluate(() => window.unsubscribedPush)).toEqual(['https://push.example.test/subscription-1']);
+  expect(await page.evaluate(() => localStorage.getItem('butler.task-push.v1'))).toBeNull();
+});

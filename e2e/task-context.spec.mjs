@@ -100,3 +100,18 @@ test('ссылка из задачи возвращает к сохранённ�
   expect(new URL((await requested).url()).searchParams.get('month')).toBe('2027-02-01');
   await expect(calendar(page).locator(`[data-ge-date="${eventDate}"]`)).toHaveAttribute('aria-pressed', 'true');
 });
+
+test.describe('Календарь вне кеша приложения', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('при сбое загрузки модуля задач календарь сообщает об ошибке и остаётся доступным', async ({ page }) => {
+    await page.route('**/static/js/modules/tasks.js', r => r.abort('failed'));
+    await login(page, 'admin');
+    await calendarEvent(page);
+    const button = calendar(page).getByRole('button', { name: 'Поставить задачу' });
+    await button.click();
+    await expect(page.locator('#toast-host')).toContainText('Не удалось открыть форму задачи');
+    await expect(button).toBeFocused();
+    await expect(page.locator('#task-create-form')).toHaveCount(0);
+  });
+});
