@@ -18,6 +18,12 @@ def test_health_documents_503_and_returns_same_fields(client, app_stack, monkeyp
     assert failure.json()["db"] == "error: ConnectionError"
     assert failure.json().keys() == normal.json().keys()
     assert responses["200"]["content"] == responses["503"]["content"]
+    ref = responses["503"]["content"]["application/json"]["schema"]["$ref"]
+    schemas = app_stack["app"].openapi()["components"]["schemas"]
+    assert schemas[ref.removeprefix("#/components/schemas/")] == main.HealthOut.model_json_schema(mode="serialization")
+    for response in (normal, failure):
+        assert main.HealthOut.model_validate_json(response.content, strict=True).model_dump() == response.json()
+    assert "detail for tests" not in failure.text
 
 
 def test_task_patch_documents_both_validation_shapes(app_stack, client, manager_client, employee_client):
@@ -62,6 +68,9 @@ def test_night_export_documents_binary_and_pdf_failure(app_stack, employee_clien
             response = employee_client.get(routes[ext].format(report_id=report.id))
             assert response.status_code == 200 and response.headers["content-type"] == media_type
             assert contract["200"]["content"][media_type]["schema"]["format"] == "binary"
+            assert contract["200"]["headers"]["Content-Disposition"]["schema"]["type"] == "string"
+            expected = f'attachment; filename="night-{report.date.isoformat()}.{ext}"'
+            assert response.headers["content-disposition"] == expected
         monkeypatch.setattr(shift, "docx_to_pdf", lambda *_args, **_kw: (None, "PDF недоступен"))
         failure = employee_client.get(routes["pdf"].format(report_id=report.id))
         assert failure.status_code == 422 and failure.json() == {"detail": "PDF недоступен"}
@@ -69,13 +78,19 @@ def test_night_export_documents_binary_and_pdf_failure(app_stack, employee_clien
 
 
 def test_field_error_items_match_documented_request_issue(app_stack, employee_client):
-    """Тело 422 валидации полей — ровно те ключи, что описаны в RequestIssue (включая input и url)."""
-    response = employee_client.patch("/api/tasks/1", json={"revision": "bad"})
-    assert response.status_code == 422, response.text
-    item = response.json()["detail"][0]
-    schemas = app_stack["app"].openapi()["components"]["schemas"]
-    documented = set(schemas["RequestIssue"]["properties"])
-    assert set(item) == documented
+    """У ошибки типа есть только обязательные поля, у границы числа ещё и контекст."""
+    contract = app_stack["app"].openapi()
+    issue = contract["components"]["schemas"]["RequestIssue"]
+    required = {"type", "loc", "msg", "input"}
+    assert set(issue["required"]) == required
+    assert set(issue["properties"]) == required | {"ctx"}
+    for revision, context in [("bad", None), (0, {"ge": 1})]:
+        response = employee_client.patch("/api/tasks/1", json={"revision": revision})
+        _json_error(contract, "patch", "/api/tasks/{task_id}", 422, response)
+        item = response.json()["detail"][0]
+        assert set(item) == (required if context is None else required | {"ctx"})
+        assert item.get("ctx") == context
+        assert item["input"] == revision
 
 
 def test_selfcheck_documents_both_access_variants(app_stack, client, admin_client):
@@ -89,3 +104,144 @@ def test_selfcheck_documents_both_access_variants(app_stack, client, admin_clien
     admin = admin_client.get("/api/selfcheck").json()
     assert set(anon) != set(admin)
     assert set(anon) in documented and set(admin) in documented
+
+
+def test_selfcheck_failure_keeps_schema_details_for_admin_only(monkeypatch, client, employee_client, admin_client):
+    from app import main
+
+    full = {"ok": False, "app": "Сервис", "hint": "Проверьте миграции",
+            "missing": ["test_table.internal_column"], "missing_indexes": 0, "tables_expected": 2, "tables_found": 1}
+    monkeypatch.setattr(main, "schema_report", lambda: full)
+    public = client.get("/api/selfcheck")
+    staff = employee_client.get("/api/selfcheck")
+    admin = admin_client.get("/api/selfcheck")
+    assert public.status_code == staff.status_code == admin.status_code == 200
+    assert admin.json() == full
+    assert public.json() == staff.json() == {
+        "ok": False, "app": full["app"], "hint": full["hint"],
+        "details": "перечень расхождений доступен администратору",
+    }
+
+
+def _json_error(contract, method, path, status, response):
+    """Сопоставляем реальный ответ с моделью именно той операции, которой отправлен запрос."""
+    from app.core.schemas import ErrorOut, ValidationErrorOut
+
+    assert response.status_code == status, response.text
+    responses = contract["paths"][path][method]["responses"]
+    assert str(status) in responses, (method, path, status)
+    assert response.headers["content-type"] == "application/json"
+    schema = responses[str(status)]["content"]["application/json"]["schema"]
+    expected = ValidationErrorOut if status == 422 else ErrorOut
+    assert schema["$ref"] == f"#/components/schemas/{expected.__name__}"
+    parsed = expected.model_validate_json(response.content, strict=True)
+    assert parsed.model_dump(exclude_unset=True) == response.json()
+
+
+def test_task_create_comment_and_rules_errors_match_openapi(app_stack, manager_client, employee_client, admin_client):
+    from tests.tasks.test_tasks_api import account, create
+
+    contract = app_stack["app"].openapi()
+    _, owner = account(employee_client)
+    response = create(manager_client, owner)
+    assert response.is_success, response.text
+    url = f"/api/tasks/{response.json()['id']}/comments"
+    path = "/api/tasks/{task_id}/comments"
+    for text, shape in ((" ", str), ("", list)):
+        error = employee_client.post(url, json={"text": text})
+        _json_error(contract, "post", path, 422, error)
+        assert isinstance(error.json()["detail"], shape)
+    _json_error(contract, "post", path, 404, employee_client.post("/api/tasks/0/comments", json={"text": "Нет задачи"}))
+    _json_error(contract, "post", "/api/tasks", 422, create(manager_client, owner, title="  "))
+    missing = create(admin_client, owner, source={"kind": "reservation", "reservation_id": 10**9})
+    _json_error(contract, "post", "/api/tasks", 404, missing)
+    _json_error(contract, "get", "/api/tasks", 403, employee_client.get("/api/tasks?scope=team"))
+    _json_error(contract, "get", "/api/tasks/{task_id}", 404, manager_client.get("/api/tasks/0"))
+    _json_error(contract, "get", "/api/tasks/assignees", 403, employee_client.get("/api/tasks/assignees"))
+    _json_error(contract, "get", "/api/tasks/rules", 403, employee_client.get("/api/tasks/rules"))
+    rules = {"rules": [{"from_role": "admin", "to_role": "employee"}]}
+    _json_error(contract, "put", "/api/tasks/rules", 422, admin_client.put("/api/tasks/rules", json=rules))
+
+
+def test_statement_files_match_declared_types_and_filenames(app_stack, admin_client, employee_client, monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from app.modules.docs.application import statements
+    from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE
+    from tests.tasks.test_tasks_api import account
+
+    contract = app_stack["app"].openapi()
+    _, owner = account(employee_client)
+    data = {"type": "vacation_paid", "employee_id": owner, "date_from": "2026-05-02", "date_to": "2026-05-04"}
+    url = "/api/docs/render"
+    sample = "/api/docs/sample"
+    monkeypatch.setattr(statements, "docx_to_pdf", lambda *_: (b"%PDF-1.7", ""))
+    for path, method, response, filename, media in [
+        (sample, "get", admin_client.get(sample, params={"type": data["type"]}), "sample_vacation_paid.docx", DOCX_MEDIA_TYPE),
+        (url, "post", admin_client.post(url, json=data), f"vacation_paid_2026-05-02_{owner}.docx", DOCX_MEDIA_TYPE),
+        (url, "post", admin_client.post(url, json={**data, "format": "pdf"}), f"vacation_paid_2026-05-02_{owner}.pdf",
+         "application/pdf"),
+    ]:
+        assert response.status_code == 200
+        declared = contract["paths"][path][method]["responses"]["200"]
+        assert response.headers["content-type"] == media
+        assert response.headers["content-disposition"] == f'attachment; filename="{filename}"'
+        assert declared["headers"]["Content-Disposition"]["schema"]["type"] == "string"
+        assert declared["content"][media]["schema"] == {"type": "string", "format": "binary"}
+        if media == DOCX_MEDIA_TYPE:
+            with ZipFile(BytesIO(response.content)) as archive:
+                assert archive.read("word/document.xml")
+        else:
+            assert response.content.startswith(b"%PDF-")
+    monkeypatch.setattr(statements, "docx_to_pdf", lambda *_: (None, "Недоступен конвертер"))
+    _json_error(contract, "post", url, 501, admin_client.post(url, json={**data, "format": "pdf"}))
+    _json_error(contract, "post", url, 404, admin_client.post(url, json={**data, "employee_id": 0}))
+    _json_error(contract, "post", url, 422, admin_client.post(url, json={**data, "date_to": "2026-05-01"}))
+    _json_error(contract, "get", sample, 422, admin_client.get(sample, params={"type": "!"}))
+    _json_error(contract, "get", sample, 403, employee_client.get(sample, params={"type": data["type"]}))
+
+
+def test_statement_catalog_errors_and_attachment_size_limit(app_stack, admin_client, employee_client, monkeypatch):
+    from app.modules.docs.application import statements
+
+    contract = app_stack["app"].openapi()
+    kinds = "/api/docs/kinds"
+    item = kinds + "/{kind_id}"
+    templates = "/api/docs/templates"
+    _json_error(contract, "get", kinds, 403, employee_client.get(kinds))
+    duplicate = {"code": "vacation_paid", "name": "Отпуск"}
+    _json_error(contract, "post", kinds, 409, admin_client.post(kinds, json=duplicate))
+    _json_error(contract, "post", kinds, 422, admin_client.post(kinds, json={**duplicate, "name": " "}))
+    _json_error(contract, "put", item, 404, admin_client.put(kinds + "/0", json={"name": "Заявление"}))
+    _json_error(contract, "delete", item, 404, admin_client.delete(kinds + "/0"))
+    _json_error(contract, "delete", templates, 422, admin_client.delete(templates, params={"type": "!"}))
+    monkeypatch.setattr(statements, "TEMPLATE_MAX_BYTES", 8)
+    upload = admin_client.post(templates, params={"type": "vacation_paid"}, files={"file": ("test.docx", b"123456789")})
+    _json_error(contract, "post", templates, 413, upload)
+
+
+def test_protected_apis_describe_authentication_failure(app_stack, client):
+    contract = app_stack["app"].openapi()
+    for path, method, response in [
+        ("/api/tasks", "get", client.get("/api/tasks")),
+        ("/api/tasks/rules", "get", client.get("/api/tasks/rules")),
+        ("/api/docs/kinds", "get", client.get("/api/docs/kinds")),
+        ("/api/docs/print", "post", client.post("/api/docs/print", json={"body": "Печать"})),
+    ]:
+        _json_error(contract, method, path, 401, response)
+
+
+def test_print_csrf_error_is_json_despite_html_success(app_stack, employee_client, monkeypatch):
+    from app.core import observability
+
+    contract = app_stack["app"].openapi()
+    path = "/api/docs/print"
+    monkeypatch.setattr(observability.settings, "csrf_enabled", True)
+    response = employee_client.post(path, json={"body": "Печать"})
+    _json_error(contract, "post", path, 403, response)
+    assert "CSRF" in response.json()["detail"]
+    responses = contract["paths"][path]["post"]["responses"]
+    assert set(responses["200"]["content"]) == {"text/html"}
+    for status in ("401", "403"):
+        assert set(responses[status]["content"]) == {"application/json"}
