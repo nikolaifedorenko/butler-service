@@ -221,6 +221,8 @@ export function settingsWindowModal(key) {
   const policy = draft.day_code_policy || {};
   const [curCode, curHours] = String(key || '').split(' ');
   const codes = Object.keys(policy).filter(c => policy[c].carries_hours || c === curCode);
+  // У старого окна код мог исчезнуть из справочника. Не выбираем вместо него соседний.
+  if (curCode && !codes.includes(curCode)) codes.push(curCode);
   const step = Number(draft.step_minutes) || 15;
   openModal({
     title: isNew ? 'Новое значение и окно' : `Значение «${key}»`,
@@ -252,9 +254,17 @@ export function settingsWindowModal(key) {
       const startInp = m.querySelector('#nw-start'), endInp = m.querySelector('#nw-end');
       const preview = m.querySelector('#nw-preview');
       const newKey = () => `${codeSel.value} ${hoursInp.value.trim().replace('.', ',')}`;
+      const minutes = input => {
+        const value = settingsMin(input.value);
+        return value === null ? null : settingsSnap(value, step);
+      };
+      const timeHint = 'Укажите начало и конец окна';
       const draw = () => {
-        const s = settingsSnap(settingsMin(startInp.value) ?? 0, step);
-        const e = settingsSnap(settingsMin(endInp.value) ?? 0, step);
+        const s = minutes(startInp), e = minutes(endInp);
+        if (s === null || e === null) {
+          render(html`<span>${timeHint}</span>`, preview);
+          return;
+        }
         const len = e - s;
         render(html`
           <div class="row"><span class="k">Значение Табеля</span><b>${newKey()}</b></div>
@@ -267,12 +277,12 @@ export function settingsWindowModal(key) {
       m.querySelector('[data-cancel]').onclick = closeModal;
       m.querySelector('[data-save]').onclick = () => {
         const k = newKey();
-        const s = settingsSnap(settingsMin(startInp.value) ?? 0, step);
-        const e = settingsSnap(settingsMin(endInp.value) ?? 0, step);
+        const s = minutes(startInp), e = minutes(endInp);
+        if (s === null || e === null) return toast(timeHint, 'warn');
         if (!codeSel.value || !hoursInp.value.trim() || k.split(' ').length !== 2) return toast('Заполните код и часы значения', 'warn');
         if (!(e > s)) return toast('Конец окна должен быть позже начала: окно не пересекает полночь', 'warn');
-        if (!draft.day_code_policy[k.split(' ')[0]]) return toast('Такого кода нет в справочнике — сначала добавьте код', 'warn');
-        if (!draft.day_code_policy[k.split(' ')[0]].carries_hours) return toast('Окно положено только коду, который несёт часы', 'warn');
+        if (!policy[codeSel.value]) return toast('Такого кода нет в справочнике — сначала добавьте код', 'warn');
+        if (!policy[codeSel.value].carries_hours) return toast('Окно положено только коду, который несёт часы', 'warn');
         if (k !== key && draft.windows?.[k]) return toast(`Значение «${k}» уже есть`, 'warn');
         if (!isNew && k !== key) delete draft.windows[key];
         draft.windows = { ...draft.windows, [k]: { start_minute: s, end_minute: e } };
