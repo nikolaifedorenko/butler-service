@@ -90,7 +90,10 @@ def reopen_report(report_id: int, principal: Principal = Depends(CLOSE), db: Ses
 
 
 @router.get("/reports/{report_id}/export.docx", response_class=Response, responses={
-    200: {"content": {DOCX_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}}},
+    200: {
+        "content": {DOCX_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}},
+        "headers": {"Content-Disposition": {"schema": {"type": "string"}, "description": "Имя файла для скачивания"}},
+    },
     401: {"model": ErrorOut, "description": "Требуется вход"},
     403: {"model": ErrorOut, "description": "Нет доступа к отчётам"},
     404: {"model": ErrorOut, "description": "Отчёт не найден"},
@@ -101,7 +104,10 @@ def export_docx(report_id: int, principal: Principal = Depends(VIEW), db: Sessio
 
 
 @router.get("/reports/{report_id}/export.pdf", response_class=Response, responses={
-    200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+    200: {
+        "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}},
+        "headers": {"Content-Disposition": {"schema": {"type": "string"}, "description": "Имя файла для скачивания"}},
+    },
     401: {"model": ErrorOut, "description": "Требуется вход"},
     403: {"model": ErrorOut, "description": "Нет доступа к отчётам"},
     404: {"model": ErrorOut, "description": "Отчёт не найден"},
