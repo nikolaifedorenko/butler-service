@@ -95,13 +95,13 @@ async function settingsScreenPay(host) {
             ? html`<span class="val-picker">по коду дня <button class="btn btn-sm btn-ghost" data-go="codes" @click=${() => settingsGo('codes')}>коды Табеля →</button></span>`
             : m.type === 'tri'
               ? html`<span class="val-picker">глобально
-                  <select data-gd=${m.name} aria-label=${`${m.title}: глобальное значение`} ?disabled=${!edit} @change=${e => setDefault(m.name, e.target.value)}>
+                  <select data-gd=${m.name} aria-label=${`${m.title}: глобальное значение`} ?disabled=${!edit || !p} @change=${e => setDefault(m.name, e.target.value)}>
                     ${[['no', 'Нет'], ['yes', 'Да'], ['auto', 'Авто (по коду Табеля)']].map(([v, t]) =>
                       html`<option value=${v} ?selected=${String(draftVal) === v}>${t}</option>`)}
                   </select></span>`
               : html`<span class="val-picker">глобально
                   <label class="switch"><input type="checkbox" aria-label=${`${m.title}: глобальное значение`} data-gd=${m.name}
-                    .checked=${!!draftVal} ?disabled=${!edit} @change=${e => setDefault(m.name, e.target.checked)}><span class="sl"></span></label>
+                    .checked=${!!draftVal} ?disabled=${!edit || !p} @change=${e => setDefault(m.name, e.target.checked)}><span class="sl"></span></label>
                   <b>${settingsModValue(m.name, draftVal)}</b></span>`}
           ${changed ? html`<span class="badge warn">в черновике — не опубликовано</span>` : nothing}
           <span class=${`badge ${list.length ? 'info' : 'muted'}`}>переопределений в месяце: ${list.length}</span>
@@ -198,11 +198,11 @@ export function settingsWizard(modName, selectedDay) {
       };
       const draw = () => {
         const n = nameSel.value;
-        const title = (SETTINGS_MODS.find(x => x.name === n) || {}).title || n;
+        const title = nameSel.selectedOptions[0].textContent;
         const scope = scopeSel.value;
         const who = scope === 'all' ? 'все сотрудники'
           : scope.startsWith('g:') ? `группа «${scope.slice(2)}»`
-            : ((emps.find(e => e.id === +scope.slice(2)) || {}).full_name || scope);
+            : (emps.find(e => e.id === +scope.slice(2))?.full_name || scope);
         if (!dateInp.value) { render(html`<span>Укажите дату</span>`, preview); return; }
         const when = whenSel.value === 'day' ? dateInp.value
           : `${dateInp.value.slice(0, 7)}-01`;

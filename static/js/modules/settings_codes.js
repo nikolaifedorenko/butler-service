@@ -66,7 +66,7 @@ function codesCards(codes, d, edit) {
      в модалке «Изменить» — дублирование в списке убрано; окна и значения — на
      вкладке «Окна и значения». Логика и сервер не менялись. */
   const del = code => {
-    const row = d.day_code_policy[code] || {};
+    const row = d.day_code_policy[code];
     const winKeys = Object.keys(d.windows || {}).filter(k => k.split(' ')[0] === code);
     confirmDialog('Удалить код Табеля?',
       `«${code}»${row.title ? ' (' + row.title + ')' : ''} исчезнет из справочника вместе со значениями/окнами: `
@@ -136,7 +136,7 @@ export function settingsCodeModal(code) {
   if (!draft) return;
   const isNew = !code;
   const row = isNew ? null : draft.day_code_policy[code];
-  const docKinds = state.docKinds || [];
+  const docKinds = state.docKinds;
   const flag = (id, label, on) => html`<label style="display:flex;gap:9px;align-items:center;font-size:13.5px;color:var(--muted);margin-bottom:6px">
     <input type="checkbox" id=${id} .checked=${on} style="width:17px;height:17px;accent-color:var(--primary)"> ${label}</label>`;
   openModal({
@@ -221,6 +221,8 @@ export function settingsWindowModal(key) {
   const policy = draft.day_code_policy || {};
   const [curCode, curHours] = String(key || '').split(' ');
   const codes = Object.keys(policy).filter(c => policy[c].carries_hours || c === curCode);
+  // У старого окна код мог исчезнуть из справочника. Не выбираем вместо него соседний.
+  if (curCode && !codes.includes(curCode)) codes.push(curCode);
   const step = Number(draft.step_minutes) || 15;
   openModal({
     title: isNew ? 'Новое значение и окно' : `Значение «${key}»`,
@@ -252,9 +254,17 @@ export function settingsWindowModal(key) {
       const startInp = m.querySelector('#nw-start'), endInp = m.querySelector('#nw-end');
       const preview = m.querySelector('#nw-preview');
       const newKey = () => `${codeSel.value} ${hoursInp.value.trim().replace('.', ',')}`;
+      const minutes = input => {
+        const value = settingsMin(input.value);
+        return value === null ? null : settingsSnap(value, step);
+      };
+      const timeHint = 'Укажите начало и конец окна';
       const draw = () => {
-        const s = settingsSnap(settingsMin(startInp.value) ?? 0, step);
-        const e = settingsSnap(settingsMin(endInp.value) ?? 0, step);
+        const s = minutes(startInp), e = minutes(endInp);
+        if (s === null || e === null) {
+          render(html`<span>${timeHint}</span>`, preview);
+          return;
+        }
         const len = e - s;
         render(html`
           <div class="row"><span class="k">Значение Табеля</span><b>${newKey()}</b></div>
@@ -267,13 +277,13 @@ export function settingsWindowModal(key) {
       m.querySelector('[data-cancel]').onclick = closeModal;
       m.querySelector('[data-save]').onclick = () => {
         const k = newKey();
-        const s = settingsSnap(settingsMin(startInp.value) ?? 0, step);
-        const e = settingsSnap(settingsMin(endInp.value) ?? 0, step);
-        if (!k.trim() || k.split(' ').length !== 2) return toast('Заполните код и часы значения', 'warn');
+        const s = minutes(startInp), e = minutes(endInp);
+        if (s === null || e === null) return toast(timeHint, 'warn');
+        if (!codeSel.value || !hoursInp.value.trim() || k.split(' ').length !== 2) return toast('Заполните код и часы значения', 'warn');
         if (!(e > s)) return toast('Конец окна должен быть позже начала: окно не пересекает полночь', 'warn');
-        if (!draft.day_code_policy[k.split(' ')[0]]) return toast('Такого кода нет в справочнике — сначала добавьте код', 'warn');
-        if (!draft.day_code_policy[k.split(' ')[0]].carries_hours) return toast('Окно положено только коду, который несёт часы', 'warn');
-        if (isNew && draft.windows[k]) return toast(`Значение «${k}» уже есть`, 'warn');
+        if (!policy[codeSel.value]) return toast('Такого кода нет в справочнике — сначала добавьте код', 'warn');
+        if (!policy[codeSel.value].carries_hours) return toast('Окно положено только коду, который несёт часы', 'warn');
+        if (k !== key && draft.windows?.[k]) return toast(`Значение «${k}» уже есть`, 'warn');
         if (!isNew && k !== key) delete draft.windows[key];
         draft.windows = { ...draft.windows, [k]: { start_minute: s, end_minute: e } };
         closeModal();
