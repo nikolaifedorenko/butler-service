@@ -109,8 +109,6 @@ def test_browser_import_cycles_do_not_spread():
         for file, reached in paths.items() if file in reached
     }
     assert groups == {
-        frozenset({"modules/marks.js", "modules/punches_journal.js"}),
-        frozenset({"modules/tabel.js", "modules/timesheet_layers.js"}),
         frozenset({"app.js", "modules/cars.js", "modules/dicts.js", "modules/night.js",
                    "modules/settings.js", "modules/stays.js", "modules/stays_blocks.js",
                    "modules/stays_board.js", "modules/stays_bookings.js", "modules/stays_family.js",

@@ -56,7 +56,7 @@ function layerTemplate() {
       <!-- Q4: отпуск/ДО/Б/ОВ назначаются кодом Табеля — из Табеля, а не из Графика -->
       <button class="btn btn-sm" id="tb-absence" style=${hideUnlessEdit()}
         title="Отпуск, больничный, выходной за свой счёт и оплачиваемый выходной"
-        @click=${() => openRangeModal('tabel')}>Назначить отсутствие</button>
+        @click=${() => openRangeModal('tabel', loadTabel)}>Назначить отсутствие</button>
       <button class="btn btn-sm" id="tb-fill" style=${hideUnlessEdit()} @click=${() => tabelFillModal(state.tabel)}>Заполнить из циклов</button>
       <!-- T3 (Q5): «Сбросить» — убрать ручные коды и вернуть автозаполнение -->
       <button class="btn btn-sm" id="tb-reset" style=${hideUnlessEdit()}
