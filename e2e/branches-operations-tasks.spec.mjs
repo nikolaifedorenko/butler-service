@@ -1,0 +1,156 @@
+import { test, expect } from './fixtures.mjs';
+import { login } from './helpers.mjs';
+
+const day = '2026-12-12';
+const author = { id: 3, name: 'Крылова' };
+const worker = { id: 5, name: 'Андреев' };
+const task = { id: 7, title: 'Открыть зал', status: 'todo', author, assignee: worker,
+  due_at: day + 'T19:00:00+03:00', can_assign: true, can_progress: true, revision: 1,
+  history: [{ id: 1, kind: 'created', actor_name: author.name, at: day + 'T12:00:00+03:00', text: '' }] };
+const list = '**/api/tasks?*';
+const detail = '**/api/tasks/7';
+const people = '**/api/tasks/assignees';
+const button = (page, name) => page.locator('#drawer').getByRole('button', { name, exact: true });
+const open = page => page.evaluate(async () => { (await import('/static/js/modules/tasks_cards.js')).openTaskDetails(7); });
+const form = page => page.evaluate(async () => { (await import('/static/js/modules/tasks_cards.js')).openTaskForm(); });
+const go = (page, view = 'tasks') => page.evaluate(view => window.navigate(view), view);
+const fail = (r, status = 503) => r.fulfill({ status, json: { detail: 'Повторите позже' } });
+const close = page => page.keyboard.press('Escape');
+
+async function setup(page, data = task, user = 'admin') {
+  await page.route(list, r => r.fulfill({ json: { today: day, tasks: [data] } }));
+  await page.route(detail, r => r.fulfill({ json: data }));
+  await page.route(people, r => r.fulfill({ json: [worker] }));
+  await page.route('**/api/tasks', r => fail(r));
+  await login(page, user);
+}
+
+async function held(page, url, action, during, response) {
+  const gate = Promise.withResolvers();
+  await page.route(url, async r => { await gate.promise; await response(r); }, { times: 1 });
+  const [req] = await Promise.all([page.waitForRequest(url), action()]);
+  try { await during(); }
+  finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+test('права на постановку и просмотр проверяются при открытии по номеру', async ({ page }) => {
+  await setup(page);
+  expect(await page.evaluate(async () => {
+    const { requestTask } = await import('/static/js/modules/tasks.js');
+    window.state.perms = window.state.perms.filter(k => k !== 'tasks.view');
+    const assignmentOnly = requestTask(7);
+    window.state.perms = window.state.perms.filter(k => k !== 'tasks.assign');
+    return [assignmentOnly, requestTask(-1), requestTask(7)];
+  })).toEqual([true, false, false]);
+  await form(page);
+  await open(page);
+  await expect(page.locator('#drawer-backdrop')).toBeHidden();
+});
+
+test('после ошибки чтения карточка повторяет запрос, без второго исполнителя переназначение невозможно', async ({ page }) => {
+  await setup(page, { ...task, source: { kind: 'event', event_date: day, guest_id: 81 } });
+  await page.evaluate(() => { window.state.perms = window.state.perms.filter(p => !p.startsWith('stays.')); });
+  await page.route(detail, r => fail(r), { times: 1 });
+  await open(page);
+  await button(page, 'Повторить').click();
+  await expect(page.locator('.task-history')).toContainText('Задача создана');
+  await expect(page.locator('#drawer .task-context')).toContainText('Событие');
+  await expect(page.locator('[data-task-source]')).toHaveCount(0);
+  await button(page, 'Переназначить').click();
+  await expect(page.locator('[data-task-assignee]')).toContainText('Нет других исполнителей');
+  await button(page, 'Отмена').click();
+  await button(page, 'Переназначить').click();
+  await expect(button(page, 'Сохранить исполнителя')).toBeDisabled();
+});
+
+test('форма без исполнителей недоступна, с выбранным исполнителем передаёт источник задачи', async ({ page }) => {
+  await setup(page);
+  await page.route(people, r => r.fulfill({ json: [] }), { times: 1 });
+  await form(page);
+  await expect(page.locator('#task-create-form select')).toContainText('Нет доступных исполнителей');
+  await expect(page.locator('[data-task-create]')).toBeDisabled();
+  await close(page);
+  await page.evaluate(async () => {
+    const { openTaskForm } = await import('/static/js/modules/tasks_cards.js');
+    openTaskForm({ source: { kind: 'guest', guest_id: 18 } });
+  });
+  await expect(page.locator('#task-create-form .task-context')).toContainText('Гость');
+  await page.locator('#task-create-form [name=title]').fill('Встреча');
+  await page.locator('#task-create-form [name=assignee]').selectOption('5');
+  await page.locator('#task-create-form [name=due]').fill('2026-12-12T15:00');
+  await page.route('**/api/tasks', r => r.fulfill({ json: task }), { times: 1 });
+  const [req] = await Promise.all([page.waitForRequest('**/api/tasks'), page.locator('[data-task-create]').click()]);
+  expect(req.postDataJSON().source).toEqual({ kind: 'guest', guest_id: 18 });
+  await expect(page.locator('#toast-host')).toContainText('Задача создана');
+});
+
+test('после переназначения единственной задачи фильтр сбрасывается и фокус возвращается на заголовок', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  const select = page.locator('#view-tasks').getByLabel('Исполнитель');
+  await select.selectOption('5');
+  await page.locator('[data-team-task="7"]').click();
+  await page.route(people, r => r.fulfill({ json: [worker, author] }));
+  await button(page, 'Переназначить').click();
+  await page.locator('[data-task-assignee]').selectOption('3');
+  await page.route(detail, r => r.fulfill({ json: { ...task, assignee: author } }));
+  await page.route(list, r => r.fulfill({ json: { today: day, tasks: [] } }));
+  await button(page, 'Сохранить исполнителя').click();
+  await expect(page.locator('[data-team-task="7"]')).toHaveCount(0);
+  await expect(select).toHaveValue('');
+  await close(page);
+  await expect(page.locator('#tasks-heading')).toBeFocused();
+});
+
+for (const failed of [false, true]) {
+  const status = failed ? 'ошибка' : 'успех';
+  test('после ухода из карточки не возвращается прежняя задача — ' + status, async ({ page }) => {
+    await setup(page);
+    const response = r => failed ? fail(r) : r.fulfill({ json: task });
+    await held(page, detail, () => open(page), () => close(page), response);
+    await expect(page.locator('#drawer-backdrop')).toBeHidden();
+    await open(page);
+    await held(page, detail, () => button(page, 'Выполнить').click(), () => close(page), response);
+    await expect(page.locator('#drawer-backdrop')).toBeHidden();
+  });
+  test('позднее сохранение новой задачи не закрывает другую карточку — ' + status, async ({ page }) => {
+    await setup(page);
+    await form(page);
+    await page.locator('#task-create-form [name=title]').fill('Встреча');
+    await page.locator('#task-create-form [name=assignee]').selectOption('5');
+    await page.locator('#task-create-form [name=due]').fill('2026-12-12T15:00');
+    await held(page, '**/api/tasks', () => page.locator('[data-task-create]').click(), async () => {
+      await close(page);
+      await open(page);
+    }, r => failed ? fail(r) : r.fulfill({ json: task }));
+    await expect(page.locator('#drawer-title')).toContainText(task.title);
+  });
+  test('поздний список исполнителей не открывает закрытую форму — ' + status, async ({ page }) => {
+    await setup(page);
+    const response = r => failed ? fail(r) : r.fulfill({ json: [author] });
+    await held(page, people, () => form(page), () => close(page), response);
+    await open(page);
+    await held(page, people, () => button(page, 'Переназначить').click(), () => close(page), response);
+    await expect(page.locator('#drawer-backdrop')).toBeHidden();
+  });
+}
+
+test('в личном списке изменение статуса отражается в строке', async ({ page }) => {
+  const data = { ...task, can_assign: false };
+  await setup(page, data, 'ivanov');
+  await page.locator('.task-mine-more').click();
+  await page.locator('[data-team-task="7"]').click();
+  const updated = { ...data, status: 'done' };
+  await page.route(detail, r => r.fulfill({ json: updated }));
+  await page.route(list, r => r.fulfill({ json: { today: day, tasks: [updated] } }));
+  await button(page, 'Выполнить').click();
+  await expect(page.locator('[data-team-task="7"]')).toContainText('Выполнена');
+});
+
+test('переход в другой раздел при ошибке смены статуса не возвращает панель задач', async ({ page }) => {
+  await setup(page, { ...task, can_assign: false }, 'ivanov');
+  await held(page, detail, () => page.locator('[data-my-task-progress]').click(), () => go(page, 'me'), r => fail(r));
+  await expect(page.locator('#view-me')).toBeVisible();
+});
