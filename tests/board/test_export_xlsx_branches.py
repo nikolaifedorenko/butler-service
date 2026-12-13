@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from openpyxl import load_workbook
 from sqlalchemy import update
 
-from app.modules.board.application import export as be
+from app.modules.board.adapters import export as be
 from app.modules.stays.application.catalog import Reservation
 from tests.stays.helpers import API, create_res, make_category, make_guest
 

@@ -17,6 +17,7 @@ from app.core.db import get_db
 from app.core.permissions import require_perm
 
 from ..application import export_screen
+from . import readers
 
 router = APIRouter(prefix="/api/stays", tags=["stays"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -26,5 +27,5 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 def export(first: dt.date, last: dt.date, kind: Literal["full", "anon"] = "anon",
            principal: Principal = Depends(require_perm("stays.occupancy", "stays.view", "stays.export")),
            db: Session = Depends(get_db)):
-    content, filename = export_screen.export(db, principal, first, last, kind)
+    content, filename = export_screen.export(db, readers.export(db), principal, first, last, kind)
     return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})

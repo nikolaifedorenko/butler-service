@@ -19,7 +19,6 @@ from app.core.permissions import require_perm
 from app.core.time import local_date
 from app.modules.stays.application import guest_events
 from app.modules.stays.application import mine as mine_app
-from app.modules.stays.application.duty import timesheet_duty
 from app.modules.stays.application.visibility import required_level
 
 from ..application import board_screen, mine_screen, views
@@ -50,7 +49,7 @@ def set_day_reader(factory: Callable[[Session], DayReader]) -> None:
 @router.get("/board/butlers", response_model=ButlersBoardOut)
 def board_butlers(first: dt.date, last: dt.date, principal: Principal = Depends(require_perm("stays.view")),
                   db: Session = Depends(get_db)):
-    return board_screen.butlers_board(db, first, last, timesheet_duty(db))
+    return board_screen.butlers_board(readers.butlers(db), first, last)
 
 
 @router.get("/day", response_model=DayBoardOut)
@@ -68,7 +67,7 @@ def day_board(date: dt.date | None = None, dims: dict = Depends(fund_filters), e
 def occupancy(first: dt.date, last: dt.date, dims: dict = Depends(fund_filters), escorted: bool = False,
               principal: Principal = Depends(require_perm("stays.view", "stays.occupancy")),
               db: Session = Depends(get_db)):
-    return board_screen.occupancy(db, first, last, views.BoardFilters(**dims, escorted_only=escorted))
+    return board_screen.occupancy(readers.views(db), first, last, views.BoardFilters(**dims, escorted_only=escorted))
 
 
 @router.get("/mine/today", response_model=MineTodayOut)

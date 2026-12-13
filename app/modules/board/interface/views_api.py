@@ -16,7 +16,6 @@ from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut, ValidationErrorOut
-from app.modules.stays.application.duty import timesheet_duty
 from app.modules.stays.application.view_filters import fund_filter_dims
 
 from ..application import chessboard_export, view_screen, views
@@ -44,7 +43,7 @@ def board_filters(dims: dict = Depends(fund_filters), escorted: bool = False, sp
 @router.get("/board/units", response_model=UnitsBoardOut, response_model_exclude_unset=True)
 def board_units(first: dt.date, last: dt.date, filters: views.BoardFilters = Depends(board_filters),
                 principal: Principal = Depends(SEE), db: Session = Depends(get_db)):
-    return view_screen.units_board(db, principal, first, last, filters)
+    return view_screen.units_board(readers.views(db), principal, first, last, filters)
 
 
 _EXPORT_TYPES = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pdf": "application/pdf"}
@@ -65,7 +64,7 @@ _EXPORT_TYPES = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsh
 def export_board(first: dt.date, last: dt.date, format: Literal["xlsx", "pdf"] = "xlsx", for_print: bool = False,
                  filters: views.BoardFilters = Depends(board_filters),
                  principal: Principal = Depends(SEE), db: Session = Depends(get_db)):
-    content = chessboard_export.export_view(db, principal, first, last, filters, format, for_print=for_print)
+    content = chessboard_export.export_view(db, readers.views(db), principal, first, last, filters, format, for_print=for_print)
     filename = f"shakhmatka_{first:%Y-%m}.{format}"
     return Response(content, media_type=_EXPORT_TYPES[format], headers={
         "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store",
@@ -76,13 +75,13 @@ def export_board(first: dt.date, last: dt.date, format: Literal["xlsx", "pdf"] =
 @router.get("/reservations/{rid}/card", response_model=ReservationCardOut)
 def reservation_card(rid: int, principal: Principal = Depends(require_perm("stays.view")),
                      db: Session = Depends(get_db)):
-    return view_screen.reservation_card(db, principal, rid, timesheet_duty(db))
+    return view_screen.reservation_card(readers.views(db), principal, rid)
 
 
 @router.get("/reservations/{rid}/history", response_model=list[ReservationHistoryOut])
 def reservation_history(rid: int, principal: Principal = Depends(require_perm("stays.view")),
                         db: Session = Depends(get_db)):
-    return view_screen.reservation_history(db, principal, rid)
+    return view_screen.reservation_history(readers.views(db), principal, rid)
 
 
 @router.get("/guests/{gid}/card", response_model=GuestFullCardOut)

@@ -18,10 +18,9 @@ def admin(db) -> Principal:
 
 
 def test_reservation_card_unknown_is_not_found(db, admin):
-    from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
 
     with pytest.raises(NotFound):
-        view_screen.reservation_card(db, admin, 10**9, TimesheetDuty(db))
+        view_screen.reservation_card(readers.views(db), admin, 10**9)
 
 
 def test_guest_card_unknown_is_not_found(db, admin):

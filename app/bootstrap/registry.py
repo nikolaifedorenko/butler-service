@@ -37,8 +37,11 @@ def wire() -> None:
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
     from app.modules.board.adapters.bookings import SqlBookingReader
+    from app.modules.board.adapters.butlers import SqlButlerReader
     from app.modules.board.adapters.day import SqlDayReader
+    from app.modules.board.adapters.export import SqlExportReader
     from app.modules.board.adapters.guests import SqlGuestReader
+    from app.modules.board.adapters.views import SqlViewReader
     from app.modules.board.interface import readers
     from app.modules.board.interface.boards_api import set_day_reader
     from app.modules.docs.application.catalog import statement_kind_exists
@@ -51,6 +54,9 @@ def wire() -> None:
     from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     set_journal_reader(SqlJournalReader)
+    readers.export = lambda db: SqlExportReader(db, SqlViewReader(db, timesheet_duty(db)))
+    readers.views = lambda db: SqlViewReader(db, timesheet_duty(db))
+    readers.butlers = lambda db: SqlButlerReader(db, timesheet_duty(db))
     readers.bookings = SqlBookingReader
     readers.guests = lambda db: SqlGuestReader(db, timesheet_duty(db))
     set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))

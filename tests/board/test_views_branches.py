@@ -12,6 +12,7 @@ import pytest
 
 from app.modules.board.application import views
 from app.modules.board.application.views import BoardRow, ViewError
+from app.modules.board.interface import readers
 from app.modules.fund.application.catalog import UnitFlag
 from app.modules.fund.application.fund_versions import CategoryInfo, UnitInfo
 from app.modules.stays.application.view_filters import BoardFilters
@@ -43,12 +44,12 @@ def test_export_criteria_lists_all_filters(db):
     try:
         fund = SimpleNamespace(snapshots=lambda: [])
         f = BoardFilters(flag_ids=(flag.id,), escorted_only=True, special=True, q="  Иван  ")
-        criteria = views._export_criteria(db, fund, f, {})
+        criteria = views._export_criteria(readers.views(db), fund, f, {})
         assert "Флаги:" in criteria and "Тест" in criteria
         assert "С сопровождением" in criteria
         assert "Особый гость" in criteria
         assert "Поиск: Иван" in criteria
-        only_floor = views._export_criteria(db, fund, BoardFilters(floor="2"), {})
+        only_floor = views._export_criteria(readers.views(db), fund, BoardFilters(floor="2"), {})
         assert only_floor == "Этаж: 2"
     finally:
         db.delete(flag)
@@ -57,7 +58,7 @@ def test_export_criteria_lists_all_filters(db):
 
 def test_reservation_card_missing(db):
     with pytest.raises(LookupError, match="Бронь не найден"):
-        views.reservation_card(db, BAD_ID, "names")
+        views.reservation_card(readers.views(db), BAD_ID, "names")
 
 
 def test_nodes_skips_unknown_group():
@@ -72,8 +73,8 @@ def test_nodes_without_ungrouped_units():
 
 
 def test_occupancy_grid_empty_fund(db, monkeypatch):
-    monkeypatch.setattr(views, "fund_for", lambda *a, **k: SimpleNamespace(parts=[]))
-    out = views.occupancy_grid(db, DAY, DAY + dt.timedelta(days=2), BoardFilters())
+    monkeypatch.setattr("app.modules.board.adapters.views.fund_for", lambda *a, **k: SimpleNamespace(parts=[]))
+    out = views.occupancy_grid(readers.views(db), DAY, DAY + dt.timedelta(days=2), BoardFilters())
     assert out["nodes"] == []
     assert len(out["days"]) == 3
     assert out["total"]["path"] == [views.TOTAL]
