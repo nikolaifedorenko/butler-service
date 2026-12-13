@@ -428,7 +428,6 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "board": "export views",
         "cars": "cars",
         "docs": "catalog doc_templates statements",
         "employees": "directory lifecycle",
@@ -453,10 +452,7 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "board": (
-            "board_screen booking_screen chessboard_export export export_screen "
-            "view_screen views"
-        ),
+        "board": "booking_screen chessboard_export export_screen",
         "cars": "cars",
         "docs": "doc_templates statements",
         "employees": "directory lifecycle",
@@ -561,6 +557,7 @@ def test_day_board_reads_via_port():
     ("board", "view_screen"),
     ("board", "bookings"),
     ("board", "views"),
+    ("board", "export"),
 ])
 def test_read_scenarios_use_ports(module, scenario):
     """Включая косвенное получение моделей через публичные каталоги."""
