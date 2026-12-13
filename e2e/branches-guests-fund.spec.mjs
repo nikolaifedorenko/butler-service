@@ -1,0 +1,210 @@
+import { expect, test } from './fixtures.mjs';
+import { click, fail, prepare, toast } from './visits.mjs';
+
+const base = '**/api/stays/fund';
+const tab = (page, name) => click(page, '[data-fund-tab=' + name + ']');
+const close = page => click(page, '#modal [data-close]');
+const empty = { categories: [], groups: [], flags: [], units: [], kinds: [] };
+const past = { id: 11, status: 'published', valid_from: '2000-01-01', rev: 1 };
+const active = { ...past, id: 12, valid_from: '2020-12-01' };
+const draft = { ...active, id: 13, status: 'draft', valid_from: '2097-01-01' };
+const group = { id: 2, path: [2], title: 'Лес', parent_id: null, sort_order: 1 };
+const category = { id: 31, title: 'Стандарт', code: 'СТ', kind_id: 1, weight: 1, sort_order: 1 };
+const snapshot = {
+  groups: [group, { ...group, id: 3, title: 'Озеро', path: [3], sort_order: 2 }],
+  categories: [category], kinds: [{ id: 1, title: 'Домик', archived: true, sort_order: 1 }],
+  flags: [{ id: 71, title: 'Сад', archived: true, color: '#ffffff', sort_order: 1 }],
+  units: [21, 22].map(id => ({ id, label: 'Дом ' + id, floor: '', category_id: 31, group_id: null, path: [], flags: id === 21 ? [71] : [] })),
+};
+
+async function setup(page, snap = snapshot, diff = empty, versions = [past, active, draft]) {
+  await prepare(page);
+  await page.route(base, r => r.fulfill({ json: { in_production: false } }));
+  await page.route(base + '/versions', r => r.fulfill({ json: versions }));
+  await page.route(base + '/draft/diff', r => r.fulfill({ json: diff }));
+  await page.route(base + '/snapshot?*', r => {
+    const id = Number(new URL(r.request().url()).searchParams.get('version_id'));
+    const version = versions.find(v => v.id === id) || active;
+    return r.fulfill({ json: { ...(version === past ? empty : snap), version } });
+  });
+  await page.goto('/#/settings/stays_fund');
+  await expect(page.locator('#fund-view')).toHaveValue(versions.includes(draft) ? 'draft' : 'current');
+}
+
+test('пустые справочники и черновик объясняют, с чего начать настройку фонда', async ({ page }) => {
+  await setup(page, empty);
+  const body = page.locator('#fund-tab-body');
+  await tab(page, 'flags');
+  await expect(body).toContainText('Флагов нет');
+  await tab(page, 'kinds');
+  await expect(body).toContainText('Видов пока нет');
+  await tab(page, 'cats');
+  await expect(body).toContainText('Категорий пока нет');
+  await click(page, '#fund-cat-add');
+  await expect(page.locator('#modal')).toContainText('Сначала заведите вид');
+  await close(page);
+  await click(page, '#fund-flags-dict');
+  await expect(page.locator('#modal')).toContainText('Флагов пока нет');
+});
+
+test('архивная версия сбрасывает выбранный узел, выгружается с датой начала и доступна для чтения', async ({ page }) => {
+  await setup(page);
+  await click(page, '[data-fund-node="2"]');
+  await expect(page.locator('#fund-node-edit')).toBeVisible();
+  await expect(page.locator('[data-fund-ver="11"] .badge')).toHaveClass(/muted/);
+  await click(page, '[data-fund-open="11"]');
+  await expect(page.locator('#fund-tab-body td.empty')).toHaveAttribute('colspan', '6');
+  await expect(page.locator('[data-fund-node=""]')).toHaveClass(/active/);
+  const url = base + '/export?date=' + past.valid_from;
+  await page.route(url, r => r.fulfill({ body: 'file' }));
+  const [download] = await Promise.all([page.waitForEvent('download'), click(page, '#fund-export')]);
+  expect(download.suggestedFilename()).toBe('fund-' + past.valid_from + '.xlsx');
+  await click(page, '#fund-draft-open');
+  await expect(page.locator('[data-fund-unit]')).toHaveCount(2);
+});
+
+test('архивные флаг и вид доступны в прежних назначениях, но скрыты для новых', async ({ page }) => {
+  await setup(page);
+  await click(page, '[data-fund-pick="21"]');
+  await expect(page.locator('#fund-merge')).toContainText('(1)');
+  await click(page, '[data-fund-pick="21"]');
+  await expect(page.locator('#fund-merge')).toContainText('(0)');
+  await click(page, '[data-fund-edit="21"]');
+  await expect(page.locator('[data-fu-flag="71"]')).toBeChecked();
+  await expect(page.locator('#fu-group')).toHaveValue('');
+  await close(page);
+  await click(page, '#fund-unit-add');
+  await expect(page.locator('[data-fu-flag]')).toHaveCount(0);
+  await close(page);
+  await tab(page, 'cats');
+  await click(page, '[data-fund-cat-edit="31"]');
+  await expect(page.locator('#fc-kind option:checked')).toHaveText('Домик (архив)');
+  await close(page);
+  await click(page, '#fund-cat-add');
+  await expect(page.locator('#fc-kind')).not.toContainText('Домик');
+});
+
+test('в пустом узле нет объектов для назначения флагов', async ({ page }) => {
+  await setup(page, { ...snapshot, flags: [{ ...snapshot.flags[0], archived: false }] });
+  await click(page, '[data-fund-node="3"]');
+  await expect(page.locator('#fund-node-edit')).toBeVisible();
+  await tab(page, 'flags');
+  await expect(page.locator('#fund-tab-body')).toContainText('Объектов в узле нет');
+});
+
+test('импорт объясняет запрет второго черновика', async ({ page }) => {
+  await setup(page);
+  await click(page, '#fund-upload');
+  await expect(page.locator('#fu-draft')).toContainText('черновик один');
+  await expect(page.locator('#fu-go')).toBeDisabled();
+});
+
+test('импорт показывает ошибки целого файла и текстового ответа прокси, затем число выводимых объектов', async ({ page }) => {
+  const versions = [past, active];
+  await setup(page, snapshot, empty, versions);
+  await click(page, '#fund-upload');
+  await click(page, '#fu-go');
+  await toast(page, 'Выберите файл');
+  await page.locator('#fu-file').setInputFiles({ name: 'rooms.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('test') });
+  const url = base + '/import';
+  await page.route(url, r => {
+    versions.push(draft);
+    return r.fulfill({ json: { valid_from: draft.valid_from, diff: empty, retired: [21] } });
+  });
+  await page.route(url, r => r.fulfill({ status: 422, json: { errors: [{ message: 'Неверный формат' }] } }), { times: 1 });
+  await page.route(url, r => r.fulfill({ status: 502, body: 'Bad gateway' }), { times: 1 });
+  for (const msg of ['Ошибка 502', 'файл: Неверный формат', 'будут выведены: 1']) {
+    await click(page, '#fu-go');
+    await expect(page.locator(msg.includes('выведены') ? '#toast-host' : '#fu-out')).toContainText(msg);
+  }
+  await expect(page.locator('#fund-view')).toHaveValue('draft');
+});
+
+test('объекты без узла с общей категорией объединяются без предупреждения', async ({ page }) => {
+  await setup(page);
+  await click(page, '[data-fund-pick="21"]');
+  await expect(page.locator('#fund-merge')).toContainText('(1)');
+  await click(page, '[data-fund-pick="22"]');
+  await click(page, '#fund-merge');
+  await expect(page.locator('#fm-group')).toHaveValue('');
+  await expect(page.locator('#modal .dict-banner')).toHaveCount(0);
+  await close(page);
+  await click(page, '[data-fund-split="21"]');
+  await expect(page.locator('#modal')).toContainText('Разделить');
+});
+
+test('при смене версии показаны выведенные узел и категория, для прежних ссылок виден номер', async ({ page }) => {
+  const retired = (id, before) => ({ id, kind: 'retired', before, after: {} });
+  const diff = {
+    categories: [retired(32, { ...category, id: 32, code: 'МН' })],
+    groups: [retired(4, { title: 'Река' }), { kind: 'changed', id: 2, before: { parent_id: 4 }, after: { parent_id: null } }],
+    units: [retired(23, { label: 'Дом 23', category_id: 32, group_id: 4, floor: '' }),
+      { kind: 'changed', id: 21, before: { category_id: 32, label: 'Дом 21' }, after: { category_id: 31, label: 'Дом 21' } }],
+    flags: [],
+  };
+  await setup(page, snapshot, diff);
+  await click(page, '#fund-draft-bar summary');
+  const bar = page.locator('#fund-draft-bar');
+  await expect(bar).toContainText('Категория МН — выведена');
+  await expect(bar).toContainText('Узел Река — выведен');
+  await expect(bar).toContainText('родитель: #4 → без узла');
+  await expect(bar).toContainText('категория: #32 → СТ');
+  await expect(page.locator('[data-fund-unit="23"]')).toContainText('Дом 23');
+  await expect(page.locator('[data-fund-unit="23"] td').nth(2)).toHaveText('—');
+});
+
+test('публикация последней версии без переводов не предлагает применять изменения к поздним датам', async ({ page }) => {
+  const versions = [past, active, draft];
+  await setup(page, snapshot, empty, versions);
+  const warning = { reservation_id: 123, text: 'Бронь 123' };
+  const result = { version: { ...draft, status: 'published' }, fund_diff: empty, transfers: [],
+    affected: { unassigned: [warning], category_missing: [warning] }, propagated: [], kept: [], skipped: [] };
+  const url = base + '/draft/publish';
+  await page.route(url + '?preview=1', r => r.fulfill({ json: { preview: true, result, diff: {} } }));
+  await page.route(url, r => {
+    versions.pop();
+    versions.push(result.version);
+    return r.fulfill({ json: { preview: false, result, diff: {} } });
+  });
+  await click(page, '#fund-publish');
+  await expect(page.locator('[data-fp-transfer="123"]')).toHaveCount(1);
+  await expect(page.locator('#fp-propagate')).toHaveCount(0);
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '#fp-publish')]);
+  expect(req.postDataJSON()).toMatchObject({ propagate: true, transfers: [] });
+  await toast(page, 'Фонд опубликован с');
+  await expect(page.locator('#fund-view')).toHaveValue('current');
+  await expect(page.locator('#toast-host')).not.toContainText('переведено броней');
+});
+
+test('перетаскивание узла на себя и в своё место не пишет изменения, перенос в конец меняет порядок', async ({ page }) => {
+  await setup(page);
+  const record = [];
+  await page.route(base + '/draft/groups/*', r => {
+    record.push(r.request().postDataJSON());
+    return r.fulfill({ json: { rev: draft.rev + record.length } });
+  });
+  const node = page.locator('[data-fund-node="2"]');
+  for (const target of [node, page.locator('[data-fund-before="2"]'), page.locator('[data-fund-before=""]')]) {
+    const reload = page.waitForResponse(base + '/versions');
+    await node.dragTo(target);
+    await reload;
+    await expect(page.locator('#loading')).toBeHidden();
+  }
+  expect(record.map(x => [x.title, x.parent_id, x.sort_order])).toEqual([['Лес', null, 20], ['Озеро', null, 10]]);
+});
+
+test('устаревшая ревизия при переносе узла обновляет фонд один раз', async ({ page }) => {
+  const versions = [past, active, draft];
+  await setup(page, snapshot, empty, versions);
+  const requests = [];
+  await page.route(base + '/versions', r => { requests.push('reload'); return r.fulfill({ json: versions }); });
+  await page.route(base + '/draft/groups/2', r => {
+    requests.push('write');
+    versions.pop();
+    return fail(r, { code: 'stale_fund_draft', message: 'Уже опубликовано' }, 409);
+  });
+  await page.locator('[data-fund-node="2"]').dragTo(page.locator('[data-fund-node="3"]'));
+  await toast(page, 'Уже опубликовано');
+  await expect(page.locator('#fund-view')).toHaveValue('current');
+  expect(requests).toEqual(['write', 'reload']);
+});
