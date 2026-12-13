@@ -3,7 +3,8 @@
    Модуль на lit-html (ADR-0013, раздел 7). */
 'use strict';
 
-import { can, registerModule } from '../app.js';
+import { can } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   api, authContextIsCurrent, authContextSnapshot, confirmDialog, cssColor, dateRu, hours, state, textOn, toast,
 } from '../core.js';

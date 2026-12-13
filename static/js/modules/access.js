@@ -4,7 +4,8 @@
    ПРАВА ДОСТУПА — роли (базовые группы), группы доступа, индивидуальные права
    Модуль на lit-html (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
-import { can, loadPerms, registerModule } from '../app.js';
+import { can, loadPerms } from '../app.js';
+import { registerModule } from '../registry.js';
 import {
   $, $$, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, loadGeneration, openModal, roleTitle,
   state, toast,

@@ -6,7 +6,8 @@
    (c) карточки открытых сессий, (d) кто ещё должен прийти (ближайший подинтервал)
    Модуль на lit-html: вся разметка — шаблоны, вставки экранируются сами (ADR-0013, раздел 7).
    ══════════════════════════════════════════════════════════════════ */
-import { poll, registerModule } from '../app.js';
+import { poll } from '../app.js';
+import { registerModule } from '../registry.js';
 import { $, api, authContextIsCurrent, authContextSnapshot, durationRu, loadGeneration, state } from '../core.js';
 import { html, mount, render } from '../ui/html.js';
 import { loadPunchJournal } from './punches_journal.js';
