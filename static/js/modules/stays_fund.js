@@ -67,12 +67,10 @@ function fundWrite(draft, method, url, body = {}) {
 }
 function staleDraft(error) { return error.payload?.code === 'stale_fund_draft'; }
 function fundFail(e) {
-  if (e.handled) return;
   toast(e.message, 'err');
-  if (staleDraft(e)) {
-    e.handled = true;
-    if (fundUI.host?.isConnected) renderStaysFund(fundUI.host);
-  }
+  if (!staleDraft(e)) return false;
+  if (fundUI.host?.isConnected) renderStaysFund(fundUI.host);
+  return true;
 }
 
 /* форма-модалка экрана: save(m) пишет; после записи — закрыть и onSaved */
@@ -166,7 +164,7 @@ function fundDropEvents(editable, act, rerender) {
       fundUI.drag = null;
       if (id == null) return;
       try { await act(id); await rerender(); toast('Дерево изменено'); }
-      catch (err) { fundFail(err); if (!err.handled) rerender(); }
+      catch (err) { if (!fundFail(err)) rerender(); }
     },
   };
 }

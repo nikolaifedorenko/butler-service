@@ -311,3 +311,60 @@ test('при перетаскивании текста на узел не пре
   await expect(target.drop({ data: { 'text/plain': '3' } })).rejects.toThrow(/did not accept the drop/);
   await expect(target).not.toHaveClass(/drop/);
 });
+
+test('при отказе переноса узла перечитывается дерево и сохраняется текущий черновик', async ({ page }) => {
+  await setup(page);
+  await page.route(base + '/draft/groups/2', r => fail(r, 'Перенос узла недоступен'));
+  const reload = page.waitForResponse(base + '/versions');
+  await page.locator('[data-fund-node="2"]').dragTo(page.locator('[data-fund-node="3"]'));
+  await reload;
+  await toast(page, 'Перенос узла недоступен');
+  await expect(page.locator('#fund-view')).toHaveValue('draft');
+  await expect(page.locator('[data-fund-node="2"]')).toHaveCSS('padding-left', '8px');
+});
+
+test('устаревший ответ не запускает обновление фонда после ухода в другой раздел настроек', async ({ page }) => {
+  await setup(page);
+  const gate = Promise.withResolvers();
+  const url = base + '/draft/groups/2';
+  let reloads = 0;
+  await page.route(base + '/versions', r => { reloads++; return r.fulfill({ json: [past, active] }); });
+  await page.route(url, async r => {
+    await gate.promise;
+    await fail(r, { code: 'stale_fund_draft', message: 'Версия уже опубликована' }, 409);
+  });
+  const source = page.locator('[data-fund-node="2"]');
+  const [req] = await Promise.all([page.waitForRequest(url), source.dragTo(page.locator('[data-fund-node="3"]'))]);
+  try {
+    await page.locator('[data-st=overview]').press('Enter');
+    await expect(page.locator('#fund-view')).toHaveCount(0);
+  } finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await toast(page, 'Версия уже опубликована');
+  await expect(page.locator('[data-st=overview]')).toHaveAttribute('aria-current', 'page');
+  expect(reloads).toBe(0);
+});
+
+test('при снятии отметки объединение проверяет актуальный выбор до обновления кнопки', async ({ page }) => {
+  await setup(page);
+  const merge = page.locator('#fund-merge');
+  await click(page, '[data-fund-pick="21"]');
+  await expect(merge).toContainText('(1)');
+  await click(page, '[data-fund-pick="22"]');
+  await expect(merge).toBeEnabled();
+  const gate = Promise.withResolvers();
+  const url = base + '/versions';
+  await page.route(url, async r => {
+    await gate.promise;
+    await r.fulfill({ json: [past, active, draft] });
+  });
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '[data-fund-pick="22"]')]);
+  try {
+    await merge.press('Enter');
+    await toast(page, 'Отметьте хотя бы два объекта');
+    await expect(page.locator('#fm-group')).toHaveCount(0);
+  } finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await expect(merge).toBeDisabled();
+  await expect(merge).toContainText('(1)');
+});
