@@ -17,17 +17,19 @@ import { openEmployeeCard } from './employees.js';
 
 export async function loadSchedule() {
   draw();                        // каркас с «Загрузка…», пока идут запросы
+  const fresh = loadGeneration('schedule');
   if (!state.shiftTypes.length) {
     // легенде сетки нужен словарь смен (без employees.view справочник не грузится — app.js)
-    try { state.shiftTypes = await api('/api/shift-types', { silent: true }); } catch { state.shiftTypes = []; }
+    const types = await api('/api/shift-types', { silent: true }).catch(() => []);
+    if (!fresh()) return;
+    state.shiftTypes = types;
   }
-  const fresh = loadGeneration('schedule');
   const data = await api(`/api/schedule?year=${state.year}&month=${state.month}`);
   if (!fresh()) return;          // пока ждали ответ, перелистнули месяц
+  if (data.rows?.some(row => !row.cells)) throw new Error('В графике отсутствуют ячейки сотрудника');
   state.grid = data;
-  state.scrollToToday = true;    // после загрузки месяца докрутить сетку к сегодняшнему числу
   draw();
-  if (state.scrollToToday) { state.scrollToToday = false; scrollGridToToday(); }
+  scrollGridToToday();
 }
 
 function draw() {
@@ -103,7 +105,7 @@ function groupOrder(name) {
   const i = GROUP_ORDER_UI.indexOf(n);
   if (i >= 0) return i;
   if (!name) return 999;
-  return 100 + name.localeCompare(name, 'ru');
+  return 100;
 }
 
 function filteredRows() {
@@ -114,21 +116,25 @@ function filteredRows() {
   });
 }
 
+/* Экран и печать используют одни блоки, включая старые записи с группой у сотрудника. */
+function groupedRows(rows) {
+  const groups = Object.create(null);
+  for (const r of rows) {
+    const blocks = r.blocks?.length ? r.blocks : r.employee.schedule_group
+      ? [{ group: r.employee.schedule_group, start: '0000-01-01', end: null }] : [null];
+    for (const b of blocks) (groups[b?.group || ''] ||= []).push({ r, b });
+  }
+  const keys = Object.keys(groups).sort((a, b) =>
+    groupOrder(a) - groupOrder(b) || a.localeCompare(b, 'ru'));
+  return { groups, keys };
+}
+
 function gridTemplate() {
   const g = state.grid;
   if (!g) return html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`;
   const rows = filteredRows();
   if (!rows.length) return html`<div class="empty">Сотрудники не найдены</div>`;
-  /* блоки: Смена 1, Смена 2, Пятидневка, Другие смены; сотрудник виден в каждом своём блоке */
-  const blocksOf = r => (r.blocks && r.blocks.length)
-    ? r.blocks
-    : (r.employee.schedule_group
-      ? [{ group: r.employee.schedule_group, start: '0000-01-01', end: null }] : []);
-  const groups = {};
-  rows.forEach(r => blocksOf(r).forEach(b => { (groups[b.group] ||= []).push({ r, b }); }));
-  rows.forEach(r => { if (!blocksOf(r).length) (groups[''] ||= []).push({ r, b: null }); });
-  const keys = Object.keys(groups).sort((a, b) =>
-    groupOrder(a) - groupOrder(b) || a.localeCompare(b, 'ru'));
+  const { groups, keys } = groupedRows(rows);
   return html`<table class="sched"><thead><tr><th class="corner">ФИО</th>${g.days.map(d => html`<th
         class="${d.is_weekend ? 'weekend' : ''} ${d.is_today ? 'today' : ''}${d.double_scope ? ' double-day' : ''}"
         title=${`${dateRu(d.date)}${d.double_scope ? ' · день двойной оплаты (' + (d.double_title || '') + '): переработки идут кодами ДЯ2/ДН2' : ''}`}>
@@ -152,7 +158,7 @@ function legendTemplate() {
   if (!state.grid) return nothing;
   const rows = filteredRows();
   const usedTypes = new Map();
-  rows.forEach(r => Object.values(r.cells || {}).forEach(c => {
+  rows.forEach(r => Object.values(r.cells).forEach(c => {
     if (c.employed === false) return;
     const off = cellWholeOff(c);
     if (off) {
@@ -318,19 +324,13 @@ function printGrid() {
   const g = state.grid;
   if (!g) return;
   const rows = filteredRows();
-  /* блоки — как на экране; сотрудник без блока попадает в «Без группы» (не теряется) */
-  const groups = {};
-  rows.forEach(r => (r.blocks || []).forEach(b => { (groups[b.group] ||= []).push({ r, b }); }));
-  rows.forEach(r => { if (!(r.blocks || []).length) (groups[''] ||= []).push({ r, b: null }); });
-  const keys = Object.keys(groups).sort((a, b) =>
-    groupOrder(a) - groupOrder(b) || a.localeCompare(b, 'ru'));
+  const { groups, keys } = groupedRows(rows);
   const pages = Math.max(1, Math.ceil(g.days.length / P_CHUNK));
   const perPage = Math.ceil(g.days.length / pages);
   const zoom = Math.min(1, P_PAGE_PX / (P_NAME_W + perPage * P_DAY_W));
   let pagesHtml = '';
-  for (let pi = 0; pi < pages; pi++) {
-    const chunk = g.days.slice(pi * perPage, (pi + 1) * perPage);
-    if (!chunk.length) continue;
+  for (let first = 0; first < g.days.length; first += perPage) {
+    const chunk = g.days.slice(first, first + perPage);
     const head = `<tr><th class="p-name">Сотрудник</th>${chunk.map(d =>
       `<th class="p-day${d.is_weekend ? ' we' : ''}${d.is_today ? ' today' : ''}">${String(d.day).padStart(2, '0')}<br><span class="dow">${esc(d.weekday)}</span>${d.double_scope ? '<span class="dbl">×2</span>' : ''}</th>`).join('')}</tr>`;
     const body = keys.map(key => {
@@ -358,7 +358,7 @@ function printGrid() {
       }).join('');
       return `<tr class="p-group"><td colspan="${chunk.length + 1}">${esc(key || 'Без группы')}</td></tr>${trs}`;
     }).join('');
-    pagesHtml += `<div class="p-page${pi ? ' pb' : ''}">
+    pagesHtml += `<div class="p-page${first ? ' pb' : ''}">
       <h1>График сменности, ${MONTHS[g.month - 1]} ${g.year} г. · дни ${chunk[0].day}–${chunk[chunk.length - 1].day}</h1>
       <p class="note">Ячейка — смена: отрезки времени по строкам. Плашка «Выходной за часы» —
         отсутствие на всю смену; ✂ — согласованное отсутствие (логический разрез, на часы не влияет);
@@ -444,7 +444,7 @@ export function openRangeModal(mode = 'tabel') {
              <button class="btn btn-primary" data-ok>Назначить</button>`,
     onMount(m) {
       const hint = $('#rg-mode-hint', m);
-      if (hint) hint.textContent = fromSchedule
+      hint.textContent = fromSchedule
         ? 'Единая сущность «отпросился (выходной за часы)»: на весь день — из Графика, интервалом — в ячейке дня.'
         : 'Отсутствие оформляется кодом первичного документа: словарь смен не участвует.';
       const codeSel = m.querySelector('#rg-code');
@@ -463,7 +463,7 @@ export function openRangeModal(mode = 'tabel') {
         const ids = $$('#rg-emps input:checked', m).map(i => +i.value);
         if (!ids.length) return toast('Отметьте сотрудников', 'warn');
         const kindId = fromSchedule ? (kinds[0] ? kinds[0].id : 0) : 0;
-        const code = fromSchedule ? '' : ($('#rg-code', m) ? $('#rg-code', m).value : '');
+        const code = fromSchedule ? '' : codeSel.value;
         if (fromSchedule && !kindId) return toast('Нет вида «за счёт часов» в словаре', 'warn');
         if (!fromSchedule && !code) return toast('Выберите код отсутствия', 'warn');
         const from = $('#rg-from', m).value, to = $('#rg-to', m).value;
@@ -626,7 +626,7 @@ function openCellModal(empId, dateISO) {
       const manualBox = m.querySelector('#cell-sh-manual');
       const pick = chip => {
         shChips.forEach(b => b.classList.toggle('sel', b === chip));
-        if (manualBox) manualBox.style.display = chip && chip.dataset.sh === 'manual' ? '' : 'none';
+        manualBox.style.display = chip.dataset.sh === 'manual' ? '' : 'none';
       };
       shChips.forEach(b => b.onclick = () => pick(b));
       const manualNow = shifts.find(x => x.source === 'manual');
@@ -650,7 +650,6 @@ function openCellModal(empId, dateISO) {
         const sel = m.querySelector('#cell-sh-chips .tc-chip.sel');
         if (!sel) return toast('Выберите смену из словаря или «⚙ Вручную»', 'warn');
         const dict = workShifts.find(s => String(s.id) === sel.dataset.sh);
-        if (sel.dataset.sh !== 'manual' && !dict) return toast('Смена не найдена в словаре', 'err');
         const one = sel.dataset.sh === 'manual'
           ? { start: $('#cell-sh-from', m).value, end: $('#cell-sh-until', m).value,
               end_next_day: $('#cell-sh-next', m).checked }
@@ -684,7 +683,7 @@ function openCellModal(empId, dateISO) {
             /* вид «за счёт часов» в словаре один (Q4) — выбор убран */
             kind_id: absenceKind ? absenceKind.id : null,
             note: $('#cell-abs-note', m).value.trim(),
-            doc_type: $('#cell-abs-doc', m) ? $('#cell-abs-doc', m).value : '',
+            doc_type: docSel.value,
           } });
           toast('Согласованное отсутствие добавлено — заявление можно печатать сразу', 'ok');
           await refreshCellModal();
@@ -708,7 +707,6 @@ function openCellModal(empId, dateISO) {
       /* Часы «выходного за часы» — стандартное окно смен сотрудника (сервер выводит). */
       const showTimeoffHours = async () => {
         const hint = $('#cell-abs-hours', m);
-        if (!hint) return;
         try {
           const r = await api(`/api/schedule/timeoff-hours?employee_id=${empId}&date=${dateISO}`,
                               { silent: true });
@@ -737,7 +735,7 @@ function openCellModal(empId, dateISO) {
       const splitHint = () => {
         const box = m.querySelector('#cell-abs-split');
         if (!box) return;
-        const sh = (shifts || [])[0];
+        const sh = shifts[0];
         const f = m.querySelector('#cell-abs-from')?.value;
         const u = m.querySelector('#cell-abs-until')?.value;
         if (!sh || !f || !u) { box.textContent = ''; return; }

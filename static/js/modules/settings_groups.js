@@ -19,6 +19,7 @@ registerModule({ screens: { groups: { render: settingsScreenGroups, icon: 'peopl
 async function settingsScreenGroups(host) {
   const [, health] = await Promise.all([settingsEngine(), settingsHealth().catch(() => null)]);
   const data = settingsUI.data || {};
+  const loaded = !!data.base;
   const d = settingsDraft();
   const edit = can('settings.edit');
   const emps = state.employees || [];
@@ -32,7 +33,7 @@ async function settingsScreenGroups(host) {
   const dropGroup = g => confirmDialog('Исключить группу из реестра?',
     `Группа «${g}» перестанет существовать для расчёта. Перед удалением переведите сотрудников в другую группу.`,
     () => {
-      d.groups = (d.groups || []).filter(x => x !== g);
+      d.groups = d.groups.filter(x => x !== g);
       settingsRenderScreen();
     }, 'Исключить из черновика');
   const addGroup = () => {
@@ -78,29 +79,30 @@ async function settingsScreenGroups(host) {
         <td class="num">${edit ? html`<button class="btn btn-sm btn-ghost" data-gdel=${g} title="Исключить из реестра" @click=${() => dropGroup(g)}>✕</button>` : nothing}</td>
       </tr>`)}</tbody></table></div>
       ${edit ? html`<div class="v4-filters" style="margin-top:10px">
-        <label class="field"><span>Новая группа</span><input type="text" id="g-new" placeholder="например: Смена 3"></label>
-        <button class="btn btn-sm" id="g-add" @click=${addGroup}>Добавить в черновик</button></div>` : nothing}
+        <label class="field"><span>Новая группа</span><input type="text" id="g-new" ?disabled=${!d} placeholder="например: Смена 3"></label>
+        <button class="btn btn-sm" id="g-add" ?disabled=${!d} @click=${addGroup}>Добавить в черновик</button></div>` : nothing}
       <p class="hint">Изменения групп вступают в силу после публикации версии. Сотрудники, чьей группы нет в реестре:
         ${strays.length ? strays.map(g => html`<span class="badge danger">${g} · ${perGroup[g]}</span> `) : 'нет — реестр полный'}</p>`)}
     ${settingsPanelView('Базовый цикл объекта · «Смена 1» и «Смена 2»', html`
       <p class="hint" style="margin:-4px 0 12px">Задаётся один раз и действует на все месяцы вперёд и назад.
         Ручные ячейки Графика — исключения (отпуск, больничный, подмена) и перекрывают базовый цикл.
         Кнопка «Сохранить базовый цикл» применяет изменения этого блока сразу.</p>
+      ${loaded ? nothing : html`<p role="alert">Настройки не загрузились. Обновите страницу перед сохранением.</p>`}
       <div class="grid-2">
-        <label class="field"><span>Цикл смен 1/2</span><select id="b-cycle" ?disabled=${!edit} @change=${syncCycle}>
+        <label class="field"><span>Цикл смен 1/2</span><select id="b-cycle" ?disabled=${!edit || !loaded} @change=${syncCycle}>
           ${['2/2', '3/3', '4/2', '4/3', '1/3'].map(c => html`<option ?selected=${base.cycle === c}>${c}</option>`)}
           <option value="custom" ?selected=${custom}>произвольный…</option>
         </select></label>
         <label class="field"><span>Опорная дата (день, когда Смена 1 рабочая)</span>
-          <input type="date" id="b-anchor" .value=${base.anchor || '2024-01-01'} ?disabled=${!edit}></label>
+          <input type="date" id="b-anchor" .value=${base.anchor || '2024-01-01'} ?disabled=${!edit || !loaded}></label>
         <label class=${`field${custom ? '' : ' hidden'}`} id="b-cycle-wrap"><span>Произвольный цикл (Р/В)</span>
           <input type="text" id="b-cycle-custom" placeholder="РРВВВВРР"
-            .value=${custom ? String(base.cycle).slice(7) : ''} ?disabled=${!edit}></label>
+            .value=${custom ? String(base.cycle).slice(7) : ''} ?disabled=${!edit || !loaded}></label>
       </div>
       <p class="hint" style="margin:-4px 0 10px">Смена 2 работает в противофазе со Сменой 1 — системное
         правило. Значение рабочего дня (код и окно) задаётся в карточке
         сотрудника при приёме и переводе в блок.</p>
-      ${edit ? html`<button class="btn btn-primary btn-sm" id="b-save" style="margin-top:10px" @click=${saveBase}>Сохранить базовый цикл</button>` : nothing}`)}
+      ${edit ? html`<button class="btn btn-primary btn-sm" ?disabled=${!loaded} id="b-save" style="margin-top:10px" @click=${saveBase}>Сохранить базовый цикл</button>` : nothing}`)}
     ${settingsPanelView('Пятидневка и «Другие смены»', html`
       <p class="hint" style="margin:0">Здесь не настраиваются. У «Пятидневки» выходные задаются для
         КАЖДОГО сотрудника индивидуально (Сотрудники → карточка → «Перевод в блок»: например у начальника

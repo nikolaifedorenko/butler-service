@@ -260,7 +260,9 @@ export function toast(message, type = 'ok', warnings = []) {
 const loadGenerations = {};
 export function loadGeneration(key) {
   const gen = (loadGenerations[key] = (loadGenerations[key] || 0) + 1);
-  return () => gen === loadGenerations[key];
+  // Выход и смена профиля очищают кэш даже без следующего запроса того же раздела.
+  const owner = state.user;
+  return () => gen === loadGenerations[key] && owner === state.user;
 }
 
 /* То же, но поколение — у контейнера, в который рисуем: подряд идущие перерисовки ОДНОГО
@@ -427,6 +429,7 @@ export async function multipartApi(path, formData, { timeout = 60000 } = {}) {
 const now0 = new Date();
 export const state = {
   user: null,
+  menu: [],
   perms: [],          // права пользователя (роль + группы + индивидуальные), см. /api/auth/me
   employees: [],
   shiftTypes: [],
@@ -549,7 +552,7 @@ export function removeOverlay(id) {
     if (overlay) overlayTabStops(overlay)[0]?.focus({ preventScroll: true });
   }
 }
-function overlayFocusReturn(preventScroll = false, findTarget = null) {
+function overlayFocusReturn(preventScroll, findTarget) {
   const initial = document.activeElement;
   const restore = () => {
     const target = findTarget ? findTarget() : initial;
@@ -661,7 +664,7 @@ export async function loadMediaLimits() {
 
 /* Короткая подсказка про размеры загрузки: «фото до 12 МБ, видео до 50 МБ». */
 export function mediaHint() {
-  const l = state.mediaLimits || {};
+  const l = state.mediaLimits;
   return `фото до ${l.photo_max_mb || 12} МБ, видео до ${l.video_max_mb || 50} МБ`;
 }
 

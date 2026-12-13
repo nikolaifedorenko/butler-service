@@ -49,7 +49,6 @@ async function loadGrafik() {
    Панели существуют всегда — слой может заполняться в фоне, пока показан другой. */
 function draw(layers) {
   const host = $('#view-grafik');
-  if (!host) return;
   const pane = view => html`<section id=${'view-' + view} class="layer-pane${state.grafikLayer === view ? ' on' : ''}"></section>`;
   render(html`
     <div class="layer-tabs" id="grafik-tabs">${layers.map(l => html`

@@ -4,7 +4,7 @@
 'use strict';
 
 import { registerModule } from '../app.js';
-import { $, api, closeModal, confirmDialog, dateRu, downloadBlob, openModal, toast } from '../core.js';
+import { $, api, closeModal, confirmDialog, dateRu, downloadBlob, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { settingsGo, settingsHeadView, settingsPanelView } from './settings.js';
 
@@ -49,7 +49,7 @@ async function settingsScreenNotify(host) {
   let tpls = [], templateError = '';
   try { tpls = (await api('/api/notify/templates')).templates || []; } catch (e) { templateError = e.message; }
   if (!tpls.some(t => t.domain === notifyDomain)) notifyDomain = (tpls[0] || {}).domain || 'night';
-  const tpl = tpls.find(t => t.domain === notifyDomain) || { text: '', placeholders: [] };
+  let tpl = tpls.find(t => t.domain === notifyDomain) || { text: '', placeholders: [] };
   const again = () => settingsScreenNotify(host);
 
   const saveTelegram = async () => {
@@ -120,35 +120,51 @@ async function settingsScreenNotify(host) {
         : 'Почтовый сервер не подтвердил приём письма';
     } catch (e) { result.textContent = e.message; }
   };
+  let previewRequest = 0;
+  const selectTemplate = e => {
+    previewRequest++;
+    // Список уже загружен. Пока ждём повторный GET, можно записать текст не в тот раздел.
+    tpl = tpls[e.target.selectedIndex];
+    notifyDomain = tpl.domain;
+    // Даже при совпадении исходных текстов сбрасываем несохранённую правку другого шаблона.
+    $('#np-text', host).value = tpl.text || '';
+    draw();
+  };
   const saveTpl = async () => {
     try {
-      await api(`/api/notify/templates/${notifyDomain}`, { method: 'PUT', body: { text: $('#np-text', host).value } });
+      await api(`/api/notify/templates/${tpl.domain}`, { method: 'PUT', body: { text: $('#np-text', host).value } });
       toast('Шаблон сохранён', 'ok');
       again();
     } catch (e) { toast(e.message, 'err'); }
   };
   const previewTpl = async () => {
+    const request = ++previewRequest;
+    const field = $('#np-text', host);
+    const text = field.value;
+    const current = () => field.isConnected && state.view === 'settings' && request === previewRequest && field.value === text;
     try {
-      const r = await api(`/api/notify/templates/${notifyDomain}/preview`,
-        { method: 'POST', body: { text: $('#np-text', host).value } });
-      openModal({ title: 'Предпросмотр сообщения', subtitle: (tpls.find(t => t.domain === notifyDomain) || {}).title || '',
+      const selected = tpl;
+      const r = await api(`/api/notify/templates/${selected.domain}/preview`,
+        { method: 'POST', body: { text } });
+      if (!current()) return;
+      openModal({ title: 'Предпросмотр сообщения', subtitle: selected.title || '',
         body: html`<pre style="white-space:pre-wrap;font:inherit;margin:0">${r.text}</pre>`,
         footer: html`<button class="btn btn-ghost" data-cancel>Закрыть</button>`,
         onMount(m) { m.querySelector('[data-cancel]').onclick = closeModal; } });
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) { if (current()) toast(e.message, 'err'); }
   };
   const resetTpl = () => {
     confirmDialog('Вернуть текст по умолчанию?', 'Сохранённый шаблон раздела будет заменён исходным текстом.',
       async () => {
         try {
-          await api(`/api/notify/templates/${notifyDomain}`, { method: 'PUT', body: { text: tpl.default } });
+          await api(`/api/notify/templates/${tpl.domain}`, { method: 'PUT', body: { text: tpl.default } });
           toast('Шаблон сброшен к варианту по умолчанию', 'ok');
           again();
         } catch (e) { toast(e.message, 'err'); }
       }, 'Вернуть');
   };
 
-  render(html`
+  const draw = () => render(html`
     ${settingsHeadView('Чаты и Почта', 'Общие настройки доставки для всего приложения')}
 
     ${settingsPanelView('Кто использует доставку', html`
@@ -235,7 +251,7 @@ async function settingsScreenNotify(host) {
     ${settingsPanelView('Шаблоны сообщений — по разделам', !tpls.length ? html`
       <p role="alert">${templateError || 'Нет доступных шаблонов'}</p>
       <button class="btn btn-sm" @click=${again}>Повторить</button>` : html`
-      <label class="field"><span>Раздел</span><select id="np-domain" @change=${e => { notifyDomain = e.target.value; again(); }}>
+      <label class="field"><span>Раздел</span><select id="np-domain" @change=${selectTemplate}>
         ${tpls.map(t => html`<option value=${t.domain} ?selected=${t.domain === tpl.domain}>${t.title}</option>`)}
       </select></label>
       <label class="field"><span>Текст (общий для чата и письма)</span>
@@ -261,4 +277,5 @@ async function settingsScreenNotify(host) {
       из раздела-владельца (например, из экрана «Недостатки смены»).</p>
       <div class="row-actions"><button class="btn btn-sm" id="nt-csv" @click=${() => downloadBlob('/api/notify/dispatches/export.csv', 'otpravki.csv')}>Выгрузить журнал (CSV)</button></div>`)}
   `, mount(host));
+  draw();
 }

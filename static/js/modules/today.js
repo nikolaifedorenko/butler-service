@@ -85,7 +85,6 @@ async function loadToday() {
 
 function draw(view) {
   const host = $('#view-today');
-  if (!host) return;
   const previous = document.activeElement;
   const target = host.contains(previous) && previous.dataset.todayRetry;
   const reservation = host.contains(previous) && previous.dataset.reservation;
@@ -319,7 +318,7 @@ function boardBlock(view) {
 
 /* ── остальные: быстрые переходы по своему меню ── */
 function shortcuts() {
-  const items = (state.menu || []).filter(t => t.id !== 'today').slice(0, 8);
+  const items = state.menu.filter(t => t.id !== 'today').slice(0, 8);
   if (!items.length) return nothing;
   return html`<h3 class="today-h">Разделы</h3>
     <div class="today-shortcuts">${items.map(t => html`<button class="btn" data-go=${t.id} @click=${() => navigate(t.id)}>${t.title}</button>`)}</div>`;

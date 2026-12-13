@@ -118,9 +118,9 @@ function fgBar(x1, x2, y, fill, open, title) {
   const color = cssColor(fill);
   return open
     ? svg`<rect x=${x1.toFixed(1)} y=${(y - FG_BAR_H / 2).toFixed(1)} width=${w.toFixed(1)} height=${FG_BAR_H} rx="3"
-        fill=${withAlpha(color, .30)} stroke=${color} stroke-width="1.4" stroke-dasharray="4 3"><title>${title || ''}</title></rect>`
+        fill=${withAlpha(color, .30)} stroke=${color} stroke-width="1.4" stroke-dasharray="4 3"><title>${title}</title></rect>`
     : svg`<rect x=${x1.toFixed(1)} y=${(y - FG_BAR_H / 2).toFixed(1)} width=${w.toFixed(1)} height=${FG_BAR_H} rx="3"
-        fill=${color}><title>${title || ''}</title></rect>`;
+        fill=${color}><title>${title}</title></rect>`;
 }
 const fgWin = (x1, x2, y, col, pid) => svg`<rect x=${x1.toFixed(1)} y=${(y - FG_WIN_H / 2).toFixed(1)}
   width=${Math.max(2, x2 - x1).toFixed(1)} height=${FG_WIN_H} fill=${`url(#${pid})`}
@@ -262,7 +262,13 @@ async function loadFactSessions() {
   draw();
   let emps = (state.employees || []).filter(e => e.active !== false);
   if (!emps.length && can('employees.view')) {
-    try { emps = await api('/api/employees', { silent: true }); state.employees = emps; } catch { emps = []; }
+    const fresh = loadGeneration('fact-employees');
+    const employees = await api('/api/employees', { silent: true }).catch(() => null);
+    if (!fresh()) return;
+    if (employees) {
+      emps = employees;
+      state.employees = employees;
+    }
   }
   if (!emps.length && state.user.employee_id) {
     emps = [{ id: state.user.employee_id, short_name: state.user.name || 'я' }];
@@ -298,7 +304,7 @@ function sessionRows(d) {
   return Object.keys(byDay).sort().flatMap(day => byDay[day].map(s => html`<tr>
       <td data-label="День">${dateRu(day)}</td>
       <td data-label="Пришёл">${hm(s.start_local)}</td>
-      <td data-label="Ушёл">${s.open ? '—' : hm(s.end_local)}</td>
+      <td data-label="Ушёл">${hm(s.open ? null : s.end_local)}</td>
       <td data-label="Длительность">${s.minutes != null ? `${hours(s.minutes / 60)} ч` : 'идёт сейчас'}</td>
       <td data-label="Примечания">${s.started_before_range ? html`<span class="badge muted" title="Сессия открыта отметкой до начала диапазона">начата до диапазона</span> ` : nothing}${
         s.closed_after_range ? html`<span class="badge muted" title="Уход — за правой границей диапазона">закрыта после диапазона</span> ` : nothing}${
@@ -374,7 +380,6 @@ function marksCell(r) {
 }
 
 function overtimeCell(c) {
-  if (!c) return nothing;
   const codes = Object.entries(c.codes || {}).map(([t, m]) =>
     html`<span class="v4-code ${t.startsWith('ДН') ? 'n' : 'd'}" style="display:inline-block;margin:1px 2px">${t} ${hours(m / 60)}</span>`);
   if (codes.length) return codes;
