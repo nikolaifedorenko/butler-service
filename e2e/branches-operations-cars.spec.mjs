@@ -1,0 +1,136 @@
+import { test, expect } from './fixtures.mjs';
+import { login } from './helpers.mjs';
+
+const car = { id: 751, number: 'Т-51', active: true, status: 'busy', status_title: 'Занят', holder_name: 'Андреев',
+  location: '', charge_title: '', has_key: false, last_checked_at: '2026-12-12T15:30:00+03:00', clean: true, canopy: true };
+const path = '**/api/cars/751/';
+const api = '**/api/cars';
+const menu = '#cars-list [data-menu-btn]';
+const ok = '#modal [data-ok]';
+const go = (page, view = 'cars') => page.evaluate(v => window.navigate(v), view);
+const toast = (page, text) => expect(page.locator('#toast-host')).toContainText(text);
+async function setup(page, { user = 'admin', fleet = car, me = {}, meta = {} } = {}) {
+  await login(page, user);
+  await page.route('**/api/cars/**', r => r.fulfill({ status: 403, json: { detail: 'Операция отклонена' } }));
+  await page.route(api, r => r.fulfill({ json: { cars: [fleet], me } }));
+  await page.route('**/api/cars/meta', r => r.fulfill({ json: { can_use: true, can_issue: true, can_edit_park: true, ...meta } }));
+  await page.route('**/api/cars/locations', r => r.fulfill({ json: { locations: [] } }));
+}
+async function act(page, kind) {
+  const control = page.locator('#cars-list [data-act="' + kind + '"]');
+  await expect(control).toHaveCount(1);
+  if (!await control.isVisible()) await page.locator(menu).click();
+  await control.click();
+}
+
+for (const [operation, title] of [['return', 'возврата'], ['handover', 'передачи']]) {
+  test('после ' + title + ' из «Моих отметок» данные обновляются один раз', async ({ page }) => {
+    await setup(page, { user: 'ivanov', me: { held: car.id } });
+    await go(page, 'me');
+    await page.locator('#cs-' + operation).click();
+    if (operation === 'handover') await page.locator('#ch-name').fill('Крылова');
+    else await expect(page.locator('#cr-emp')).toHaveCount(0);
+    let reads = 0;
+    await page.route('**/api/punches/status', route => { reads++; return route.continue(); });
+    await page.route(path + operation, r => r.fulfill({ json: { ok: true } }));
+    await page.route(api, r => r.fulfill({ json: { cars: [], me: {} } }));
+    await page.locator(ok).click();
+    await expect(page.locator('#car-strip')).toContainText('Свободных каров нет');
+    expect(reads).toBe(1);
+  });
+}
+
+test('меню операций поддерживает переходы по краям, обратный Tab и закрытие снаружи', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  const trigger = page.locator(menu);
+  const items = page.locator('#cars-list [role=menuitem]');
+  await trigger.press('Enter');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('a');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.click();
+  await page.locator('#cars-list .who').click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.evaluate(b => { b.click(); b.click(); });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('сотрудник видит закрепление, время проверки и берёт кар с ключом', async ({ page }) => {
+  const fleet = { ...car, has_key: true, status: 'free', status_title: 'Свободен', holder_name: '' };
+  await setup(page, { user: 'ivanov', fleet, me: { assigned: car.id } });
+  await page.route(path + 'take', r => r.fulfill({ json: { ok: true } }));
+  await go(page);
+  await expect(page.locator('#cars-list')).toContainText('закреплён за вами');
+  await expect(page.locator('#cars-list')).toContainText('15:30');
+  await expect(page.locator('.cars-work-next')).toContainText('место не указано');
+  await act(page, 'take');
+  await toast(page, 'Кар №Т-51 взят');
+});
+
+test('кар у сотрудника с отозванным правом остаётся виден без кнопок операций', async ({ page }) => {
+  await setup(page, { me: { held: car.id }, meta: { can_use: false, can_issue: false } });
+  await go(page);
+  await expect(page.locator('.cars-work-next')).toContainText('Ваш кар');
+  await expect(page.locator('.cars-work-next button')).toHaveCount(0);
+  await expect(page.locator('#cars-list')).toContainText('у вас');
+});
+
+test('история без операций и возврат с ключом без указанного лица', async ({ page }) => {
+  await setup(page);
+  await page.route(path + 'history?*', r => r.fulfill({ json: { history: [{ action: 'return', with_key: true }] } }));
+  await page.route(path + 'history?*', r => r.fulfill({ json: {} }), { times: 1 });
+  await go(page);
+  await act(page, 'history');
+  await expect(page.locator('#modal')).toContainText('Операций пока не было');
+  await page.keyboard.press('Escape');
+  await act(page, 'history');
+  await expect(page.locator('.history-item')).toContainText('с ключом');
+});
+
+test('возврат за сотрудника без ключа очищает фото перед отправкой', async ({ page }) => {
+  await setup(page, { fleet: { ...car, has_key: true } });
+  await page.evaluate(() => { window.state.employees = [{ id: 91, full_name: 'Крылова', position: '' }]; });
+  await go(page);
+  await act(page, 'return');
+  await page.locator('#cr-emp').selectOption('91');
+  await page.locator('#cr-key').uncheck();
+  const file = page.locator('#cr-file');
+  await file.setInputFiles({ name: 'sample.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('') });
+  await expect(page.locator('#cr-file-name')).toContainText('0 КБ');
+  await file.setInputFiles([]);
+  await expect(page.locator('#cr-file-name')).toContainText('файл не выбран');
+  const [req] = await Promise.all([page.waitForRequest(path + 'return'), page.locator(ok).click()]);
+  const data = await new Response(req.postDataBuffer(), { headers: { 'content-type': req.headers()['content-type'] } }).formData();
+  expect(data.get('by_employee_id')).toBe('91');
+  expect(data.has('file')).toBe(false);
+  expect(data.get('key_returned')).toBe('false');
+});
+
+test('отсутствие сотрудников в списке видно при закреплении и передаче', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await page.evaluate(() => { window.state.employees = []; });
+  await act(page, 'assign');
+  await expect(page.locator('#modal')).toContainText('Список сотрудников доступен после загрузки');
+  await expect(page.locator('#modal')).toContainText('ни за кем');
+  await page.keyboard.press('Escape');
+  await act(page, 'handover');
+  await expect(page.locator('#modal')).toContainText('Список сотрудников доступен менеджерам');
+});
+
+test('сбой обновления при возвращении на вкладку сохраняет прежний список', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await expect(page.locator('#cars-list')).toContainText(car.number);
+  await page.route(api, r => r.fulfill({ status: 503, json: {} }), { times: 1 });
+  const [res] = await Promise.all([page.waitForResponse(api), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
+  expect(res.status()).toBe(503);
+  await expect(page.locator('#cars-list')).toContainText(car.number);
+});

@@ -1,7 +1,7 @@
 'use strict';
 /* ══ МОИ ОТМЕТКИ: личный кабинет сотрудника (PWA) ══
-   Модуль на lit-html (ADR-0013, раздел 7): разметка — шаблоны, вставки экранируются сами;
-   границы — import/export, наружу (в мост) выходит только loadMe: его зовёт раздел «Электрокары». */
+   Модуль на lit-html (ADR-0013, раздел 7). Обновление личного кабинета после операций
+   с каром задаётся в обработчиках кнопок на этом экране. */
 import { poll, registerModule } from '../app.js';
 import { CAR_BADGE, carHandoverModal, carReturnModal } from './cars.js';
 import {

@@ -15,7 +15,6 @@ import {
 import { html, mount, nothing, render } from '../ui/html.js';
 import { dataState } from '../ui/data_state.js';
 import { checkField } from '../ui/form.js';
-import { loadMe } from './me.js';
 import { settingsOpen } from './settings.js';
 
 /* бейдж статуса кара (используется и в «Моих отметках», и в ночном обходе) */
@@ -201,7 +200,10 @@ function carsBody() {
           positionCarMenu(button, pop);
           const anchor = button.getBoundingClientRect();
           openCarMenuAnchor = { top: anchor.top, left: anchor.left };
-          if (keyboard) pop.querySelector('[role=menuitem]')?.focus();
+          if (keyboard) {
+            pop.scrollTop = 0;
+            pop.querySelector('[role=menuitem]')?.focus({ preventScroll: true });
+          }
         }); }}>⋯</button>
     <span class="menu-pop" role="menu" @keydown=${e => {
       const items = [...e.currentTarget.querySelectorAll('[role=menuitem]')];
@@ -222,7 +224,15 @@ function carsBody() {
         focusable[index + (e.shiftKey ? -1 : 1)]?.focus();
         return;
       }
-      if (next) { e.preventDefault(); next.focus(); }
+      if (next) {
+        e.preventDefault();
+        // Фокус прокручивает только меню. Прокрутка таблицы закрыла бы его при нажатии End.
+        next.focus({ preventScroll: true });
+        const pop = e.currentTarget;
+        const bounds = pop.getBoundingClientRect();
+        const item = next.getBoundingClientRect();
+        pop.scrollTop += Math.min(0, item.top - bounds.top) + Math.max(0, item.bottom - bounds.bottom);
+      }
     }}>${items}</span>
   </span>`;
 
@@ -497,7 +507,6 @@ export function carReturnModal(car, after) {
           closeModal();
           toast(`Кар №${car.number} возвращён`, 'ok');
           if (after) await after();
-          if (typeof loadMe === 'function' && state.view === 'me') loadMe();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
@@ -527,7 +536,6 @@ export function carHandoverModal(car, after) {
             body: { ...p, with_key: $('#ch-key').checked, comment: $('#ch-comment').value.trim() } });
           closeModal(); toast(`Кар №${car.number} передан`, 'ok');
           if (after) await after();
-          if (typeof loadMe === 'function' && state.view === 'me') loadMe();
         } catch (e) { toast(e.message, 'err'); }
       };
     },
