@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.mjs';
 import { login } from './helpers.mjs';
+import { breakNextResponse } from './branches-operations-stream.mjs';
 
 const today = '**/api/night/today';
 const archive = '**/api/night/reports?limit=60';
@@ -189,4 +190,16 @@ test('просмотр смены без права закрытия не даё
   await show(page, { ...base, zones: [], areas: [] });
   await expect(page.locator('#night-docx')).toBeVisible();
   await expect(page.locator('#night-close, #night-reopen')).toHaveCount(0);
+});
+
+test('неизвестный статус кара сохраняет подпись, обрыв потока проверки оставляет список', async ({ page }) => {
+  await show(page, work);
+  const next = { ...car, status: 'reserved', status_title: 'Зарезервирован' };
+  await page.route(inspection, r => r.fulfill({ json: { checked: 0, total: 1, list: [{ car: next, checked: false }] } }));
+  await click(page, '#night-cars-open');
+  await expect(page.locator('#modal .badge.muted').filter({ hasText: next.status_title })).toBeVisible();
+  await breakNextResponse(page, '/api/night/reports/52/cars');
+  await click(page, '[data-car-check="82"]');
+  await expect(page.locator('#toast-host')).toContainText('NetworkError');
+  await expect(page.locator('[data-car-check="82"]')).toBeEnabled();
 });

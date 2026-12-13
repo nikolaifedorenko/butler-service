@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.mjs';
 import { login } from './helpers.mjs';
+import { breakNextResponse } from './branches-operations-stream.mjs';
 import { signOutAfterResponse } from './branches-operations-session.mjs';
 
 const car = { id: 751, number: 'Т-51', active: true, status: 'busy', status_title: 'Занят', holder_name: 'Андреев',
@@ -254,4 +255,25 @@ test('смена сессии после чтения мест не сохран
   const places = await page.evaluate(async () => (await import('/static/js/modules/cars.js')).ensureCarLocations());
   await expect(page.locator('#login-screen')).toBeVisible();
   expect(places).toEqual([]);
+});
+
+test('новый код статуса сохраняет серверную подпись в списке, у держателя и в справочнике', async ({ page }) => {
+  // CarOut.status — строка. Клиент может ещё не знать обозначение, добавленное сервером.
+  const fleet = { ...car, status: 'reserved', status_title: 'Зарезервирован' };
+  await setup(page, { fleet, me: { held: fleet.id } });
+  await go(page);
+  for (const selector of ['#cars-list', '.cars-work-next']) {
+    await expect(page.locator(selector + ' .badge.muted').filter({ hasText: fleet.status_title })).toBeVisible();
+  }
+  await page.goto('/#/settings/cars');
+  await expect(page.locator('#st-body .badge.muted').filter({ hasText: fleet.status_title })).toBeVisible();
+});
+
+test('обрыв потока истории показывает тип ошибки и оставляет доступ к парку', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  await breakNextResponse(page, '/api/cars/751/history');
+  await act(page, 'history');
+  await toast(page, 'NetworkError');
+  await expect(page.locator('#cars-list')).toContainText(car.number);
 });
