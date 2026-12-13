@@ -256,3 +256,66 @@ test('обновление дерева игнорирует и отказ, и �
     await expect(page.locator('.ft-centre')).toContainText('Алексей');
   }
 });
+
+test('бывшее партнёрство рядом с браком сохраняет обе связи и одну подсказку для второго родителя', async ({ page }) => {
+  const data = { ...family, links: [{ ...partner, former: true }, { ...partner, id: 92, kind: 'spouse' }] };
+  await root(page, data);
+  await expect(page.locator('[data-family-control=union-90]')).toBeVisible();
+  await expect(page.locator('[data-family-control=union-92]')).toBeVisible();
+  await tree(page, data);
+  await click(page, '[data-ft-add=child]');
+  await click(page, '[data-ft-child-mode=new]');
+  await expect(page.locator('[data-ft-second-pick="2"]')).toHaveCount(1);
+  await expect(page.locator('[data-ft-second-pick="2"]')).toContainText('Супруг или супруга');
+});
+
+test('при ошибочном выборе ребёнка ранее отмеченный второй родитель не может совпасть с ним', async ({ page }) => {
+  await tree(page);
+  await page.route(search, r => r.fulfill({ json: [people[1]] }));
+  await page.route('**/api/stays/guests/2/family', r => r.fulfill({ json: family }));
+  await click(page, '[data-ft-add=child]');
+  await click(page, '[data-ft-child-mode=new]');
+  await click(page, '[data-ft-second-pick="2"]');
+  await expect(page.locator('[data-ft-second-clear]')).toHaveCount(1);
+  await click(page, '[data-ft-child-mode=existing]');
+  await page.locator('[data-ft-q]').fill('Мария');
+  await click(page, '[data-ft-pick="2"]');
+  await expect(page.locator('[data-ft-second-clear]')).toHaveCount(0);
+  await expect(page.locator('[data-ft-second-pick="3"]')).toBeVisible();
+  await expect(page.locator('[data-ft-second-pick="2"]')).toHaveCount(0);
+});
+
+test('сохранение правки союза после ухода с дерева не закрывает следующую форму и не перечитывает дерево', async ({ page }) => {
+  await root(page);
+  const gate = Promise.withResolvers();
+  const url = '**/api/stays/guest-links/90';
+  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: {} }); });
+  await click(page, '[data-family-control=union-90]');
+  await page.locator('#modal [name=former]').check();
+  let reads = 0;
+  await page.route(path + '*', r => { reads++; return r.fulfill({ json: family }); });
+  const [req] = await Promise.all([page.waitForRequest(url), click(page, '#modal [type=submit]')]);
+  try {
+    await page.keyboard.press('Escape');
+    await open(page, 'guests');
+    await page.evaluate(async () => (await import('/static/js/modules/stays_forms.js')).openStatusForm({
+      id: 739, status: 'confirmed', status_title: 'подтверждена',
+    }));
+  } finally { gate.resolve(); }
+  await finish(req);
+  await expect(page.locator('#rs-status')).toBeVisible();
+  expect(reads).toBe(0);
+});
+
+test('устаревшая ошибка чтения семьи не меняет уже закрытый редактор', async ({ page }) => {
+  await root(page);
+  const gate = Promise.withResolvers();
+  await page.route(path, async r => { await gate.promise; await fail(r, 'Прежняя ошибка'); });
+  const [req] = await Promise.all([page.waitForRequest(path), click(page, '[data-family-control=union-add-90]')]);
+  try {
+    await page.keyboard.press('Escape');
+  } finally { gate.resolve(); }
+  await finish(req);
+  await expect(page.locator('[data-family-canvas-editor]')).toHaveCount(0);
+  await expect(page.locator('[data-family-person="1"]')).toBeVisible();
+});
