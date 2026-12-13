@@ -354,7 +354,6 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
     } catch (err) {
       button.disabled = false;
       toast(err.message, 'err');
-      return;
     }
     await draw();
   };

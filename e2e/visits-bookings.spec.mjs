@@ -106,3 +106,29 @@ test('после ошибки начальной загрузки броней �
   await expect(page.locator('#bk-total')).toBeVisible();
   await expect(page.locator('#bk-result')).not.toContainText('Список временно недоступен');
 });
+
+for (const action of ['#hf-delete', '#rf-preview']) {
+  test('поздний ответ проверки OOO не затрагивает другую форму ' + action, async ({ page }) => {
+    const gate = Promise.withResolvers();
+    await page.route('**/api/stays/ooo?*', r => r.fulfill({ json: { rows: [hold], total: 1 } }));
+    const url = '**/api/stays/ooo/911?*';
+    await page.route(url, async r => {
+      await gate.promise;
+      await r.fulfill({ json: { diff: {} } });
+    });
+    await tab(page, 'ooo');
+    const row = page.locator('[data-oo-row="911"]');
+    await row.press('Enter');
+    const done = page.waitForResponse(url);
+    try {
+      await Promise.all([page.waitForRequest(url), click(page, action)]);
+      await expect(page.locator('#hf-delete').locator('xpath=ancestor-or-self::*[@inert]')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await row.press('Enter');
+      await page.locator('#hf-title').fill('Другая проверка', { timeout: 2000 });
+    } finally { gate.resolve(); }
+    await (await done).finished();
+    await expect(page.locator('#rf-preview-out')).toBeEmpty();
+    await expect(page.locator('#modal [data-save]')).not.toHaveText('Удалить');
+  });
+}

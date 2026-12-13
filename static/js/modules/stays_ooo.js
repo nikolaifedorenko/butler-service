@@ -135,7 +135,9 @@ export async function openOooForm(src, onChanged) {
       <div class="muted" data-hf-hint>без имён гостей — видно всем</div>
       <div id="rf-preview-out" class="sp-out"></div>`,
     footer: html`${isNew ? nothing : html`<button class="btn btn-danger" id="hf-delete">Удалить…</button>`}${formFootView()}`,
-    onMount(m) {
+    onMount(modal) {
+      // Контейнер #modal общий. Проверка относится только к текущему экземпляру формы.
+      const m = modal.firstElementChild;
       const out = () => $('#rf-preview-out', m);
       const body = () => ({ unit_id: Number($('#hf-unit', m).value),
         start: $('#hf-start', m).value, end: $('#hf-end', m).value,
@@ -153,7 +155,12 @@ export async function openOooForm(src, onChanged) {
         save: () => api(del, { method: 'DELETE' }),
       };
       let mode = edit;
-      staysBindGatedFoot(m, { preview: () => mode.preview(), save: () => mode.save() },
+      const preview = async operation => {
+        m.inert = true;
+        try { return await operation.preview(); }
+        finally { m.inert = false; }
+      };
+      const foot = staysBindGatedFoot(m, { preview: () => preview(mode), save: () => mode.save() },
         { onSaved: onChanged, okText: 'Готово', out });
       const delBtn = $('#hf-delete', m);
       if (delBtn) {
@@ -162,24 +169,23 @@ export async function openOooForm(src, onChanged) {
         const reset = () => {
           mode = edit;
           save.textContent = label;
+          render(nothing, out());
         };
         m.addEventListener('input', reset);
         m.addEventListener('change', reset);
         delBtn.onclick = async () => {
           reset();
-          m.inert = true;
+          foot.reset();
           save.disabled = true;
           try {
-            const r = await remove.preview();
+            const r = await preview(remove);
             if (!r.overbook_refused) {
               mode = remove;
               save.textContent = 'Удалить';
               save.disabled = false;
             }
           } catch (e) {
-            toast(e.message, 'err');
-          } finally {
-            m.inert = false;
+            if (m.isConnected) toast(e.message, 'err');
           }
         };
       }

@@ -159,7 +159,7 @@ export function mountFamilyCanvas(host, guest, { onBack, onPerson, onChanged, is
         editable: true, initialAdd, onCancel: closeModal,
         onChange: () => { if (editor.isConnected) closeModal(); changed(); },
       }).catch(() => {
-        if (editor.isConnected) render(html`<p role="alert">Некорректные данные семейного дерева. Откройте редактор заново.</p>`, editor);
+        if (editor.isConnected) render(html`<p role="alert">Некорректные данные семейного дерева. Откройте редактор заново.</p>`, mount(editor));
       });
     },
   });

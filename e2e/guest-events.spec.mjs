@@ -303,3 +303,27 @@ test('VIP-фильтр включается и снимается, Escape и Pag
   await day(page, '2026-12-01').press('PageUp');
   await expect(day(page, month)).toBeFocused();
 });
+
+test('повторный отказ не забирает фокус с другого дня календаря', async ({ page }) => {
+  await stubEvents(page);
+  await login(page, 'admin');
+  await calendarNav(page).click();
+  await expect(day(page, today)).toBeVisible();
+  const url = '**/api/stays/guest-events?*';
+  const gate = Promise.withResolvers();
+  await page.route(url, async route => {
+    await gate.promise;
+    await route.fulfill({ status: 503, json: { detail: 'Ошибка' } });
+  });
+  await page.route(url, r => r.fulfill({ status: 503, json: { detail: 'Ошибка' } }), { times: 1 });
+  await screen(page).getByText('Фильтры', { exact: true }).click();
+  await screen(page).getByLabel('Тип события').selectOption('wedding');
+  const retry = page.locator('[data-ge-retry]');
+  await screen(page).locator('.ge-filters summary').press('Escape');
+  try {
+    await Promise.all([page.waitForRequest(url), retry.click()]);
+    await day(page, today).press('ArrowRight');
+  } finally { gate.resolve(); }
+  await expect(retry).toBeVisible();
+  await expect(day(page, '2026-11-27')).toBeFocused();
+});

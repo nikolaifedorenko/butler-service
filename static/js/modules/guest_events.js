@@ -201,6 +201,7 @@ function loadGuestEvents() {
     pending = true;
     fault = '';
     draw();
+    const retryDay = retrying === true ? dayButton() : null;
     const params = new URLSearchParams();
     if (!followToday) params.set('month', month());
     if (filters.kind) params.set('kind', filters.kind);
@@ -225,7 +226,7 @@ function loadGuestEvents() {
       if (request !== controller || !current()) return;
       fault = error.statusCode === 403 ? 'denied' : 'error';
       pending = false;
-      const focusRetry = retrying === true && document.activeElement === dayButton();
+      const focusRetry = document.activeElement === retryDay;
       draw();
       if (focusRetry) $('[data-ge-retry]', host)?.focus();
     }

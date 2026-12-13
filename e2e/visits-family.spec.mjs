@@ -197,3 +197,12 @@ test('конфликт при добавлении ребёнка обновля
   await toast(page, 'Родительские связи изменились');
   await expect(page.locator('.ft-add')).toContainText('Николай');
 });
+
+test('дерево проверяет состояние связи после отказа удаления', async ({ page }) => {
+  await tree(page);
+  await page.route(root, r => r.fulfill({ json: { ...family, links: links.filter(l => l.id !== 53) } }));
+  await page.route('**/api/stays/guest-links/53', r => fail(r, 'Связь не найдена', 404));
+  await click(page, '[data-ft-del="53"]');
+  await toast(page, 'Связь не найдена');
+  await expect(page.locator('[data-ft-del="53"]')).toHaveCount(0);
+});
