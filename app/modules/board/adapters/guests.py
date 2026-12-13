@@ -75,7 +75,7 @@ class SqlGuestReader:
     def owns(self, employee_id: int, gid: int) -> bool:
         return mine.owns_guest(self._db, employee_id, gid)
 
-    def today(self, employee_id: int) -> dict:
+    def today_reservations(self, employee_id: int) -> dict:
         return mine.mine_today(self._db, employee_id)
 
     def month(self, employee_id: int, first: dt.date, last: dt.date) -> dict:

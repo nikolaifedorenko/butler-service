@@ -42,3 +42,26 @@ def test_family_mine_edit_levels_own_guest(db, manager_role_client, manager_clie
     assert r.status_code == 200, r.text
     principal = Principal(user, employee, gate_permissions={"stays.mine_guest_edit"})
     assert guest_screen.family(readers.guests(db), principal, guest["id"]) is not None
+
+
+def test_picker_resolves_vip_code_without_detail_fields(manager_role_client, manager_client):
+    """Подбор возвращает код гостя из справочника, но без details не выдаёт личные поля."""
+    from tests.stays.helpers import API, make_code, make_guest
+
+    code = make_code(manager_role_client)
+    guest = make_guest(manager_client, vip_code_id=code["id"])
+    response = manager_client.get(f"{API}/guests", params={"q": guest["last_name"]})
+    assert response.status_code == 200, response.text
+    item = next(row for row in response.json() if row["id"] == guest["id"])
+    assert (item["vip_code_id"], item["vip_code"]) == (code["id"], code["code"])
+    assert "birth_date" not in item and "phone" not in item
+
+
+def test_today_requires_employee_before_reading_reservations(db):
+    from app.core.errors import NotFound
+    from app.modules.board.application import mine_screen
+
+    user = db.scalar(select(User).where(User.username == "admin"))
+    principal = Principal(user, None, gate_permissions={"stays.mine"})
+    with pytest.raises(NotFound, match="не привязан сотрудник"):
+        mine_screen.today_reservations(readers.guests(db), principal)

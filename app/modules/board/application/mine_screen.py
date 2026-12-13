@@ -22,7 +22,7 @@ def _me(principal: Principal) -> int:
 
 def today_reservations(reader: GuestReader, principal: Principal) -> dict:
     """Брони, где батлер ведёт гостей в эту ночь."""
-    return reader.today(_me(principal))
+    return reader.today_reservations(_me(principal))
 
 
 def month(reader: GuestReader, principal: Principal, first: dt.date, last: dt.date) -> dict:

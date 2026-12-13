@@ -79,3 +79,21 @@ def test_occupancy_grid_empty_fund(db, monkeypatch):
     assert len(out["days"]) == 3
     assert out["total"]["path"] == [views.TOTAL]
     assert all(d["pct"] is None and d["total"] == 0 for d in out["total"]["days"])
+
+
+def test_empty_reservation_move_matches_card_and_board(manager_role_client, manager_client):
+    """У брони без состава после переезда совпадают назначения в карточке и на шахматке."""
+    from tests.stays.helpers import API, create_res, make_category
+
+    cat = make_category(manager_role_client, n_units=2)
+    first, move, last = "2046-02-12", "2046-02-14", "2046-02-16"
+    res = create_res(manager_client, cat, first, last, [], moves=[{"move_date": move, "category_id": cat["id"]}])
+    card = manager_client.get(f"{API}/reservations/{res['id']}/card")
+    assert card.status_code == 200, card.text
+    assert card.json()["occupants"] == []
+    board = manager_client.get(f"{API}/board/units", params={"first": first, "last": last, "category_ids": cat["id"]})
+    assert board.status_code == 200, board.text
+    bars = [bar for bar in board.json()["bars"] if bar["reservation_id"] == res["id"]]
+    expected = [(first, cat["units"][0]["id"]), (move, cat["units"][1]["id"])]
+    assert [(segment["start"], segment["unit_id"]) for segment in card.json()["segments"]] == expected
+    assert sorted((bar["start"], bar["unit_id"]) for bar in bars) == expected
