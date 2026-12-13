@@ -299,8 +299,10 @@ test('VIP-фильтр включается и снимается, Escape и Pag
   await expect(panel.locator('summary')).toBeFocused();
   await expect(panel).not.toHaveAttribute('open', '');
   await day(page, today).press('PageDown');
+  await expect(screen(page).getByRole('grid')).toHaveAttribute('aria-busy', 'false');
   await expect(day(page, '2026-12-01')).toBeFocused();
   await day(page, '2026-12-01').press('PageUp');
+  await expect(screen(page).getByRole('grid')).toHaveAttribute('aria-busy', 'false');
   await expect(day(page, month)).toBeFocused();
 });
 

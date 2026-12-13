@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
-from app.core.schemas import Ok
+from app.core.schemas import ErrorOut, Ok
 
 from ..adapters.duty_timesheet import TimesheetDuty
 from ..adapters.edit_lease import SqlEditLeaseStore
@@ -127,6 +127,9 @@ def leave_group(payload: LeaveIn, preview_flag: bool = PREVIEW, principal: Princ
                                         groups=SqlGroupStore(db), preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
-@router.post("/groups", response_model=StayGroupOut)
+@router.post("/groups", response_model=StayGroupOut, responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет права на правку шахматки или не пройдена проверка CSRF"},
+})
 def create_group(payload: GroupIn, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
     return reservation_edit.create_group(db, principal, payload, groups=SqlGroupStore(db))
