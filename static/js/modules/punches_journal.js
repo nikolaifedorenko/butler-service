@@ -13,7 +13,6 @@
 import { can } from '../app.js';
 import { $, api, authContextIsCurrent, authContextSnapshot, closeModal, confirmDialog, dateRu, loadGeneration, openModal, state, toast } from '../core.js';
 import { html, nothing, render } from '../ui/html.js';
-import { fetchMarks } from './marks.js';
 
 const PUNCH_SOURCES = { web: 'сам', manual: 'вручную' };
 const punchJournal = { month: '', employeeId: '' };
@@ -21,14 +20,14 @@ const punchJournal = { month: '', employeeId: '' };
 const table = { loading: true, error: '', items: null };
 
 /* Контейнер #mk-journal — пустой, его рисует эта функция; опрос доски (30 с) его не трогает. */
-export async function loadPunchJournal() {
+export async function loadPunchJournal(onChanged) {
   const host = $('#mk-journal');
   if (!host || !can('punches.view_all')) return;
   if (!punchJournal.month) {                 // местный месяц, а не UTC (toISOString)
     const d = new Date();
     punchJournal.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
-  await fetchPunchJournal();
+  await fetchPunchJournal(onChanged);
 }
 
 const activeEmployees = () => (state.employees || []).filter(e => e.active !== false);
@@ -37,7 +36,7 @@ function employeeOptions() {
   return activeEmployees().map(e => html`<option value=${e.id} ?selected=${String(e.id) === punchJournal.employeeId}>${e.full_name}</option>`);
 }
 
-function drawJournal() {
+function drawJournal(onChanged) {
   const host = $('#mk-journal');
   if (!host) return;
   const emps = activeEmployees();
@@ -46,17 +45,17 @@ function drawJournal() {
       <h3 class="panel-title" style="margin:0">Журнал отметок</h3>
       <div class="spacer"></div>
       <input type="month" id="pj-month" .value=${punchJournal.month} aria-label="Месяц"
-        @change=${e => { punchJournal.month = e.target.value; fetchPunchJournal(); }}>
-      <select id="pj-emp" aria-label="Сотрудник" @change=${e => { punchJournal.employeeId = e.target.value; fetchPunchJournal(); }}>
+        @change=${e => { punchJournal.month = e.target.value; fetchPunchJournal(onChanged); }}>
+      <select id="pj-emp" aria-label="Сотрудник" @change=${e => { punchJournal.employeeId = e.target.value; fetchPunchJournal(onChanged); }}>
         <option value="">Все сотрудники</option>${employeeOptions()}</select>
       ${can('punches.punch_for_others') && emps.length
-        ? html`<button class="btn btn-sm btn-primary" id="pj-add" @click=${() => punchForOtherModal(emps)}>+ Отметка за сотрудника</button>`
+        ? html`<button class="btn btn-sm btn-primary" id="pj-add" @click=${() => punchForOtherModal(emps, onChanged)}>+ Отметка за сотрудника</button>`
         : nothing}
     </div>
-    <div id="pj-body">${bodyTemplate()}</div></div>`, host);
+    <div id="pj-body">${bodyTemplate(onChanged)}</div></div>`, host);
 }
 
-function bodyTemplate() {
+function bodyTemplate(onChanged) {
   if (table.loading) return html`<div class="skel-wrap"><div class="skel-line skel-lg"></div><div class="skel-line"></div><div class="skel-line"></div></div>`;
   if (table.error) return html`<div class="empty">${table.error}</div>`;
   const items = table.items;
@@ -72,17 +71,17 @@ function bodyTemplate() {
       <td style="white-space:nowrap">${p.kind === 'IN' ? '→ пришёл' : '← ушёл'}</td>
       <td>${PUNCH_SOURCES[p.source] || p.source || ''}</td>
       <td>${p.note || ''}</td>
-      ${canCancel ? html`<td><button class="btn btn-sm btn-ghost" data-pj-del=${p.id} @click=${() => cancelPunch(p)}>Отменить</button></td>` : nothing}
+      ${canCancel ? html`<td><button class="btn btn-sm btn-ghost" data-pj-del=${p.id} @click=${() => cancelPunch(p, onChanged)}>Отменить</button></td>` : nothing}
     </tr>`)}</tbody></table></div>`;
 }
 
-async function fetchPunchJournal() {
+async function fetchPunchJournal(onChanged) {
   const fresh = loadGeneration('punch-journal'), auth = authContextSnapshot();
   const current = () => fresh() && state.view === 'marks' && authContextIsCurrent(auth);
   const [y, m] = (punchJournal.month || '').split('-').map(Number);
-  if (!y || !m) { table.loading = false; table.error = ''; table.items = null; drawJournal(); return; }
+  if (!y || !m) { table.loading = false; table.error = ''; table.items = null; drawJournal(onChanged); return; }
   table.loading = true;
-  drawJournal();
+  drawJournal(onChanged);
   const emp = punchJournal.employeeId ? `&employee_id=${punchJournal.employeeId}` : '';
   try {
     const items = await api(`/api/punches?year=${y}&month=${m}${emp}`, { silent: true });
@@ -95,21 +94,21 @@ async function fetchPunchJournal() {
     table.items = null;
   }
   table.loading = false;
-  drawJournal();
+  drawJournal(onChanged);
 }
 
-function cancelPunch(p) {
+function cancelPunch(p, onChanged) {
   confirmDialog('Отменить отметку?',
     `${p.employee}: ${p.kind === 'IN' ? 'приход' : 'уход'} ${dateRu(p.ts.slice(0, 10))} в ${p.ts.slice(11, 16)}. `
     + 'Отмена записывается в журнал аудита.', async () => {
       const r = await api(`/api/punches/${p.id}`, { method: 'DELETE' });
       toast('Отметка отменена', 'ok', r && r.warning ? [r.warning] : []);
-      await fetchPunchJournal();
-      fetchMarks(true);
+      await fetchPunchJournal(onChanged);
+      onChanged();
     }, 'Отменить отметку');
 }
 
-function punchForOtherModal(emps) {
+function punchForOtherModal(emps, onChanged) {
   const backfill = can('punches.backfill');
   const maxTs = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   openModal({
@@ -160,8 +159,8 @@ function punchForOtherModal(emps) {
             : await api('/api/punches', { method: 'POST', body: { ...body, kind: kind.value } });
           if (m.contains(save)) closeModal();
           toast(r.message || 'Отметка поставлена', 'ok', r.warnings || []);
-          await fetchPunchJournal();
-          fetchMarks(true);
+          await fetchPunchJournal(onChanged);
+          onChanged();
         } catch (error) {
           toast(error.message, 'err');
         } finally {

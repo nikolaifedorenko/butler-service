@@ -49,7 +49,11 @@ test('сбой доски не мешает повторить загрузку 
   await expect(page.locator('#modal')).toContainText('Иванов');
   await click(page, '[data-no]');
   await click(page, '[data-pj-del="771"]');
-  const [req] = await Promise.all([page.waitForRequest('**/api/punches/771'), click(page, '[data-yes]')]);
+  const [req] = await Promise.all([
+    page.waitForRequest('**/api/punches/771'),
+    page.waitForRequest('**/api/presence/board'),
+    click(page, '[data-yes]'),
+  ]);
   expect(req.method()).toBe('DELETE');
   await toast(page, 'Отметка отменена');
   await expect(page.locator('#pj-body')).toContainText('Отметок за месяц нет');
