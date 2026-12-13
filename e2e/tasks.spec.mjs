@@ -293,3 +293,93 @@ test('ошибка статуса сохраняет действие, а кон
   await expect(own.locator('h3')).toBeFocused();
   await expect(own).toContainText('Срочных задач нет');
 });
+
+test('создание задачи сохраняет ввод после сбоя и не отправляет заголовок из пробелов', async ({ page }) => {
+  const requests = await mockTasks(page);
+  await login(page, 'admin');
+  await nav(page).click();
+  await page.route('**/api/tasks/assignees', r => reject(r, 503, 'Ошибка списка'), { times: 1 });
+  await team(page).locator('[data-new-task]').click();
+  const panel = taskPanel(page);
+  const submit = panel.locator('[data-task-create]');
+  await expect(submit).toBeDisabled();
+  await panel.getByRole('button', { name: 'Повторить загрузку' }).click();
+  const title = panel.getByLabel('Название');
+  await title.fill('   ');
+  await panel.getByLabel('Исполнитель').selectOption('11');
+  await panel.getByLabel('Срок').fill('2026-11-29T12:30');
+  await submit.click();
+  await expect(panel.getByRole('alert')).toContainText('Введите название');
+  await expect(title).toBeFocused();
+  expect(requests.filter(r => r.method === 'POST')).toEqual([]);
+  await title.fill('  Встретить гостей  ');
+  await page.route('**/api/tasks', r => reject(r, 422, 'Перенесите срок'), { times: 1 });
+  await submit.click();
+  await expect(panel.getByRole('alert')).toContainText('Перенесите срок');
+  await expect(title).toHaveValue('  Встретить гостей  ');
+  await panel.getByLabel('Срок').fill('2026-11-30T12:30');
+  await submit.click();
+  await expect(panel).toBeHidden();
+  expect(requests.find(r => r.method === 'POST').body).toEqual({
+    title: 'Встретить гостей', assignee_id: 11, due_at: '2026-11-30T12:30',
+  });
+});
+
+test('отказ переназначения и отмена выбора оставляют прежнего исполнителя', async ({ page }) => {
+  const requests = await mockTasks(page);
+  await login(page, 'admin');
+  await nav(page).click();
+  await team(page).locator('[data-team-task="31"]').click();
+  await page.route('**/api/tasks/assignees', r => reject(r, 503, 'Повторите выбор позже'), { times: 1 });
+  const panel = taskPanel(page);
+  const start = panel.getByRole('button', { name: 'Переназначить' });
+  await start.click();
+  await expect(panel.getByRole('alert')).toContainText('Повторите выбор позже');
+  await start.click();
+  await panel.getByLabel('Новый исполнитель').selectOption('12');
+  await panel.getByRole('button', { name: 'Отмена' }).click();
+  await expect(panel.getByLabel('Новый исполнитель')).toHaveCount(0);
+  await expect(panel.locator('dd').first()).toHaveText('Петрова Анна');
+  expect(requests.filter(r => r.method === 'PATCH')).toEqual([]);
+});
+
+test('после конфликта статуса карточка повторяет изменение с новой ревизией', async ({ page }) => {
+  const requests = await mockTasks(page);
+  await login(page, 'admin');
+  await nav(page).click();
+  await team(page).locator('[data-team-task="32"]').click();
+  const panel = taskPanel(page);
+  const reopen = panel.getByRole('button', { name: 'Вернуть в новые' });
+  await expect(reopen).toBeVisible();
+  const task = { ...fixture(32, 'Согласовать трансфер', today, 'done'), revision: 4 };
+  await page.route('**/api/tasks/32', r => r.request().method() === 'PATCH'
+    ? reject(r, 409, 'Конфликт') : r.fulfill({ json: task }), { times: 2 });
+  await reopen.click();
+  await expect(panel.getByRole('alert')).toContainText('Карточка обновлена');
+  await expect(panel.locator('[data-task-detail-status]')).toContainText('Выполнена');
+  await reopen.click();
+  await expect(panel.locator('[data-task-detail-status]')).toContainText('Новая');
+  expect(requests.find(r => r.method === 'PATCH').body).toEqual({ status: 'todo', revision: 4 });
+});
+
+test('пустой комментарий не отправляется, после отказа текст можно отправить повторно', async ({ page }) => {
+  const requests = await mockTasks(page);
+  await login(page, 'admin');
+  await nav(page).click();
+  await team(page).locator('[data-team-task="31"]').click();
+  const panel = taskPanel(page);
+  const field = panel.getByLabel('Комментарий');
+  const send = panel.getByRole('button', { name: 'Отправить' });
+  await field.fill('   ');
+  await send.click();
+  await expect(field).toHaveJSProperty('validationMessage', 'Введите комментарий.');
+  await page.route('**/api/tasks/31/comments', r => reject(r, 503, 'Не удалось сохранить'), { times: 1 });
+  await field.fill('Связались с гостем');
+  await send.click();
+  await expect(panel.getByRole('alert')).toContainText('Не удалось сохранить');
+  await expect(field).toHaveValue('Связались с гостем');
+  await send.click();
+  await expect(field).toHaveValue('');
+  await expect(panel.locator('.task-history')).toContainText('Связались с гостем');
+  expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
+});
