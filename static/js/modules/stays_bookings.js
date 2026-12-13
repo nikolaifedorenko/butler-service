@@ -75,6 +75,7 @@ export async function renderBookings(body) {
   try {
     ({ rows, total } = await page(0));
   } catch (e) {
+    if (!fresh()) return;
     error = e.message;
     toast(error, 'warn');
   }
@@ -131,8 +132,7 @@ export async function renderBookings(body) {
       <label class="chk"><input type="checkbox" id="bk-warn" .checked=${b.with_warnings}
         @change=${e => { b.with_warnings = e.target.checked; rerender(); }}> с предупреждениями</label>
       ${can('stays.export') ? html`<button class="btn btn-sm btn-ghost" id="bk-xlsx" title="Выгрузить список по текущим фильтрам" @click=${() => {
-        downloadBlob('/api/stays/bookings/export?' + staysBookParams(), `bookings_${first}_${last}.xlsx`)
-          .catch(err => toast(err.message, 'warn'));
+        downloadBlob('/api/stays/bookings/export?' + staysBookParams(), `bookings_${first}_${last}.xlsx`);
       }}>Выгрузить</button>` : nothing}
     </div>`;
   };
@@ -159,7 +159,10 @@ export async function renderBookings(body) {
       if (!fresh()) return;
       rows = rows.concat(next.rows);
       total = next.total;
-    } catch (e) { toast(e.message, 'warn'); }
+    } catch (e) {
+      if (!fresh()) return;
+      toast(e.message, 'warn');
+    }
     loadingMore = false;
     draw();
   };
