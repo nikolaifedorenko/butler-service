@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.mjs';
 import { login } from './helpers.mjs';
+import { signOutAfterResponse } from './branches-operations-session.mjs';
 
 const period = '**/api/schedule/absence-period?*';
 const print = '**/api/docs/print';
@@ -110,4 +111,44 @@ test('пустой шаблон заявления не отправляется
   await statement(page);
   expect(bodies).toEqual([]);
   await toast(page, 'Не заполнен шаблон заявления');
+});
+
+for (const path of ['/api/settings', '/api/docs/kinds']) {
+  test('смена сессии после чтения шаблона отменяет печать — ' + path, async ({ page }) => {
+    const prints = [];
+    await page.route(period, r => r.fulfill({ json: { ...base, doc_type: 'vacation_paid' } }));
+    await page.route('**/api/settings', r => r.fulfill({ json: { doc: { vacation: 'Шаблон' } } }));
+    await page.route('**/api/docs/kinds', r => r.fulfill({ json: { kinds: [{ code: 'vacation_paid', text: 'Заявление' }] } }));
+    await page.route(print, r => { prints.push(r.request()); return r.abort(); });
+    await page.evaluate(() => { window.state.doc = null; window.state.docKinds = []; });
+    await signOutAfterResponse(page, path);
+    await statement(page);
+    await expect(page.locator('#login-screen')).toBeVisible();
+    expect(prints).toHaveLength(0);
+    expect(await page.evaluate(() => window.state.docKinds?.length || 0)).toBe(0);
+  });
+}
+
+test('выход во время подготовки фрейма не позволяет вставить документ в страницу', async ({ page }) => {
+  const { auth_context } = await (await page.request.get('/api/auth/context')).json();
+  await page.route(print, r => r.fulfill({ body: '<p>Тест</p>', headers: { 'X-Butler-Auth-Context': auth_context } }));
+  const inserted = await page.evaluate(async () => {
+    const { printWindow } = await import('/static/js/modules/docs.js');
+    const create = document.createElement;
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) if (node.tagName === 'IFRAME') mounted = true;
+    });
+    let mounted = false;
+    observer.observe(document.body, { childList: true });
+    // Из соседней вкладки уже доступно событие выхода, пока браузер готовит печатный документ.
+    document.createElement = function (name, ...rest) {
+      if (name === 'iframe') localStorage.setItem('butler.auth-context.v1', JSON.stringify({ context: null, eventId: crypto.randomUUID() }));
+      return create.call(this, name, ...rest);
+    };
+    try { await printWindow('Печать', '<p>Тест</p>'); }
+    finally { document.createElement = create; observer.disconnect(); }
+    return mounted;
+  });
+  await expect(page.locator('#login-screen')).toBeVisible();
+  expect(inserted).toBe(false);
 });

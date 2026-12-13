@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.mjs';
 import { login } from './helpers.mjs';
+import { signOutAfterResponse } from './branches-operations-session.mjs';
 
 const configURL = '**/api/task-push/config';
 const subscriptionURL = '**/api/task-push/subscription';
@@ -13,6 +14,7 @@ async function mount(page, options = {}) {
   await login(page, 'ivanov');
   await page.route(configURL, r => r.fulfill({ json: { enabled: true, public_key: key } }));
   await page.route(subscriptionURL, r => { calls.push(r.request().method()); return r.fulfill({ status: 204 }); });
+  if (options.signOut) await signOutAfterResponse(page, options.signOut);
   await page.evaluate(async ({ options: o, key }) => {
     const { mountTaskPush } = await import('/static/js/modules/task_push.js');
     const { authContextSnapshot } = await import('/static/js/core.js');
@@ -180,5 +182,24 @@ for (const [label, mode] of [['получении настроек', 'config'], 
     await (await req.response()).finished();
     expect(count).toBe(1);
     await expect(page.locator('#toast-host')).not.toContainText('уведомления');
+  });
+}
+
+for (const method of ['GET', 'PUT', 'DELETE']) {
+  test('смена сессии после ответа браузеру не меняет подписку — ' + method, async ({ page }) => {
+    const calls = await mount(page, {
+      bound: method === 'DELETE' ? 'active' : 'pending',
+      signOut: '/api/task-push/' + (method === 'GET' ? 'config' : 'subscription'),
+    });
+    if (method === 'PUT') await enable(page).click();
+    if (method === 'DELETE') {
+      await message(page, 'включены в этой сессии');
+      await disable(page).click();
+    }
+    await expect(page.locator('#login-screen')).toBeVisible();
+    expect(calls).toEqual(method === 'GET' ? [] : [method]);
+    expect(await page.evaluate(() => window.unsubscribed)).toBeUndefined();
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('butler.task-push.v1'))?.active))
+      .toBe(method === 'DELETE');
   });
 }

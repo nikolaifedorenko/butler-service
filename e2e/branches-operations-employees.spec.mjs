@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.mjs';
 import { login } from './helpers.mjs';
+import { signOutAfterResponse } from './branches-operations-session.mjs';
 
 const directory = '**/api/employees?include_deleted=true';
 const base = { id: 87651, full_name: 'Сотрудник', active: false, position: '', schedule_group: '',
@@ -189,3 +190,15 @@ test('при истечении сессии во время перехода к
   await expect(page.locator('#login-screen')).toBeVisible();
   await expect(page.locator('#toast-host')).not.toContainText('Вы смотрите интерфейс глазами сотрудника');
 });
+
+for (const path of ['/api/employees', '/api/employees/' + base.id + '/history']) {
+  test('смена сессии после чтения данных не открывает карточку — ' + path, async ({ page }) => {
+    await signOutAfterResponse(page, path);
+    const history = [];
+    page.on('request', req => { if (req.url().endsWith('/history')) history.push(req); });
+    await open(page);
+    await expect(page.locator('#login-screen')).toBeVisible();
+    await expect(page.locator('#modal [data-pos]')).toHaveCount(0);
+    expect(history.length).toBe(path.endsWith('/history') ? 1 : 0);
+  });
+}

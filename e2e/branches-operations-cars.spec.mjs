@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures.mjs';
 import { login } from './helpers.mjs';
+import { signOutAfterResponse } from './branches-operations-session.mjs';
 
 const car = { id: 751, number: 'Т-51', active: true, status: 'busy', status_title: 'Занят', holder_name: 'Андреев',
   location: '', charge_title: '', has_key: false, last_checked_at: '2026-12-12T15:30:00+03:00', clean: true, canopy: true };
@@ -244,4 +245,13 @@ test('нулевой срок хранения медиа означает от�
   await page.evaluate(async () => { await (await import('/static/js/core.js')).loadMediaLimits(); });
   await act(page, 'return');
   await expect(page.locator('#modal')).toContainText('Хранение: фото бессрочно, видео бессрочно.');
+});
+
+test('смена сессии после чтения мест не сохраняет прежний список стоянок', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/cars/locations', r => r.fulfill({ json: { locations: [{ name: 'У ворот', active: true }] } }));
+  await signOutAfterResponse(page, '/api/cars/locations');
+  const places = await page.evaluate(async () => (await import('/static/js/modules/cars.js')).ensureCarLocations());
+  await expect(page.locator('#login-screen')).toBeVisible();
+  expect(places).toEqual([]);
 });
