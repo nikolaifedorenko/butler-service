@@ -146,6 +146,27 @@ test('смена центра подавляет поздний отказ чт�
   await expect(page.locator('#toast-host')).not.toContainText('Прошлый выбор');
 });
 
+test('в режиме чтения действующий брак виден со стороны обоих супругов без кнопок изменения', async ({ page }) => {
+  const pair = {
+    ...family,
+    people: people.slice(0, 2).map(person => ({ ...person, editable: false })),
+    links: [{ id: 92, kind: 'spouse', a: 1, b: 2, former: false, editable: false }],
+  };
+  await page.route('**/api/stays/guests/2/family', route => route.fulfill({
+    json: { ...pair, kin: [{ person_id: 1, title: 'Супруг' }] },
+  }));
+  await tree(page, { ...pair, kin: [{ person_id: 2, title: 'Супруга' }] }, false);
+  const diagram = page.locator('#view-guests .ft-tree');
+  await expect(diagram.locator('.ft-centre')).toHaveText('Алексей');
+  await expect(diagram.locator('[data-ft-person="2"] small')).toHaveText('Супруга');
+  await expect(diagram.locator('[data-ft-former], [data-ft-del]')).toHaveCount(0);
+  await diagram.locator('[data-ft-person="2"]').click();
+  await expect(diagram.locator('.ft-centre')).toHaveText('Мария');
+  await expect(diagram.locator('[data-ft-person="1"]')).toContainText('Алексей');
+  await expect(diagram.locator('[data-ft-person="1"] small')).toHaveText('Супруг');
+  await expect(diagram.locator('[data-ft-former], [data-ft-del]')).toHaveCount(0);
+});
+
 test('список партнёров доступен для чтения и для восстановления прежней связи', async ({ page }) => {
   await tree(page, family, false);
   await expect(page.locator('.ft-block').first()).toContainText('Мария');
