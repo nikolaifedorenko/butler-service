@@ -232,3 +232,55 @@ test('запоздалая запись объекта не закрывает �
     await close(page);
   }
 });
+
+test('первый отказ переноса не помечает ни один объект перенесённым, повтор отправляет всю выборку', async ({ page }) => {
+  await setup(page);
+  await click(page, '[data-fund-pick="21"]');
+  await expect(page.locator('#fund-merge')).toContainText('(1)');
+  await click(page, '[data-fund-pick="22"]');
+  await expect(page.locator('#fund-merge')).toContainText('(2)');
+  await click(page, '#fund-move');
+  await page.locator('#fu-group').selectOption('2');
+  const attempts = [];
+  await page.route(base + '/draft/units/*', r => {
+    attempts.push([new URL(r.request().url()).pathname.split('/').at(-1), r.request().postDataJSON().rev]);
+    return attempts.length === 1 ? fail(r, 'Нет свободного узла') : r.fulfill({ json: { rev: attempts.length } });
+  });
+  await click(page, '#modal [data-save]');
+  await toast(page, 'Нет свободного узла');
+  await expect(page.locator('#toast-host')).not.toContainText('Перенесено в выбранный узел');
+  await click(page, '#modal [data-save]');
+  await toast(page, 'Узел изменён');
+  expect(attempts).toEqual([['21', draft.rev], ['21', draft.rev], ['22', 2]]);
+});
+
+test('поле с собственной правкой будущей версии не показывает пустую причину', async ({ page }) => {
+  const later = { ...active, id: 15, valid_from: '2097-12-01' };
+  await setup(page, snapshot, empty, [past, active, draft, later]);
+  const change = { entity: 'unit', id: 21, field: 'floor', name: 'Дом 21', value: '3', valid_from: later.valid_from };
+  const result = {
+    version: { ...draft, status: 'published' }, fund_diff: empty, transfers: [], propagated: [], kept: [change], skipped: [],
+    affected: { unassigned: [], category_missing: [] },
+  };
+  await page.route(base + '/draft/publish?preview=1', r => r.fulfill({ json: { preview: true, result, diff: {} } }));
+  await click(page, '#fund-preview');
+  await expect(page.locator('#fp-out li')).toHaveText(/объект Дом 21 \(floor\) — оставлено её значение$/);
+});
+
+test('возврат мыши к исходному узлу без переноса не меняет дерево', async ({ page }) => {
+  await setup(page);
+  const writes = [];
+  await page.route(base + '/draft/groups/*', r => { writes.push(r.request().method()); return fail(r, 'Лишняя запись'); });
+  const source = page.locator('[data-fund-node="2"]');
+  const target = page.locator('[data-fund-node="3"]');
+  await source.hover();
+  const rendered = page.waitForResponse(base + '/versions');
+  await page.mouse.down();
+  try {
+    await target.hover();
+    await source.hover();
+  } finally { await page.mouse.up(); }
+  await rendered;
+  await expect(source).toBeVisible();
+  expect(writes).toEqual([]);
+});
