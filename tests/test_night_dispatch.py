@@ -25,6 +25,7 @@ def test_background_delivery_retains_originating_request(
     from sqlalchemy import select
 
     from app.core.audit import AuditLog
+    from app.modules.jobs.adapters.queue import SqlQueueStore, SqlWorkerSessions
     from app.modules.jobs.application import queue, runner
     from app.modules.night.application import night_notify
     from app.modules.notify.adapters.orm import NotifyDispatch
@@ -46,8 +47,8 @@ def test_background_delivery_retains_originating_request(
         caplog.set_level("INFO", logger="uvicorn.error")
         sessions = app_stack["SessionLocal"]
         with sessions() as session:
-            job_id = queue.enqueue(session, "notify_outbox")
-        runner.run_pending(sessions, {"notify_outbox": lambda db, _: run_outbox(db, ids=[queued["id"]])})
+            job_id = queue.enqueue(SqlQueueStore(session), "notify_outbox")
+        runner.run_pending(SqlWorkerSessions(sessions), {"notify_outbox": lambda db, _: run_outbox(db, ids=[queued["id"]])})
         with sessions() as session:
             row = session.get(NotifyDispatch, queued["id"])
             audit = session.scalars(select(AuditLog).where(
