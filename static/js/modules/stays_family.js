@@ -100,7 +100,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
       toast(e.message, 'err');
       if (panel !== active) return;
       active.saving = false;
-      if (e.status === 409 && extra.expected_parent_ids && active.child) await chooseChild(active.child.person);
+      if (e.statusCode === 409 && extra.expected_parent_ids && active.child) await chooseChild(active.child.person);
       else paint();
     }
   };
@@ -345,12 +345,17 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
   };
 
   const removeLink = async (e, l) => {
-    e.currentTarget.disabled = true;
+    const button = e.currentTarget;
+    button.disabled = true;
     try {
       await api(`/api/stays/guest-links/${l.id}`, { method: 'DELETE' });
       toast('Связь удалена');
       changed();
-    } catch (err) { toast(err.message, 'err'); }
+    } catch (err) {
+      button.disabled = false;
+      toast(err.message, 'err');
+      return;
+    }
     await draw();
   };
   const setFormerValue = async (l, value) => {
