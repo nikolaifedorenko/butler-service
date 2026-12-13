@@ -91,11 +91,13 @@ test('выбранные дубли переживают переход в др�
   const path = '**/api/stays/guests/merge?preview=1';
   await page.route(path, r => r.fulfill({ json: {
     overbook_refused: 'Переполнение фонда', moves: { reservations: [{ id: 41, shared: true }],
-      links: [{ name: 'Мария', kind: 'parent', result: 'move' }, { name: 'Леонид', kind: 'partner', result: 'move' }],
-      preferences: [], special_dates: [], profile: ['phone'], fields: [], coverage: 2, tasks: 3 },
+      links: [{ name: 'Мария', kind: 'parent', result: 'move' }, { name: 'Леонид', kind: 'partner', result: 'move' },
+        { name: 'Дарья', kind: 'guardian', result: 'move' },
+        { name: 'Иван', kind: 'guardian', former: true, result: 'move' }],
+      preferences: [], special_dates: [], profile: ['phone', 'language'], fields: [], coverage: 2, tasks: 3 },
   } }));
   await click(page, '#gm-preview');
-  for (const label of ['#41', 'останется один гость', 'родитель — ребёнок', 'партнёр', 'гостем: 2', 'гостя: 3', 'Переполнение фонда']) {
+  for (const label of ['#41', 'останется один гость', 'родитель — ребёнок', 'партнёр', 'Дарья · guardian', 'Иван · бывшая связь (guardian)', 'language', 'гостем: 2', 'гостя: 3', 'Переполнение фонда']) {
     await expect(page.locator('#gm-out')).toContainText(label);
   }
 });
