@@ -88,7 +88,7 @@ def test_core_auth_events_do_not_introduce_import_cycles():
 
 
 def test_browser_import_cycles_do_not_spread():
-    """При разрыве цикла удаляем вышедшие из него модули из перечня старых зависимостей."""
+    """Статические импорты и реэкспорты не должны образовывать циклов."""
     graph = _js_graph()
     paths = {}
     for file, imports in graph.items():
@@ -108,12 +108,7 @@ def test_browser_import_cycles_do_not_spread():
         frozenset(other for other in reached if file in paths[other])
         for file, reached in paths.items() if file in reached
     }
-    assert groups == {
-        frozenset({"modules/stays.js", "modules/stays_blocks.js", "modules/stays_board.js",
-                   "modules/stays_bookings.js", "modules/stays_family.js", "modules/stays_family_canvas.js",
-                   "modules/stays_filters.js", "modules/stays_forms.js", "modules/stays_mine.js",
-                   "modules/stays_ooo.js", "modules/stays_print.js"}),
-    }
+    assert not groups, groups
 
 
 def test_absence_binds_context_before_fetching_employee_data():

@@ -1,10 +1,11 @@
 /* Печатный месяц из уже отфильтрованного ответа шахматки. В документ попадают
    подписи фильтров и строк, без ключей броней и гостей. */
-import { authContextIsCurrent, esc, expireAuthContext, requireAuthOwnership, subscribeAuthContext, subscribeSessionRejection,
-  toast } from '../core.js';
+import {
+  authContextIsCurrent, esc, expireAuthContext, requireAuthOwnership, subscribeAuthContext, subscribeSessionRejection,
+  toast,
+} from '../core.js';
 import { printSessionMatches, printWindow } from './docs.js';
-import { staysPos, staysRowChanges } from './stays.js';
-import { STAYS_STATUS } from './stays_forms.js';
+import { staysPos, staysRowChanges, STAYS_STATUS } from './stays_values.js';
 
 function filterLabels(fund, filters, names) {
   const labels = [];

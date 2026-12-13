@@ -435,6 +435,8 @@ test('холст завершает брак и удаляет связь с в�
   await open(page, 'guests');
   const view = page.locator('#view-guests');
   await view.locator('#gl-q').fill(data.surname);
+  // На свежей базе гость уже есть в общем списке. Дождёмся выдачи по уникальной фамилии.
+  await expect(view.locator('[data-gl-row]')).toHaveCount(6);
   await view.locator(`[data-gl-row="${data.origin}"]`).click();
   await page.locator('#drawer').getByRole('button', { name: 'Открыть семейное дерево' }).click();
   const tree = view.getByRole('region', { name: 'Холст семейного дерева' });
@@ -574,6 +576,7 @@ test('после изменения поиска связь требует сн�
   });
   await open(page, 'guests');
   await page.locator('#gl-q').fill(root.last_name);
+  await expect(page.locator('[data-gl-row]')).toHaveCount(1);
   await page.locator(`[data-gl-row="${root.id}"]`).click();
   const query = page.locator('#gc-link-q');
   const link = page.locator('#gc-link-add');
