@@ -98,9 +98,14 @@ for (const [button, field] of [['#nt-save', '#nt-token'], ['#ne-save', '#ne-pass
   test('после отправки сохраняется повторный ввод ' + field, async ({ page }) => {
     const gate = Promise.withResolvers();
     const url = '**/api/notify/config';
+    let saved = false;
     await page.route(url, async r => {
-      if (r.request().method() === 'GET') return response({ config: { ready: { email: true } } })(r);
+      if (r.request().method() === 'GET') {
+        const mask = saved ? '•••' : '';
+        return response({ config: { ready: { email: true }, telegram: { token_masked: mask }, email: { password_masked: mask } } })(r);
+      }
       await gate.promise;
+      saved = true;
       await response({ changed: [] })(r);
     });
     await page.route('**/api/notify/templates', response({ templates: [] }));
@@ -111,6 +116,7 @@ for (const [button, field] of [['#nt-save', '#nt-token'], ['#ne-save', '#ne-pass
       await page.fill(field, 'новый ввод');
     } finally { gate.resolve(); }
     await toast(page, 'сохранены');
+    await expect(page.locator(field)).toHaveAttribute('placeholder', '•••');
     await expect(page.locator(field)).toHaveValue('новый ввод');
   });
 }
