@@ -12,7 +12,6 @@ from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from app.core.audit import AuditLog
-from app.modules.docs.application import statements
 from app.modules.exchange.application import documents
 
 
@@ -76,7 +75,7 @@ def test_template_read_waits_for_rollback(admin_client, monkeypatch, tmp_path):
         assert release.wait(timeout=10)
         raise RuntimeError("Тестовый отказ записи")
 
-    read_template = statements.read_template
+    read_template = documents.read_template
 
     @contextmanager
     def track_read(name):
@@ -84,7 +83,7 @@ def test_template_read_waits_for_rollback(admin_client, monkeypatch, tmp_path):
         with read_template(name) as path:
             yield path
 
-    monkeypatch.setattr(statements, "read_template", track_read)
+    monkeypatch.setattr(documents, "read_template", track_read)
     event.listen(Session, "before_commit", reject_commit)
     try:
         with ThreadPoolExecutor(max_workers=2) as executor:
@@ -104,3 +103,33 @@ def test_template_read_waits_for_rollback(admin_client, monkeypatch, tmp_path):
     finally:
         event.remove(Session, "before_commit", reject_commit)
     assert next(kind["template"]["placeholders"] for kind in kinds if kind["code"] == code) == ["full_name"]
+
+
+def test_file_failure_rolls_back_flushed_deletion(admin_client, db, monkeypatch, tmp_path):
+    """Удаление файла падает после flush. Восстанавливаются вид, бланк и журнал."""
+    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    code = "audit_file_delete_failure"
+    response = admin_client.post("/api/docs/kinds", json={"code": code, "name": code})
+    assert response.status_code == 200, response.text
+    kind_id = response.json()["id"]
+    path = tmp_path / f"{code}.docx"
+    old = _docx("Прежний {full_name}")
+    path.write_bytes(old)
+    search = select(func.count()).select_from(AuditLog).where(AuditLog.target == code)
+    before = db.scalar(search)
+    delete = documents.delete_template
+
+    def fail_after_delete(name):
+        assert delete(name)
+        raise OSError("Сбой хранилища")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(documents, "delete_template", fail_after_delete)
+        with pytest.raises(OSError, match="Сбой хранилища"):
+            admin_client.delete(f"/api/docs/kinds/{kind_id}")
+
+    assert path.read_bytes() == old
+    assert set(tmp_path.iterdir()) == {path}
+    assert db.scalar(search) == before
+    assert admin_client.delete(f"/api/docs/kinds/{kind_id}").status_code == 200
+    assert not path.exists()

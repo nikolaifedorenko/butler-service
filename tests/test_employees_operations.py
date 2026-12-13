@@ -6,12 +6,19 @@ from sqlalchemy import func, select
 
 from app.core import errors
 from app.core.identity import User
+from app.modules.docs.adapters.orm import StatementKind
+from app.modules.docs.adapters.statements import SqlStatementStore
+from app.modules.docs.adapters.templates import DocumentFiles
 from app.modules.docs.application import statements
-from app.modules.docs.application.catalog import StatementKind
+from app.modules.docs.ports.statements import StatementResources
 from app.modules.employees.application import directory, lifecycle
 from app.modules.people.application import Employee
 
 NAME = "Проверкин Откат Транзакциевич"
+
+
+def _resources(db) -> StatementResources:
+    return StatementResources(SqlStatementStore(db), DocumentFiles())
 
 
 @pytest.fixture()
@@ -84,14 +91,14 @@ def test_hiring_returns_generated_password_once(app_stack, db, admin):
     (lambda db, p: directory.rename_subdivision(db, p, 10**9, directory.SubdivisionIn(name="x")),
      errors.NotFound, "Служба не найдена"),
     (lambda db, p: lifecycle.position_change(db, p, 10**9, "Батлер", None), errors.NotFound, "Сотрудник не найден"),
-    (lambda db, p: statements.create_kind(db, p, statements.KindIn(code="1 плохой", name="x")),
+    (lambda db, p: statements.create_kind(_resources(db), p, statements.KindIn(code="1 плохой", name="x")),
      errors.Validation, "Код вида"),
-    (lambda db, p: statements.update_kind(db, p, 10**9, statements.KindUpdate(name="x")),
+    (lambda db, p: statements.update_kind(_resources(db), p, 10**9, statements.KindUpdate(name="x")),
      errors.NotFound, "Вид заявления не найден"),
-    (lambda db, p: statements.sample(db, "нет"), errors.Validation, "Неизвестный вид заявления"),
-    (lambda db, p: statements.upload_template(db, p, "vacation_paid", b"0" * (statements.TEMPLATE_MAX_BYTES + 1), "a.docx"),
+    (lambda db, p: statements.sample(_resources(db), "нет"), errors.Validation, "Неизвестный вид заявления"),
+    (lambda db, p: statements.upload_template(_resources(db), p, "vacation_paid", b"0" * (statements.TEMPLATE_MAX_BYTES + 1), "a.docx"),
      errors.PayloadTooLarge, "больше 5 МБ"),
-    (lambda db, p: statements.render(db, p, statements.RenderIn(type="vacation_paid", employee_id=10**9,
+    (lambda db, p: statements.render(_resources(db), p, statements.RenderIn(type="vacation_paid", employee_id=10**9,
                                                                  date_from="2026-11-20", date_to="2026-11-21")),
      errors.NotFound, "Сотрудник не найден"),
 ])
@@ -103,23 +110,23 @@ def test_refusal_is_typed_error(db, admin, call, error, text):
 def test_rejected_template_changes_nothing(app_stack, db, admin):
     """Файл, который не является .docx, отклоняется: бланка нет, записи аудита нет."""
     from app.core.audit import AuditLog
-    from app.modules.docs.application.doc_render import template_path
+    from app.modules.exchange.application.documents import template_path
 
     code = "proverka_blanka"
-    statements.create_kind(db, admin, statements.KindIn(code=code, name="Проверка бланка"))
+    statements.create_kind(_resources(db), admin, statements.KindIn(code=code, name="Проверка бланка"))
     kind_id = db.scalar(select(StatementKind.id).where(StatementKind.code == code))
     try:
         before = _count(app_stack, AuditLog, AuditLog.action == "doc_template_upload")
         with pytest.raises(errors.Validation, match="корректным .docx"):
-            statements.upload_template(db, admin, code, b"ne docx", "z.txt")
+            statements.upload_template(_resources(db), admin, code, b"ne docx", "z.txt")
         assert template_path(code) is None
         assert _count(app_stack, AuditLog, AuditLog.action == "doc_template_upload") == before
-        content, name = statements.sample(db, code)
-        meta = statements.upload_template(db, admin, code, content, "blank.docx")
+        content, name = statements.sample(_resources(db), code)
+        meta = statements.upload_template(_resources(db), admin, code, content, "blank.docx")
         assert meta["type"] == code and template_path(code) is not None
         assert _count(app_stack, AuditLog, AuditLog.action == "doc_template_upload") == before + 1
     finally:
-        statements.delete_kind(db, admin, kind_id)
+        statements.delete_kind(_resources(db), admin, kind_id)
     assert template_path(code) is None          # бланк удалён вместе с видом
     assert _count(app_stack, StatementKind, StatementKind.code == code) == 0
 
@@ -131,7 +138,7 @@ def test_pdf_failure_is_not_supported_and_still_audited(app_stack, db, admin, mo
     employee_id = db.scalar(select(Employee.id).where(Employee.active.is_(True)).order_by(Employee.id))
     before = _count(app_stack, AuditLog, AuditLog.action == "doc_render")
     with pytest.raises(errors.NotSupported, match="PDF собрать не удалось") as exc:
-        statements.render(db, admin, statements.RenderIn(type="vacation_paid", employee_id=employee_id,
+        statements.render(_resources(db), admin, statements.RenderIn(type="vacation_paid", employee_id=employee_id,
                                                          date_from="2026-11-20", date_to="2026-11-21", format="pdf"))
     assert exc.value.status_code == 501
     assert _count(app_stack, AuditLog, AuditLog.action == "doc_render") == before + 1
