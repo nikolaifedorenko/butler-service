@@ -4,7 +4,7 @@ import { click, open, prepare, fail } from './visits.mjs';
 const today = '**/api/stays/mine/today';
 const profile = '**/api/stays/mine/guests/621';
 const day = '2026-12-13';
-const guest = { id: 621, guest_id: 621, name: 'Серов Иван', role: 'guest', departing: true,
+const guest = { id: 621, guest_id: 621, name: 'Серов Иван', role: 'delegate', departing: true,
   preferences: {}, special_dates_soon: [] };
 const booking = { reservation_id: 611, number: '', unit: null, status: 'confirmed', guests: [guest],
   check_in: '2026-12-10', check_out: '2026-12-15', departing: false,
@@ -28,6 +28,7 @@ test('выезд отдельного гостя и всей брони, соб�
   const second = page.locator('[data-mine-card="612"]');
   await expect(first.locator('h3')).toContainText('без объекта');
   await expect(first.locator('.mine-guest')).toContainText('выезд сегодня');
+  await expect(first.locator('.mine-guest')).toContainText('delegate');
   await expect(second.locator('h3')).toContainText('выезд сегодня');
   await expect(second.locator('.mine-guest')).not.toContainText('выезд сегодня');
   await expect(first.locator('[data-mine-logistics] b')).toHaveText(['без даты', '15.12']);
@@ -103,9 +104,10 @@ test('режим чтения показывает отсутствие исто
   await expect(page.locator('#mg-history')).toContainText('проживаний нет');
   await expect(page.locator('#mg-edit')).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.route(profile, r => r.fulfill({ json: { ...card, history: [{ ...booking, led: [] }] } }));
+  await page.route(profile, r => r.fulfill({ json: { ...card, history: [{ ...booking, status: 'pending_review', led: [] }] } }));
   await person.click();
   await expect(page.locator('#mg-history')).toContainText('#611');
+  await expect(page.locator('#mg-history')).toContainText('pending_review');
 });
 
 test('запоздалый отказ редактора гостя не показывается после закрытия', async ({ page }) => {
@@ -124,4 +126,35 @@ test('запоздалый отказ редактора гостя не пок�
   await (await req.response()).finished();
   await settle(page);
   await expect(page.locator('#toast-host')).not.toContainText('Отказ старой формы');
+});
+
+test('запоздалая активация строки под диалогом не открывает вторую карточку', async ({ page }) => {
+  let reads = 0;
+  await page.route(profile, r => { reads++; return r.fulfill({ json: card }); });
+  await roster(page);
+  await page.evaluate(async () => {
+    const { openModal } = await import('/static/js/core.js');
+    openModal({ title: 'Проверка', background: document.querySelector('#app') });
+  });
+  await page.locator('[data-mine-guest="621"]').first().evaluate(button => button.click());
+  await settle(page);
+  await expect(page.locator('#modal')).toContainText('Проверка');
+  expect(reads).toBe(0);
+});
+
+test('после сохранения и обновления списка фокус остаётся на выбранной пользователем вкладке', async ({ page }) => {
+  await page.route(profile, r => r.fulfill({ json: card }));
+  await page.route('**/api/stays/guests/621', r => r.fulfill({ json: { ...card, revision: 1 } }));
+  await roster(page);
+  await page.locator('[data-mine-guest="621"]').first().click();
+  await click(page, '#mg-edit');
+  await page.locator('#gf-note').fill('Встреча');
+  const gate = Promise.withResolvers();
+  await page.route(today, async r => { await gate.promise; await r.fulfill({ json: { ...data, reservations: [] } }); });
+  const [req] = await Promise.all([page.waitForRequest(today), click(page, '#modal [data-save]')]);
+  const tab = page.locator('[data-mtab=month]');
+  try { await tab.focus(); } finally { gate.resolve(); }
+  await (await req.response()).finished();
+  await expect(page.locator('#mine-body')).toContainText('Сегодня гостей, которых вы ведёте, нет');
+  await expect(tab).toBeFocused();
 });

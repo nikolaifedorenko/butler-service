@@ -7,7 +7,7 @@ const butlers = '**/api/stays/board/butlers?*';
 const occupancy = '**/api/stays/occupancy?*';
 const row = { reservation_id: 851, label: 'Вилла', unit: 'Вилла', guests: [{ name: 'Орлов' }], cover_status: 'covered' };
 const butler = escort => ({ name: 'Иванов', employee_id: 804, escort,
-  cells: [{ day, duty: 'work', load: 1, units: [row], guests: ['Орлов'], warnings: ['need_replacement'] }] });
+  cells: [{ day, duty: 'work', load: 1, units: [row], guests: ['Орлов'], warnings: ['need_replacement', 'extra_shift'] }] });
 const request = async (page, url, action) => {
   const [res] = await Promise.all([page.waitForResponse(url), action()]);
   await res.finished();
@@ -28,7 +28,9 @@ test('батлер вне списка, пустая смена и кандид�
   await page.route(candidates, r => r.fulfill({ json: [] }));
   await tab(page, 'butlers');
   await expect(page.locator('.bb-grid')).toContainText('не в списке');
+  await expect(page.locator('.bb-grid')).toContainText('extra_shift');
   await click(page, '[data-bb-emp="803"]');
+  await expect(page.locator('#modal')).toContainText('extra_shift');
   await expect(page.locator('#bb-assign')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await click(page, '[data-bb-emp="804"]');
@@ -51,11 +53,13 @@ test('батлер вне списка, пустая смена и кандид�
 test('табло без имён скрывает номер незаезда и не открывает OOO', async ({ page }) => {
   const ooo = { kind: 'ooo', id: 111, events: ['starts', 'ends'], unit: '102', start: day, end: day,
     start_half: 'AM', end_half: 'PM', title: '' };
-  const data = { visibility: 'occupancy', date: day, arrivals: [], departures: [], attention: [ooo],
+  const data = { visibility: 'occupancy', date: day, arrivals: [{ ...row, guests_count: 1, status: 'pending_review' }], departures: [], attention: [ooo],
     in_house: [], no_show: [{ reservation_id: 14, number: 'Секрет' }], totals: {} };
   await page.route(path, r => r.fulfill({ json: data }));
   await tab(page, 'day');
   await expect(page.locator('[data-db-row="14"]')).toHaveText('бронь');
+  await expect(page.locator('[data-db-row="851"]')).toContainText('pending_review');
+  await expect(page.locator('[data-db-row="851"]')).not.toContainText('Орлов');
   const params = await request(page, path, () => click(page, '#sf-esc'));
   expect(params.get('escorted_only')).toBe('1');
   await click(page, '[data-dtab=attention]');
@@ -63,7 +67,7 @@ test('табло без имён скрывает номер незаезда и
   for (const text of ['заканчивается', 'без причины', 'с утра', 'до вечера']) await expect(item).toContainText(text);
   await item.click();
   await expect(page.locator('#modal')).toBeHidden();
-  await page.route(path, r => r.fulfill({ json: { ...data, visibility: 'full', no_show: [{ reservation_id: 14 }] } }));
+  await page.route(path, r => r.fulfill({ json: { ...data, arrivals: [], visibility: 'full', no_show: [{ reservation_id: 14 }] } }));
   await click(page, '[data-dtab=arrivals]');
   await expect(page.locator('[data-db-row="14"]')).toContainText('#14');
 });
