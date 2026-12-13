@@ -64,7 +64,6 @@ function items() { return [...navItems(query), ...actionItems(query), ...provide
 
 function paint() {
   const box = $('#palette');
-  if (!box) return;
   const list = items();
   index = Math.max(0, Math.min(index, list.length - 1));
   render(html`<div class="palette" role="dialog" aria-modal="true" aria-label="Команды">
@@ -100,8 +99,10 @@ function scheduleSearch() {
   searchController = controller;
   timer = setTimeout(async () => {
     const started = authContextSnapshot();
+    // Синхронизация с другой вкладкой могла закрыть палитру до запуска поиска.
+    if (!open) return;
     searching = true;
-    if (open) paint();
+    paint();
     const results = await Promise.all(paletteProviders().map(async provider => {
       try {
         const providerFound = await provider.search(q, controller.signal);
@@ -113,7 +114,7 @@ function scheduleSearch() {
     found = results.flat();
     searching = false;
     searchController = null;
-    if (open) paint();
+    paint();
   }, 200);
 }
 
@@ -148,7 +149,7 @@ export function close() {
   found = []; query = ''; searching = false;
   retireSearch();
   const box = $('#palette');
-  if (box) box.replaceChildren();
+  box.replaceChildren();
   $('#palette-backdrop')?.classList.add('hidden');
   removeOverlay('palette');
 }

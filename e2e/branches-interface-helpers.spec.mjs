@@ -169,3 +169,22 @@ test('палитра сохраняет описание результата б
   await expect(page.locator('.palette-list')).toContainText('Текст примечания');
   await expect(page.locator('.palette-list')).not.toContainText('Без названия');
 });
+
+test('выход в другой вкладке до запуска отложенного поиска не передаёт запрос поставщикам', async ({ page }) => {
+  await login(page, 'admin');
+  await page.evaluate(async () => {
+    const { registerPaletteProvider } = await import('/static/js/registry.js');
+    window.queries = [];
+    registerPaletteProvider({ id: 'probe', search(q) { window.queries.push(q); return []; }, activate() {} });
+  });
+  await page.keyboard.press('Control+k');
+  await page.locator('#palette-q').evaluate(input => {
+    input.value = 'Смирнов';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // Соседняя вкладка уже записала выход, но событие storage ещё не доставлено.
+    localStorage.setItem('butler.auth-context.v1', JSON.stringify({ context: null, eventId: crypto.randomUUID() }));
+  });
+  await expect(page.locator('#login-screen')).toBeVisible();
+  await expect(page.locator('#palette')).toBeEmpty();
+  expect(await page.evaluate(() => window.queries)).toEqual([]);
+});
