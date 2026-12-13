@@ -1,14 +1,14 @@
 /* Service Worker «Батлер Сервис».
    Статика (оболочка приложения) — из кэша, с фоновым обновлением; API — всегда сеть:
    отметки и табель никогда не берутся из кэша. Версию меняйте вместе с ?v= в index.html. */
-const VERSION = 'tt-2026-12-13m';
-// содержимое оболочки: 90b062641ff881f8
+const VERSION = 'tt-2026-12-13n';
+// содержимое оболочки: aebc3ce784b2a525
 const SHELL = [
   '/',
-  '/static/css/app.css?v=2026-12-13m',
-  '/static/css/base.css?v=2026-12-13m',
-  '/static/css/components.css?v=2026-12-13m',
-  '/static/css/tokens.css?v=2026-12-13m',
+  '/static/css/app.css?v=2026-12-13n',
+  '/static/css/base.css?v=2026-12-13n',
+  '/static/css/components.css?v=2026-12-13n',
+  '/static/css/tokens.css?v=2026-12-13n',
   '/static/js/app.js',
   '/static/js/bootstrap.js',
   '/static/js/core.js',
@@ -44,6 +44,7 @@ const SHELL = [
   '/static/js/modules/stays_blocks.js',
   '/static/js/modules/stays_board.js',
   '/static/js/modules/stays_bookings.js',
+  '/static/js/modules/stays_card.js',
   '/static/js/modules/stays_edit_lease.js',
   '/static/js/modules/stays_family.js',
   '/static/js/modules/stays_family_canvas.js',
@@ -56,6 +57,9 @@ const SHELL = [
   '/static/js/modules/stays_ooo.js',
   '/static/js/modules/stays_print.js',
   '/static/js/modules/stays_settings.js',
+  '/static/js/modules/stays_state.js',
+  '/static/js/modules/stays_values.js',
+  '/static/js/modules/stays_views.js',
   '/static/js/modules/tabel.js',
   '/static/js/modules/task_context.js',
   '/static/js/modules/task_push.js',
@@ -64,7 +68,7 @@ const SHELL = [
   '/static/js/modules/timesheet_common.js',
   '/static/js/modules/timesheet_layers.js',
   '/static/js/modules/today.js',
-  '/static/js/print-page.js?v=2026-12-13m',
+  '/static/js/print-page.js?v=2026-12-13n',
   '/static/js/registry.js',
   '/static/js/ui/data_state.js',
   '/static/js/ui/design_demo.js',
@@ -73,7 +77,7 @@ const SHELL = [
   '/static/js/ui/html.js',
   '/static/js/ui/palette.js',
   '/static/js/ui/period_nav.js',
-  '/static/js/ui/theme.js?v=2026-12-13m',
+  '/static/js/ui/theme.js?v=2026-12-13n',
   '/static/vendor/lit-html/directive.js',
   '/static/vendor/lit-html/lit-html.js',
   '/manifest.webmanifest',
