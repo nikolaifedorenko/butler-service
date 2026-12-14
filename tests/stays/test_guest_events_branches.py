@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.modules.board.adapters import guest_calendar
+from app.modules.board.adapters.guest_calendar import SqlCalendarReader
 from app.modules.stays.application import guest_events as ge
 from app.modules.stays.application.catalog import Occupant
 
@@ -32,7 +34,7 @@ def test_occurrences_skip_bad_special_date(db):
     guests = {1: _guest(1, birth=dt.date(1980, 3, 5),
                         special=[{"date": "не-дата", "what": "Х"},
                                  {"date": "1990-03-20", "what": ""}])}
-    out = ge._occurrences(db, guests, None, FIRST, LAST, None)
+    out = ge._occurrences(SqlCalendarReader(db), guests, None, FIRST, LAST, None)
     kinds = [o.kind for o in out]
     assert "birthday" in kinds and "special" in kinds
     assert all(o.date is not None for o in out)
@@ -40,7 +42,7 @@ def test_occurrences_skip_bad_special_date(db):
 
 def test_occurrences_birthday_scope_skips_special(db):
     guests = {2: _guest(2, birth=dt.date(1975, 3, 3), special=[{"date": "1990-03-04"}])}
-    out = ge._occurrences(db, guests, None, FIRST, LAST, "birthday")
+    out = ge._occurrences(SqlCalendarReader(db), guests, None, FIRST, LAST, "birthday")
     assert [o.kind for o in out] == ["birthday"]
 
 
@@ -64,16 +66,16 @@ def test_stays_skips_outside_days_and_keeps_best_status(db, monkeypatch):
         Occupant(reservation_id=1, guest_id=7, date_from=D - dt.timedelta(days=2), date_to=D),   # выезд
         Occupant(reservation_id=1, guest_id=7, date_from=D, date_to=D + dt.timedelta(days=2)),   # заезд
     ]
-    monkeypatch.setattr(ge, "load_context", lambda *a, **k: _Ctx(occupants))
+    monkeypatch.setattr(guest_calendar, "load_context", lambda *a, **k: _Ctx(occupants))
     dates = {7: {D, D + dt.timedelta(days=5)}}      # второй день вне обоих интервалов
-    stays = ge._stays(db, dates, FIRST, LAST, None)
+    stays = ge._stays(SqlCalendarReader(db), dates, FIRST, LAST, None)
     assert stays[(7, D)].status == "arrival"        # заезд приоритетнее выезда
     assert (7, D + dt.timedelta(days=5)) not in stays
 
 
 def test_weddings_empty_guests_returns_nothing(db):
     """Нет видимых гостей — свадебный блок пуст, к базе не обращаемся."""
-    assert ge._weddings(db, {}, None, FIRST, LAST) == []
+    assert ge._weddings(SqlCalendarReader(db), {}, None, FIRST, LAST) == []
 
 
 def test_weddings_skips_invisible_and_out_of_month(db):
@@ -97,7 +99,7 @@ def test_weddings_skips_invisible_and_out_of_month(db):
     ])
     db.flush()
     try:
-        assert ge._weddings(db, visible, None, feb_first, feb_last) == []
+        assert ge._weddings(SqlCalendarReader(db), visible, None, feb_first, feb_last) == []
     finally:
         db.rollback()
         ids = [row.id for row in rows]
@@ -113,8 +115,8 @@ def test_stays_keeps_best_when_later_priority_lower(db, monkeypatch):
         Occupant(reservation_id=1, guest_id=7, date_from=D, date_to=D + dt.timedelta(days=2)),  # заезд
         Occupant(reservation_id=1, guest_id=7, date_from=D - dt.timedelta(days=1), date_to=D),  # ещё выезд
     ]
-    monkeypatch.setattr(ge, "load_context", lambda *a, **k: _Ctx(occupants))
-    stays = ge._stays(db, {7: {D}}, FIRST, LAST, None)
+    monkeypatch.setattr(guest_calendar, "load_context", lambda *a, **k: _Ctx(occupants))
+    stays = ge._stays(SqlCalendarReader(db), {7: {D}}, FIRST, LAST, None)
     assert stays[(7, D)].status == "arrival"
 
 
@@ -133,7 +135,7 @@ def test_calendar_forbidden_without_guests_permission(db):
     db.flush()
     try:
         with pytest.raises(Forbidden, match="Календарь доступен"):
-            ge.calendar(db, Principal(user, None), None, kind=None,
+            ge.calendar(SqlCalendarReader(db), Principal(user, None), None, kind=None,
                         confirmed_only=False, vip_code_ids=[], special=False)
     finally:
         db.rollback()

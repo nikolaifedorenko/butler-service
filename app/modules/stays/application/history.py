@@ -3,20 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
-
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from collections.abc import Callable
 
 from app.core import manifest
-from app.core.audit import AuditLog
 from app.core.time import utc_iso
-from app.modules.fund.application.fund_versions import fund_for_stays
-from app.modules.guests.application.catalog import Guest
-from app.modules.guests.application.guests import short_name
-from app.modules.people.application.catalog import Employee
 
-from ..adapters.orm import Assignment, CoverageGuest, CoverageLine, Occupant, Reservation
-from . import allocation
+from ..domain.reservation_status import OCCUPYING
+from ..ports.guest_reads import Booking, Butler, GuestHistory, Visit
 from .reservations import STATUS_TITLES
 from .visibility import Level
 
@@ -29,14 +22,13 @@ def _named_occupants(rows, names: dict[int, str]):
     return [[names.get(o[0], "?"), *o[1:]] for o in rows or []]
 
 
-def reservation_history(db: Session, rid: int, level: Level) -> list[dict]:
+def reservation_history(reader: GuestHistory, rid: int, level: Level) -> list[dict]:
     """Лента «было → стало»; состав — короткими именами, поля полного уровня — только ему."""
     titles = manifest.audit_titles()
-    rows = list(db.scalars(select(AuditLog).where(AuditLog.target == f"reservation:{rid}")
-                           .order_by(AuditLog.id.desc())))
-    diffs = [a.payload.get("diff", {}) for a in rows]
+    rows = reader.audit(rid)
+    diffs = [a.diff for a in rows]
     gids = {o[0] for d in diffs for side in d.get("occupants", ()) for o in side or ()}
-    names = {g.id: short_name(g) for g in db.scalars(select(Guest).where(Guest.id.in_(gids)))} if gids else {}
+    names = reader.names(gids) if gids else {}
     out = []
     for a, d in zip(rows, diffs, strict=True):
         if level != "full":
@@ -48,31 +40,31 @@ def reservation_history(db: Session, rid: int, level: Level) -> list[dict]:
     return out
 
 
-def _stay_units(db: Session, occ: list[Occupant], rids: set[int]):
+def _stay_units(reader: GuestHistory, occ: list[Visit], rids: set[int]) -> Callable[[Visit], list[str]]:
     """Объекты, где жил гость по записи «проживающий»: в порядке частей, обозначения — по фонду на
     дату записи (фонд меняется версиями с даты)."""
     unit_ids: dict[int, list[int]] = {rid: [] for rid in rids}
     # seg_index — индекс части (сегмент * PIECE_BASE + n): порядок частей — порядок во времени
-    for a in db.scalars(select(Assignment).where(Assignment.reservation_id.in_(rids)).order_by(Assignment.seg_index)):
-        if a.unit_id and a.unit_id not in unit_ids[a.reservation_id]:
-            unit_ids[a.reservation_id].append(a.unit_id)
-    fund = fund_for_stays(db, min(o.date_from for o in occ), max(o.date_to for o in occ))
+    for rid, uid in reader.assignments(rids):
+        if uid and uid not in unit_ids[rid]:
+            unit_ids[rid].append(uid)
+    label = reader.unit_labels(min(o.date_from for o in occ), max(o.date_to for o in occ))
 
-    def units_of(o: Occupant) -> list[str]:
-        return list(dict.fromkeys(u.label for uid in unit_ids[o.reservation_id]
-                                  if (u := fund.unit(uid, o.date_from)) is not None))
+    def units_of(o: Visit) -> list[str]:
+        return list(dict.fromkeys(name for uid in unit_ids[o.reservation_id]
+                                  if (name := label(uid, o.date_from)) is not None))
     return units_of
 
 
-def guest_stays(db: Session, gid: int) -> list[dict]:
+def guest_stays(reader: GuestHistory, gid: int) -> list[dict]:
     """Где, когда и в какой роли жил гость и кто его вёл."""
-    occ = list(db.scalars(select(Occupant).where(Occupant.guest_id == gid)))
+    occ = reader.visits(gid)
     rids = {o.reservation_id for o in occ}
     if not rids:
         return []
-    res = {r.id: r for r in db.scalars(select(Reservation).where(Reservation.id.in_(rids)))}
-    units_of = _stay_units(db, occ, rids)
-    led, staff = _led_nights(db, gid, occ, res)
+    res = reader.bookings(rids)
+    units_of = _stay_units(reader, occ, rids)
+    led, staff = _led_nights(reader, gid, occ, res)
     butlers = {oid: list(dict.fromkeys(staff[e].full_name if e in staff else "" for e in by_emp))
                for oid, by_emp in led.items()}
     out = [{"reservation_id": o.reservation_id, "number": res[o.reservation_id].number,
@@ -82,19 +74,18 @@ def guest_stays(db: Session, gid: int) -> list[dict]:
     return sorted(out, key=lambda s: (s["date_from"], s["reservation_id"]), reverse=True)
 
 
-def guest_led_history(db: Session, gid: int, employee_id: int) -> list[dict]:
+def guest_led_history(reader: GuestHistory, gid: int, employee_id: int) -> list[dict]:
     """История проживаний гостя для батлера (часть 4 §5): брони, где гость жил (без отменённых и
     «не заехал»), объекты, и кто его вёл — непрерывными отрезками ночей: first — первая ночь,
     last — утро после последней («вёл я 03.05–08.05» при выезде 08.05); me — это сам батлер."""
-    occ = list(db.scalars(select(Occupant).where(Occupant.guest_id == gid)))
+    occ = reader.visits(gid)
     rids = {o.reservation_id for o in occ}
-    res = {r.id: r for r in db.scalars(select(Reservation).where(
-        Reservation.id.in_(rids), Reservation.status.in_(allocation.OCCUPYING)))} if rids else {}
+    res = reader.bookings(rids, OCCUPYING) if rids else {}
     occ = [o for o in occ if o.reservation_id in res]
     if not occ:
         return []
-    units_of = _stay_units(db, occ, set(res))
-    led, staff = _led_nights(db, gid, occ, res)
+    units_of = _stay_units(reader, occ, set(res))
+    led, staff = _led_nights(reader, gid, occ, res)
     names = {e.id: e.short_name or e.full_name for e in staff.values()}
     stays: dict[int, dict] = {}
     nights: dict[int, dict[int, set[dt.date]]] = {}
@@ -129,21 +120,19 @@ def _runs(days: set[dt.date]) -> list[tuple[dt.date, dt.date]]:
     return out
 
 
-def _led_nights(db: Session, gid: int, occ: list[Occupant],
-                res: dict[int, Reservation]) -> tuple[dict[int, dict[int, set[dt.date]]], dict[int, Employee]]:
+def _led_nights(reader: GuestHistory, gid: int, occ: list[Visit],
+                res: dict[int, Booking]) -> tuple[dict[int, dict[int, set[dt.date]]], dict[int, Butler]]:
     """Проживающий → {батлер → ночи, когда он вёл этого гостя} и сотрудники-батлеры. Строка «вся бронь /
     группа» ведёт гостя, если в ту ночь его явно не ведёт другая строка брони или её группы
     (явный список сильнее, domain/coverage.resolve_day). Запросов — постоянное число."""
     groups = {r.group_id for r in res.values() if r.group_id is not None}
-    q = select(CoverageLine)
-    rows = list(db.scalars(q.where(CoverageLine.reservation_id.in_(list(res))))) + (
-        list(db.scalars(q.where(CoverageLine.group_id.in_(groups)))) if groups else [])
+    rows = reader.coverage(set(res), groups)
     if not rows:
         return {}, {}
     picked: dict[int, set[int]] = {r.id: set() for r in rows}
-    for cg in db.scalars(select(CoverageGuest).where(CoverageGuest.coverage_id.in_(list(picked)))):
-        picked[cg.coverage_id].add(cg.guest_id)
-    staff = {e.id: e for e in db.scalars(select(Employee).where(Employee.id.in_({r.employee_id for r in rows})))}
+    for coverage_id, guest_id in reader.picks(set(picked)):
+        picked[coverage_id].add(guest_id)
+    staff = reader.staff({r.employee_id for r in rows})
     out: dict[int, dict[int, set[dt.date]]] = {}
     for o in occ:
         r = res[o.reservation_id]

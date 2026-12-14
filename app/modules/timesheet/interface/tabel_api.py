@@ -1,6 +1,6 @@
 """API вкладки «Табель» (16.5): сетка первичного документа, правка ячеек, заполнение из циклов.
 
-Правила — в ``application/tabel_screen.py``; роутер разбирает запрос и проверяет право.
+Чтение — в ``application/tabel_view.py``, запись — в ``application/tabel_screen.py``; роутер разбирает запрос и проверяет право.
 """
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
 
-from ..application import tabel_screen
+from ..application import tabel_screen, tabel_view
 from ..application.tabel_screen import BulkIn, CellIn, FillIn, ResetIn
+from . import readers
 from .schemas import TabelBulkOut, TabelCellSavedOut, TabelFillOut, TabelOut, TabelResetOut
 
 router = APIRouter(prefix="/api/tabel", tags=["tabel"])
@@ -23,7 +24,7 @@ def get_tabel(year: int, month: int, half: int | None = None,
               principal: Principal = Depends(require_perm("tabel.view")),
               db: Session = Depends(get_db)):
     """Табель периода: месяц либо половина месяца."""
-    return tabel_screen.tabel(db, principal, year, month, half)
+    return tabel_view.tabel(readers.screens(db), principal, year, month, half)
 
 
 @router.put("/cell", response_model=TabelCellSavedOut)

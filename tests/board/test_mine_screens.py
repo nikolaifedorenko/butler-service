@@ -478,14 +478,16 @@ def test_mine_budget_independent_of_history(history_of, sql_counter, on_day, db)
     """Каждый из четырёх ответов — одно и то же число SQL-операторов при 5 и 500 своих бронях."""
     from app.modules.guests.application.catalog import Guest
     from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
+    from app.modules.stays.application import guest_card, guest_edit
 
     on_day(NOW)
+    reader = guest_edit.guest_readers(db)
     small, big = history_of(5), history_of(500)
     calls = {
         "today": lambda e, g: mine.mine_today(db, e),
         "month": lambda e, g: mine.mine_month(db, e, D("2042-02-01"), D("2042-02-28"), TimesheetDuty(db)),
         "guests": lambda e, g: mine.mine_guests(db, e),
-        "card": lambda e, g: mine.mine_guest_card(db, e, db.get(Guest, g)),
+        "card": lambda e, g: guest_card.mine_guest_card(reader.profile(db.get(Guest, g)), reader.history, e),
     }
     for name, call in calls.items():
         counts, sizes = [], []

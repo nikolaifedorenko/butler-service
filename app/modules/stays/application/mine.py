@@ -24,9 +24,7 @@ from app.modules.guests.application.catalog import Guest, GuestLink
 from app.modules.guests.application.family import full_name
 from app.modules.guests.application.guests import (
     format_phone,
-    guest_dict,
     guest_search_column,
-    links_of,
     ordered_preferences,
     search_guests,
     short_name,
@@ -42,8 +40,6 @@ from ..ports.duty import DutyPort
 from . import allocation
 from .context import load_context
 from .guests_list import days_to_birthday
-from .history import guest_led_history
-from .reservations import guest_profile_extra
 
 LOCKED = ("number", "check_in", "check_out", "early", "late", "category_id", "label_id", "customer",
           "paid_category_id", "escort_mode", "vip_code_id", "group_id")
@@ -172,12 +168,6 @@ def check_reservation_change(db: Session, before: dict, doc: ReservationDocument
     rest = new - linked
     if rest and not rest <= family.relatives_among(db, had, rest):
         raise MineForbidden("Батлер добавляет только родственников и связанных с проживающими брони")
-
-
-def check_link_change(db: Session, employee_id: int, link: GuestLink) -> None:
-    """Удалить связь или отметить «бывших» батлер может, если хотя бы одна её сторона — свой гость."""
-    if not any(owns_guest(db, employee_id, g) for g in (link.guest_a_id, link.guest_b_id)):
-        raise MineForbidden("Это связь чужих гостей: вы не ведёте ни одного из них")
 
 
 def check_guest_change(before: dict, data: dict) -> None:
@@ -377,10 +367,3 @@ def mine_guests(db: Session, employee_id: int, q: str = "", offset: int = 0, lim
              "last_stay": _iso(last.get(g.id)), "next_stay": _iso(nxt.get(g.id)),
              "stays": len(past.get(g.id, ()))} for g in page]
     return {"rows": rows, "total": total}
-
-
-def mine_guest_card(db: Session, employee_id: int, g: Guest) -> dict:
-    """Карточка своего гостя: профиль целиком (как у «Профили гостей целиком») и история
-    проживаний — кто его вёл, отрезками («вёл я» / имя другого батлера)."""
-    return {**guest_dict(g, with_revision=True), **guest_profile_extra(db, g), "links": links_of(db, g.id),
-            "history": guest_led_history(db, g.id, employee_id)}

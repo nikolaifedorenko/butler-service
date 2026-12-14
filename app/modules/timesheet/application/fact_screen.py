@@ -17,63 +17,50 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.auth import Principal
 from app.core.errors import Conflict, Forbidden, Validation
-from app.core.permissions import principal_permissions
 from app.core.time import TZ
-from app.modules.people.application import Employee
+from app.core.time import now as now_utc
 
-from ..adapters.orm import ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
-from ..adapters.sql_settings import SqlSettingsAdapter
 from ..domain.sessions.pair_marks import pair_marks
+from ..domain.settings.types import Settings
 from ..domain.time.to_calc_mark import to_calc_mark
 from ..domain.types.errors import DomainError
-from .engine_common import (
-    color_lookups,
-    covers_window,
-    emp_brief,
-    engine_ports,
-    no_employee,
-    now_utc,
-    period_employees,
-    pick_cell_color,
-)
+from ..ports.screens import Absence, ScreenReader, Shift
 from .errors import ApplicationError
 from .months import month_period, period_containing
 from .period_params import ensure_period
 from .period_view import day_views
+from .screen_values import covers_window, no_employee, pick_cell_color
 from .texts import error_text, fmt_hours_strict, hm, local_hm
 from .view_period import view_period
 from .view_sessions import view_sessions
 from .views import flag_dict, session_view_dict
 
 
-def sessions(db: Session, principal: Principal, employee_id: int, first: dt.date,
+def sessions(reader: ScreenReader, principal: Principal, employee_id: int, first: dt.date,
              last: dt.date) -> dict:
     if last < first or (last - first).days > 92:
         raise Validation("Диапазон: не более 92 дней")
     # скоуп «Факта» — по ключу fact.view_all (бывш. ролевое is_manager, долг §5.2)
-    if "fact.view_all" not in principal_permissions(db, principal):
+    if "fact.view_all" not in reader.permissions(principal):
         own = principal.employee.id if principal.employee else None
         if own is None or own != employee_id:
             raise Forbidden("Доступна только своя история сессий")
     from_utc = dt.datetime.combine(first, dt.time(0), TZ).astimezone(dt.UTC)
     to_utc = dt.datetime.combine(last + dt.timedelta(days=1), dt.time(0),
                                  TZ).astimezone(dt.UTC)
-    ports = engine_ports(db, principal, now_utc())
+    ports = reader.engine(principal, now_utc())
     # отказ расчёта (DomainError) общий обработчик переводит в 422
     views = view_sessions(str(employee_id), from_utc, to_utc, ports)
-    emp = db.get(Employee, employee_id)
-    return {"employee": emp_brief(emp) if emp else no_employee(id=employee_id),
+    emp = reader.employee(employee_id)
+    return {"employee": emp or no_employee(id=employee_id),
             "range": {"from": from_utc.isoformat(), "to": to_utc.isoformat(),
                       "first": first.isoformat(), "last": last.isoformat()},
             "sessions": [session_view_dict(v, TZ) for v in views]}
 
 
-def month(db: Session, principal: Principal, year: int, month: int) -> dict:
+def month(reader: ScreenReader, principal: Principal, year: int, month: int) -> dict:
     """Слой 2, вкладка «Месяц»: Гант фактических присутствий за месяц.
 
     Ось X — непрерывное время месяца (не колонки дней), поэтому смена через
@@ -84,36 +71,27 @@ def month(db: Session, principal: Principal, year: int, month: int) -> dict:
     Числа расчёта (план/недостача) Ганту не нужны — settle не запускаем."""
     ensure_period(year, month)
     period = month_period(year, month)
-    st = _settings_for_period(db, period)
-    emps = period_employees(db, period.start, period.end)
-    view_all = "fact.view_all" in principal_permissions(db, principal)
+    ports = reader.engine(principal, now_utc())
+    st = ports.settings.load(period)
+    emps = reader.employees(period.start, period.end)
+    view_all = "fact.view_all" in reader.permissions(principal)
     if not view_all:
         own = principal.employee.id if principal.employee else None
-        emps = [e for e in emps if e.id == own]
-    ports = engine_ports(db, principal, now_utc())
+        emps = [e for e in emps if e["id"] == own]
     # порт отметок ждёт UTC (from_utc/to_utc): границы месяца — локальная полночь объекта в UTC
     lo = dt.datetime.combine(period.start, dt.time(0), TZ).astimezone(dt.UTC)
     hi = dt.datetime.combine(period.end + dt.timedelta(days=1), dt.time(0), TZ).astimezone(dt.UTC)
-    lookups = color_lookups(db)
-    emp_ids = [e.id for e in emps]
-    tabel_rows: dict[tuple[int, dt.date], TabelDay] = {
-        (r.employee_id, r.date): r for r in db.scalars(select(TabelDay).where(
-            TabelDay.employee_id.in_(emp_ids), TabelDay.date >= period.start,
-            TabelDay.date <= period.end))} if emp_ids else {}
-    absence_rows = list(db.scalars(select(ScheduleAbsence).where(
-        ScheduleAbsence.employee_id.in_(emp_ids), ScheduleAbsence.start_utc < hi,
-        ScheduleAbsence.end_utc > lo))) if emp_ids else []
-    absences_by_emp: dict[int, list] = {}
+    lookups = reader.colors()
+    emp_ids = [e["id"] for e in emps]
+    tabel_rows = reader.cells(emp_ids, period)
+    absence_rows = reader.absences(emp_ids, lo, hi)
+    absences_by_emp: dict[int, list[Absence]] = {}
     for a in absence_rows:
         absences_by_emp.setdefault(a.employee_id, []).append(a)
-    kinds = {k.id: k for k in db.scalars(select(ShiftType).where(
-        ShiftType.id.in_({a.kind_id for a in absence_rows if a.kind_id})))} \
-        if absence_rows else {}
+    kinds = reader.kinds(absence_rows)
     # цвета полос — как в сетке Графика: по сменам месяца (якорь и соседи)
-    shift_rows = list(db.scalars(select(ScheduleShift).where(
-        ScheduleShift.employee_id.in_(emp_ids), ScheduleShift.start_utc < hi,
-        ScheduleShift.end_utc > lo).order_by(ScheduleShift.start_utc))) if emp_ids else []
-    shifts_by_emp_day: dict[tuple[int, str], list] = {}
+    shift_rows = reader.shifts(emp_ids, lo, hi)
+    shifts_by_emp_day: dict[tuple[int, str], list[Shift]] = {}
     for r in shift_rows:
         s_local = r.start_utc.astimezone(TZ)
         e_local = r.end_utc.astimezone(TZ)
@@ -124,11 +102,11 @@ def month(db: Session, principal: Principal, year: int, month: int) -> dict:
             d0 += dt.timedelta(days=1)
     days = [period.start + dt.timedelta(days=i)
             for i in range((period.end - period.start).days + 1)]
-    ports.punch.prefetch([str(e.id) for e in emps], lo, hi)
-    ports.employment.prefetch([str(e.id) for e in emps])
+    ports.punch.prefetch([str(e["id"]) for e in emps], lo, hi)
+    ports.employment.prefetch([str(e["id"]) for e in emps])
     rows = []
     for e in emps:
-        eid = str(e.id)
+        eid = str(e["id"])
         marks = ports.punch.marks_between(eid, lo, hi)
         opening = ports.punch.last_mark_before(eid, lo)
         calc = [to_calc_mark(m, st) for m in marks]
@@ -151,22 +129,22 @@ def month(db: Session, principal: Principal, year: int, month: int) -> dict:
                              "end": s.end.astimezone(TZ).isoformat(timespec="minutes"),
                              "open": False})
         day_out = {}
-        emp_abs = absences_by_emp.get(e.id, [])
+        emp_abs = absences_by_emp.get(e["id"], [])
         employment = ports.employment.employment(eid, period)
         for d in days:
-            trow = tabel_rows.get((e.id, d))
+            trow = tabel_rows.get((e["id"], d))
             policy = st.day_code_policy.get(trow.code) if trow else None
             window = None
             value = None
             if trow:
-                value = (f"{trow.code} {fmt_hours_strict(trow.plan_minutes, e.id, d)}"
+                value = (f"{trow.code} {fmt_hours_strict(trow.plan_minutes, e['id'], d)}"
                          if policy and policy.carries_hours else trow.code)
                 if policy and policy.carries_hours:
                     w = st.windows.get(value)
                     window = [hm(w.start_minute), hm(w.end_minute)] if w else None
             # цвет дня — по смене с ЯКОРЕМ в этом дне: ночная полоса, заходящая
             # на соседний «В», не перекрашивает его код (полоса несёт свой цвет)
-            sh_rows = [r for r in shifts_by_emp_day.get((e.id, d.isoformat()), [])
+            sh_rows = [r for r in shifts_by_emp_day.get((e["id"], d.isoformat()), [])
                        if r.date == d]
             shift_hm = None
             if sh_rows:
@@ -183,7 +161,7 @@ def month(db: Session, principal: Principal, year: int, month: int) -> dict:
                 if a_lo < d_hi and a_hi > d_lo:
                     day_abs.append([max(a_lo, d_lo).strftime("%H:%M"),
                                     min(a_hi, d_hi).strftime("%H:%M")])
-                    kind = kinds.get(a.kind_id)
+                    kind = kinds.get(a.kind_id) if a.kind_id is not None else None
                     if (whole_off_color is None and kind is not None and kind.doc_type
                             and covers_window(st, trow, a_lo.date(), a_lo, a_hi)):
                         whole_off_color = kind.color or "#0e9aa7"
@@ -194,7 +172,7 @@ def month(db: Session, principal: Principal, year: int, month: int) -> dict:
                 "color": pick_cell_color(lookups, shift_hm, trow.code if trow else None,
                                          whole_off_color),
             }
-        rows.append({"employee": emp_brief(e), "sessions": sess_out, "days": day_out})
+        rows.append({"employee": e, "sessions": sess_out, "days": day_out})
     return {"year": year, "month": month, "step_minutes": st.step_minutes,
             "categories": categories_out(st),
             "days": [{"date": d.isoformat(), "day": d.day,
@@ -204,7 +182,7 @@ def month(db: Session, principal: Principal, year: int, month: int) -> dict:
             "rows": rows}
 
 
-def categories_out(st) -> list[dict]:
+def categories_out(st: Settings) -> list[dict]:
     """Категории времени периода (CFG-CATEGORIES) в порядке настроек — интерфейсу Факта.
 
     Границы ночи и дня раньше были зашиты в интерфейс (22:00–06:00), а в настройках
@@ -212,11 +190,6 @@ def categories_out(st) -> list[dict]:
     категории — в ответе самого Факта."""
     return [{"code": c.code, "start": hm(c.start_minute), "end": hm(c.end_minute),
              "crosses_midnight": c.end_minute <= c.start_minute} for c in st.categories]
-
-
-def _settings_for_period(db, period):
-    # повреждённые настройки — ConfigError: общий обработчик отвечает 409
-    return SqlSettingsAdapter(db).load(period)
 
 
 def _day_marks(eid: str, ports, st, day_lo: dt.datetime, day_hi: dt.datetime,
@@ -287,7 +260,7 @@ def _day_card(eid: str, date: dt.date, period, ports, st, now, tz) -> tuple[dict
     return None, None, True
 
 
-def day(db: Session, principal: Principal, date: dt.date) -> dict:
+def day(reader: ScreenReader, principal: Principal, date: dt.date) -> dict:
     """Сетка «Номера» (слой 2 · Факт): один день глазами движка.
 
     Строки — сотрудники, трудоустроенные в этот день (R35); не-менеджер видит
@@ -296,27 +269,27 @@ def day(db: Session, principal: Principal, date: dt.date) -> dict:
     результатов без пересчёта (RUL-CLOSED-PERIOD-IMMUTABLE).
     """
     now = now_utc()
-    ports = engine_ports(db, principal, now)
+    ports = reader.engine(principal, now)
     try:
         st = ports.settings.load(month_period(date.year, date.month))
     except ValueError as exc:
         raise Conflict(str(exc)) from exc
     period = period_containing(date, st.period_granularity)
-    emps = period_employees(db, date, date)
-    view_all = "fact.view_all" in principal_permissions(db, principal)
+    emps = reader.employees(date, date)
+    view_all = "fact.view_all" in reader.permissions(principal)
     if not view_all:
         own = principal.employee.id if principal.employee else None
-        emps = [e for e in emps if own is not None and e.id == own]
+        emps = [e for e in emps if own is not None and e["id"] == own]
     tz = st.tz
     day_lo = dt.datetime.combine(date, dt.time(0), tz).astimezone(dt.UTC)
     day_hi = dt.datetime.combine(date + dt.timedelta(days=1), dt.time(0),
                                  tz).astimezone(dt.UTC)
     rows = []
     for emp in emps:
-        eid = str(emp.id)
+        eid = str(emp["id"])
         card, error, out_of_staff = _day_card(eid, date, period, ports, st, now, tz)
         marks, segments = _day_marks(eid, ports, st, day_lo, day_hi, tz)
-        rows.append({"employee": emp_brief(emp), "error": error,
+        rows.append({"employee": emp, "error": error,
                      "out_of_staff": out_of_staff, "marks": marks,
                      "segments": segments, "card": card})
     return {"date": date.isoformat(),

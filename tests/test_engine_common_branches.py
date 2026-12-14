@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 
+from app.modules.timesheet.adapters import sql_screens
 from app.modules.timesheet.application import engine_common as ec
 from app.modules.timesheet.application.catalog import TabelDay
 from app.modules.timesheet.domain.settings.defaults import default_settings
@@ -44,12 +45,12 @@ def test_pick_cell_color_lookup_order():
 
 def test_day_code_colors_filters_and_missing_version(db, monkeypatch):
     assert ec.day_code_colors(db) is not None          # версия есть (демо)
-    monkeypatch.setattr(ec, "base_version", lambda db, day: None)
+    monkeypatch.setattr(sql_screens, "base_version", lambda db, day: None)
     assert ec.day_code_colors(db) == {}
 
     ver = type("V", (), {"payload": {"day_code_policy": {
         "Я": {"color": "#111111"}, "В": {"color": ""}, "Х": "не словарь"}}})()
-    monkeypatch.setattr(ec, "base_version", lambda db, day: ver)
+    monkeypatch.setattr(sql_screens, "base_version", lambda db, day: ver)
     assert ec.day_code_colors(db) == {"Я": "#111111"}
 
 

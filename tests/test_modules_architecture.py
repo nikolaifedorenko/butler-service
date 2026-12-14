@@ -413,12 +413,12 @@ _STORAGE_IMPORTS = {
         "people": "catalog",
         "stays": (
             "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
-            "fund_reset guest_events guest_merge guests_list history mine ooo ooo_edit preview "
+            "fund_reset guest_merge mine ooo ooo_edit preview "
             "reservation_edit reservations stays_catalog"
         ),
         "timesheet": (
             "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
-            "engine_settings fact_screen punch_plan punches schedule_edit schedule_grid shift_dictionary "
+            "engine_settings punch_plan punches schedule_edit schedule_grid shift_dictionary "
             "shiftrev tabel_fill tabel_screen"
         ),
     },
@@ -430,12 +430,12 @@ _STORAGE_IMPORTS = {
         "notify": "chats checks config dispatch recipients secrets settings templates",
         "settings": "rules",
         "stays": (
-            "allocation blocks context coverage demo fund_publish fund_reset guest_events guest_merge "
-            "guests_list history mine ooo preview reservations stays_catalog"
+            "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
+            "mine ooo preview reservations stays_catalog"
         ),
         "timesheet": (
             "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
-            "fact_screen presence_screen punch_plan punches schedule_edit schedule_grid schedule_helpers "
+            "punch_plan punches schedule_edit schedule_grid schedule_helpers "
             "shift_dictionary shiftrev tabel_fill tabel_screen"
         ),
     },
@@ -448,13 +448,13 @@ _STORAGE_IMPORTS = {
         "settings": "rules",
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
-            "fund_reset guest_access guest_card guest_edit guest_events guest_merge guests_list history "
+            "fund_reset guest_edit guest_merge "
             "mine ooo ooo_edit preview previewed reservation_edit reservations stays_catalog "
             "stays_directories visibility"
         ),
         "timesheet": (
             "absence_statement bank_entries base_schedule bulk doublepay doublepay_edit employee_card "
-            "engine_common engine_settings fact_screen mgmt_screen presence_screen punch_plan punches "
+            "engine_common engine_settings mgmt_screen punch_plan punches "
             "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev tabel_fill tabel_screen"
         ),
     },
@@ -628,3 +628,27 @@ def test_night_dictionary_operations_use_ports(scenario):
                  "app.modules.night.application.night")
     assert not [i for i in imports if i.startswith(forbidden) or ".catalog." in i or ".adapters." in i]
     assert any(i.startswith("app.modules.night.ports.") for i in imports)
+
+
+@pytest.mark.parametrize("scenario", ["guests_list", "history", "guest_card", "guest_access", "guest_events"])
+def test_guest_reads_use_ports(scenario):
+    """Профили, каталог, история и календарь не получают ORM-записи или SQL-выражения."""
+    path = _mod_root("stays") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name in {"app.core.audit.AuditLog", "app.modules.stays.application.context.load_context"}]
+    assert any(name.startswith("app.modules.stays.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("screen", ["fact_screen", "presence_screen", "tabel_view"])
+def test_timesheet_read_operations_use_ports(screen):
+    """Запросы экрана не обращаются к SQL и каталогу моделей даже через соседние модули."""
+    path = _mod_root("timesheet") / "application" / f"{screen}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.permissions", "app.modules.people.application",
+                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.adapters",
+                 "app.modules.timesheet.application.engine_common")
+    assert not [name for name in imports if name.startswith(forbidden)]
+    assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)

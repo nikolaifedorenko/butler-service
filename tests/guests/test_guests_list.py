@@ -9,6 +9,7 @@ from sqlalchemy import event, select
 
 from app.core.audit import AuditLog
 from app.core.time import local_date
+from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
 from tests.stays.helpers import API, create_res, make_category, make_code
 from tests.stays.helpers import uniq as _uniq
 
@@ -136,7 +137,7 @@ def test_guests_list_reads_only_the_requested_page_from_database(db):
 
     event.listen(engine, "after_cursor_execute", count_rows)
     try:
-        result = list_guests(db, GuestQuery(q=marker, dir="desc", offset=5, limit=2))
+        result = list_guests(SqlGuestDirectory(db), GuestQuery(q=marker, dir="desc", offset=5, limit=2))
     finally:
         event.remove(engine, "after_cursor_execute", count_rows)
 
@@ -172,14 +173,14 @@ def test_guests_list_counts_distinct_stays_and_searches_cancelled_booking_number
     ])
     db.flush()
 
-    result = list_guests(db, GuestQuery(q=marker, stayed_to=arrivals[0], sort="stays"))
+    result = list_guests(SqlGuestDirectory(db), GuestQuery(q=marker, stayed_to=arrivals[0], sort="stays"))
     assert result["total"] == 1
     row, = result["rows"]
     assert (row["id"], row["stays"], row["last_stay"]) == (guest.id, 2, "2041-02-02")
-    assert list_guests(db, GuestQuery(q=marker, stayed_from=arrivals[2])) == {"total": 0, "rows": []}
-    assert list_guests(db, GuestQuery(q=marker, offset=1)) == {"total": 1, "rows": []}
-    assert list_guests(db, GuestQuery(q=marker, offset=2**64)) == {"total": 1, "rows": []}
-    assert list_guests(db, GuestQuery(q=f"{marker}\x00")) == {"total": 0, "rows": []}
+    assert list_guests(SqlGuestDirectory(db), GuestQuery(q=marker, stayed_from=arrivals[2])) == {"total": 0, "rows": []}
+    assert list_guests(SqlGuestDirectory(db), GuestQuery(q=marker, offset=1)) == {"total": 1, "rows": []}
+    assert list_guests(SqlGuestDirectory(db), GuestQuery(q=marker, offset=2**64)) == {"total": 1, "rows": []}
+    assert list_guests(SqlGuestDirectory(db), GuestQuery(q=f"{marker}\x00")) == {"total": 0, "rows": []}
 
 
 def test_guests_list_birthday_filter_on_leap_day_and_year_boundary(db, monkeypatch):
@@ -196,7 +197,7 @@ def test_guests_list_birthday_filter_on_leap_day_and_year_boundary(db, monkeypat
 
     def ids(today, days):
         monkeypatch.setattr(guests_list, "local_date", lambda: today)
-        result = guests_list.list_guests(db, guests_list.GuestQuery(q=marker, birthday_days=days))
+        result = guests_list.list_guests(SqlGuestDirectory(db), guests_list.GuestQuery(q=marker, birthday_days=days))
         return [row["id"] for row in result["rows"]]
 
     assert ids(dt.date(2041, 2, 28), 0) == [leap.id]
