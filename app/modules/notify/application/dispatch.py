@@ -32,9 +32,9 @@ from app.core.time import local_iso, local_now
 from ..adapters.orm import NotifyDispatch
 from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
-from ..ports.store import Journal
+from ..ports.store import NotifyStore
 from ..ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
-from .config import NotifyConfig
+from .config import NotifyConfig, load_config
 
 # Telegram-альбом ограничен 10 файлами; шлём поштучно, но без фанатизма —
 # остальное упоминаем в тексте, чтобы сообщение не уезжало минутами.
@@ -207,22 +207,22 @@ def dispatch_dict(d: NotifyDispatch) -> dict:
     }
 
 
-_journal: Callable[[Session], Journal[NotifyDispatch]]
+_notify_store: Callable[[Session], NotifyStore[NotifyDispatch]]
 
 
-def set_journal(factory: Callable[[Session], Journal[NotifyDispatch]]) -> None:
-    global _journal
-    _journal = factory
+def set_notify_store(factory: Callable[[Session], NotifyStore[NotifyDispatch]]) -> None:
+    global _notify_store
+    _notify_store = factory
 
 
-def journal(db: Session) -> Journal[NotifyDispatch]:
-    return _journal(db)
+def notify_store(db: Session) -> NotifyStore[NotifyDispatch]:
+    return _notify_store(db)
 
 
 def journal_of(db: Session, domain: str, ref_id: int | None = None,
                limit: int = 200) -> list[NotifyDispatch]:
     """Строки общего журнала раздела (или всего приложения, если ref_id не задан)."""
-    return journal(db).by_domain(domain, ref_id, max(1, min(limit, 500)))
+    return notify_store(db).by_domain(domain, ref_id, max(1, min(limit, 500)))
 
 
 def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
@@ -345,9 +345,7 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: NotifyConfig | None = 
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
     Первая отправка и ручной повтор идут одним путём. Возвращает поля для лога после коммита,
     если результат относится к действующей попытке."""
-    from .resources import load_config
-
-    conf = cfg or load_config(db)
+    conf = cfg or load_config(notify_store(db))
     telegram = row.channel == "telegram"
     attachments = attachments_of(db, row.telegram_progress.get("media_ids", row.media))
     external_id = None
@@ -402,13 +400,11 @@ def run_outbox(db: Session, *, ids: Sequence[int] | None = None,
     """Отправить очередь: строки ids — сразу из запроса, без ids — все queued (фоновая
     доотправка — задача очереди notify_outbox). Состояние sending фиксируем до сети,
     квитанции Telegram — по мере получения, итоговый статус — после доставки."""
-    from .resources import load_config
-
     q = select(NotifyDispatch).where(NotifyDispatch.status == QUEUED)
     if ids is not None:
         q = q.where(NotifyDispatch.id.in_(list(ids)))
     rows = list(db.scalars(q.order_by(NotifyDispatch.id)))
-    conf = (cfg or load_config(db)) if rows else None
+    conf = (cfg or load_config(notify_store(db))) if rows else None
     done: list[NotifyDispatch] = []
     for row in rows:
         if claim(db, row.id, QUEUED):

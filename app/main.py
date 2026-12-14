@@ -55,7 +55,7 @@ def _init_db_steps() -> None:
         from .modules.timesheet.bootstrap import bootstrap_engine
         bootstrap_engine(db)
         from .modules.notify.application.config import SECRET_KEYS
-        from .modules.notify.application.resources import notify_store
+        from .modules.notify.application.dispatch import notify_store
         from .modules.notify.application.secrets import encrypt_stored_secrets
         encrypt_stored_secrets(notify_store(db), SECRET_KEYS)   # открытые секреты → шифротекст, смена ключа
         db.commit()

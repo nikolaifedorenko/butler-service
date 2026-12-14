@@ -131,7 +131,7 @@ def test_journal_preserves_session_identity_and_order_on_equal_times(db):
     from uuid import uuid4
 
     from app.core.time import local_now
-    from app.modules.notify.application.dispatch import journal, journal_of
+    from app.modules.notify.application.dispatch import journal_of, notify_store
 
     domain = uuid4().hex
     ts = local_now()
@@ -140,7 +140,7 @@ def test_journal_preserves_session_identity_and_order_on_equal_times(db):
     try:
         db.flush()
         first, second, last = rows
-        assert journal(db).delivery(last.id) is last
+        assert notify_store(db).delivery(last.id) is last
         assert journal_of(db, domain) == [last, second, first]
         assert journal_of(db, domain, 1) == [last, first]
         assert journal_of(db, domain, limit=0) == [last]

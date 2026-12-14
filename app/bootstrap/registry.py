@@ -69,8 +69,7 @@ def wire() -> None:
     from app.modules.night.application.night_notify import register_dispatch_hooks
     from app.modules.night.interface import night_dicts_api
     from app.modules.notify.adapters.store import SqlNotifyStore
-    from app.modules.notify.application.dispatch import set_journal
-    from app.modules.notify.application.resources import set_notify_store
+    from app.modules.notify.application.dispatch import set_notify_store
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
@@ -97,7 +96,6 @@ def wire() -> None:
     set_fund_reader(SqlFundReader)
     time_readers.screens = SqlScreenReader
     set_notify_store(SqlNotifyStore)
-    set_journal(SqlNotifyStore)
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)

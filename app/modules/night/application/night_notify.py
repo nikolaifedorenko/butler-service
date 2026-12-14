@@ -39,7 +39,7 @@ from app.modules.notify.application.dispatch import (
     run_outbox,
 )
 from app.modules.notify.application.recipients import message_context
-from app.modules.notify.application.resources import group_by_service, load_config, template_of
+from app.modules.notify.application.settings import group_by_service, load_config, template_of
 from app.modules.notify.application.templates import PLACEHOLDERS, render_template
 
 from ..adapters.orm import NightCheckItem, NightReport

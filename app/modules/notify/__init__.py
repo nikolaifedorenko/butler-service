@@ -27,7 +27,7 @@ from .application.config import (
     mask_secret,
     public_config,
 )
-from .application.resources import load_config, save_config, template_of
+from .application.settings import load_config, save_config, template_of
 from .application.templates import (
     DEFAULT_TEMPLATES,
     DOMAIN_TITLES,

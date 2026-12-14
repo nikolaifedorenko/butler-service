@@ -20,7 +20,7 @@ from app.modules.exchange.application.tables import CSV_MEDIA_TYPE, attachment
 
 from ..application import checks, settings
 from ..application.chats import list_chats
-from ..application.resources import notify_store
+from ..application.dispatch import notify_store
 from ..application.templates import templates_payload
 from .schemas import (
     BotCheckedOut,

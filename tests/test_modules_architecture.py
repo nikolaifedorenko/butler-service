@@ -444,7 +444,7 @@ _STORAGE_IMPORTS = {
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_versions locking",
         "guests": "family guests",
         "night": "jobs night night_export night_notify shift",
-        "notify": "dispatch jobs resources settings",
+        "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "

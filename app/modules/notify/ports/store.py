@@ -65,13 +65,13 @@ class Parameters(Protocol):
     def flush(self) -> None: ...
 
 
-class NotifyStore(Services, Chats, Templates, Parameters, Protocol):
-    """Записи доступны для правки до завершения текущей операции."""
-
-
 class Journal[Entry](Protocol):
     """Возвращает записи текущей сессии, включая обновления после захвата доставки."""
 
     def delivery(self, dispatch_id: int) -> Entry | None: ...
     def latest(self, limit: int) -> list[Entry]: ...
     def by_domain(self, domain: str, ref_id: int | None, limit: int) -> list[Entry]: ...
+
+
+class NotifyStore[Entry](Services, Chats, Templates, Parameters, Journal[Entry], Protocol):
+    """Все операции используют одну сессию вызывающего сценария."""

@@ -22,10 +22,10 @@ from app.modules.exchange.application.tables import raw, write_csv
 from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
 from ..ports.transports import TransportError
+from . import config, recipients, templates
 from .chats import list_chats, refresh_chats
 from .config import public_config
-from .dispatch import claim, deliver_row, dispatch_dict, journal, journal_of
-from .resources import load_config, notify_store, save_config, template_of
+from .dispatch import claim, deliver_row, dispatch_dict, journal_of, notify_store
 from .templates import DEFAULT_TEMPLATES, DOMAIN_TITLES, PLACEHOLDERS, render_template, save_template
 
 SECURITY_MODES = ["none", "starttls", "ssl"]
@@ -48,6 +48,23 @@ CSV_HEADER = ["Время", "Раздел", "Кто отправил", "Полу
 
 
 # ─────────────────────────── параметры доставки ───────────────────────────
+
+# Точки входа для потребителей, передающих открытую сессию.
+def load_config(db: Session) -> config.NotifyConfig:
+    return config.load_config(notify_store(db))
+
+
+def save_config(db: Session, values: dict, *, allow_secrets: bool = True) -> dict:
+    return config.save_config(notify_store(db), values, allow_secrets=allow_secrets)
+
+
+def group_by_service(db: Session, rows: list[dict]) -> list[dict]:
+    return recipients.group_by_service(notify_store(db), rows)
+
+
+def template_of(db: Session, domain: str) -> str:
+    return templates.template_of(notify_store(db), domain)
+
 
 def config_view(db: Session) -> dict:
     """Параметры доставки с маскированными секретами, готовность каналов и каталог чатов."""
@@ -179,7 +196,7 @@ def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
     if domain:
         rows = journal_of(db, domain, None, limit=limit)
     else:
-        rows = journal(db).latest(max(1, min(limit, 20000)))
+        rows = notify_store(db).latest(max(1, min(limit, 20000)))
     lines = []
     for row in rows:
         d = dispatch_dict(row)
@@ -196,7 +213,7 @@ def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
 def resend(db: Session, principal: Principal, dispatch_id: int) -> dict:
     """Повторить неудачную доставку тем же текстом и составом. Строка журнала берётся в
     отправку до обращения к сети, поэтому двойной повтор второй раз не отправит."""
-    row = journal(db).delivery(dispatch_id)
+    row = notify_store(db).delivery(dispatch_id)
     if row is None:
         raise NotFound("Запись журнала не найдена")
     if row.status != "failed" or not claim(db, row.id, "failed"):

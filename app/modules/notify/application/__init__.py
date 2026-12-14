@@ -30,7 +30,7 @@ from .dispatch import (  # noqa: F401
     run_outbox,
 )
 from .recipients import message_context, service_chat_ids  # noqa: F401
-from .resources import group_by_service, load_config, save_config, template_of  # noqa: F401
+from .settings import group_by_service, load_config, save_config, template_of  # noqa: F401
 from .templates import (  # noqa: F401
     DEFAULT_TEMPLATES,
     DOMAIN_TITLES,
