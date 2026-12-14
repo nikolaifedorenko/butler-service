@@ -196,6 +196,7 @@ def test_reservation_source_rechecks_card_permission(manager_client, manager_rol
 
 
 def test_assignment_generation_changes_only_when_assignee_changes(admin_client, manager_client, employee_client, db):
+    from app.modules.tasks.adapters.store import SqlTaskStore
     from app.modules.tasks.application.catalog import assignment_is_current
 
     _, owner = account(employee_client)
@@ -204,17 +205,17 @@ def test_assignment_generation_changes_only_when_assignee_changes(admin_client, 
     task_id = created["id"]
     initial = created["history"][0]["id"]
     url = f"{API}/{task_id}"
-    assert assignment_is_current(db, task_id, owner, initial)
-    assert not assignment_is_current(db, task_id, owner, None)
+    assert assignment_is_current(SqlTaskStore(db), task_id, owner, initial)
+    assert not assignment_is_current(SqlTaskStore(db), task_id, owner, None)
     assert employee_client.post(url + "/comments", json={"text": "Получено"}).is_success
-    assert assignment_is_current(db, task_id, owner, initial)
+    assert assignment_is_current(SqlTaskStore(db), task_id, owner, initial)
 
     reassigned = admin_client.patch(url, json={"revision": created["revision"], "assignee_id": other}).json()
-    assert not assignment_is_current(db, task_id, owner, initial)
-    assert assignment_is_current(db, task_id, other, reassigned["history"][-1]["id"])
+    assert not assignment_is_current(SqlTaskStore(db), task_id, owner, initial)
+    assert assignment_is_current(SqlTaskStore(db), task_id, other, reassigned["history"][-1]["id"])
     restored = admin_client.patch(url, json={"revision": reassigned["revision"], "assignee_id": owner}).json()
-    assert not assignment_is_current(db, task_id, owner, initial)
-    assert assignment_is_current(db, task_id, owner, restored["history"][-1]["id"])
+    assert not assignment_is_current(SqlTaskStore(db), task_id, owner, initial)
+    assert assignment_is_current(SqlTaskStore(db), task_id, owner, restored["history"][-1]["id"])
 
 
 def test_assignment_permission_alone_does_not_grant_personal_task_access(db, employee_client, manager_client):
