@@ -44,10 +44,15 @@ def wire() -> None:
     from app.modules.board.adapters.views import SqlViewReader
     from app.modules.board.interface import readers
     from app.modules.board.interface.boards_api import set_day_reader
+    from app.modules.docs.adapters.statements import SqlStatementStore
+    from app.modules.docs.adapters.templates import DocumentFiles
     from app.modules.docs.application.catalog import statement_kind_exists
+    from app.modules.docs.interface.docs_api import set_statement_resources
+    from app.modules.docs.ports.statements import StatementResources
     from app.modules.night.application.night import photo_delete_blocker
     from app.modules.night.application.night_notify import register_dispatch_hooks
     from app.modules.people.adapters.orm import Employee
+    from app.modules.settings.interface.settings_api import set_template_settings
     from app.modules.stays.application import guest_merge
     from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
@@ -64,6 +69,8 @@ def wire() -> None:
     media.set_delete_guard(photo_delete_blocker)
     register_dispatch_hooks()
     core_auth.set_employee_loader(lambda db, pk: db.get(Employee, pk))
-    statement_kinds.set_lookup(statement_kind_exists)
+    set_statement_resources(lambda db: StatementResources(SqlStatementStore(db), DocumentFiles()))
+    set_template_settings(SqlStatementStore)
+    statement_kinds.set_lookup(lambda db, code: statement_kind_exists(SqlStatementStore(db), code))
     set_task_links_provider(stay_links)
     guest_merge.set_task_guest_repoint(repoint_guest_sources)

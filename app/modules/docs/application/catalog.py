@@ -1,8 +1,6 @@
-"""Публичная поверхность данных модуля docs (граница R3/R4)."""
-from sqlalchemy import select
-
-from ..adapters.orm import StatementKind  # noqa: F401
+"""Проверка привязки смены к виду заявления."""
+from ..ports.statements import KindLookup
 
 
-def statement_kind_exists(db, code: str) -> bool:
-    return db.scalar(select(StatementKind.id).where(StatementKind.code == code)) is not None
+def statement_kind_exists(catalog: KindLookup, code: str) -> bool:
+    return catalog.kind_exists(code)

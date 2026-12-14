@@ -10,9 +10,17 @@ from sqlalchemy import select
 from app.core.auth import Principal
 from app.core.errors import Validation
 from app.core.identity import User
+from app.modules.docs.adapters.orm import StatementKind
+from app.modules.docs.adapters.statements import SqlStatementStore
+from app.modules.docs.adapters.templates import DocumentFiles
 from app.modules.docs.application import statements
 from app.modules.docs.application.statements import KindUpdate, RenderIn
+from app.modules.docs.ports.statements import StatementResources
 from app.modules.people.application import Employee
+
+
+def _resources(db) -> StatementResources:
+    return StatementResources(SqlStatementStore(db), DocumentFiles())
 
 
 def _principal(db, username: str = "admin") -> Principal:
@@ -29,22 +37,22 @@ def _ivanov_id(db) -> int:
 # ── виды заявлений ───────────────────────────────────────────────────────────
 
 def test_update_kind_rejects_blank_name(db):
-    kind = db.scalar(select(statements.StatementKind))
+    kind = db.scalar(select(StatementKind))
     assert kind is not None
     with pytest.raises(Validation, match="пустым"):
-        statements.update_kind(db, _principal(db), kind.id, KindUpdate(name="   "))
+        statements.update_kind(_resources(db), _principal(db), kind.id, KindUpdate(name="   "))
 
 
 # ── фирменные бланки ─────────────────────────────────────────────────────────
 
 def test_upload_template_rejects_bad_code(db):
     with pytest.raises(Validation, match="Неизвестный вид"):
-        statements.upload_template(db, _principal(db), "BAD CODE", b"data", None)
+        statements.upload_template(_resources(db), _principal(db), "BAD CODE", b"data", None)
 
 
 def test_remove_template_rejects_bad_code(db):
     with pytest.raises(Validation, match="Неизвестный вид"):
-        statements.remove_template(db, _principal(db), "BAD CODE")
+        statements.remove_template(_resources(db), _principal(db), "BAD CODE")
 
 
 # ── часы интервала ───────────────────────────────────────────────────────────
@@ -61,30 +69,49 @@ def test_render_rejects_bad_dates(db):
     data = RenderIn(type="vacation_paid", employee_id=_ivanov_id(db),
                     date_from="15.01.2029", date_to="2029-01-20")
     with pytest.raises(Validation, match="ГГГГ-ММ-ДД"):
-        statements.render(db, _principal(db), data)
+        statements.render(_resources(db), _principal(db), data)
 
 
 def test_render_rejects_inverted_period(db):
     data = RenderIn(type="vacation_paid", employee_id=_ivanov_id(db),
                     date_from="2029-01-20", date_to="2029-01-15")
     with pytest.raises(Validation, match="раньше"):
-        statements.render(db, _principal(db), data)
+        statements.render(_resources(db), _principal(db), data)
 
 
 def test_render_counts_hours_from_interval(db, monkeypatch):
     """Часы не переданы — считаем из «с/до» и кладём готовый перечень в плейсхолдеры."""
     captured: dict = {}
-    real = statements.render_docx
+    resources = _resources(db)
+    real = resources.files.fill
 
     def spy(code, values, fallback):
         captured.update(values)
         return real(code, values, fallback)
 
-    monkeypatch.setattr(statements, "render_docx", spy)
+    monkeypatch.setattr(resources.files, "fill", spy)
     data = RenderIn(type="vacation_paid", employee_id=_ivanov_id(db),
                     date_from="2029-01-15", date_to="2029-01-16",
                     from_time="14:00", until_time="16:00")
-    content, name, _ = statements.render(db, _principal(db), data)
+    content, name, _ = statements.render(resources, _principal(db), data)
     assert name.endswith(".docx") and content
     assert str(captured["hours"]) == "2"
     assert captured["intervals"].startswith("с 14:00 до 16:00")
+
+
+def test_employee_details_survive_detach(db):
+    """Данные для бланка остаются доступны без ленивой загрузки подразделения."""
+    from app.modules.people.application.catalog import Department
+
+    employee = Employee(full_name="Проверка снимка", subdivision="Ресепшен")
+    db.add(employee)
+    db.flush()
+    store = SqlStatementStore(db)
+    without = store.employee(employee.id)
+    employee.department = Department(name="Отдел для проверки снимка")
+    db.flush()
+    assigned = store.employee(employee.id)
+    db.expunge_all()
+    assert without is not None and without.department_name == ""
+    assert assigned is not None and assigned.department_name == "Отдел для проверки снимка"
+    assert assigned.subdivision == "Ресепшен"

@@ -15,10 +15,7 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.core.settings_store import Setting
+from ..ports.statements import TemplateSettings
 
 DEFAULT_COMPANY = "ООО «Батлер Сервис»"
 DEFAULT_DIRECTOR = "Генеральному директору ООО «Батлер Сервис»"
@@ -97,8 +94,8 @@ KEYS = {
 }
 
 
-def load_doc_templates(db: Session) -> dict:
-    raw = {s.key: s.value for s in db.scalars(select(Setting).where(Setting.key.in_(list(KEYS))))}
+def load_doc_templates(settings: TemplateSettings) -> dict:
+    raw = settings.template_values(tuple(KEYS))
     out = {}
     for key, default in KEYS.items():
         out[key] = raw.get(key) or default
@@ -117,7 +114,7 @@ def load_doc_templates(db: Session) -> dict:
     }
 
 
-def save_doc_templates(db: Session, payload: dict) -> dict:
+def save_doc_templates(settings: TemplateSettings, payload: dict) -> dict:
     mapping = {
         "doc_company": payload.get("company", ""),
         "doc_director": payload.get("director", ""),
@@ -126,11 +123,7 @@ def save_doc_templates(db: Session, payload: dict) -> dict:
         "tpl_day_off_hours": payload.get("day_off_hours", ""),
         "tpl_time_off_request": payload.get("time_off_request", ""),
     }
-    for key, value in mapping.items():
-        row = db.get(Setting, key)
-        if row is None:
-            row = Setting(key=key, description="Шаблон документа")
-            db.add(row)
-        row.value = value if value not in ("", None) else KEYS[key]
-    db.flush()
-    return load_doc_templates(db)
+    settings.write_template_values({
+        key: value if value not in ("", None) else KEYS[key] for key, value in mapping.items()
+    })
+    return load_doc_templates(settings)

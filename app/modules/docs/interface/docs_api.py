@@ -2,6 +2,7 @@
 Правила — в ``application/statements.py``."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends, UploadFile
@@ -12,11 +13,20 @@ from app.core.auth import Principal, current_principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
 from app.core.schemas import ApiModel, ErrorOut, ValidationErrorOut
+from app.modules.docs.ports.statements import StatementResources
 from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE
 
 from ..application import statements
 from ..application.print_page import PRINT_MEDIA_TYPE, PrintIn, print_page
 from ..application.statements import KindIn, KindUpdate, RenderIn
+
+_statement_resources: Callable[[Session], StatementResources]
+
+
+def set_statement_resources(factory: Callable[[Session], StatementResources]) -> None:
+    global _statement_resources
+    _statement_resources = factory
+
 
 router = APIRouter(prefix="/api/docs", tags=["docs"], responses={
     401: {"model": ErrorOut, "description": "Требуется вход"},
@@ -86,7 +96,7 @@ def _attachment(content: bytes, name: str, media_type: str) -> Response:
 
 @router.get("/kinds", response_model=KindsOut)
 def list_kinds(principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
-    return statements.kinds_view(db)
+    return statements.kinds_view(_statement_resources(db))
 
 
 @router.post("/kinds", response_model=KindOut, responses={
@@ -94,19 +104,19 @@ def list_kinds(principal: Principal = Depends(VIEW), db: Session = Depends(get_d
     422: _KIND_INVALID,
 })
 def create_kind(payload: KindIn, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
-    return statements.create_kind(db, principal, payload)
+    return statements.create_kind(_statement_resources(db), principal, payload)
 
 
 @router.put("/kinds/{kind_id}", response_model=KindOut, responses={404: _KIND_MISSING, 422: _KIND_INVALID})
 def update_kind(kind_id: int, payload: KindUpdate, principal: Principal = Depends(EDIT),
                 db: Session = Depends(get_db)):
-    return statements.update_kind(db, principal, kind_id, payload)
+    return statements.update_kind(_statement_resources(db), principal, kind_id, payload)
 
 
 @router.delete("/kinds/{kind_id}", response_model=KindDeletedOut, responses={404: _KIND_MISSING})
 def delete_kind(kind_id: int, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
     """Удалить вид заявления вместе с его бланком."""
-    return {"shifts_cleared": statements.delete_kind(db, principal, kind_id)}
+    return {"shifts_cleared": statements.delete_kind(_statement_resources(db), principal, kind_id)}
 
 
 @router.get("/sample", response_class=Response, responses={
@@ -115,7 +125,7 @@ def delete_kind(kind_id: int, principal: Principal = Depends(EDIT), db: Session 
 })
 def sample_template(type: str, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     """Образец бланка с плейсхолдерами."""
-    content, name = statements.sample(db, type)
+    content, name = statements.sample(_statement_resources(db), type)
     return _attachment(content, name, DOCX_MEDIA_TYPE)
 
 
@@ -128,12 +138,12 @@ def upload_template(type: str, file: UploadFile, principal: Principal = Depends(
     """Загрузить фирменный бланк вида."""
     # читаем на байт больше лимита: превышение видно, а файл любого размера в память не попадает
     data = file.file.read(statements.TEMPLATE_MAX_BYTES + 1)
-    return {"ok": True, **statements.upload_template(db, principal, type, data, file.filename)}
+    return {"ok": True, **statements.upload_template(_statement_resources(db), principal, type, data, file.filename)}
 
 
 @router.delete("/templates", response_model=TemplateRemovedOut, responses={422: _KIND_INVALID})
 def remove_template(type: str, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
-    return {"removed": statements.remove_template(db, principal, type)}
+    return {"removed": statements.remove_template(_statement_resources(db), principal, type)}
 
 
 @router.post("/render", response_class=Response, responses={
@@ -144,7 +154,7 @@ def remove_template(type: str, principal: Principal = Depends(EDIT), db: Session
 })
 def render(payload: RenderIn, principal: Principal = Depends(VIEW), db: Session = Depends(get_db)):
     """Сформировать заявление сотрудника в DOCX или PDF."""
-    return _attachment(*statements.render(db, principal, payload))
+    return _attachment(*statements.render(_statement_resources(db), principal, payload))
 
 
 # HTMLResponse распространяет text/html и на ошибки с model, хотя сервер отдаёт их в JSON.

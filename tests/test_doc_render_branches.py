@@ -7,8 +7,9 @@ import datetime as dt
 
 import pytest
 
+from app.modules.docs.adapters.templates import DocumentFiles
 from app.modules.docs.application import doc_render as dr
-from app.modules.people.application.catalog import Employee
+from app.modules.docs.ports.statements import EmployeeDetails
 
 
 def test_number_to_words_branches():
@@ -23,11 +24,15 @@ def test_number_to_words_branches():
 
 def test_save_template_rejects_bad_code():
     with pytest.raises(ValueError, match="Некорректный код"):
-        dr.save_template("ПЛОХОЙ КОД", b"data")
+        DocumentFiles().save("ПЛОХОЙ КОД", b"data")
 
 
-def _employee() -> Employee:
-    return Employee(full_name="Тестов Тест Тестович")
+def _employee() -> EmployeeDetails:
+    return EmployeeDetails(
+        id=1, full_name="Тестов Тест Тестович", short_name="", full_name_genitive="", position="",
+        phone="", telegram="", email="", tab_number="", schedule_group="", emergency_name="",
+        emergency_phone="", nationality="", subdivision="", department_name="Приём гостей",
+    )
 
 
 def test_build_values_with_bad_hours():
@@ -40,4 +45,5 @@ def test_build_values_with_bad_hours():
 def test_build_values_without_extra():
     values = dr.build_values(_employee(), dt.date(2029, 1, 10), dt.date(2029, 1, 12))
     assert values["company"] == "" and values["from_time"] == "" and values["hours"] == "0"
+    assert values["department"] == "Приём гостей"
     assert "intervals" not in values

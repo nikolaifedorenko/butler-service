@@ -590,7 +590,8 @@ def seed_statement_kinds() -> None:
     заполнен — не вмешиваемся (удалённые пользователем виды не воскрешаем)."""
     from sqlalchemy import func, select
 
-    from app.modules.docs.application.catalog import StatementKind
+    from app.modules.docs.adapters.orm import StatementKind
+    from app.modules.docs.adapters.statements import SqlStatementStore
 
     from ..core.db import SessionLocal
     from ..modules.docs.application.doc_render import DOC_TYPES
@@ -600,7 +601,7 @@ def seed_statement_kinds() -> None:
     try:
         if db.scalar(select(func.count(StatementKind.id))):
             return
-        doc = load_doc_templates(db)
+        doc = load_doc_templates(SqlStatementStore(db))
         legacy_text = {
             "vacation_paid": doc["vacation"],
             "vacation_unpaid": doc["vacation_unpaid"],

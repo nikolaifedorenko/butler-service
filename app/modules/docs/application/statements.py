@@ -11,32 +11,23 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import asdict, replace
 
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transaction, transactional
 from app.core.errors import Conflict, NotFound, NotSupported, PayloadTooLarge, Validation
 from app.core.format import hours_text
-from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE, docx_to_pdf, edit_template, read_template
-from app.modules.people.application import Employee
-from app.modules.timesheet.application.catalog import ShiftType
+from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE, docx_to_pdf
 
-from ..adapters.orm import StatementKind
+from ..domain.codes import CODE_RE
+from ..ports.statements import Kind, StatementResources, TemplateFiles
 from .doc_render import (
-    CODE_RE,
     PLACEHOLDER_HELP,
     build_sample_docx,
     build_values,
-    delete_template,
     pdf_available,
     pdf_status,
-    render_docx,
-    save_template,
-    scan_placeholders,
 )
 from .doc_templates import load_doc_templates
 
@@ -76,120 +67,112 @@ class RenderIn(BaseModel):
     note: str = ""              # примечание из ячейки графика (приказ, причина)
 
 
-def _kind(db: Session, code: str) -> StatementKind:
-    kind = db.scalar(select(StatementKind).where(StatementKind.code == code))
+def _kind(resources: StatementResources, code: str) -> Kind:
+    kind = resources.store.by_code(code)
     if not kind:
         raise Validation(f"Неизвестный вид заявления: {code}")
     return kind
 
 
-def _kind_by_id(db: Session, kind_id: int) -> StatementKind:
-    kind = db.get(StatementKind, kind_id)
+def _kind_by_id(resources: StatementResources, kind_id: int) -> Kind:
+    kind = resources.store.by_id(kind_id)
     if not kind:
         raise NotFound("Вид заявления не найден")
     return kind
 
 
-def kind_dict(kind: StatementKind) -> dict:
-    with read_template(kind.code) as path:
-        return {"id": kind.id, "code": kind.code, "name": kind.name, "text": kind.text,
-                "builtin": bool(kind.builtin), "active": bool(kind.active), "sort_order": kind.sort_order,
-                "template": {"uploaded": path is not None, "filename": path.name if path else None,
-                             "size": path.stat().st_size if path else 0,
-                             "placeholders": sorted(scan_placeholders(path)) if path else []}}
+def kind_dict(kind: Kind, files: TemplateFiles) -> dict:
+    info = files.info(kind.code)
+    template = ({"uploaded": True, **asdict(info)} if info is not None
+                else {"uploaded": False, "filename": None, "size": 0, "placeholders": []})
+    return {**asdict(kind), "template": template}
 
 
 # ─────────────────────────── виды заявлений ───────────────────────────
 
-def kinds_view(db: Session) -> dict:
+def kinds_view(resources: StatementResources) -> dict:
     """Виды заявлений с бланками, справка по плейсхолдерам и доступность PDF."""
-    kinds = db.scalars(select(StatementKind).order_by(StatementKind.sort_order, StatementKind.name)).all()
-    return {"kinds": [kind_dict(k) for k in kinds], "placeholders": PLACEHOLDER_HELP,
+    kinds = resources.store.kinds()
+    return {"kinds": [kind_dict(k, resources.files) for k in kinds], "placeholders": PLACEHOLDER_HELP,
             "pdf_available": pdf_available(), "pdf": pdf_status()}
 
 
-@transactional
-def create_kind(db: Session, principal: Principal, data: KindIn) -> dict:
-    code = data.code.strip().lower()
-    if not CODE_RE.match(code):
-        raise Validation("Код вида: строчная латиница, цифры и «_», 2–40 символов, "
-                         "начинается с буквы (например mat_aid)")
-    if not data.name.strip():
-        raise Validation("Название вида заявления не может быть пустым")
-    if db.scalar(select(StatementKind).where(StatementKind.code == code)):
-        raise Conflict(f"Вид заявления с кодом «{code}» уже есть")
-    kind = StatementKind(code=code, name=data.name.strip(), text=data.text)
-    db.add(kind)
-    audit(db, principal, "statement_kind_create", code, {"name": kind.name})
-    db.flush()
-    return kind_dict(kind)
+def create_kind(resources: StatementResources, principal: Principal, data: KindIn) -> dict:
+    with resources.store.transaction():
+        code = data.code.strip().lower()
+        if not CODE_RE.match(code):
+            raise Validation("Код вида: строчная латиница, цифры и «_», 2–40 символов, "
+                             "начинается с буквы (например mat_aid)")
+        if not data.name.strip():
+            raise Validation("Название вида заявления не может быть пустым")
+        if resources.store.kind_exists(code):
+            raise Conflict(f"Вид заявления с кодом «{code}» уже есть")
+        name = data.name.strip()
+        resources.store.audit(principal, "statement_kind_create", code, {"name": name})
+        kind = resources.store.create(code, name, data.text)
+        return kind_dict(kind, resources.files)
 
 
-@transactional
-def update_kind(db: Session, principal: Principal, kind_id: int, data: KindUpdate) -> dict:
-    kind = _kind_by_id(db, kind_id)
-    if not data.name.strip():
-        raise Validation("Название вида заявления не может быть пустым")
-    kind.name = data.name.strip()
-    kind.text = data.text
-    kind.active = data.active
-    kind.sort_order = data.sort_order
-    audit(db, principal, "statement_kind_update", kind.code, {"name": kind.name})
-    return kind_dict(kind)
+def update_kind(resources: StatementResources, principal: Principal, kind_id: int, data: KindUpdate) -> dict:
+    with resources.store.transaction():
+        kind = _kind_by_id(resources, kind_id)
+        if not data.name.strip():
+            raise Validation("Название вида заявления не может быть пустым")
+        kind = replace(kind, name=data.name.strip(), text=data.text, active=data.active, sort_order=data.sort_order)
+        resources.store.update(kind)
+        resources.store.audit(principal, "statement_kind_update", kind.code, {"name": kind.name})
+        return kind_dict(kind, resources.files)
 
 
-def delete_kind(db: Session, principal: Principal, kind_id: int) -> int:
+def delete_kind(resources: StatementResources, principal: Principal, kind_id: int) -> int:
     """Удалить вид заявления: у смен словаря, привязанных к нему, привязка очищается, бланк
     удаляется. Возвращает число очищенных смен."""
-    code = db.scalar(select(StatementKind.code).where(StatementKind.id == kind_id))
+    code = resources.store.code_by_id(kind_id)
     if code is None:
         raise NotFound("Вид заявления не найден")
-    with edit_template(code), transaction(db):
-        kind = _kind_by_id(db, kind_id)
-        shifts = db.scalars(select(ShiftType).where(ShiftType.doc_type == code)).all()
-        for shift in shifts:
-            shift.doc_type = ""
-        db.delete(kind)
-        audit(db, principal, "statement_kind_delete", code,
-              {"name": kind.name, "shifts_cleared": [s.code for s in shifts]})
-        db.flush()
-        delete_template(code)
+    with resources.files.edit(code), resources.store.transaction():
+        kind = _kind_by_id(resources, kind_id)
+        shifts = resources.store.clear_shifts(code)
+        resources.store.delete(kind_id)
+        resources.store.audit(principal, "statement_kind_delete", code, {"name": kind.name, "shifts_cleared": shifts})
+        resources.store.flush()
+        resources.files.delete(code)
     return len(shifts)
 
 
 # ─────────────────────────── фирменные бланки ───────────────────────────
 
-def sample(db: Session, code: str) -> tuple[bytes, str]:
+def sample(resources: StatementResources, code: str) -> tuple[bytes, str]:
     """Образец бланка с плейсхолдерами: его оформляют под фирменный стиль и загружают обратно."""
-    kind = _kind(db, code)
+    kind = _kind(resources, code)
     return build_sample_docx(kind.code, kind.text), f"sample_{kind.code}.docx"
 
 
-def upload_template(db: Session, principal: Principal, code: str, data: bytes, filename: str | None) -> dict:
+def upload_template(resources: StatementResources, principal: Principal, code: str, data: bytes, filename: str | None) -> dict:
     """Загрузить фирменный бланк вида — файл .docx не больше 5 МБ."""
     if not CODE_RE.fullmatch(code):
         raise Validation(f"Неизвестный вид заявления: {code}")
-    with edit_template(code), transaction(db):
-        _kind(db, code)
+    with resources.files.edit(code), resources.store.transaction():
+        _kind(resources, code)
         if len(data) > TEMPLATE_MAX_BYTES:
             raise PayloadTooLarge("Файл больше 5 МБ")
         try:
-            meta = save_template(code, data)
+            meta = resources.files.save(code, data)
         except ValueError as exc:
             raise Validation(str(exc)) from exc
-        audit(db, principal, "doc_template_upload", code, {"filename": filename})
-    return meta
+        resources.store.audit(principal, "doc_template_upload", code, {"filename": filename})
+    return {"type": code, **asdict(meta)}
 
 
-def remove_template(db: Session, principal: Principal, code: str) -> bool:
+def remove_template(resources: StatementResources, principal: Principal, code: str) -> bool:
     """Удалить бланк вида; вид снова печатается своим текстом. Возвращает, был ли бланк."""
     if not CODE_RE.fullmatch(code):
         raise Validation(f"Неизвестный вид заявления: {code}")
-    with edit_template(code), transaction(db):
-        _kind(db, code)
-        audit(db, principal, "doc_template_delete", code, {})
-        db.flush()
-        return delete_template(code)
+    with resources.files.edit(code), resources.store.transaction():
+        _kind(resources, code)
+        resources.store.audit(principal, "doc_template_delete", code, {})
+        resources.store.flush()
+        return resources.files.delete(code)
 
 
 # ─────────────────────────── формирование заявления ───────────────────────────
@@ -207,11 +190,11 @@ def _hours_between(from_time: str, until_time: str) -> float:
     return round(minutes / 60.0, 2)
 
 
-def render(db: Session, principal: Principal, data: RenderIn) -> tuple[bytes, str, str]:
+def render(resources: StatementResources, principal: Principal, data: RenderIn) -> tuple[bytes, str, str]:
     """Сформировать заявление сотрудника. Возвращает содержимое, имя файла и тип содержимого.
     Формирование записывается в аудит и тогда, когда PDF собрать не удалось."""
-    kind = _kind(db, data.type)
-    employee = db.get(Employee, data.employee_id)
+    kind = _kind(resources, data.type)
+    employee = resources.store.employee(data.employee_id)
     if not employee:
         raise NotFound("Сотрудник не найден")
     try:
@@ -222,7 +205,7 @@ def render(db: Session, principal: Principal, data: RenderIn) -> tuple[bytes, st
     if last < first:
         raise Validation("Дата окончания раньше даты начала")
 
-    settings = load_doc_templates(db)
+    settings = load_doc_templates(resources.store)
     hours = data.hours
     if hours is None and data.from_time and data.until_time:
         hours = _hours_between(data.from_time, data.until_time)
@@ -236,12 +219,13 @@ def render(db: Session, principal: Principal, data: RenderIn) -> tuple[bytes, st
         "hours": hours or 0, "reason": data.reason, "note": data.note, "intervals": intervals})
     fallback_key = FALLBACK_TEXT_KEY.get(kind.code)
     fallback = (kind.text or "").strip() or settings[fallback_key if fallback_key in settings else "vacation"]
-    docx = render_docx(kind.code, values, fallback)
+    docx = resources.files.fill(kind.code, values, fallback)
 
-    with transaction(db):
-        audit(db, principal, "doc_render", kind.code,
-              {"employee": employee.full_name, "period": f"{first}..{last}", "format": data.format,
-               "time": f"{data.from_time}-{data.until_time}" if data.from_time else ""})
+    with resources.store.transaction():
+        resources.store.audit(principal, "doc_render", kind.code, {
+            "employee": employee.full_name, "period": f"{first}..{last}", "format": data.format,
+            "time": f"{data.from_time}-{data.until_time}" if data.from_time else "",
+        })
 
     name = f"{kind.code}_{first.isoformat()}_{employee.id}"
     if data.format == "docx":
