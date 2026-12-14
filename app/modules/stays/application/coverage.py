@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.modules.timesheet.application import schedule_view
 from app.modules.timesheet.application.catalog import ShiftType
-from app.modules.timesheet.application.engine_common import engine_ports
 from app.modules.timesheet.application.errors import ScheduleInputError
 from app.modules.timesheet.application.roster import roster
+from app.modules.timesheet.composition import engine_ports
 
 from ..adapters.orm import CoverageGuest, CoverageLine, Escort, Occupant, Reservation, StayGroup
 from ..domain.candidates import rank_candidates

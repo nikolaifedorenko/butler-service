@@ -18,10 +18,11 @@ from app.core.time import TZ
 from app.modules.people.application import Employee, suggest_genitive
 
 from ..adapters.orm import ScheduleAbsence, ShiftType, TabelDay
-from .engine_common import covers_window, day_code_colors, day_code_rows
+from ..composition import day_code_colors, day_code_rows
 from .months import month_period
 from .schedule_grid import period_settings
 from .schedule_helpers import DEFAULT_RULES, load_rules
+from .screen_values import covers_window
 from .statement_kinds import statement_kind_exists
 from .texts import fmt_hours_strict
 

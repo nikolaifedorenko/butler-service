@@ -62,13 +62,13 @@ from app.modules.timesheet.adapters.settlement_codec import result_from_dict
 from app.modules.timesheet.adapters.sql_closings import SqlSettlementStore
 from app.modules.timesheet.adapters.sql_uow import SqlUnitOfWork
 from app.modules.timesheet.application.close_period import close_period
-from app.modules.timesheet.application.engine_common import covers_window
 from app.modules.timesheet.application.errors import (
     PeriodAlreadyClosedError,
     StoredResultCorruptError,
     TimesheetRowCorruptError,
 )
 from app.modules.timesheet.application.months import month_period
+from app.modules.timesheet.application.screen_values import covers_window
 from app.modules.timesheet.application.view_period import view_period
 from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.types.entities import ClosingInputs, Employment, Period

@@ -14,8 +14,8 @@ from app.core.time import local_date
 
 from ..adapters.orm import ShiftRevision, ShiftType
 from ..adapters.sql_settings import SqlSettingsAdapter
+from ..composition import day_code_rows
 from .dates import parse_date
-from .engine_common import day_code_rows
 from .months import month_period
 from .shiftrev import REV_FIELDS, add_revision, archive_shift, freeze_before_update
 
