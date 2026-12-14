@@ -130,3 +130,76 @@ def test_second_car_for_same_assignee_is_rejected_by_index(app_stack, db):
             for cid, v in saved.items():
                 s.get(Car, cid).assigned_to = v
             s.commit()
+
+
+@pytest.mark.parametrize(("first", "second", "error"), [
+    ("handover", "return", "Возврат отмечает сотрудник"),
+    ("return", "handover", "Передать можно занятый кар"),
+], ids=["handover-first", "return-first"])
+def test_handover_and_return_recheck_after_waiting(app_stack, db, first, second, error):
+    """Держатель одновременно передаёт и возвращает кар. Допустима только первая операция."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from time import monotonic, sleep
+    from uuid import uuid4
+
+    from sqlalchemy import delete, text
+
+    from app.core.audit import AuditLog
+    from app.core.db import transaction
+    from app.modules.cars.adapters.orm import Car, CarHistory
+    from app.modules.cars.adapters.store import SqlCarStore
+    from app.modules.cars.application import cars
+
+    _, (owner, recipient), Principal, User, Employee = _free_cars_and_users(db, 0)
+    employee_id = db.get(User, recipient).employee_id
+    car = Car(number="Т" + uuid4().hex[:12], status="busy", holder_user_id=owner, holder_name="Держатель", has_key=True)
+    db.add(car)
+    db.commit()
+    cid = car.id
+    started = Queue()
+
+    def perform(session, action):
+        user = session.get(User, owner)
+        actor = Principal(user, session.get(Employee, user.employee_id))
+        store = SqlCarStore(session)
+        if action == "handover":
+            return cars.handover_car(store, actor, cid, employee_id=employee_id, name="")
+        return cars.return_car(store, actor, cid, by_employee_id=None, by_name="", location="", charge="half",
+                               canopy=True, condition="ok", trash=False, clean=True, on_charge=False,
+                               key_returned=None, comment="", photo_refs=[])
+
+    def competing_request():
+        with app_stack["SessionLocal"]() as session:
+            session.execute(text("SET LOCAL statement_timeout = '15s'"))
+            # Сессия уже видела прежнего держателя. После ожидания требуется перечитать строку.
+            previous = session.get(Car, cid)
+            assert previous.holder_user_id == owner
+            started.put(session.scalar(text("SELECT pg_backend_pid()")))
+            return perform(session, second)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction(db):
+                result = perform(db, first)
+                pending = pool.submit(competing_request)
+                pid = started.get(timeout=5)
+                deadline = monotonic() + 5
+                blocked = text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))")
+                while not db.scalar(blocked, {"pid": pid}):
+                    assert not pending.done() and monotonic() < deadline, "Второй запрос не дождался блокировки"
+                    sleep(0.01)
+            with pytest.raises(cars.CarOpError, match=error):
+                pending.result(timeout=10)
+
+        db.refresh(car)
+        expected = ("busy", recipient) if first == "handover" else ("free", None)
+        assert (result["status"], result["holder_user_id"]) == expected
+        assert (car.status, car.holder_user_id) == expected
+        assert list(db.scalars(select(CarHistory.action).where(CarHistory.car_id == cid))) == [first]
+        assert list(db.scalars(select(AuditLog.action).where(AuditLog.target == f"car:{cid}"))) == [f"car_{first}"]
+    finally:
+        db.rollback()
+        db.execute(delete(CarHistory).where(CarHistory.car_id == cid))
+        db.execute(delete(Car).where(Car.id == cid))
+        db.commit()

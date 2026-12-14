@@ -97,7 +97,10 @@ def _emp_label(e: Person | None) -> str:
 
 
 def get_car(db: CarStore, car_id: int) -> Car:
-    car = db.car(car_id)
+    return _require_car(db.car(car_id))
+
+
+def _require_car(car: Car | None) -> Car:
     if car is None:
         raise CarOpError("Кар не найден")
     return car
@@ -250,7 +253,8 @@ def handover_car(db: CarStore, principal: Principal, car_id: int, *, employee_id
     Внутренний сотрудник — по id; внешний — по ФИО (справочник внешних не ведём).
     Держателем становится тот, кому отдали; статус остаётся «Занят». Возврат отмечает
     принявший (любой пользователь, если принял внешний)."""
-    car = get_car(db, car_id)
+    # После ожидания возврата нужны текущие статус и держатель, даже если кар уже читали.
+    car = _require_car(db.lock_car(car_id))
     if car.status not in ("busy", "charging"):
         raise CarOpError("Передать можно занятый кар (или стоящий на зарядке у держателя)")
     # как и возврат: передаёт тот, у кого кар сейчас, либо право cars.override (супервайзер+)
@@ -317,9 +321,11 @@ def return_car(db: CarStore, principal: Principal, car_id: int, *, by_employee_i
     иначе «свободен». Замечания (condition != ok или мусор/не убран) всегда приоритетнее.
     Указать, что кар вернул кто-то другой, может только сотрудник с правом выдачи.
     """
+    # При возврате за другого проверяем право до сообщения об отсутствии кара.
+    locked = db.lock_car(car_id)
     if (by_employee_id or by_name.strip()) and not db.has_perm(principal, "cars.issue"):
         raise Forbidden("Указать, кто вернул кар, может только сотрудник с правом выдачи каров")
-    car = get_car(db, car_id)
+    car = _require_car(locked)
     was_with_key = car.has_key
     override = db.has_perm(principal, "cars.override")
     if not override:
