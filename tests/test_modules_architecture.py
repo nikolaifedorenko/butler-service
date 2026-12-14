@@ -406,7 +406,7 @@ def read():
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
     "ORM": {
-        "fund": "catalog fund_drafts fund_screen fund_versions fund_xlsx",
+        "fund": "catalog fund_drafts",
         "guests": "catalog family guest_fields guests vip_codes",
         "night": "catalog night night_export night_notify shift",
         "notify": "catalog chats checks dispatch recipients settings templates",
@@ -424,7 +424,7 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "fund": "fund_drafts fund_screen fund_versions locking",
+        "fund": "fund_drafts locking",
         "guests": "family guest_fields guests vip_codes",
         "night": "night night_notify shift",
         "notify": "chats checks config dispatch recipients secrets settings templates",
@@ -441,7 +441,7 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
+        "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
         "night": "jobs night night_export night_notify shift",
         "notify": "chats checks config dispatch jobs recipients secrets settings templates",
@@ -652,3 +652,14 @@ def test_timesheet_read_operations_use_ports(screen):
                  "app.modules.timesheet.application.engine_common")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("module", ["fund_screen", "fund_xlsx", "fund_versions"])
+def test_fund_readers_use_ports(module):
+    """Экран и выгрузка читают снимки без моделей. Фасад прежних вызовов получает только Session."""
+    path = _mod_root("fund") / "application" / f"{module}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert _storage_imports(imports) <= ({"Session"} if module == "fund_versions" else set())
+    forbidden = ("app.core.db", "app.core.identity", "app.modules.fund.application.fund_drafts")
+    assert not [name for name in imports if name.startswith(forbidden) or ".adapters." in name or ".catalog." in name]
+    assert any(name.startswith("app.modules.fund.ports.") for name in imports)
