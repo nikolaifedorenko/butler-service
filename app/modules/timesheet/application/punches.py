@@ -30,8 +30,9 @@ from app.modules.people.application import Employee, employed_on, ensure_periods
 
 from ..adapters.orm import Punch, ScheduleAbsence, TabelDay
 from ..adapters.sql_settings import SqlSettingsAdapter
+from ..composition import SqlBankEntries, SqlScreenReader, day_code_rows, engine_ports
 from . import timesheet_edit
-from .engine_common import day_code_rows, engine_ports, last_closed_bank
+from .engine_common import last_closed_bank
 from .months import month_period
 from .punch_plan import plan_for_date as _plan_for_date
 from .schedule_helpers import employment_store
@@ -206,7 +207,7 @@ def _today_punched_hours(db: Session, emp_id: int, day: dt.date) -> float:
 def _status_payload(db: Session, emp: Employee) -> dict:
     rules = load_rules(db)
     today = local_date()
-    shift, p_start, p_end, plan_date, subs = _plan_for_date(db, emp.id, today)
+    shift, p_start, p_end, plan_date, subs = _plan_for_date(SqlScreenReader(db), emp.id, today)
     open_in = _open_session(db, emp.id)
     now = local_now()
     last_punch = db.scalar(select(Punch).where(Punch.employee_id == emp.id)
@@ -216,7 +217,7 @@ def _status_payload(db: Session, emp: Employee) -> dict:
     is_late = bool(first_expected and not open_in
                    and now > first_expected + dt.timedelta(minutes=rules["grace_minutes"]))
     in_ok, out_ok, hint = _punch_permissions(db, emp.id, now)
-    bank_hours, bank_period = last_closed_bank(db, emp.id)
+    bank_hours, bank_period = last_closed_bank(SqlBankEntries(db), emp.id)
 
     return {
         "now": local_iso(now),
@@ -297,7 +298,7 @@ def _backfill_timestamp(value: str, now: dt.datetime) -> dt.datetime:
 def _entry_plan(db: Session, principal: Principal, emp: Employee, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
     date = ts.date()
     needs_recalculate = timesheet_edit.ensure_unlocked(str(emp.id), date, engine_ports(db, principal))
-    shift, _p_start, _p_end, plan_date, _subs = _plan_for_date(db, emp.id, date, at_ts=ts)
+    shift, _p_start, _p_end, plan_date, _subs = _plan_for_date(SqlScreenReader(db), emp.id, date, at_ts=ts)
     if not _employed_on(db, emp, plan_date):
         raise Conflict("Отметку поставить нельзя: в эту дату сотрудник не работал в компании "
                        "(до приёма или после увольнения)")

@@ -33,13 +33,14 @@ from app.modules.people.application import (
 
 from ..adapters.orm import BlockAssignment, ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
 from ..adapters.sql_settings import SqlSettingsAdapter
+from ..composition import SqlScreenReader, color_lookups
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Period
 from . import exports
 from .doublepay import SCOPE_TITLES, calendar_map
-from .engine_common import color_lookups, covers_window
 from .months import month_period
 from .period_params import ensure_period
+from .screen_values import covers_window
 from .texts import fmt_hours_strict
 
 OUT_OF_BLOCK_COLOR = "#efe6d7"
@@ -243,7 +244,7 @@ def grid(db: Session, principal: Principal, year: int, month: int) -> dict:
             day += dt.timedelta(days=1)
 
     today = local_date()
-    dbl_cal = calendar_map(db, first, last)
+    dbl_cal = calendar_map(SqlScreenReader(db), first, last)
     perms = principal_permissions(db, principal)
     rows = []
     for emp in employees:
