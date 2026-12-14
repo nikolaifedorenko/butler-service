@@ -110,3 +110,40 @@ def test_preview_validation_error_same_as_save(manager_role_client, manager_clie
     pv = manager_client.put(f"{API}/reservations/{a['id']}", params={"preview": 1}, json=body)
     sv = manager_client.put(f"{API}/reservations/{a['id']}", json=body)
     assert pv.status_code == sv.status_code == 422 and pv.json() == sv.json()
+
+
+def test_preview_locks_before_window_and_invalidates_allocation(db, monkeypatch):
+    """Даже окно предпросмотра читается под блокировкой, после сброса старого распределения."""
+    import datetime as dt
+
+    from app.modules.stays.application import allocation
+    from app.modules.stays.application.context import booking_resources
+    from app.modules.stays.application.previewed import run_previewed
+
+    resources = booking_resources(db)
+    events = []
+    lock = resources.store.lock
+    flush = resources.store.flush
+
+    def locked():
+        lock()
+        events.append("locked")
+
+    def window():
+        assert allocation.CACHE_KEY not in db.info
+        events.append("window")
+        day = dt.date(2029, 4, 1)
+        return day, day
+
+    def flushed():
+        flush()
+        events.append("snapshot")
+
+    monkeypatch.setattr(resources.store, "lock", locked)
+    monkeypatch.setattr(resources.store, "flush", flushed)
+    db.info[allocation.CACHE_KEY] = allocation.current_state(db)
+    result = run_previewed(resources, lambda: events.append("operation"), window=window,
+                           preview_only=True, may_overbook=False)
+    assert events == ["locked", "window", "snapshot", "operation", "snapshot"]
+    assert result["preview"]
+    assert not db.in_transaction()
