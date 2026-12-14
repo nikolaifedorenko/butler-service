@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import Response
@@ -38,6 +39,7 @@ from ..application.fund_forms import (
     MergeIn,
     SplitIn,
 )
+from ..ports.read import FundReader
 from .schemas import (
     DraftEntityOut,
     DraftMovedOut,
@@ -50,6 +52,14 @@ from .schemas import (
     FundVersionRowOut,
     IdOut,
 )
+
+_fund_reader: Callable[[Session], FundReader]
+
+
+def set_fund_reader(factory: Callable[[Session], FundReader]) -> None:
+    global _fund_reader
+    _fund_reader = factory
+
 
 router = APIRouter(prefix="/api/stays", tags=["stays"])
 # чтение — тем, кто видит шахматку; батлеру (stays.mine) — ради определений полей: данных гостей здесь нет
@@ -69,17 +79,17 @@ def get_snapshot(date: dt.date | None = None, version_id: int | None = None,
     if not board_read.intersection(principal.gate_permissions) and (
             version_id is not None or (date is not None and date != local_date())):
         raise Forbidden("Для профиля гостя доступен только текущий фонд")
-    return fund_screen.snapshot(db, date, version_id)
+    return fund_screen.snapshot(_fund_reader(db), date, version_id)
 
 
 @router.get("/fund/versions", response_model=list[FundVersionRowOut])
 def list_versions(principal: Principal = Depends(READ), db: Session = Depends(get_db)):
-    return fund_screen.versions(db)
+    return fund_screen.versions(_fund_reader(db))
 
 
 @router.get("/fund/draft/diff", response_model=FundDiffOut)
 def draft_diff(principal: Principal = Depends(READ), db: Session = Depends(get_db)):
-    return fund_screen.draft_diff(db)
+    return fund_screen.draft_diff(_fund_reader(db))
 
 
 # ── запись черновика ─────────────────────────────────────────────────────────
@@ -170,7 +180,7 @@ def put_draft_flags(payload: FlagValueIn, principal: Principal = Depends(SETUP),
 @router.get("/fund/export", response_class=Response, responses={200: {"content": {XLSX: {}}}})
 def export_fund(date: dt.date, principal: Principal = Depends(SETUP), db: Session = Depends(get_db)):
     """Фонд на дату файлом Excel — он же образец для загрузки (§9.1)."""
-    data, filename = fund_screen.export_file(db, date)
+    data, filename = fund_screen.export_file(_fund_reader(db), date)
     return Response(content=data, media_type=XLSX,
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 

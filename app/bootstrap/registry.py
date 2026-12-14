@@ -56,6 +56,9 @@ def wire() -> None:
     from app.modules.docs.ports.statements import StatementResources
     from app.modules.employees.adapters.store import SqlEmployeeStore
     from app.modules.employees.interface.employees import set_employee_store
+    from app.modules.fund.adapters.read import SqlFundReader
+    from app.modules.fund.application.fund_versions import set_version_reader
+    from app.modules.fund.interface.fund_api import set_fund_reader
     from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
     from app.modules.guests.application import guests
     from app.modules.guests.application.catalog import Guest
@@ -87,6 +90,8 @@ def wire() -> None:
     from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     from app.modules.timesheet.interface import readers as time_readers
+    set_version_reader(SqlFundReader)
+    set_fund_reader(SqlFundReader)
     time_readers.screens = SqlScreenReader
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
