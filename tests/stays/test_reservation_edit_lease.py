@@ -56,10 +56,9 @@ def test_one_editor_with_parallel_readers_and_atomic_save(demo_small, admin_clie
 
 def test_preview_and_failed_save_roll_back_group_moves_and_retain_the_lease(
         demo_small, admin_client, manager_role_client, monkeypatch):
-    from sqlalchemy import select
+    import datetime as dt
 
     from app.core.errors import Validation
-    from app.modules.stays.adapters.orm import Move
     from app.modules.stays.application import reservation_edit
 
     first, second = demo_small.res[1:3]
@@ -79,8 +78,9 @@ def test_preview_and_failed_save_roll_back_group_moves_and_retain_the_lease(
     assert manager_role_client.get(other).json() == other_before
     assert manager_role_client.post(lease).status_code == 409
 
-    def fail_after_removing_the_lease(db, _reservation):
-        assert set(db.scalars(select(Move.reservation_id).where(Move.reservation_id.in_(ids)))) == ids
+    def fail_after_removing_the_lease(resources, _reservation):
+        for rid in ids:
+            assert resources.store.moves(rid) == [(dt.date.fromisoformat(move["move_date"]), move["category_id"])]
         raise Validation("Сбой при подготовке результата")
 
     with monkeypatch.context() as patch:

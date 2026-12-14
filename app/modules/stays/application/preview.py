@@ -2,26 +2,30 @@
 снимается до и после, при предпросмотре транзакция запроса откатывается целиком — поэтому
 предпросмотр и сохранение не могут разойтись.
 
-Откат всей транзакции, а не SAVEPOINT: pysqlite без особой настройки SAVEPOINT не держит,
-а сессия запроса, кроме этой операции, ничего не содержит."""
+Сессия запроса содержит только эту операцию. Предпросмотр откатывает и запись аудита."""
 from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.time import local_date
-from app.modules.fund.application.fund_versions import fund_day, fund_for
-from app.modules.fund.application.locking import lock_module
+from app.modules.fund.application.fund_versions import FundTimeline, fund_day
 
-from ..adapters.orm import Reservation
 from ..domain.halfday import PIECE_BASE
 from ..ports.duty import DutyPort
+from ..ports.reservations import PreviewStore
 from . import allocation
-from .context import load_context
+from .context import StaysContext
+
+
+@dataclass(frozen=True)
+class Preview[Store: PreviewStore]:
+    store: Store
+    state: Callable[[], allocation.AllocationState]
+    context: Callable[[dt.date, dt.date, DutyPort | None], StaysContext]
+    fund: Callable[[dt.date, dt.date], FundTimeline]
+
 
 # (вид, день, батлер, бронь, текст)
 WarningKey = tuple[str, str | None, int | None, int | None, str]
@@ -70,22 +74,22 @@ def change_window(*ranges: tuple[dt.date, dt.date]) -> Window:
     return first - span, min(last, first + 2 * span) + span
 
 
-def take_snapshot(db: Session, window: Window | None = None, duty: DutyPort | None = None) -> Snapshot:
+def take_snapshot(resources: Preview[PreviewStore], window: Window | None = None, duty: DutyPort | None = None) -> Snapshot:
     """Размещение и предупреждения распределения; с окном — ещё покрытие, нагрузка и
     предупреждения покрытия по дням окна (§4.6 «дельта покрытия»)."""
-    db.flush()
-    state = allocation.current_state(db)
+    resources.store.flush()
+    state = resources.state()
     # (вид, день, сотрудник, бронь, текст)
     warns: set[tuple[str, str | None, int | None, int | None, str]] = set()
     for w in state.warnings:
         rids: list[int | None] = [*state.members[w.key]] or [None]   # предупреждение блока — без брони
         for rid in rids:
             warns.add((w.kind, None, None, rid, w.text))
-    snap = Snapshot(dict(state.units), frozenset(warns), frozenset(db.scalars(select(Reservation.id))),
+    snap = Snapshot(dict(state.units), frozenset(warns), resources.store.reservation_ids(),
                     spans=dict(state.spans), overbooked=overbooked_keys(state))
     if window is None:
         return snap
-    ctx = load_context(db, window[0], window[1], duty)
+    ctx = resources.context(window[0], window[1], duty)
     coverage, loads = {}, {}
     for d in ctx.days():
         coverage.update({(d, rid, g): emps for (rid, g), emps in ctx.cover(d).by_guest.items()})
@@ -143,14 +147,14 @@ def _changed_pieces(before: Snapshot, after: Snapshot) -> list[tuple[tuple[int, 
     return sorted(out, key=lambda x: (x[0][0], x[3]))
 
 
-def diff(db: Session, before: Snapshot, after: Snapshot) -> dict:
-    numbers = dict(db.execute(select(Reservation.id, Reservation.number)).all())
+def diff(resources: Preview[PreviewStore], before: Snapshot, after: Snapshot) -> dict:
+    numbers = resources.store.numbers()
     changed = _changed_pieces(before, after)
     # обозначения объектов — по фонду начала изменившегося отрезка (версия действует с вечера даты)
     starts = {i: dt.date.fromordinal(start // 2) for i, (_k, _w, _n, start) in enumerate(changed)}
     fund_days = {i: fund_day(start) for i, (_k, _w, _n, start) in enumerate(changed)}
     dates = list(fund_days.values()) or [local_date()]
-    fund = fund_for(db, min(dates), max(dates)) if changed else None
+    fund = resources.fund(min(dates), max(dates)) if changed else None
 
     def label(uid: int | None, day: dt.date) -> str | None:
         u = fund.unit(uid, day) if fund is not None and uid is not None else None
@@ -200,23 +204,23 @@ def _coverage_changes(before: Snapshot, after: Snapshot) -> list[dict]:
             for (d, e), v in sorted(acc.items(), key=lambda x: (x[0][0], x[0][1]))]
 
 
-def run_operation[T](db: Session, op: Callable[[], T], window: WindowInput | None = None,
+def run_operation[T](resources: Preview[PreviewStore], op: Callable[[], T], window: WindowInput | None = None,
                      duty: DutyPort | None = None, *, may_overbook: bool) -> tuple[T, dict]:
     """Выполнить op и снять разницу. op пишет и журнал аудита, и возвращает уже
-    сериализованный результат: после отката ORM-объекты просрочены. Фиксирует или
-    откатывает транзакцию обработчик (commit — только в обработчиках).
+    сериализованный результат: после отката ORM-объекты просрочены. Сценарий run_previewed
+    фиксирует или откатывает транзакцию.
 
     may_overbook=False (нет права stays.overbook): если после op появился новый овербукинг —
     ночь брони без объекта, которой до op не было, — OverbookRefused с предпросмотром. Уже
     существующий овербукинг не мешает. Импорт из Fidelio передаёт may_overbook=True (§7)."""
-    lock_module(db)                              # до первого чтения состояния
-    db.info.pop(allocation.CACHE_KEY, None)
+    resources.store.lock()                              # до первого чтения состояния
+    resources.store.invalidate_allocation()
     if callable(window):                          # окно по существующей записи читается под замком
         window = window()
-    before = take_snapshot(db, window, duty)
+    before = take_snapshot(resources, window, duty)
     result = op()
-    after = take_snapshot(db, window, duty)
-    d = diff(db, before, after)
+    after = take_snapshot(resources, window, duty)
+    d = diff(resources, before, after)
     new = after.overbooked - before.overbooked
     if new and not may_overbook:
         rids = {rid for rid, _ in new}

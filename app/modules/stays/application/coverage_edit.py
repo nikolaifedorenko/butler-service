@@ -17,6 +17,7 @@ from app.core.permissions import principal_permissions
 from ..adapters.orm import CoverageLine
 from ..ports.duty import DutyPort
 from . import coverage
+from .context import booking_resources
 from .coverage import Scope
 from .coverage_forms import MAX_DAYS, AddShiftIn, DayIn, DaysIn, ScopeIn, TemplateIn
 from .previewed import run_previewed
@@ -46,7 +47,7 @@ def template(db: Session, principal: Principal, payload: TemplateIn, *, preview_
               {"template": payload.kind, "butlers": payload.butlers, "replace": payload.replace,
                "guest_ids": payload.guest_ids, "days": [[d.isoformat(), e] for d, e in plan]})
         return {"written": len(plan)}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=(payload.first, payload.last), duty=duty)
 
 
@@ -57,7 +58,7 @@ def set_day(db: Session, principal: Principal, payload: DayIn, *, preview_only: 
         audit(db, principal, "stays_coverage", _target(payload),
               {"day": payload.day.isoformat(), "employee_id": payload.employee_id, "guest_ids": payload.guest_ids})
         return {"line_id": row.id if row else None}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=(payload.day, payload.day), duty=duty)
 
 
@@ -70,7 +71,7 @@ def set_days(db: Session, principal: Principal, payload: DaysIn, *, preview_only
         audit(db, principal, "stays_coverage", _target(payload),
               {"days": [[d.isoformat(), e] for d, e in days], "guest_ids": payload.guest_ids})
         return {"written": n}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=(min(d for d, _ in days), max(d for d, _ in days)), duty=duty)
 
 
@@ -84,7 +85,7 @@ def remove_line(db: Session, principal: Principal, line_id: int, *, preview_only
         audit(db, principal, "stays_coverage", target,
               {"removed": {"day": gone.day.isoformat(), "employee_id": gone.employee_id, "line_id": line_id}})
         return {"ok": True}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
 
 
