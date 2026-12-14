@@ -15,7 +15,7 @@ class Service(Protocol):
     use_email: bool
     email_to: str
     email_copy: str
-    chat_ids: list
+    chat_ids: list[int]
     note: str
 
 

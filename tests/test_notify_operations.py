@@ -124,3 +124,25 @@ def test_overview_only_reports_active_services_without_channels(db):
         assert prefix + "-late" in warnings[1]
     finally:
         db.rollback()
+
+
+def test_journal_preserves_session_identity_and_order_on_equal_times(db):
+    """Для повтора нужна та же запись, для выгрузки — стабильный порядок по времени и id."""
+    from uuid import uuid4
+
+    from app.core.time import local_now
+    from app.modules.notify.application.dispatch import journal, journal_of
+
+    domain = uuid4().hex
+    ts = local_now()
+    rows = [NotifyDispatch(domain=domain, ref_id=ref_id, ts=ts) for ref_id in (1, 2, 1)]
+    db.add_all(rows)
+    try:
+        db.flush()
+        first, second, last = rows
+        assert journal(db).delivery(last.id) is last
+        assert journal_of(db, domain) == [last, second, first]
+        assert journal_of(db, domain, 1) == [last, first]
+        assert journal_of(db, domain, limit=0) == [last]
+    finally:
+        db.rollback()
