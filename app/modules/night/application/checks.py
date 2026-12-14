@@ -1,25 +1,17 @@
 """Сверки справочника ночного обхода для экрана «Настройки → Обзор»."""
 from __future__ import annotations
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
-from ..adapters.orm import NightArea, NightZone, ZoneChecklistItem
+from ..ports.dictionaries import OverviewReader
 
 
-def overview_checks(db: Session) -> list[dict]:
+def overview_checks(db: OverviewReader) -> list[dict]:
     """Зоны, у которых есть объекты, но шаблон чек-листа пуст."""
     out: list[dict] = []
-    zones = {z.id: z.name for z in db.scalars(
-        select(NightZone).where(NightZone.active.is_(True)))}
+    zones = db.active_zones()
     if not zones:
         return out
-    areas_by_zone = dict(db.execute(
-        select(NightArea.zone_id, func.count(NightArea.id))
-        .where(NightArea.active.is_(True), NightArea.zone_id.is_not(None))
-        .group_by(NightArea.zone_id)).all())
-    with_items = set(db.scalars(select(ZoneChecklistItem.zone_id)
-                                .where(ZoneChecklistItem.active.is_(True)).distinct()))
+    areas_by_zone = db.areas_by_zone()
+    with_items = db.zones_with_items()
     for zid, zname in sorted(zones.items(), key=lambda kv: kv[1]):
         if areas_by_zone.get(zid) and zid not in with_items:
             out.append({"code": "APP-NIGHT-ZONE-NO-TEMPLATE", "level": "warn", "screen": "night",

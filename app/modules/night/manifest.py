@@ -16,7 +16,7 @@ from app.core.manifest import (
 MODULE = ModuleManifest(
     name="night", title="Ночной отчёт", order=60, layer=3,
     routers=("app.modules.night.interface.night_api:router",),
-    overview_checks=("app.modules.night.application.checks:overview_checks",),
+    overview_checks=("app.modules.night.interface.night_dicts_api:overview_checks",),
     models=("app.modules.night.adapters.orm",),
     # досоздание наступивших смен и автозакрытие в 08:00 — воркер очереди, не GET-запросы
     jobs=(JobSpec("night_sync", "app.modules.night.application.jobs:sync_reports_job",
