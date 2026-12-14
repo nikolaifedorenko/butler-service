@@ -15,6 +15,7 @@ from app.core.permissions import require_perm
 
 from ..application import punches
 from ..application.punches import BackfillSessionIn, NoteIn, PunchIn
+from . import readers
 from .schemas import PunchDeletedOut, PunchDoneOut, PunchNoteOut, PunchRowOut, PunchSessionDoneOut, PunchStatusOut
 
 router = APIRouter(prefix="/api/punches", tags=["punches"])
@@ -23,7 +24,7 @@ router = APIRouter(prefix="/api/punches", tags=["punches"])
 @router.get("/status", response_model=PunchStatusOut)
 def my_status(principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     """Состояние для личного кабинета: план на сегодня, на смене ли я, сколько отработал."""
-    return punches.my_status(db, principal)
+    return punches.my_status(db, readers.punches(db), principal)
 
 
 @router.post("", response_model=PunchDoneOut)
@@ -32,14 +33,14 @@ def punch(payload: PunchIn, principal: Principal = Depends(current_principal), d
 
     Права: отметка за себя — me.punch; чужая отметка или отметка задним числом — punches.manage.
     """
-    return punches.punch(db, principal, payload)
+    return punches.punch(db, readers.punches(db), principal, payload)
 
 
 @router.post("/backfill-session", response_model=PunchSessionDoneOut)
 def backfill_session(payload: BackfillSessionIn, principal: Principal = Depends(current_principal),
                      db: Session = Depends(get_db)):
     """Добавить приход и уход задним числом в одной транзакции."""
-    return punches.backfill_session(db, principal, payload)
+    return punches.backfill_session(db, readers.punches(db), principal, payload)
 
 
 @router.get("", response_model=list[PunchRowOut])

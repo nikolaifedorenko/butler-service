@@ -36,6 +36,7 @@ def wire() -> None:
     from sqlalchemy.orm import Session
 
     from app.core import media
+    from app.modules.access.interface import readers as access_readers
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
     from app.modules.board.adapters.bookings import SqlBookingReader
@@ -99,12 +100,17 @@ def wire() -> None:
     from app.modules.tasks.application.notifications import TaskResources
     from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
     from app.modules.tasks.interface import providers as task_providers
+    from app.modules.timesheet.adapters.sql_entries import SqlBankEntries
     from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     from app.modules.timesheet.interface import readers as time_readers
+    from app.modules.timesheet.ports.calculations import PunchReaders
     set_version_reader(SqlFundReader)
     set_fund_reader(SqlFundReader)
+    access_readers.plan = SqlScreenReader
     time_readers.screens = SqlScreenReader
+    time_readers.calendar = SqlScreenReader
+    time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
     set_notify_store(SqlNotifyStore)
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
@@ -170,7 +176,7 @@ def wire() -> None:
     readers.guests = lambda db: SqlGuestReader(db, timesheet_duty(db), guest_readers(db))
     set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))
     cars_api.set_car_store(SqlCarStore)
-    set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db)))
+    set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db), SqlBankEntries(db)))
     schedule_helpers.set_employment_store(SqlEmploymentStore)
     night.set_car_store(SqlCarStore)
     night.set_dictionary_store(SqlDictionaryStore)

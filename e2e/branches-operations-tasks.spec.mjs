@@ -202,10 +202,18 @@ test('при отправке статуса переход к гостю заб
 test('после перехода к другому действию на экране «Сегодня» ошибка не перехватывает фокус', async ({ page }) => {
   await setup(page, { ...task, can_assign: false }, 'ivanov');
   const trigger = page.locator('[data-my-task-open]');
+  // Опрос подписывается после загрузки всех блоков, кнопка задачи может появиться раньше.
+  await page.waitForFunction(() => window.state.timers.length > 0);
+  const reads = [];
+  await page.route(list, r => { reads.push(r.request().url()); return r.fallback(); });
   await held(page, detail, () => page.locator('[data-my-task-progress]').click(), async () => {
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await Promise.all([
+      page.waitForResponse('**/api/punches/status'),
+      page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+    ]);
     await trigger.focus();
   }, r => fail(r));
+  expect(reads).toEqual([]);
   await expect(trigger).toBeFocused();
   await expect(page.locator('#today-my-tasks')).toContainText('Повторите позже');
 });

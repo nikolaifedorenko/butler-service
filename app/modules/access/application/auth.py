@@ -31,7 +31,7 @@ from app.core.sessions import open_session, revoke_session, revoke_user_sessions
 from app.core.time import local_iso, local_now, now, to_local
 from app.modules.people.application import Employee
 from app.modules.timesheet.application.punch_plan import plan_for_date
-from app.modules.timesheet.composition import SqlScreenReader
+from app.modules.timesheet.ports.calculations import PlanReader
 
 # лимит входа: неудачи за окно — на пару «адрес + логин» и на адрес целиком (перебор логинов).
 # Счётчик — таблица login_attempts: он общий для всех процессов сервера.
@@ -149,7 +149,7 @@ def stop_impersonation(db: Session, principal: Principal) -> tuple[Principal, st
 
 # ─────────────────────────── текущий пользователь ───────────────────────────
 
-def me(db: Session, principal: Principal) -> dict:
+def me(db: Session, principal: Principal, plan: PlanReader) -> dict:
     """Текущий пользователь: права, роли, меню и экраны по правам, план на сегодня."""
     clock = local_now()
     perms = set(principal_permissions(db, principal))
@@ -161,7 +161,7 @@ def me(db: Session, principal: Principal) -> dict:
             **manifest.ui_for(perms, has_employee=principal.employee is not None)}
     if principal.employee:
         today = clock.date()
-        shift, planned_start, planned_end, _plan_date, parts = plan_for_date(SqlScreenReader(db), principal.employee.id, today)
+        shift, planned_start, planned_end, _plan_date, parts = plan_for_date(plan, principal.employee.id, today)
         data["today"] = {
             "date": today.isoformat(),
             "shift": shift,              # отрезок Графика либо None

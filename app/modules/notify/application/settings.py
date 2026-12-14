@@ -21,12 +21,12 @@ from app.modules.exchange.application.tables import raw, write_csv
 
 from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
+from ..ports.store import Template
 from ..ports.transports import TransportError
-from . import config, recipients, templates
-from .chats import list_chats, refresh_chats
+from . import chats, config, recipients, templates
 from .config import public_config
 from .dispatch import claim, deliver_row, dispatch_dict, journal_of, notify_store
-from .templates import DEFAULT_TEMPLATES, DOMAIN_TITLES, PLACEHOLDERS, render_template, save_template
+from .templates import DEFAULT_TEMPLATES, DOMAIN_TITLES, PLACEHOLDERS, render_template
 
 SECURITY_MODES = ["none", "starttls", "ssl"]
 
@@ -62,13 +62,29 @@ def group_by_service(db: Session, rows: list[dict]) -> list[dict]:
     return recipients.group_by_service(notify_store(db), rows)
 
 
+def list_chats(db: Session) -> list[dict]:
+    return chats.list_chats(notify_store(db))
+
+
+def refresh_chats(db: Session, cfg: config.NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
+    return chats.refresh_chats(notify_store(db), cfg, bot=bot)
+
+
+def save_template(db: Session, domain: str, text: str) -> Template:
+    return templates.save_template(notify_store(db), domain, text)
+
+
+def templates_payload(db: Session) -> list[dict]:
+    return templates.templates_payload(notify_store(db))
+
+
 def template_of(db: Session, domain: str) -> str:
     return templates.template_of(notify_store(db), domain)
 
 
 def config_view(db: Session) -> dict:
     """Параметры доставки с маскированными секретами, готовность каналов и каталог чатов."""
-    return {"config": public_config(load_config(db)), "chats": list_chats(notify_store(db)),
+    return {"config": public_config(load_config(db)), "chats": list_chats(db),
             "domains": dict(DOMAIN_TITLES), "security_modes": list(SECURITY_MODES)}
 
 
@@ -104,7 +120,7 @@ def refresh_chat_catalog(db: Session, principal: Principal) -> dict:
     """Обновить каталог чатов из обновлений бота. Чат появляется, когда бота добавили в
     группу и в ней написали хотя бы одно сообщение."""
     try:
-        result = refresh_chats(notify_store(db), load_config(db))
+        result = refresh_chats(db, load_config(db))
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
     audit(db, principal, "notify_chats_refresh", "notify", {"added": result["added"], "seen": result["seen"]})
@@ -172,7 +188,7 @@ def save_template_text(db: Session, principal: Principal, domain: str, text: str
         raise Rejected(f"Неизвестные плейсхолдеры: {', '.join('{' + u + '}' for u in unknown)}. "
                        f"Доступны: {', '.join(PLACEHOLDERS[domain])}")
     try:
-        save_template(notify_store(db), domain, text)
+        save_template(db, domain, text)
     except ValueError as exc:
         raise Rejected(str(exc)) from exc
     clean = text.strip()
