@@ -19,7 +19,7 @@ from app.modules.fund.application.fund_versions import fund_on
 
 from ..adapters.orm import Reservation
 from . import allocation, reservations
-from .context import booking_resources
+from .context import allocation_store, booking_resources
 from .previewed import run_previewed
 
 
@@ -71,11 +71,11 @@ def publish(db: Session, principal, draft_id: int, rev: int, propagate: bool = T
     out = fd.publish_data(db, draft_id, rev, propagate)
     version = out.version
     day = version.valid_from
-    db.info.pop(allocation.CACHE_KEY, None)             # фонд другой — прежнее состояние распределения не годится
+    allocation_store(db).invalidate()             # фонд другой — прежнее состояние распределения не годится
     if transfers:
         categories = set(fund_on(db, day).categories)
         out.transfers = [_transfer(db, principal, version, t, categories) for t in transfers]
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     audit(db, principal, "stays_fund_version", f"fund_version:{version.id}",
           {"valid_from": day.isoformat(), "diff": out.fund_diff, "propagated": out.propagated, "kept": out.kept,
            "skipped": out.skipped, "transfers": out.transfers})
@@ -85,7 +85,7 @@ def publish(db: Session, principal, draft_id: int, rev: int, propagate: bool = T
 def delete_version(db: Session, version_id: int, *, expected_draft_rev: int | None = None) -> None:
     """Удалить версию или черновик; удаление опубликованной версии перераспределяет брони."""
     if fd.delete_version_data(db, version_id, expected_draft_rev=expected_draft_rev):
-        allocation.run_allocation(db)
+        allocation.run_allocation(allocation_store(db))
 
 
 def _may_overbook(principal: Principal) -> bool:

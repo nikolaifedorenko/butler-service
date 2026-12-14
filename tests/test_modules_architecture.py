@@ -412,7 +412,7 @@ _STORAGE_IMPORTS = {
         "notify": "catalog dispatch",
         "people": "catalog",
         "stays": (
-            "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
+            "block_edit blocks catalog context coverage coverage_edit demo fund_publish "
             "fund_reset guest_merge mine ooo ooo_edit"
         ),
         "timesheet": (
@@ -429,7 +429,7 @@ _STORAGE_IMPORTS = {
         "notify": "dispatch",
         "settings": "rules",
         "stays": (
-            "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
+            "blocks context coverage demo fund_publish fund_reset guest_merge "
             "mine ooo"
         ),
         "timesheet": (
@@ -446,7 +446,7 @@ _STORAGE_IMPORTS = {
         "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
-            "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
+            "block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
             "mine ooo ooo_edit "
             "visibility"
@@ -714,7 +714,7 @@ def test_calculation_inputs_use_ports(scenario):
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
 
 
-@pytest.mark.parametrize("scenario", ["reservations", "reservation_edit", "preview", "previewed"])
+@pytest.mark.parametrize("scenario", ["reservations", "reservation_edit", "preview", "previewed", "allocation"])
 def test_reservation_operations_use_ports(scenario):
     """Сессия, запросы, запись журнала и блокировка остаются в адаптерах."""
     path = _mod_root("stays") / "application" / f"{scenario}.py"

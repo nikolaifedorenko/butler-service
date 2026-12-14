@@ -25,7 +25,13 @@ from app.modules.stays.application.catalog import (
     Ooo,
     Reservation,
 )
-from app.modules.stays.application.context import StaysContext, butlers_on, load_context, reservation_escort
+from app.modules.stays.application.context import (
+    StaysContext,
+    allocation_store,
+    butlers_on,
+    load_context,
+    reservation_escort,
+)
 from app.modules.stays.application.guest_access import my_reservations
 from app.modules.stays.application.reservations import vip_code_of
 from app.modules.stays.application.rules import PIECE_BASE, Piece, pieces, scorer, segments
@@ -159,7 +165,7 @@ class SqlViewReader(SqlPlacement):
                          [_night(ctx, r, day) for day in ctx.days()] if ctx else None, ctx.staff if ctx else {})
 
     def preference_score(self, rid: int) -> port.Score | None:
-        prefs, heirs = allocation.load_prefs(self._db, [rid])
+        prefs, heirs = allocation.load_prefs(allocation_store(self._db), [rid])
         return scorer(prefs[rid], heirs) if rid in prefs else None
 
     def assignments(self, rid: int) -> list[tuple[int | None, int | None]]:

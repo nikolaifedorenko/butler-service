@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 
 from app.modules.stays.application.allocation import absent_parts, run_allocation
+from app.modules.stays.application.context import allocation_store
 from app.modules.stays.domain.allocate import UnitSpan
 from tests.stays.helpers import API, create_res, make_category, make_guest, units_of
 
@@ -43,6 +44,6 @@ def test_past_ooo_does_not_block_allocation(manager_role_client, manager_client,
     guest = make_guest(manager_client, "РаспредПрошлое")
     res = create_res(manager_client, cat, (day + dt.timedelta(days=10)).isoformat(),
                      (day + dt.timedelta(days=12)).isoformat(), [(guest["id"], "main", None, None)])
-    run_allocation(db)
+    run_allocation(allocation_store(db))
     fresh = manager_client.get(f"{API}/reservations/{res['id']}").json()
     assert units_of(fresh) == [unit]
