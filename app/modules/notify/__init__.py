@@ -24,17 +24,15 @@ from __future__ import annotations
 from .application.config import (
     NOTIFY_KEYS,
     NotifyConfig,
-    load_config,
     mask_secret,
     public_config,
-    save_config,
 )
+from .application.resources import load_config, save_config, template_of
 from .application.templates import (
     DEFAULT_TEMPLATES,
     DOMAIN_TITLES,
     PLACEHOLDERS,
     render_template,
-    template_of,
 )
 
 __all__ = [
