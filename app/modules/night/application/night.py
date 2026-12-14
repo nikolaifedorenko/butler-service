@@ -45,7 +45,6 @@ def report_store(db: Session) -> ReportStore:
     return _report_store(db)
 
 
-
 _dictionary_store: Callable[[Session], DictionaryStore]
 
 
@@ -131,17 +130,17 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> R
             snapshot=snap, sort_order=order))
         store.flush()
         for i, s in enumerate(snap):
-            store.add_item(NewItem(section_id=section.id,
-                                  item_id=s["id"] if s["src"] == "area" else None,
-                                  zone_item_id=s["id"] if s["src"] == "zone" else None,
-                                  text=s["text"], sort_order=(i + 1) * 10,
-                                  service_id=s.get("service_id"),
-                                  service_name=s.get("service_name") or ""))
+            store.add_item(NewItem(
+                section_id=section.id, item_id=s["id"] if s["src"] == "area" else None,
+                zone_item_id=s["id"] if s["src"] == "zone" else None,
+                text=s["text"], sort_order=(i + 1) * 10,
+                service_id=s.get("service_id"), service_name=s.get("service_name") or ""))
         order += 10
 
     if cars_step:
-        store.add_section(NewSection(report_id=report.id, area_id=None, name=CAR_AREA_NAME,
-                                category="cars", snapshot=[], sort_order=order))
+        store.add_section(NewSection(
+            report_id=report.id, area_id=None, name=CAR_AREA_NAME,
+            category="cars", snapshot=[], sort_order=order))
     return report
 
 

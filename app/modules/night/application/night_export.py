@@ -14,9 +14,7 @@ notify_dispatches), поэтому выгрузка закрытой смены 
 """
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
-
-from app.core.media import BASE_DIR, Photo
+from app.core.media import BASE_DIR
 from app.core.time import WD_SHORT
 from app.modules.exchange.application.documents import (
     Document,
@@ -29,9 +27,9 @@ from app.modules.exchange.application.documents import (
     text,
     write_docx,
 )
-from app.modules.notify.application.dispatch import dispatch_dict, journal_of
 
-from .night import report_dict
+from ..ports.reports import ReportExport, ReportReader
+from .night import duty_of
 
 
 def _fmt_ts(iso: str | None) -> str:
@@ -204,35 +202,29 @@ def build_docx(report_id_data: dict, photos: dict[int, list[dict]], *, company: 
                                      dispatches=dispatches, duty=duty))
 
 
-def _photo_payload(db: Session, photos: dict[int, list[dict]]) -> dict[int, list[dict]]:
-    """Добавляем в ответ фото абсолютный путь для вставки в .docx."""
+def _photo_payload(reader: ReportReader, photos: dict[int, list[dict]]) -> dict[int, list[dict]]:
+    """Добавляем в ответ фото путь от корня проекта для вставки в .docx."""
     ids = [p["id"] for items in photos.values() for p in items]
-    by_id = {p.id: p for p in db.query(Photo).filter(Photo.id.in_(ids)).all()} if ids else {}
+    paths = reader.photo_paths(ids) if ids else {}
     for items in photos.values():
         for p in items:
-            orig = by_id.get(p["id"])
-            p["path"] = orig.path if orig and orig.path else ""
+            p["path"] = paths.get(p["id"]) or ""
     return photos
 
 
-def render_night_report_docx(db: Session, report_id: int, *, company: str = "",
+def render_night_report_docx(source: ReportExport, report_id: int, *, company: str = "",
                              photos_map: dict[int, list[dict]] | None = None) -> bytes:
     """DOCX ночного отчёта (зоны и объекты + кары + недостатки + отправки + перехваты)."""
-    from ..adapters.orm import NightReport
-    from .night import defects_of, duty_of
-
-    rep = db.get(NightReport, report_id)
+    rep = source.reader.by_id(report_id)
     if rep is None:
         raise KeyError("Отчёт не найден")
-    # db обязателен: без него report_dict() не собирает car_checks/interceptions,
-    # и в документ попадали пустые блоки «Проверка электрокаров» и «Перехваты».
-    data = report_dict(rep, db=db)
+    data = source.describe(rep)
     data["date_obj"] = rep.date
-    photos = _photo_payload(db, photos_map or {})
+    photos = _photo_payload(source.reader, photos_map or {})
     # фото отметок каров живут внутри data["car_checks"] — дополняем их путём до файла
-    _photo_payload(db, {c["id"]: c.get("photos") or [] for c in data.get("car_checks") or []})
+    _photo_payload(source.reader, {c["id"]: c.get("photos") or [] for c in data.get("car_checks") or []})
     # недостатки и журнал отправок — из снимка смены: выгрузка закрытой смены стабильна
-    defects = defects_of(db, rep)
-    dispatches = [dispatch_dict(d) for d in journal_of(db, "night", rep.id, limit=200)]
+    defects = source.defects(rep)
+    dispatches = source.journal(rep.id)
     return build_docx(data, photos, company=company, defects=defects,
                       dispatches=dispatches, duty=duty_of(rep))
