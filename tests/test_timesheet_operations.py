@@ -14,6 +14,7 @@ from app.core.audit import AuditLog
 from app.core.identity import User
 from app.core.time import local_now
 from app.modules.people.application import Employee
+from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.adapters.orm import Punch, ScheduleAbsence, ScheduleShift, TabelDay
 from app.modules.timesheet.application import (
     absence_statement,
@@ -50,14 +51,14 @@ def staff(db) -> list[int]:
 def work_day(db, admin, staff):
     """Рабочий день «Я 12» у первого сотрудника в далёком месяце; после теста ячейка очищается."""
     cell = tabel_screen.CellIn(employee_id=staff[0], date=FAR, code="Я", hours=12)
-    tabel_screen.put_cell(db, admin, cell)
+    tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, cell)
     yield staff[0], FAR
     db.rollback()
     for row in db.scalars(select(ScheduleAbsence).where(ScheduleAbsence.employee_id == staff[0],
                                                         ScheduleAbsence.note == "проверка операций")):
         schedule_edit.remove_absence(db, admin, row.id)
     schedule_edit.delete_manual_shift(db, admin, staff[0], FAR)
-    tabel_screen.put_cell(db, admin, cell.model_copy(update={"code": "", "hours": 0}))
+    tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, cell.model_copy(update={"code": "", "hours": 0}))
 
 
 def _count(app_stack, model, *where) -> int:
@@ -184,7 +185,7 @@ def test_period_is_checked_once_for_every_screen(db, admin):
     with pytest.raises(errors.Validation):
         schedule_edit.reset_month(db, admin, schedule_edit.ClearMonthIn(year=2026, month=0))
     with pytest.raises(errors.Validation):
-        tabel_screen.reset(db, admin, tabel_screen.ResetIn(year=2026, month=13))
+        tabel_screen.reset(time_bootstrap.tabel_store(db), admin, tabel_screen.ResetIn(year=2026, month=13))
 
 
 def test_statement_hours_need_an_employee(db):
@@ -215,13 +216,13 @@ def test_bulk_writes_every_cell_or_none(app_stack, db, admin, work_day):
     emp, day = work_day
     cells = (AuditLog.action == "tabel_cell", AuditLog.target == f"employee:{emp}")
     before = _count(app_stack, AuditLog, *cells)
-    result = tabel_screen.bulk(db, admin, tabel_screen.BulkIn(employee_ids=[emp, 10 ** 9], dates=[day], code="В"))
+    result = tabel_screen.bulk(time_bootstrap.tabel_store(db), admin, tabel_screen.BulkIn(employee_ids=[emp, 10 ** 9], dates=[day], code="В"))
     assert (result["ok"], result["written"], result["cells"]) == (False, 0, 2)
     assert [e["employee_id"] for e in result["errors"]] == [10 ** 9]
     assert _code(app_stack, emp, day) == "Я"
     assert _count(app_stack, AuditLog, *cells) == before
 
-    result = tabel_screen.bulk(db, admin, tabel_screen.BulkIn(employee_ids=[emp], dates=[day], code="В"))
+    result = tabel_screen.bulk(time_bootstrap.tabel_store(db), admin, tabel_screen.BulkIn(employee_ids=[emp], dates=[day], code="В"))
     assert (result["ok"], result["written"], result["errors"]) == (True, 1, [])
     assert _code(app_stack, emp, day) == "В"
     assert _count(app_stack, AuditLog, *cells) == before + 1
@@ -229,7 +230,7 @@ def test_bulk_writes_every_cell_or_none(app_stack, db, admin, work_day):
 
 def test_bulk_size_is_limited(db, admin):
     with pytest.raises(errors.Validation):
-        tabel_screen.bulk(db, admin, tabel_screen.BulkIn(employee_ids=list(range(1, 502)), dates=[FAR], code="В"))
+        tabel_screen.bulk(time_bootstrap.tabel_store(db), admin, tabel_screen.BulkIn(employee_ids=list(range(1, 502)), dates=[FAR], code="В"))
 
 
 def test_cell_is_all_or_nothing(app_stack, db, admin, work_day, monkeypatch):
@@ -238,9 +239,9 @@ def test_cell_is_all_or_nothing(app_stack, db, admin, work_day, monkeypatch):
     def broken_audit(*args, **kwargs):
         raise RuntimeError("журнал недоступен")
 
-    monkeypatch.setattr(tabel_screen, "audit", broken_audit)
+    monkeypatch.setattr("app.modules.timesheet.adapters.sql_tabel.audit", broken_audit)
     with pytest.raises(RuntimeError):
-        tabel_screen.put_cell(db, admin, tabel_screen.CellIn(employee_id=emp, date=day, code="В"))
+        tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, tabel_screen.CellIn(employee_id=emp, date=day, code="В"))
     monkeypatch.undo()
     assert _code(app_stack, emp, day) == "Я"
     assert _count(app_stack, ScheduleShift, ScheduleShift.employee_id == emp, ScheduleShift.date == day) == 1

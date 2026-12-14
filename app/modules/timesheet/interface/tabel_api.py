@@ -11,6 +11,7 @@ from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
 
+from .. import bootstrap
 from ..application import tabel_screen, tabel_view
 from ..application.tabel_screen import BulkIn, CellIn, FillIn, ResetIn
 from . import readers
@@ -30,25 +31,25 @@ def get_tabel(year: int, month: int, half: int | None = None,
 @router.put("/cell", response_model=TabelCellSavedOut)
 def put_cell(payload: CellIn, principal: Principal = Depends(require_perm("tabel.edit")),
              db: Session = Depends(get_db)):
-    return {"ok": True, "warning": tabel_screen.put_cell(db, principal, payload)}
+    return {"ok": True, "warning": tabel_screen.put_cell(bootstrap.tabel_store(db), principal, payload)}
 
 
 @router.post("/bulk", response_model=TabelBulkOut)
 def bulk(payload: BulkIn, principal: Principal = Depends(require_perm("tabel.edit")),
          db: Session = Depends(get_db)):
     """Одно значение во много ячеек: записываются все либо ни одной."""
-    return tabel_screen.bulk(db, principal, payload)
+    return tabel_screen.bulk(bootstrap.tabel_store(db), principal, payload)
 
 
 @router.post("/fill-from-cycles", response_model=TabelFillOut)
 def fill(payload: FillIn, principal: Principal = Depends(require_perm("tabel.edit")),
          db: Session = Depends(get_db)):
     """Заполнить Табель из циклов графика; закрытые периоды не трогаются."""
-    return tabel_screen.fill(db, principal, payload)
+    return tabel_screen.fill(bootstrap.tabel_store(db), principal, payload)
 
 
 @router.post("/reset", response_model=TabelResetOut)
 def reset(payload: ResetIn, principal: Principal = Depends(require_perm("tabel.edit")),
           db: Session = Depends(get_db)):
     """«Сбросить»: убрать ручные коды периода и вернуть автозаполнение из циклов."""
-    return tabel_screen.reset(db, principal, payload)
+    return tabel_screen.reset(bootstrap.tabel_store(db), principal, payload)

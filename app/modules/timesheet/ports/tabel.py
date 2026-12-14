@@ -1,0 +1,53 @@
+"""Порты записи Табеля. Транзакцией и порядком блокировок управляет прикладная операция."""
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from typing import Protocol
+
+from app.core.auth import Principal
+
+from ..domain.settings.types import Settings
+from ..domain.types.entities import Period
+from .engine import EnginePorts
+from .screens import Cell
+
+
+@dataclass(frozen=True, slots=True)
+class Worker:
+    id: int
+    display_name: str
+    schedule_group: str
+
+
+@dataclass(frozen=True, slots=True)
+class Assignment:
+    group: str
+    default_kind: str
+    pattern: dict | None
+
+
+class CycleBatch(Protocol):
+    """Снимок шаблонов и ячеек периода. Запись обновляет также индекс текущей пачки."""
+
+    def assignment(self, employee: Worker, day: dt.date) -> Assignment: ...
+    def manual(self, employee_id: int, day: dt.date) -> bool: ...
+    def write(self, employee_id: int, day: dt.date, code: str, minutes: int, actor_id: int | None, at: dt.datetime) -> None: ...
+
+
+class TabelStore(Protocol):
+    def transaction(self) -> AbstractContextManager[None]: ...
+    def engine(self, principal: Principal, at: dt.datetime) -> EnginePorts: ...
+    def settings(self, period: Period) -> Settings: ...
+    def lock_inputs(self, employee_ids: Iterable[int]) -> None: ...
+    def locked_employees(self, period: Period, employee_ids: list[int] | None) -> list[Worker]: ...
+    def set_note(self, employee_id: int, day: dt.date, note: str) -> None: ...
+    def audit(self, principal: Principal, action: str, target: str, payload: dict) -> None: ...
+    def covered(self, ids: list[int], period: Period) -> set[tuple[int, dt.date]]: ...
+    def clear_manual(self, ids: list[int], period: Period) -> list[Cell]: ...
+    def base_config(self) -> dict: ...
+    def employment(self, employee_id: int) -> Callable[[dt.date], bool]: ...
+    def cycles(self, ids: list[int], first: dt.date, last: dt.date) -> CycleBatch: ...
+    def flush(self) -> None: ...
