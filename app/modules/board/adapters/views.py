@@ -31,6 +31,7 @@ from app.modules.stays.application.reservations import vip_code_of
 from app.modules.stays.application.rules import PIECE_BASE, Piece, pieces, scorer, segments
 from app.modules.stays.application.visibility import Level, required_level
 from app.modules.stays.ports.duty import DutyPort
+from app.modules.stays.ports.guest_reads import GuestReaders
 
 from ..ports import views as port
 from ..ports.day import OutOfOrder
@@ -48,7 +49,8 @@ def _night(ctx: StaysContext, r: Reservation, day: dt.date) -> port.Night:
 
 
 class SqlViewReader(SqlPlacement):
-    def __init__(self, db: Session, duty: DutyPort) -> None:
+    def __init__(self, db: Session, duty: DutyPort, reader: GuestReaders[Guest]) -> None:
+        self._reader = reader
         super().__init__(db)
         self._duty = duty
 
@@ -56,10 +58,10 @@ class SqlViewReader(SqlPlacement):
         return required_level(self._db, principal)
 
     def mine(self, principal: Principal) -> set[int] | None:
-        return my_reservations(self._db, principal)
+        return my_reservations(self._reader.access, principal)
 
     def history(self, rid: int, level: Level) -> list[dict]:
-        return history.reservation_history(self._db, rid, level)
+        return history.reservation_history(self._reader.history, rid, level)
 
     def fund(self, first: dt.date, last: dt.date) -> FundTimeline:
         return fund_for(self._db, first, last)

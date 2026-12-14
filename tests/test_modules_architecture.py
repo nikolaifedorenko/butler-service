@@ -413,7 +413,7 @@ _STORAGE_IMPORTS = {
         "people": "catalog",
         "stays": (
             "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
-            "fund_reset guest_events guest_merge guests_list history mine ooo ooo_edit preview "
+            "fund_reset guest_merge mine ooo ooo_edit preview "
             "reservation_edit reservations stays_catalog"
         ),
         "timesheet": (
@@ -430,8 +430,8 @@ _STORAGE_IMPORTS = {
         "notify": "chats checks config dispatch recipients secrets settings templates",
         "settings": "rules",
         "stays": (
-            "allocation blocks context coverage demo fund_publish fund_reset guest_events guest_merge "
-            "guests_list history mine ooo preview reservations stays_catalog"
+            "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
+            "mine ooo preview reservations stays_catalog"
         ),
         "timesheet": (
             "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
@@ -448,7 +448,7 @@ _STORAGE_IMPORTS = {
         "settings": "rules",
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
-            "fund_reset guest_access guest_card guest_edit guest_events guest_merge guests_list history "
+            "fund_reset guest_edit guest_merge "
             "mine ooo ooo_edit preview previewed reservation_edit reservations stays_catalog "
             "stays_directories visibility"
         ),
@@ -616,3 +616,14 @@ def test_task_operations_use_storage_ports(module):
         assert not _storage_imports(imports), path
         assert not [name for name in imports if name.startswith(forbidden)], path
         assert not [name for name in imports if name.startswith(f"app.modules.{module}.adapters.store")], path
+
+
+@pytest.mark.parametrize("scenario", ["guests_list", "history", "guest_card", "guest_access", "guest_events"])
+def test_guest_reads_use_ports(scenario):
+    """Профили, каталог, история и календарь не получают ORM-записи или SQL-выражения."""
+    path = _mod_root("stays") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name in {"app.core.audit.AuditLog", "app.modules.stays.application.context.load_context"}]
+    assert any(name.startswith("app.modules.stays.ports.") for name in imports)

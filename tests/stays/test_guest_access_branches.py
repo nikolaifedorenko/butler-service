@@ -14,7 +14,7 @@ from app.core.errors import Forbidden
 from app.core.identity import User
 from app.modules.guests.application.catalog import Guest, GuestLink
 from app.modules.stays.application import guest_access as ga
-from app.modules.stays.application import mine
+from app.modules.stays.application import guest_edit, mine
 
 
 def _principal(db, username: str) -> Principal:
@@ -23,7 +23,7 @@ def _principal(db, username: str) -> Principal:
 
 def test_own_link_missing_link_passes_silently(db):
     """Связи нет — ответ даст сама операция, проверка доступа молчит."""
-    assert ga.own_link(db, _principal(db, "admin"), 10**9) is None
+    assert ga.own_link(guest_edit.guest_readers(db).access, _principal(db, "admin"), 10**9) is None
 
 
 def test_own_link_without_employee_is_forbidden(db):
@@ -39,7 +39,7 @@ def test_own_link_without_employee_is_forbidden(db):
     db.flush()
     try:
         with pytest.raises(mine.MineForbidden, match="не ведёте ни одного из них"):
-            ga.own_link(db, Principal(user, None), link.id)
+            ga.own_link(guest_edit.guest_readers(db).access, Principal(user, None), link.id)
     finally:
         db.rollback()
 
@@ -47,4 +47,4 @@ def test_own_link_without_employee_is_forbidden(db):
 def test_require_full_without_permission_is_forbidden(db):
     """Раздел «Гости» без права «Профили гостей целиком» — отказ."""
     with pytest.raises(Forbidden, match="Профили гостей целиком"):
-        ga.require_full(db, SimpleNamespace())
+        ga.require_full(SimpleNamespace())

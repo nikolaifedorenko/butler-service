@@ -11,42 +11,44 @@ from app.modules.guests.application import family, guests, vip_codes
 from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.family_view import FamilyView
 from app.modules.stays.application import guest_access, guests_list, history, mine
-from app.modules.stays.application.guest_card import card
+from app.modules.stays.application.guest_card import card, mine_guest_card
 from app.modules.stays.application.visibility import Level, level_for
 from app.modules.stays.ports.duty import DutyPort
+from app.modules.stays.ports.guest_reads import GuestReaders
 
 from ..ports.guests import GuestHit, GuestProfile
 
 
 @dataclass
 class _Profile:
-    _db: Session
+    _reader: GuestReaders[Guest]
     _guest: Guest
 
     def card(self) -> dict:
-        return card(self._db, self._guest)
+        return card(self._reader.profile(self._guest))
 
     def mine_card(self, employee_id: int) -> dict:
-        return mine.mine_guest_card(self._db, employee_id, self._guest)
+        return mine_guest_card(self._reader.profile(self._guest), self._reader.history, employee_id)
 
 
 class SqlGuestReader:
-    def __init__(self, db: Session, duty: DutyPort) -> None:
+    def __init__(self, db: Session, duty: DutyPort, reader: GuestReaders[Guest]) -> None:
+        self._reader = reader
         self._db = db
         self._duty = duty
 
     def profile(self, gid: int) -> GuestProfile | None:
         g = self._db.get(Guest, gid)
-        return _Profile(self._db, g) if g is not None else None
+        return _Profile(self._reader, g) if g is not None else None
 
     def level(self, principal: Principal) -> Level | None:
         return level_for(self._db, principal)
 
     def check_guest(self, principal: Principal, gid: int) -> bool:
-        return guest_access.own_guest(self._db, principal, gid, "stays.guests")
+        return guest_access.own_guest(self._reader.access, principal, gid, "stays.guests")
 
     def require_full(self, principal: Principal) -> None:
-        guest_access.require_full(self._db, principal)
+        guest_access.require_full(principal)
 
     def search(self, q: str, full: bool, employee_id: int | None = None) -> list[GuestHit]:
         found = (guests.search_guests(self._db, q, full=full) if employee_id is None
@@ -58,10 +60,10 @@ class SqlGuestReader:
         return vip_codes.code_texts(self._db)
 
     def tab(self, query: guests_list.GuestQuery) -> dict:
-        return guests_list.list_guests(self._db, query)
+        return guests_list.list_guests(self._reader.directory, query)
 
     def history(self, gid: int) -> list[dict]:
-        return history.guest_stays(self._db, gid)
+        return history.guest_stays(self._reader.history, gid)
 
     def preferences(self, gid: int) -> list[dict]:
         return guests.prefs_of(self._db, gid)
