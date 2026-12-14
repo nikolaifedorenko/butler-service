@@ -11,7 +11,7 @@ from app.modules.fund.application.catalog import UnitFlag
 from app.modules.fund.application.fund_versions import FundTimeline, fund_for, version_cuts
 from app.modules.guests.application import family
 from app.modules.guests.application.catalog import Guest
-from app.modules.guests.application.guests import TextSearch, short_name
+from app.modules.guests.application.guests import TextSearch, guest_dictionaries, short_name
 from app.modules.stays.application import allocation, history
 from app.modules.stays.application.catalog import (
     Assignment,
@@ -155,7 +155,7 @@ class SqlViewReader(SqlPlacement):
                if r.status in allocation.OCCUPYING else None)
         return port.Card(reservation(r, None), moves, asg, fund, [occupant(o) for o in occ],
                          {gid: guest(g, None) for gid, g in guests.items()}, LabelData(lb.title, lb.color) if lb else None,
-                         kin, vip_code_of(db, r.vip_code_id), reservation_escort(db, r, ctx),
+                         kin, vip_code_of(guest_dictionaries(db), r.vip_code_id), reservation_escort(db, r, ctx),
                          [_night(ctx, r, day) for day in ctx.days()] if ctx else None, ctx.staff if ctx else {})
 
     def preference_score(self, rid: int) -> port.Score | None:

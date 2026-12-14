@@ -7,7 +7,7 @@ import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Integer, any_, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -33,8 +33,25 @@ from ..domain.types import DayCover, Line, StayDay, Warning
 from ..domain.warnings import day_warnings
 from ..ports.dictionaries import StayCatalog
 from ..ports.duty import DutyDay, DutyPort
+from ..ports.reservations import Reservation as ReservationRecord
 from . import allocation
 from .stays_catalog import get_settings
+
+if TYPE_CHECKING:
+    from .reservations import Resources
+
+# Для сценариев, которые пока сами получают сессию. Реализации подключает bootstrap.
+_booking_resources: Callable[[Session], Resources]
+
+
+def set_booking_resources(factory: Callable[[Session], Resources]) -> None:
+    global _booking_resources
+    _booking_resources = factory
+
+
+def booking_resources(db: Session) -> Resources:
+    return _booking_resources(db)
+
 
 _catalog_store: Callable[[Session], StayCatalog[Decimal]]
 
@@ -310,7 +327,7 @@ def butlers_on(db: Session, day: dt.date, res: list[Reservation], parts: dict[in
     return out
 
 
-def reservation_escort(db: Session, r: Reservation, ctx: StaysContext | None = None) -> dict:
+def reservation_escort(db: Session, r: ReservationRecord, ctx: StaysContext | None = None) -> dict:
     """Сопровождение брони по её ночам (карточка, форма): из контекста покрытия — переданного
     (уже загруженного на её даты) или своего. Отменённая и «не заехал» — без ночей."""
     last = r.check_out - dt.timedelta(days=1)

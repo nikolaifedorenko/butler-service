@@ -1,32 +1,20 @@
 """Брони (§3.3, §4.7, §9): документ брони целиком — поля, переезды, проживающие со своими
 датами, сопровождающие, логистика, закрепления; статусы с no-show; защита версией от
-одновременной правки. Ничего не коммитит — commit в роутере."""
+одновременной правки. Транзакцией управляет вызывающий сценарий."""
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
+from dataclasses import dataclass
+from decimal import Decimal
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.core.external import ExternalRef, external_of, find_external, set_external
+from app.core.external import ExternalRef
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundError, changes
-from app.modules.fund.application.fund_versions import (
-    category_exists,
-    fund_day,
-    fund_for_stays,
-    fund_on,
-    unit_exists,
-    version_cuts,
-)
-from app.modules.fund.application.locking import lock_module
-from app.modules.guests.application.catalog import Guest, VipCode
-from app.modules.guests.application.guests import guest_dictionaries, searchable_codes, short_name, validate_fields
+from app.modules.fund.application.fund_versions import FundSnapshot, FundTimeline, fund_day
 from app.modules.guests.application.vip_codes import check_selectable
+from app.modules.guests.ports.dictionaries import GuestDictionaries
 
-from ..adapters.orm import Assignment, Companion, Label, Logistics, Move, Occupant, Reservation, StayGroup
-from ..adapters.reservation_children import replace_children
-from ..adapters.reservation_placement import apply_pin_changes, load_pin_rows, other_group_bookings, sync_group_moves
 from ..domain import reservation_status
 from ..domain.halfday import AM, PIECE_BASE, pieces, pos, segments, validate_dates
 from ..domain.reservation_document import (
@@ -36,11 +24,32 @@ from ..domain.reservation_document import (
     occupancy_error,
     valid_group_moves,
 )
-from ..domain.reservation_placement import PinState, plan_pin
+from ..domain.reservation_placement import PinState, effective_pin, pin_target, plan_pin
 from ..domain.reservation_status import STATUS_TITLES as STATUS_TITLES
 from ..ports.reservation_status import StatusRosterStore
+from ..ports.reservations import Assignment, Reservation, ReservationStore
 from . import allocation
-from .context import reservation_escort
+from .preview import Preview
+
+
+@dataclass(frozen=True)
+class Resources(Preview[ReservationStore]):
+    dictionaries: GuestDictionaries[Decimal]
+    fund_on: Callable[[dt.date], FundSnapshot]
+    fund_for_stays: Callable[[dt.date, dt.date], FundTimeline]
+    category_exists: Callable[[int], bool]
+    unit_exists: Callable[[int], bool]
+    version_cuts: Callable[[], list[int]]
+    validate_fields: Callable[[dict], dict]
+    searchable_codes: Callable[[], set[str]]
+    allocate: Callable[[], allocation.AllocationState]
+    escort: Callable[[Reservation], dict]
+    cleanup: Callable[[int, int | None], list[dict]]
+    owns_reservation: Callable[[int, int], bool]
+    check_change: Callable[[dict, ReservationDocument], None]
+    owned_among: Callable[[int, set[int]], set[int]]
+    check_no_gained: Callable[[int, set[int], set[int]], None]
+
 
 SCALARS = ("number", "check_in", "check_out", "early", "late", "category_id", "paid_category_id", "label_id",
            "customer", "note", "escort_mode", "vip_code_id", "group_id")
@@ -69,39 +78,39 @@ def _d(v) -> str | None:
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
-def _check_paid_category(db: Session, doc: ReservationDocument) -> None:
+def _check_paid_category(resources: Resources, doc: ReservationDocument) -> None:
     """«Оплата за» — категория, существующая в фонде на дату заезда (категории постоянны по id,
     а состав фонда зависит от версии). Совпадающая с категорией брони проверяется как она сама."""
     paid = doc.get("paid_category_id")
     if paid is None or paid == doc["category_id"]:
         return
     try:
-        known = paid in fund_on(db, doc["check_in"]).categories
+        known = paid in resources.fund_on(doc["check_in"]).categories
     except LookupError:
         known = False
     if not known:
         raise ReservationInvalid("Категория «оплата за» отсутствует в фонде на дату заезда")
 
 
-def _check_refs(db: Session, doc: ReservationDocument) -> None:
-    if not category_exists(db, doc["category_id"]):
+def _check_refs(resources: Resources, doc: ReservationDocument) -> None:
+    if not resources.category_exists(doc["category_id"]):
         raise ReservationInvalid("Категория не найдена")
-    _check_paid_category(db, doc)
+    _check_paid_category(resources, doc)
     for m in doc["moves"]:
-        if not category_exists(db, m["category_id"]):
+        if not resources.category_exists(m["category_id"]):
             raise ReservationInvalid("Категория переезда не найдена")
-    if doc.get("label_id") is not None and db.get(Label, doc["label_id"]) is None:
+    if (label_id := doc.get("label_id")) is not None and not resources.store.label_exists(label_id):
         raise ReservationInvalid("Метка не найдена")
-    if doc.get("group_id") is not None and db.get(StayGroup, doc["group_id"]) is None:
+    if (group_id := doc.get("group_id")) is not None and not resources.store.group_exists(group_id):
         raise ReservationInvalid("Группа совместного проживания не найдена")
     gids = {o["guest_id"] for o in doc["occupants"]}
-    if gids and len(set(db.scalars(select(Guest.id).where(Guest.id.in_(gids))))) != len(gids):
+    if gids and len(resources.store.guest_ids(gids)) != len(gids):
         raise ReservationInvalid("Гость не найден")
     n_segments = len(doc["moves"]) + 1
     for seg, uid in (doc.get("pins") or {}).items():
         if not 0 <= int(seg) < n_segments:
             raise ReservationInvalid("Закрепление для несуществующего сегмента")
-        if uid is not None and not unit_exists(db, uid):
+        if uid is not None and not resources.unit_exists(uid):
             raise ReservationInvalid("Объект закрепления не найден")
     for c in doc["companions"]:
         if c["kind"] not in COMPANION_KINDS:
@@ -111,11 +120,6 @@ def _check_refs(db: Session, doc: ReservationDocument) -> None:
             raise ReservationInvalid("Неизвестный тип логистики")
 
 
-def _moves_of(db: Session, rid: int) -> list[tuple[dt.date, int]]:
-    return sorted((m.move_date, m.category_id)
-                  for m in db.scalars(select(Move).where(Move.reservation_id == rid)))
-
-
 def _check_group(doc: ReservationDocument, members: list[Reservation]) -> None:
     """Переезды группы должны попадать в проживание каждого её члена."""
     for member in members:
@@ -123,19 +127,19 @@ def _check_group(doc: ReservationDocument, members: list[Reservation]) -> None:
             raise ReservationInvalid(f"Переезд группы вне дат брони {member.number or member.id}")
 
 
-def reservation_snapshot(db: Session, r: Reservation) -> dict:
+def reservation_snapshot(resources: Resources, r: Reservation) -> dict:
     """Плоский снимок брони для журнала «было → стало» (§3.6)."""
-    moves = _moves_of(db, r.id)
-    rows = list(db.scalars(select(Assignment).where(Assignment.reservation_id == r.id).order_by(Assignment.seg_index)))
+    moves = resources.store.moves(r.id)
+    rows = resources.store.assignments(r.id, ordered=True)
     # обозначение — по фонду части (фонд меняется версиями с вечера даты)
     starts = {p.index: fund_day(p.start_pos) for p in pieces(
         segments(r.check_in, r.check_out, r.early, r.late, r.category_id, moves),
-        [*version_cuts(db), *(a.start_pos for a in rows if a.start_pos is not None)])}
-    fund = fund_for_stays(db, r.check_in, r.check_out)
+        [*resources.version_cuts(), *(a.start_pos for a in rows if a.start_pos is not None)])}
+    fund = resources.fund_for_stays(r.check_in, r.check_out)
     units = [u.label if a.unit_id and (u := fund.unit(a.unit_id, starts.get(a.seg_index, r.check_in))) else None
              for a in rows]
     occ = [[o.guest_id, _d(o.date_from), _d(o.date_to), o.role] for o in
-           db.scalars(select(Occupant).where(Occupant.reservation_id == r.id).order_by(Occupant.id))]
+           resources.store.occupants(r.id, by_date=False)]
     return {**{k: _d(getattr(r, k)) for k in SCALARS}, "status": r.status,
             "paid_category_id": r.paid_category_id or r.category_id,
             "fields": r.fields,
@@ -148,13 +152,12 @@ def _main_on_arrival(occupants, check_in: dt.date) -> int | None:
                  if o["role"] == "main" and o["date_from"] <= check_in < o["date_to"]), None)
 
 
-def _guest_code(db: Session, guest_id: int | None) -> int | None:
+def _guest_code(resources: Resources, guest_id: int | None) -> int | None:
     """VIP-код из профиля гостя; гостя нет — кода нет."""
-    g = db.get(Guest, guest_id) if guest_id is not None else None
-    return g.vip_code_id if g is not None else None
+    return resources.store.guest_code(guest_id) if guest_id is not None else None
 
 
-def _vip_code(db: Session, r: Reservation, doc: ReservationDocument, rid: int | None) -> int | None:
+def _vip_code(resources: Resources, r: Reservation, doc: ReservationDocument, rid: int | None) -> int | None:
     """Код брони (§3.1): ручной выбор в этом сохранении побеждает; иначе при создании и смене
     главного — код из профиля главного гостя, поверх прежнего; иначе прежний. Архивный код
     выбрать вручную нельзя (422), а код профиля главного его принимает — он уже стоит у гостя
@@ -163,38 +166,37 @@ def _vip_code(db: Session, r: Reservation, doc: ReservationDocument, rid: int | 
     main = _main_on_arrival(doc["occupants"], doc["check_in"])
     if doc.get("vip_code_id") != prev:
         code = doc.get("vip_code_id")
-        own = _guest_code(db, main)
+        own = _guest_code(resources, main)
         if code != own:
-            check_selectable(guest_dictionaries(db), code, prev)
+            check_selectable(resources.dictionaries, code, prev)
     elif rid is None or main != _main_on_arrival(
             [{"guest_id": o.guest_id, "role": o.role, "date_from": o.date_from, "date_to": o.date_to}
-             for o in db.scalars(select(Occupant).where(Occupant.reservation_id == rid))], r.check_in):
-        code = _guest_code(db, main)
+             for o in resources.store.occupants_of([rid])], r.check_in):
+        code = _guest_code(resources, main)
     else:
         code = prev
     return code
 
 
-def main_reservations(db: Session, guest_id: int, today: dt.date) -> list[Reservation]:
+def main_reservations(resources: Resources, guest_id: int, today: dt.date) -> list[Reservation]:
     """Текущие и будущие брони (check_out > сегодня), где гость — главный на ночь заезда (§3.1)."""
-    cand = list(db.scalars(select(Reservation).join(Occupant, Occupant.reservation_id == Reservation.id).where(
-        Occupant.guest_id == guest_id, Occupant.role == "main", Reservation.check_out > today)
-        .order_by(Reservation.id).distinct()))
+    cand = resources.store.main_candidates(guest_id, today)
     if not cand:
         return []
     occ: dict[int, list[dict]] = {}
-    for o in db.scalars(select(Occupant).where(Occupant.reservation_id.in_([r.id for r in cand]))):
+    for o in resources.store.occupants_of([r.id for r in cand]):
         occ.setdefault(o.reservation_id, []).append({"guest_id": o.guest_id, "role": o.role,
                                                      "date_from": o.date_from, "date_to": o.date_to})
     return [r for r in cand if _main_on_arrival(occ.get(r.id, []), r.check_in) == guest_id]
 
 
-def guest_profile_extra(db: Session, g: Guest) -> dict:
+def guest_profile_extra(resources: Resources, guest_id: int, code_id: int | None) -> dict:
     """К карточке гостя: его VIP-код (с названием) и число броней, куда смена кода дойдёт."""
-    return {"vip_code": vip_code_of(db, g.vip_code_id), "main_current": len(main_reservations(db, g.id, local_date()))}
+    return {"vip_code": vip_code_of(resources.dictionaries, code_id),
+            "main_current": len(main_reservations(resources, guest_id, local_date()))}
 
 
-def set_main_code(db: Session, rs: list[Reservation], code_id: int | None) -> list[tuple[Reservation, int | None]]:
+def set_main_code(resources: Resources, rs: list[Reservation], code_id: int | None) -> list[tuple[Reservation, int | None]]:
     """Код брони — из профиля главного гостя (смена кода в профиле, §3.1) → [(бронь, прежний код)]
     только для тех, у кого он сменился; версия растёт — открытая форма получит 409."""
     done = []
@@ -203,91 +205,91 @@ def set_main_code(db: Session, rs: list[Reservation], code_id: int | None) -> li
             done.append((r, r.vip_code_id))
             r.vip_code_id = code_id
             r.version += 1
-    db.flush()
+    resources.store.flush()
     return done
 
 
-def save_reservation(db: Session, doc: ReservationDocument, rid: int | None,
+def save_reservation(resources: Resources, doc: ReservationDocument, rid: int | None,
                      expected_version: int | None) -> tuple[Reservation, dict]:
     """Создать или заменить документ брони. Возвращает бронь и снимок «до» (пустой для новой)."""
     if rid is None:
-        r = Reservation(status=doc.get("status") or "confirmed", version=0)
+        r = resources.store.new(doc.get("status") or "confirmed")
         if r.status not in ("tentative", "confirmed"):
             raise ReservationInvalid("Новая бронь — предварительная или подтверждённая")
         before: dict = {}
     else:
-        found = db.get(Reservation, rid)
+        found = resources.store.get(rid)
         if found is None:
             raise ReservationInvalid("Бронь не найдена")
         r = found
         if r.version != expected_version:
             raise ReservationConflict()
-        before = reservation_snapshot(db, r)
+        before = reservation_snapshot(resources, r)
     group_id = doc.get("group_id")
     joining = group_id is not None and (rid is None or r.group_id != group_id)
-    others = other_group_bookings(db, group_id, rid)
+    others = resources.store.others(group_id, rid)
     schedule = None
     if joining and others:
         first = others[0]
-        schedule = GroupSchedule(first.category_id, _moves_of(db, first.id))
+        schedule = GroupSchedule(first.category_id, resources.store.moves(first.id))
     doc = normalize_schedule(doc, schedule)
     errors = validate_dates(doc["check_in"], doc["check_out"], [m["move_date"] for m in doc["moves"]])
     if errors:
         raise ReservationInvalid(errors[0])
-    _check_refs(db, doc)
+    _check_refs(resources, doc)
     if error := occupancy_error(doc["check_in"], doc["check_out"], doc["occupants"]):
         raise ReservationInvalid(error)
     _check_group(doc, others)
-    fields = validate_fields(db, "reservation", doc.get("fields") or {})
-    doc = {**doc, "vip_code_id": _vip_code(db, r, doc, rid)}
+    fields = resources.validate_fields(doc.get("fields") or {})
+    doc = {**doc, "vip_code_id": _vip_code(resources, r, doc, rid)}
 
     for key, value in doc.items():
         if key in SCALARS:
             setattr(r, key, value)
     r.fields = fields
-    r.search_text = reservation_search_text(r, searchable_codes(db, "reservation"))
+    r.search_text = reservation_search_text(r, resources.searchable_codes())
     r.version += 1
     if rid is None:
-        db.add(r)
-    db.flush()
-    replace_children(db, r.id, doc)
+        resources.store.add(r)
+    resources.store.flush()
+    resources.store.replace_children(r.id, doc)
     # Внутренняя частичная команда может сохранить группу, не передав group_id.
-    members = others if r.group_id == group_id else other_group_bookings(db, r.group_id, r.id)
+    members = others if r.group_id == group_id else resources.store.others(r.group_id, r.id)
     moves = sorted((m["move_date"], m["category_id"]) for m in doc["moves"])
-    versioned = sync_group_moves(db, members, r.category_id, moves)
+    versioned = resources.store.sync_moves(members, r.category_id, moves)
     versioned.add(r.id)
-    _apply_pins(db, [r, *members], moves, doc.get("pins"), versioned)
-    allocation.run_allocation(db)
+    _apply_pins(resources, [r, *members], moves, doc.get("pins"), versioned)
+    resources.allocate()
     return r, before
 
 
-def upsert_reservation(db: Session, ref: ExternalRef, doc: ReservationDocument) -> tuple[Reservation, dict, bool]:
+def upsert_reservation(resources: Resources, ref: ExternalRef, doc: ReservationDocument) -> tuple[Reservation, dict, bool]:
     """Бронь из внешней системы: найдена по «система, экземпляр, id» — заменяется документом, иначе
     создаётся. Версия берётся у найденной брони: внешняя система — источник истины, спор о версии
     с ней не ведётся. Возвращает бронь, снимок «до» (пустой у новой) и признак «создана»."""
-    lock_module(db)            # поиск и запись — под одним замком: два импорта не создадут двух броней
-    found = find_external(db, Reservation, ref)
+    resources.store.lock()            # поиск и запись — под одним замком: два импорта не создадут двух броней
+    found = resources.store.find_external(ref)
     if found is None:
-        r, before = save_reservation(db, doc, None, None)
-        set_external(r, ref)
-        db.flush()
+        r, before = save_reservation(resources, doc, None, None)
+        resources.store.set_external(r, ref)
+        resources.store.flush()
         return r, before, True
-    r, before = save_reservation(db, doc, found.id, found.version)
+    r, before = save_reservation(resources, doc, found.id, found.version)
     return r, before, False
 
 
-def _apply_pins(db: Session, members: list[Reservation], moves: list[tuple[dt.date, int]],
+def _apply_pins(resources: Resources, members: list[Reservation], moves: list[tuple[dt.date, int]],
                 pins: dict[int, int | None] | None, versioned: set[int]) -> None:
     """Закрепление группы применяется к частям каждого её члена."""
     if not pins:
         return
     rows: dict[tuple[int, int], dict[int, Assignment]] = {}
     starts: dict[int, list[int]] = {}
-    for row in load_pin_rows(db, [member.id for member in members]):
+    for row in resources.store.pin_rows([member.id for member in members]):
         rows.setdefault((row.reservation_id, row.seg_index // PIECE_BASE), {})[row.seg_index] = row
         if row.start_pos is not None:
             starts.setdefault(row.reservation_id, []).append(row.start_pos)
-    cuts, morning = version_cuts(db), pos(local_date(), AM)
+    cuts, morning = resources.version_cuts(), pos(local_date(), AM)
     for member in members:
         changed = False
         live: dict[int, list[int]] = {}
@@ -301,23 +303,23 @@ def _apply_pins(db: Session, members: list[Reservation], moves: list[tuple[dt.da
             states = {i: PinState(part.unit_id, part.pinned, part.pin_unit_id) for i, part in parts.items()}
             plan = plan_pin(states, live.get(index, []), unit_id)
             if plan.assignments or plan.clear_ids:
-                apply_pin_changes(db, member.id, parts, plan)
+                resources.store.apply_pins(member.id, parts, plan)
                 changed = True
         if changed and member.id not in versioned:
             member.version += 1
-    db.flush()
+    resources.store.flush()
 
 
-def set_status(db: Session, rid: int, status: str, expected_version: int,
+def set_status(resources: Resources, rid: int, status: str, expected_version: int,
                new_check_in: dt.date | None = None, *, roster: StatusRosterStore) -> tuple[Reservation, dict]:
-    r = db.get(Reservation, rid)
+    r = resources.store.get(rid)
     if r is None:
         raise ReservationInvalid("Бронь не найдена")
     if r.version != expected_version:
         raise ReservationConflict()
     try:
         late = reservation_status.check_transition(r.status, status, check_in=r.check_in, today=local_date())
-        before = reservation_snapshot(db, r)
+        before = reservation_snapshot(resources, r)
         if late:
             arrival = reservation_status.late_arrival_date(r.check_in, new_check_in)
             if errors := validate_dates(arrival, r.check_out, roster.move_dates(rid)):
@@ -329,8 +331,8 @@ def set_status(db: Session, rid: int, status: str, expected_version: int,
         raise ReservationInvalid(str(error)) from error
     r.status = status
     r.version += 1
-    db.flush()
-    allocation.run_allocation(db)
+    resources.store.flush()
+    resources.allocate()
     return r, before
 
 
@@ -340,55 +342,49 @@ def reservation_search_text(r: Reservation, searchable: set[str]) -> str:
     return " ".join(p for p in parts if p).lower()[:1000]
 
 
-def reindex_search(db: Session) -> int:
+def reindex_search(resources: Resources) -> int:
     """Пересчёт ``search_text`` броней после изменения флага «искать по полю»."""
-    codes = searchable_codes(db, "reservation")
+    codes = resources.searchable_codes()
     n = 0
-    for r in db.scalars(select(Reservation)):
+    for r in resources.store.all_bookings():
         r.search_text = reservation_search_text(r, codes)
         n += 1
-    db.flush()
+    resources.store.flush()
     return n
 
 
-def vip_code_in_use(db: Session, code_id: int) -> bool:
-    """Стоит ли VIP-код хотя бы у одной брони."""
-    return db.scalar(select(Reservation.id).where(Reservation.vip_code_id == code_id).limit(1)) is not None
-
-
-def vip_code_of(db: Session, code_id: int | None) -> dict | None:
+def vip_code_of(dictionaries: GuestDictionaries[Decimal], code_id: int | None) -> dict | None:
     """Код брони для формы и карточки; архивный — с пометкой (остаётся, где стоит)."""
-    c = db.get(VipCode, code_id) if code_id is not None else None
+    c = dictionaries.code(code_id) if code_id is not None else None
     return {"id": c.id, "code": c.code, "title": c.title, "archived": bool(c.archived)} if c else None
 
 
-def reservation_dict(db: Session, r: Reservation, state: allocation.AllocationState | None = None,
+def reservation_dict(resources: Resources, r: Reservation, state: allocation.AllocationState | None = None,
                      with_escort: bool = True) -> dict:
     """Документ брони для формы правки (уровень «полный», только stays.edit). with_escort —
     сопровождение по ночам (контекст покрытия на даты брони); операциям поверх документа не нужно."""
-    moves = _moves_of(db, r.id)
+    moves = resources.store.moves(r.id)
     segs = segments(r.check_in, r.check_out, r.early, r.late, r.category_id, moves)
     # сегмент формы: закреплён, если закреплена любая часть, — объект закрепления по тому же
     # правилу, что у распределения (effective_pin: последняя живая закреплённая часть); его форма шлёт
     # обратно, и _apply_pins видит «без изменений». Иначе — объект первой части
     morning = pos(local_date(), AM)
-    rows = list(db.scalars(select(Assignment).where(Assignment.reservation_id == r.id)))
-    live = {p.index for p in pieces(segs, [*version_cuts(db), *(a.start_pos for a in rows if a.start_pos is not None)])
+    rows = resources.store.assignments(r.id, ordered=False)
+    live = {p.index for p in pieces(segs, [*resources.version_cuts(), *(a.start_pos for a in rows if a.start_pos is not None)])
             if p.end_pos >= morning}
     first: dict[int, int | None] = {}
     pin_rows: dict[int, dict[int, int]] = {}
     for a in rows:
         if a.seg_index % PIECE_BASE == 0:
             first[a.seg_index // PIECE_BASE] = a.unit_id
-        if (t := allocation.pin_target(a)) is not None:
+        if (t := pin_target(a.unit_id, a.pinned, a.pin_unit_id)) is not None:
             pin_rows.setdefault(a.seg_index // PIECE_BASE, {})[a.seg_index] = t
-    pinned = {seg: allocation.effective_pin(rows, live) for seg, rows in pin_rows.items()}
-    occ = list(db.scalars(select(Occupant).where(Occupant.reservation_id == r.id)
-                          .order_by(Occupant.date_from, Occupant.id)))
-    names = {g.id: g for g in db.scalars(select(Guest).where(Guest.id.in_({o.guest_id for o in occ})))} if occ else {}
+    pinned = {seg: effective_pin(rows, live) for seg, rows in pin_rows.items()}
+    occ = resources.store.occupants(r.id, by_date=True)
+    names = resources.store.guests({o.guest_id for o in occ}) if occ else {}
     return {
         "id": r.id, "version": r.version, "status": r.status, "status_title": STATUS_TITLES[r.status],
-        **{k: _d(getattr(r, k)) for k in SCALARS}, "fields": r.fields, "external": external_of(r),
+        **{k: _d(getattr(r, k)) for k in SCALARS}, "fields": r.fields, "external": resources.store.external(r),
         "paid_category_id": r.paid_category_id or r.category_id,
         "moves": [{"move_date": _d(d), "category_id": c} for d, c in moves],
         "segments": [{"index": s.index, "category_id": s.category_id, "start": _d(s.start), "end": _d(s.end),
@@ -396,28 +392,27 @@ def reservation_dict(db: Session, r: Reservation, state: allocation.AllocationSt
                       "pinned": s.index in pinned} for s in segs],
         "occupants": [{"id": o.id, "guest_id": o.guest_id, "date_from": _d(o.date_from),
                        "date_to": _d(o.date_to), "role": o.role,
-                       "name": short_name(names[o.guest_id]) if o.guest_id in names else "",
+                       "name": names[o.guest_id].name if o.guest_id in names else "",
                        "special": bool(names[o.guest_id].special) if o.guest_id in names else False,
                        "vip_code_id": names[o.guest_id].vip_code_id if o.guest_id in names else None}
                       for o in occ],
         "companions": [{"kind": c.kind, "description": c.description} for c in
-                       db.scalars(select(Companion).where(Companion.reservation_id == r.id).order_by(Companion.id))],
+                       resources.store.companions(r.id)],
         "logistics": [{"kind": lg.kind, "date": _d(lg.date), "time": lg.time, "description": lg.description}
-                      for lg in db.scalars(select(Logistics).where(Logistics.reservation_id == r.id)
-                                           .order_by(Logistics.date, Logistics.id))],
-        "warnings": allocation.warnings_for(state or allocation.current_state(db), r.id),
-        "vip_code": vip_code_of(db, r.vip_code_id),
-        **({"escort": reservation_escort(db, r)} if with_escort else {}),
+                      for lg in resources.store.logistics(r.id)],
+        "warnings": allocation.warnings_for(state or resources.state(), r.id),
+        "vip_code": vip_code_of(resources.dictionaries, r.vip_code_id),
+        **({"escort": resources.escort(r)} if with_escort else {}),
     }
 
 
-def diff_of(before: dict, db: Session, r: Reservation) -> dict:
-    return changes(before, reservation_snapshot(db, r))
+def diff_of(before: dict, resources: Resources, r: Reservation) -> dict:
+    return changes(before, reservation_snapshot(resources, r))
 
 
-def doc_of(db: Session, r: Reservation) -> ReservationDocument:
+def doc_of(resources: Resources, r: Reservation) -> ReservationDocument:
     """Документ брони как его прислала бы форма — для операций поверх save_reservation."""
-    d = reservation_dict(db, r, with_escort=False)
+    d = reservation_dict(resources, r, with_escort=False)
     day = dt.date.fromisoformat
     return {"number": r.number, "check_in": r.check_in, "check_out": r.check_out, "early": r.early, "late": r.late,
             "category_id": r.category_id, "paid_category_id": d["paid_category_id"], "label_id": r.label_id,
@@ -431,21 +426,16 @@ def doc_of(db: Session, r: Reservation) -> ReservationDocument:
                            "time": lg["time"], "description": lg["description"]} for lg in d["logistics"]]}
 
 
-def cohabit_candidates(db: Session, rid: int) -> list[dict]:
+def cohabit_candidates(resources: Resources, rid: int) -> list[dict]:
     """С кем бронь может проживать вместе (§3.3): та же категория, даты пересекаются."""
-    r = db.get(Reservation, rid)
+    r = resources.store.get(rid)
     if r is None:
         raise ReservationInvalid("Бронь не найдена")
-    rows = list(db.scalars(select(Reservation).where(
-        Reservation.id != rid, Reservation.category_id == r.category_id,
-        Reservation.status.in_(allocation.OCCUPYING), Reservation.check_in < r.check_out,
-        Reservation.check_out > r.check_in).order_by(Reservation.check_in, Reservation.id)))
+    rows = resources.store.overlapping(r, reservation_status.OCCUPYING)
     mains: dict[int, int] = {}
     if rows:
-        for o in db.scalars(select(Occupant).where(Occupant.reservation_id.in_([x.id for x in rows]),
-                                                  Occupant.role == "main").order_by(Occupant.date_from)):
+        for o in resources.store.mains([x.id for x in rows]):
             mains.setdefault(o.reservation_id, o.guest_id)
-    names = {g.id: short_name(g) for g in db.scalars(select(Guest).where(Guest.id.in_(set(mains.values()))))} \
-        if mains else {}
+    names = {gid: guest.name for gid, guest in resources.store.guests(set(mains.values())).items()} if mains else {}
     return [{"reservation_id": x.id, "number": x.number, "check_in": _d(x.check_in), "check_out": _d(x.check_out),
              "group_id": x.group_id, "main_guest": names.get(mains.get(x.id, 0), "")} for x in rows]

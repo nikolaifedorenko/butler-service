@@ -18,6 +18,7 @@ from app.modules.fund.application.fund import changes
 from ..adapters.orm import Block
 from ..ports.duty import DutyPort
 from . import blocks
+from .context import booking_resources
 from .preview import Window, change_window
 from .previewed import run_previewed
 
@@ -88,7 +89,7 @@ def save(db: Session, principal: Principal, payload: BlockIn, bid: int | None, *
         after = blocks.block_dict(db, b)
         _audit(db, principal, b.id, before, after)
         return {**after, "dropped": dropped}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
 
 
@@ -104,7 +105,7 @@ def set_nights(db: Session, principal: Principal, bid: int, payload: NightsIn, *
         after = blocks.block_dict(db, b)
         _audit(db, principal, bid, before, after)
         return {**after, "dropped": None}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
 
 
@@ -118,5 +119,5 @@ def remove(db: Session, principal: Principal, bid: int, version: int, *, preview
         before = blocks.delete_block(db, bid, version)
         _audit(db, principal, bid, before, {k: None for k in before})
         return {"id": bid, "deleted": True}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)

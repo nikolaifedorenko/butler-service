@@ -25,6 +25,7 @@ from app.modules.guests.application.guest_forms import FormerIn, GuestIn, GuestU
 from ..ports.duty import DutyPort
 from ..ports.guest_reads import GuestReaders
 from . import allocation, guest_merge, mine, reservations
+from .context import booking_resources
 from .guest_access import butler_id, own_guest, own_link, require_full
 from .guest_card import card
 from .guest_profile_policy import require_current_revision, should_update_reservations
@@ -82,11 +83,12 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
     if mine_mode:
         mine.check_guest_change(current, dict(data))
 
+    resources = booking_resources(db)
     window = None
     update_reservations = should_update_reservations(data, g.vip_code_id, requested=payload.update_reservations)
     if update_reservations:
         today = local_date()
-        ahead = reservations.main_reservations(db, gid, today)
+        ahead = reservations.main_reservations(resources, gid, today)
         if ahead:
             window = (today, max(r.check_out for r in ahead) - dt.timedelta(days=1))
 
@@ -96,8 +98,8 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
         done = 0
         if update_reservations:
             # под замком модуля: состав броней перечитан после записи профиля
-            affected = reservations.main_reservations(db, gid, local_date())
-            for r, was in reservations.set_main_code(db, affected, saved.vip_code_id):
+            affected = reservations.main_reservations(resources, gid, local_date())
+            for r, was in reservations.set_main_code(resources, affected, saved.vip_code_id):
                 audit(db, principal, "stays_reservation", f"reservation:{r.id}",
                       {"diff": {"vip_code_id": [was, r.vip_code_id]}})
                 done += 1
@@ -106,7 +108,7 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
             profile["revision"] = revision
         return {"guest": profile, "updated_reservations": done}
 
-    out = run_previewed(db, operation, preview_only=preview_only,
+    out = run_previewed(resources, operation, preview_only=preview_only,
                         may_overbook="stays.overbook" in principal.gate_permissions,
                         window=window, duty=duty)
     return {"preview": out["preview"], **out["result"], "diff": out["diff"] if window else None,
@@ -129,7 +131,7 @@ def set_prefs(db: Session, principal: Principal, gid: int, payload: PrefsIn, *, 
         audit(db, principal, "stays_guest_prefs", f"guest:{gid}", {"diff": {"prefs": [before, after]}})
         return after
 
-    return run_previewed(db, operation, preview_only=preview_only,
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only,
                          may_overbook="stays.overbook" in principal.gate_permissions)
 
 
@@ -143,7 +145,7 @@ def merge(db: Session, principal: Principal, payload: MergeIn, *, preview_only: 
               {"drop_id": payload.drop_id, "not_carried": out.pop("not_carried"), "moves": out["moves"]})
         return out
 
-    done = run_previewed(db, operation, preview_only=preview_only,
+    done = run_previewed(booking_resources(db), operation, preview_only=preview_only,
                          may_overbook="stays.overbook" in principal.gate_permissions)
     return {"preview": done["preview"], **done["result"], "diff": done["diff"],
             "overbook_refused": done["overbook_refused"]}

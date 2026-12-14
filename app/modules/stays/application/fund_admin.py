@@ -17,6 +17,7 @@ from app.modules.fund.application import fund_drafts as fd
 from app.modules.fund.application import fund_xlsx as fx
 
 from . import fund_reset as fr
+from .context import booking_resources
 from .previewed import discarded
 
 
@@ -25,7 +26,7 @@ def reset_preview(db: Session, data: bytes) -> dict:
     parsed, errors = fx.parse_fund(data)
     if parsed is None:
         raise fd.FundFileError(errors)
-    return discarded(db, lambda: fr.preview(db, parsed, data))
+    return discarded(booking_resources(db), lambda: fr.preview(db, parsed, data))
 
 
 @transactional

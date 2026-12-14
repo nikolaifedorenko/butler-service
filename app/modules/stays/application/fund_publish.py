@@ -19,6 +19,7 @@ from app.modules.fund.application.fund_versions import fund_on
 
 from ..adapters.orm import Reservation
 from . import allocation, reservations
+from .context import booking_resources
 from .previewed import run_previewed
 
 
@@ -41,7 +42,8 @@ def _transfer(db: Session, principal, version: FundVersion, t: Transfer, categor
     if r.check_out <= day:
         raise FundError(f"{who}: выезд до {day:%d.%m.%Y} — переводить нечего")
     whole = r.check_in >= day
-    doc = reservations.doc_of(db, r)
+    resources = booking_resources(db)
+    doc = reservations.doc_of(resources, r)
     if whole:
         doc["category_id"] = t.category_id
     else:
@@ -50,10 +52,10 @@ def _transfer(db: Session, principal, version: FundVersion, t: Transfer, categor
     # члены группы получают ту же категорию и переезды (save_reservation) — журнал и им
     group = list(db.scalars(select(Reservation).where(Reservation.group_id == r.group_id,
                                                       Reservation.id != r.id))) if r.group_id else []
-    others = [(m, reservations.reservation_snapshot(db, m)) for m in group]
-    saved, before = reservations.save_reservation(db, doc, r.id, r.version)
+    others = [(m, reservations.reservation_snapshot(resources, m)) for m in group]
+    saved, before = reservations.save_reservation(resources, doc, r.id, r.version)
     for m, was in [(saved, before), *others]:
-        change = reservations.diff_of(was, db, m)
+        change = reservations.diff_of(was, resources, m)
         if change or m is saved:
             audit(db, principal, "stays_reservation", f"reservation:{m.id}",
                   {"diff": change, "fund_version": version.id})
@@ -101,7 +103,7 @@ def publish_previewed(db: Session, principal: Principal, payload: PublishIn, *, 
         return {"version": {"id": v.id, "valid_from": v.valid_from.isoformat(), "rev": v.rev},
                 "fund_diff": res.fund_diff, "propagated": res.propagated, "kept": res.kept,
                 "skipped": res.skipped, "transfers": res.transfers}
-    out = run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal))
+    out = run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal))
     added = out["diff"]["warnings_added"]
     # «unassigned» в ответе — брони без объекта: с части 2 это предупреждение overbooked
     out["result"]["affected"] = {"moved": out["diff"]["moved"],
@@ -120,4 +122,4 @@ def delete_previewed(db: Session, principal: Principal, version_id: int, *, prev
         delete_version(db, version_id, expected_draft_rev=expected_draft_rev)
         audit(db, principal, "stays_fund_version", f"fund_version:{version_id}", {"delete": True})
         return {"ok": True}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal))
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal))

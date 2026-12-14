@@ -19,6 +19,7 @@ from app.modules.fund.application.fund import changes
 from ..adapters.orm import Ooo
 from ..ports.duty import DutyPort
 from . import ooo
+from .context import booking_resources
 from .preview import Window, change_window
 from .previewed import run_previewed
 
@@ -68,7 +69,7 @@ def save(db: Session, principal: Principal, payload: OooIn, oid: int | None, *, 
         after = ooo.ooo_dict(o)
         audit(db, principal, "stays_ooo", f"ooo:{o.id}", {"diff": changes(before, after)})
         return after
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
 
 
@@ -82,5 +83,5 @@ def remove(db: Session, principal: Principal, oid: int, version: int, *, preview
         before = ooo.delete_ooo(db, oid, version)
         audit(db, principal, "stays_ooo", f"ooo:{oid}", {"diff": changes(before, {k: None for k in before})})
         return {"id": oid, "deleted": True}
-    return run_previewed(db, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
