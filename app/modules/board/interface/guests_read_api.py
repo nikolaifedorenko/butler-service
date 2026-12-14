@@ -20,6 +20,7 @@ from app.modules.guests.application.guest_schemas import GuestCardOut, GuestPref
 from app.modules.stays.application import guests_list
 
 from ..application import guest_screen
+from . import readers
 from .schemas import FamilyOut, GuestPickOut, GuestStayOut, GuestTabOut
 
 router = APIRouter(prefix="/api/stays", tags=["stays"])
@@ -32,7 +33,7 @@ def list_guests(q: str = "", mine_only: bool = Query(False, alias="mine"), detai
     """Подбор гостя; mine=1 — только свои гости батлера (редактор связей, часть 4 §3)."""
     if "stays.view" not in principal.gate_permissions and "stays.guests" not in principal.gate_permissions:
         mine_only = True
-    return guest_screen.search(db, principal, q, mine_only, details=details)
+    return guest_screen.search(readers.guests(db), principal, q, mine_only, details=details)
 
 
 @router.get("/guests/list", response_model=GuestTabOut)
@@ -43,7 +44,7 @@ def guests_tab(q: str = "", special: bool = False, vip_code_id: int | None = Non
                offset: int = Query(0, ge=0), limit: int = Query(guests_list.MAX_LIMIT, ge=1, le=guests_list.MAX_LIMIT),
                principal: Principal = Depends(require_perm("stays.guests")), db: Session = Depends(get_db)):
     """Раздел «Гости»: только полный уровень (stays.guests), остальным — 403."""
-    return guest_screen.tab(db, principal, q=q, special=special, vip_code_id=vip_code_id,
+    return guest_screen.tab(readers.guests(db), principal, q=q, special=special, vip_code_id=vip_code_id,
                             stayed_from=stayed_from, stayed_to=stayed_to, birthday_days=birthday_days,
                             sort=sort, direction=dir, offset=offset, limit=limit)
 
@@ -51,7 +52,7 @@ def guests_tab(q: str = "", special: bool = False, vip_code_id: int | None = Non
 @router.get("/guests/{gid}", response_model=GuestCardOut)
 def get_guest(gid: int, principal: Principal = Depends(require_perm("stays.guests", "stays.mine", "stays.mine_guest_edit")),
               db: Session = Depends(get_db)):
-    return guest_screen.get_card(db, principal, gid)
+    return guest_screen.get_card(readers.guests(db), principal, gid)
 
 
 @router.get("/guests/{gid}/stays", response_model=list[GuestStayOut], responses={
@@ -62,20 +63,20 @@ def get_guest(gid: int, principal: Principal = Depends(require_perm("stays.guest
 def guest_stays(gid: int, principal: Principal = Depends(require_perm("stays.guests")),
                 db: Session = Depends(get_db)):
     """История проживаний гостя: все брони, где он жил, с объектами по фонду дня и батлерами."""
-    return guest_screen.stays_of(db, principal, gid)
+    return guest_screen.stays_of(readers.guests(db), principal, gid)
 
 
 @router.get("/guests/{gid}/prefs", response_model=list[GuestPrefOut])
 def guest_prefs(gid: int, principal: Principal = Depends(require_perm("stays.guests", "stays.mine", "stays.mine_guest_edit")),
                 db: Session = Depends(get_db)):
     """Пожелания гостя к объекту (часть 2 §5): полный уровень или свой гость батлера."""
-    return guest_screen.prefs(db, principal, gid)
+    return guest_screen.prefs(readers.guests(db), principal, gid)
 
 
 @router.get("/guests/{gid}/family", response_model=FamilyOut)
 def guest_family(gid: int, principal: Principal = Depends(require_perm("stays.view", "stays.occupancy", "stays.guests", "stays.mine", "stays.mine_guest_edit")),
                  db: Session = Depends(get_db), focus_id: int | None = None):
     """Семейное дерево (§4): уровень «с фамилиями» и выше."""
-    return guest_screen.family(db, principal, gid, focus_id=focus_id)
+    return guest_screen.family(readers.guests(db), principal, gid, focus_id=focus_id)
 
 

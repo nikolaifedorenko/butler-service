@@ -6,14 +6,12 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy.orm import Session
-
 from app.core.auth import Principal
 from app.core.errors import NotFound
-from app.modules.guests.application.catalog import Guest
 from app.modules.stays.application import mine
-from app.modules.stays.application.visibility import level_for
-from app.modules.stays.ports.duty import DutyPort
+
+from ..ports.guests import GuestReader
+from .guest_screen import guest
 
 
 def _me(principal: Principal) -> int:
@@ -22,27 +20,25 @@ def _me(principal: Principal) -> int:
     return principal.employee.id
 
 
-def today_reservations(db: Session, principal: Principal) -> dict:
+def today_reservations(reader: GuestReader, principal: Principal) -> dict:
     """Брони, где батлер ведёт гостей в эту ночь."""
-    return mine.mine_today(db, _me(principal))
+    return reader.today_reservations(_me(principal))
 
 
-def month(db: Session, principal: Principal, first: dt.date, last: dt.date, duty: DutyPort) -> dict:
+def month(reader: GuestReader, principal: Principal, first: dt.date, last: dt.date) -> dict:
     """Свои брони полосами, нагрузка по дням и отсутствия по Графику (не больше 62 дней)."""
-    return mine.mine_month(db, _me(principal), first, last, duty)
+    return reader.month(_me(principal), first, last)
 
 
-def guests(db: Session, principal: Principal, q: str, offset: int, limit: int) -> dict:
+def guests(reader: GuestReader, principal: Principal, q: str, offset: int, limit: int) -> dict:
     """Свои гости за всё время, поиск по ФИО (с полным уровнем — как подбор гостя), по 50."""
-    return mine.mine_guests(db, _me(principal), q, offset, limit, full=level_for(db, principal) == "full")
+    return reader.mine(_me(principal), q, offset, limit, full=reader.level(principal) == "full")
 
 
-def guest_card(db: Session, principal: Principal, gid: int) -> dict:
+def guest_card(reader: GuestReader, principal: Principal, gid: int) -> dict:
     """Профиль целиком и история проживаний с тем, кто гостя вёл."""
     me = _me(principal)
-    g = db.get(Guest, gid)
-    if g is None:
-        raise NotFound("Гость не найден")
-    if not mine.owns_guest(db, me, gid):
+    g = guest(reader, gid)
+    if not reader.owns(me, gid):
         raise mine.MineForbidden("Это не ваш гость: вы не ведёте его брони")
-    return mine.mine_guest_card(db, me, g)
+    return g.mine_card(me)

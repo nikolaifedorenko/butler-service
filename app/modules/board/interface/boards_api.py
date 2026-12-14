@@ -19,11 +19,11 @@ from app.core.permissions import require_perm
 from app.core.time import local_date
 from app.modules.stays.application import guest_events
 from app.modules.stays.application import mine as mine_app
-from app.modules.stays.application.duty import timesheet_duty
 from app.modules.stays.application.visibility import required_level
 
 from ..application import board_screen, mine_screen, views
 from ..ports.day import DayFilters, DayReader
+from . import readers
 from .schemas import (
     ButlersBoardOut,
     DayBoardOut,
@@ -49,7 +49,7 @@ def set_day_reader(factory: Callable[[Session], DayReader]) -> None:
 @router.get("/board/butlers", response_model=ButlersBoardOut)
 def board_butlers(first: dt.date, last: dt.date, principal: Principal = Depends(require_perm("stays.view")),
                   db: Session = Depends(get_db)):
-    return board_screen.butlers_board(db, first, last, timesheet_duty(db))
+    return board_screen.butlers_board(readers.butlers(db), first, last)
 
 
 @router.get("/day", response_model=DayBoardOut)
@@ -67,20 +67,20 @@ def day_board(date: dt.date | None = None, dims: dict = Depends(fund_filters), e
 def occupancy(first: dt.date, last: dt.date, dims: dict = Depends(fund_filters), escorted: bool = False,
               principal: Principal = Depends(require_perm("stays.view", "stays.occupancy")),
               db: Session = Depends(get_db)):
-    return board_screen.occupancy(db, first, last, views.BoardFilters(**dims, escorted_only=escorted))
+    return board_screen.occupancy(readers.views(db), first, last, views.BoardFilters(**dims, escorted_only=escorted))
 
 
 @router.get("/mine/today", response_model=MineTodayOut)
 def mine_today(principal: Principal = Depends(require_perm("stays.mine")), db: Session = Depends(get_db)):
     """«Мои гости» — «Сегодня» (часть 4 §5): брони, где батлер ведёт гостей в эту ночь."""
-    return mine_screen.today_reservations(db, principal)
+    return mine_screen.today_reservations(readers.guests(db), principal)
 
 
 @router.get("/mine/month", response_model=MineMonthOut)
 def mine_month(first: dt.date, last: dt.date, principal: Principal = Depends(require_perm("stays.mine")),
                db: Session = Depends(get_db)):
     """«Мой месяц»: свои брони полосами, нагрузка по дням и отсутствия по Графику (не больше 62 дней)."""
-    return mine_screen.month(db, principal, first, last, timesheet_duty(db))
+    return mine_screen.month(readers.guests(db), principal, first, last)
 
 
 @router.get("/mine/guests", response_model=MineGuestsOut)
@@ -88,14 +88,14 @@ def mine_guests(q: str = "", offset: int = Query(0, ge=0),
                 limit: int = Query(mine_app.GUESTS_PAGE, ge=1, le=mine_app.GUESTS_PAGE),
                 principal: Principal = Depends(require_perm("stays.mine")), db: Session = Depends(get_db)):
     """«Все мои гости»: свои гости за всё время, поиск по ФИО, по 50."""
-    return mine_screen.guests(db, principal, q, offset, limit)
+    return mine_screen.guests(readers.guests(db), principal, q, offset, limit)
 
 
 @router.get("/mine/guests/{gid}", response_model=MineGuestCardOut)
 def mine_guest_card(gid: int, principal: Principal = Depends(require_perm("stays.mine")),
                     db: Session = Depends(get_db)):
     """Карточка своего гостя: профиль целиком и история проживаний с тем, кто его вёл. Чужой — 403."""
-    return mine_screen.guest_card(db, principal, gid)
+    return mine_screen.guest_card(readers.guests(db), principal, gid)
 
 
 @router.get("/guest-events", response_model=GuestEventsOut)

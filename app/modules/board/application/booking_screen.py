@@ -10,27 +10,27 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transactional
 from app.core.errors import Forbidden
-from app.modules.stays.application.visibility import Level, level_for
+from app.modules.stays.application.visibility import Level
 
 from . import bookings
 from .export import bookings_xlsx
 
 
-def _access(db: Session, principal: Principal) -> Level:
-    level = level_for(db, principal)
+def _access(reader: bookings.Bookings, principal: Principal) -> Level:
+    level = reader.level(principal)
     if level is None or level == "occupancy":
         raise Forbidden("Список броней доступен с правом «Шахматки с фамилиями»")
     return level
 
 
-def list_bookings(db: Session, principal: Principal, query: bookings.BookingQuery) -> dict:
-    return bookings.list_bookings(db, query, _access(db, principal))
+def list_bookings(reader: bookings.Bookings, principal: Principal, query: bookings.BookingQuery) -> dict:
+    return bookings.list_bookings(reader, query, _access(reader, principal))
 
 
 @transactional
-def export(db: Session, principal: Principal, query: bookings.BookingQuery) -> tuple[bytes, str]:
+def export(db: Session, reader: bookings.Bookings, principal: Principal, query: bookings.BookingQuery) -> tuple[bytes, str]:
     """Выгрузка в Excel: содержимое и имя файла; выгрузка записывается в журнал аудита."""
-    rows = bookings.find_bookings(db, query, _access(db, principal))
+    rows = bookings.find_bookings(reader, query, _access(reader, principal))
     f = query.filters
     audit(db, principal, "stays_export", "export:bookings", {
         "kind": "bookings", "first": query.first.isoformat(), "last": query.last.isoformat(), "mode": query.mode,

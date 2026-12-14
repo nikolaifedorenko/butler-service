@@ -9,6 +9,7 @@ from app.core.auth import Principal
 from app.core.errors import NotFound
 from app.core.identity import User
 from app.modules.board.application import view_screen
+from app.modules.board.interface import readers
 
 
 @pytest.fixture()
@@ -17,12 +18,11 @@ def admin(db) -> Principal:
 
 
 def test_reservation_card_unknown_is_not_found(db, admin):
-    from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
 
     with pytest.raises(NotFound):
-        view_screen.reservation_card(db, admin, 10**9, TimesheetDuty(db))
+        view_screen.reservation_card(readers.views(db), admin, 10**9)
 
 
 def test_guest_card_unknown_is_not_found(db, admin):
     with pytest.raises(NotFound, match="Гость не найден"):
-        view_screen.guest_card(db, admin, 10**9)
+        view_screen.guest_card(readers.guests(db), admin, 10**9)
