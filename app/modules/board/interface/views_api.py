@@ -64,7 +64,7 @@ _EXPORT_TYPES = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsh
 def export_board(first: dt.date, last: dt.date, format: Literal["xlsx", "pdf"] = "xlsx", for_print: bool = False,
                  filters: views.BoardFilters = Depends(board_filters),
                  principal: Principal = Depends(SEE), db: Session = Depends(get_db)):
-    content = chessboard_export.export_view(db, readers.views(db), principal, first, last, filters, format, for_print=for_print)
+    content = chessboard_export.export_view(readers.view_export(db), principal, first, last, filters, format, for_print=for_print)
     filename = f"shakhmatka_{first:%Y-%m}.{format}"
     return Response(content, media_type=_EXPORT_TYPES[format], headers={
         "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store",
