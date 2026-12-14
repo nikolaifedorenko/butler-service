@@ -14,7 +14,9 @@ from app.core.errors import Validation
 from app.core.identity import User
 from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
+from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.adapters.settings_codec import to_payload
+from app.modules.timesheet.adapters.sql_tabel import worker
 from app.modules.timesheet.application import tabel_screen as ts
 from app.modules.timesheet.application.catalog import (
     BlockAssignment,
@@ -69,7 +71,7 @@ def test_apply_cell_value_error_is_validation(db, admin, monkeypatch):
                         lambda *a, **k: (_ for _ in ()).throw(ValueError("плохое значение")))
     try:
         with pytest.raises(Validation, match="плохое значение"):
-            ts.put_cell(db, admin, ts.CellIn(employee_id=emp.id, date=DAY, code="Я", hours=12))
+            ts.put_cell(time_bootstrap.tabel_store(db), admin, ts.CellIn(employee_id=emp.id, date=DAY, code="Я", hours=12))
     finally:
         _drop(db, emp)
 
@@ -81,7 +83,7 @@ def test_put_cell_warns_about_dropped_manual_shift(db, admin):
     db.commit()
     _manual_shift(db, emp, DAY)
     try:
-        warning = ts.put_cell(db, admin, ts.CellIn(employee_id=emp.id, date=DAY, code="ОТ"))
+        warning = ts.put_cell(time_bootstrap.tabel_store(db), admin, ts.CellIn(employee_id=emp.id, date=DAY, code="ОТ"))
         assert warning is not None and "Ручные смены удалены" in warning
     finally:
         _drop(db, emp)
@@ -92,18 +94,18 @@ def test_put_cell_warns_about_dropped_manual_shift(db, admin):
 def test_bulk_empty_success_and_errors(db, admin, monkeypatch):
     emp = _emp(db)
     try:
-        out = ts.bulk(db, admin, ts.BulkIn(employee_ids=[emp.id], dates=[], code="В"))
+        out = ts.bulk(time_bootstrap.tabel_store(db), admin, ts.BulkIn(employee_ids=[emp.id], dates=[], code="В"))
         assert out == {"ok": True, "cells": 0, "written": 0, "warnings": [], "errors": []}
         row = TabelDay(employee_id=emp.id, date=DAY, code="Я", plan_minutes=720)
         db.add(row)
         db.commit()
         _manual_shift(db, emp, DAY)
-        out = ts.bulk(db, admin, ts.BulkIn(employee_ids=[emp.id], dates=[DAY], code="ОТ"))
+        out = ts.bulk(time_bootstrap.tabel_store(db), admin, ts.BulkIn(employee_ids=[emp.id], dates=[DAY], code="ОТ"))
         assert out["ok"] is True
         assert any("Ручные смены удалены" in w for w in out["warnings"])
         monkeypatch.setattr(ts.timesheet_edit, "save_timesheet_day",
                             lambda *a, **k: (_ for _ in ()).throw(ValueError("сбой")))
-        out = ts.bulk(db, admin, ts.BulkIn(employee_ids=[emp.id], dates=[DAY], code="ОТ"))
+        out = ts.bulk(time_bootstrap.tabel_store(db), admin, ts.BulkIn(employee_ids=[emp.id], dates=[DAY], code="ОТ"))
         assert out["ok"] is False and out["errors"][0]["detail"] == "сбой"
     finally:
         _drop(db, emp)
@@ -119,9 +121,9 @@ def test_period_of_half_month(db):
     db.add(ver)
     db.commit()
     try:
-        assert ts._period_of(db, 2093, 3, 2).start == dt.date(2093, 3, 16)
-        assert ts._period_of(db, 2093, 3, 1).end == dt.date(2093, 3, 15)
-        assert ts._period_of(db, 2093, 3, None).end == dt.date(2093, 3, 31)
+        assert ts._period_of(time_bootstrap.tabel_store(db), 2093, 3, 2).start == dt.date(2093, 3, 16)
+        assert ts._period_of(time_bootstrap.tabel_store(db), 2093, 3, 1).end == dt.date(2093, 3, 15)
+        assert ts._period_of(time_bootstrap.tabel_store(db), 2093, 3, None).end == dt.date(2093, 3, 31)
     finally:
         db.rollback()
         db.execute(delete(EngineSettingsVersion).where(EngineSettingsVersion.id == ver.id))
@@ -135,8 +137,8 @@ def test_uncovered_lists_days_without_rows(db):
     db.add(TabelDay(employee_id=emp.id, date=first, code="В"))
     db.commit()
     try:
-        assert ts._uncovered(db, [], period) == []
-        out = ts._uncovered(db, [emp], period)
+        assert ts._uncovered(time_bootstrap.tabel_store(db), [], period) == []
+        out = ts._uncovered(time_bootstrap.tabel_store(db), [worker(emp)], period)
         assert [x["date"] for x in out] == [(first + dt.timedelta(days=1)).isoformat(),
                                             (first + dt.timedelta(days=2)).isoformat()]
     finally:
@@ -157,7 +159,7 @@ def test_reset_clears_manual_and_skips_locked(db, admin, monkeypatch):
     monkeypatch.setattr(ts, "rebuild_generated_schedule",
                         lambda emp_id, period, p: type("O", (), {"manual_dropped": dropped})())
     try:
-        out = ts.reset(db, admin, ts.ResetIn(year=2093, month=3,
+        out = ts.reset(time_bootstrap.tabel_store(db), admin, ts.ResetIn(year=2093, month=3,
                                              employee_ids=[emp.id, locked_emp.id]))
         assert out["ok"] is True and out["cleared"] == 1
         assert out["locked_skipped"] == [locked_emp.id]

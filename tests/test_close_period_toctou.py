@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.core.time import from_local, local_midnight
+from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.application.close_period import close_period
 from app.modules.timesheet.application.recalculate import recalculate
 from tests.engine.helpers import EMP, at
@@ -145,15 +146,15 @@ def closing_race_employee(db):
         bank_entries.adjust(db, admin, emp_id, bank_entries.BankAdjustIn(
             hours=0, date=first.start.isoformat(), note="Начальный банк", reason_code="OPENING_SEED"))
         dates = [first.start + dt.timedelta(days=i) for i in range((later.end - first.start).days + 1)]
-        result = tabel_screen.bulk(db, admin, tabel_screen.BulkIn(employee_ids=[emp_id], dates=dates, code="В"))
+        result = tabel_screen.bulk(time_bootstrap.tabel_store(db), admin, tabel_screen.BulkIn(employee_ids=[emp_id], dates=dates, code="В"))
         assert result["ok"], result
         cell = tabel_screen.CellIn(employee_id=emp_id, date=DAY, code="Я", hours=12, note="Исходная ячейка")
-        tabel_screen.put_cell(db, admin, cell)
+        tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, cell)
         schedule_edit.put_manual_shift(db, admin, schedule_edit.ManualShiftIn(
             employee_id=emp_id, date=DAY, shifts=[schedule_edit.ShiftIntervalIn(start="09:00", end="18:00")]))
         close_period(str(emp_id), first, now, engine_ports(db, admin, now))
         # Последний закрытый период всё ещё допускает правки с предупреждением.
-        assert tabel_screen.put_cell(db, admin, cell)
+        assert tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, cell)
         absence_id = schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(
             employee_id=emp_id, date=DAY, from_time="12:00", until_time="13:00"))
         yield emp_id, admin.user.id, first, later, now, absence_id
@@ -199,15 +200,15 @@ def test_waiting_edit_respects_later_close(app_stack, closing_race_employee, edi
             try:
                 match edit:
                     case "cell":
-                        return tabel_screen.put_cell(db, admin, tabel_screen.CellIn(
+                        return tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, tabel_screen.CellIn(
                             employee_id=emp_id, date=DAY, code="В"))
                     case "bulk":
-                        return tabel_screen.bulk(db, admin, tabel_screen.BulkIn(
+                        return tabel_screen.bulk(time_bootstrap.tabel_store(db), admin, tabel_screen.BulkIn(
                             employee_ids=[emp_id], dates=[DAY], code="В"))
                     case "fill":
-                        return tabel_screen.fill(db, admin, tabel_screen.FillIn(**month, overwrite=True))
+                        return tabel_screen.fill(time_bootstrap.tabel_store(db), admin, tabel_screen.FillIn(**month, overwrite=True))
                     case "tabel_reset":
-                        return tabel_screen.reset(db, admin, tabel_screen.ResetIn(**month))
+                        return tabel_screen.reset(time_bootstrap.tabel_store(db), admin, tabel_screen.ResetIn(**month))
                     case "schedule_reset":
                         return schedule_edit.reset_month(db, admin, schedule_edit.ClearMonthIn(**month))
                     case "manual_shift":
