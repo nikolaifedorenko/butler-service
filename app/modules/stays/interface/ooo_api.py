@@ -20,7 +20,7 @@ from ..adapters.duty_timesheet import TimesheetDuty
 from ..application import ooo, ooo_edit
 from ..application.ooo_edit import OooIn, OooPut
 from ..application.view_filters import BoardFilters, fund_filter_dims
-from ._ops import PREVIEW
+from ._ops import PREVIEW, availability
 from .schemas import DeletedOut, OooListOut, OooSavedOut, PreviewedOut
 
 router = APIRouter(prefix="/api/stays", tags=["stays"])
@@ -44,22 +44,22 @@ def _query(first: dt.date | None = None, last: dt.date | None = None, dims: dict
 @router.get("/ooo", response_model=OooListOut)
 def ooo_list(query: ooo.OooQuery = Depends(_query), principal: Principal = Depends(SEE),
              db: Session = Depends(get_db)):
-    return ooo.list_ooo(db, query)
+    return ooo.list_ooo(availability(db), query)
 
 
 @router.post("/ooo", response_model=PreviewedOut[OooSavedOut])
 def create_ooo(payload: OooIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                db: Session = Depends(get_db)):
-    return ooo_edit.save(db, principal, payload, None, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return ooo_edit.save(availability(db), principal, payload, None, preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.put("/ooo/{oid}", response_model=PreviewedOut[OooSavedOut])
 def update_ooo(oid: int, payload: OooPut, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                db: Session = Depends(get_db)):
-    return ooo_edit.save(db, principal, payload, oid, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return ooo_edit.save(availability(db), principal, payload, oid, preview_only=preview_flag, duty=TimesheetDuty(db))
 
 
 @router.delete("/ooo/{oid}", response_model=PreviewedOut[DeletedOut])
 def remove_ooo(oid: int, version: int, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                db: Session = Depends(get_db)):
-    return ooo_edit.remove(db, principal, oid, version, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return ooo_edit.remove(availability(db), principal, oid, version, preview_only=preview_flag, duty=TimesheetDuty(db))

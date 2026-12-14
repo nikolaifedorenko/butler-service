@@ -176,3 +176,22 @@ def test_ooo_new_overbook_needs_perm(manager_role_client, manager_client, no_ove
     assert manager_client.get(f"{API}/ooo", params={"category_ids": cat["id"]}).json()["total"] == 0
     assert manager_client.post(f"{API}/ooo", json=body).status_code == 200
     assert manager_client.put(f"{API}/ooo/999999", json={**body, "version": 1}).status_code == 404
+
+
+def test_ooo_list_shows_nested_fund_path_on_last_day(manager_role_client, manager_client):
+    from .helpers import FundDraft, uniq
+
+    draft = FundDraft(manager_role_client)
+    building, floor = "Корпус " + uniq(), "Этаж " + uniq()
+    parent = draft.call("POST", "groups", title=building)["id"]
+    child = draft.call("POST", "groups", title=floor, parent_id=parent)["id"]
+    draft.publish()
+    category = make_category(manager_role_client, n_units=1, group_id=child)
+    unit = category["units"][0]
+    last = "2048-03-01"
+    created = _ooo(manager_client, unit["id"], "2048-02-29", last)
+    assert created.status_code == 200, created.text
+    response = manager_client.get(f"{API}/ooo", params={"first": last, "last": last, "group_ids": [parent]})
+    assert response.status_code == 200, response.text
+    row = next(item for item in response.json()["rows"] if item["id"] == created.json()["result"]["id"])
+    assert row["group"] == f"{building} / {floor}"

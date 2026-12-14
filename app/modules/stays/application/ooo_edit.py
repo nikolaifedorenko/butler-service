@@ -9,17 +9,15 @@ import datetime as dt
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy.orm import Session
 
-from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.errors import NotFound
 from app.modules.fund.application.fund import changes
 
-from ..adapters.orm import Ooo
+from ..ports.availability import Ooo
 from ..ports.duty import DutyPort
 from . import ooo
-from .context import booking_resources
+from .availability import Availability
 from .preview import Window, change_window
 from .previewed import run_previewed
 
@@ -44,8 +42,8 @@ class OooPut(OooIn):
     version: int
 
 
-def _found(db: Session, oid: int) -> Ooo:
-    o = db.get(Ooo, oid, populate_existing=True)
+def _found(resources: Availability, oid: int) -> Ooo:
+    o = resources.store.hold(oid, refresh=True)
     if o is None:
         raise NotFound("OOO не найден")
     return o
@@ -55,33 +53,33 @@ def _may_overbook(principal: Principal) -> bool:
     return "stays.overbook" in principal.gate_permissions
 
 
-def save(db: Session, principal: Principal, payload: OooIn, oid: int | None, *, preview_only: bool,
+def save(resources: Availability, principal: Principal, payload: OooIn, oid: int | None, *, preview_only: bool,
          duty: DutyPort | None = None) -> dict:
     """Создать OOO (``oid`` пуст) или заменить; предпросмотр — тот же код с откатом."""
     def window() -> Window:
         if oid is None:
             return change_window((payload.start, payload.end))
-        o = _found(db, oid)
+        o = _found(resources, oid)
         return change_window((payload.start, payload.end), (o.start, o.end))
 
     def operation():
-        o, before = ooo.save_ooo(db, payload.model_dump(), oid, principal.user.id)
+        o, before = ooo.save_ooo(resources, payload.model_dump(), oid, principal.user.id)
         after = ooo.ooo_dict(o)
-        audit(db, principal, "stays_ooo", f"ooo:{o.id}", {"diff": changes(before, after)})
+        resources.store.audit(principal, "stays_ooo", f"ooo:{o.id}", {"diff": changes(before, after)})
         return after
-    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(resources.preview, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
 
 
-def remove(db: Session, principal: Principal, oid: int, version: int, *, preview_only: bool,
+def remove(resources: Availability, principal: Principal, oid: int, version: int, *, preview_only: bool,
            duty: DutyPort | None = None) -> dict:
     def window() -> Window:
-        o = _found(db, oid)
+        o = _found(resources, oid)
         return change_window((o.start, o.end))
 
     def operation():
-        before = ooo.delete_ooo(db, oid, version)
-        audit(db, principal, "stays_ooo", f"ooo:{oid}", {"diff": changes(before, {k: None for k in before})})
+        before = ooo.delete_ooo(resources, oid, version)
+        resources.store.audit(principal, "stays_ooo", f"ooo:{oid}", {"diff": changes(before, {k: None for k in before})})
         return {"id": oid, "deleted": True}
-    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(resources.preview, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
