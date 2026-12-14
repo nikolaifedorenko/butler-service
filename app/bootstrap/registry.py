@@ -77,6 +77,7 @@ def wire() -> None:
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
     from app.modules.stays.adapters.allocation import SqlAllocationStore
+    from app.modules.stays.adapters.availability import SqlAvailabilityStore
     from app.modules.stays.adapters.dictionaries import SqlStayCatalog
     from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
     from app.modules.stays.adapters.guest_history import SqlGuestHistory
@@ -91,10 +92,11 @@ def wire() -> None:
         mine,
         reservations,
     )
+    from app.modules.stays.application.availability import Availability
     from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
     from app.modules.stays.application.stays_directories import Directories
-    from app.modules.stays.interface import directories_api
+    from app.modules.stays.interface import _ops, directories_api
     from app.modules.stays.ports.guest_reads import GuestAccess, GuestReaders
     from app.modules.task_push.adapters.store import SqlPushStore
     from app.modules.task_push.interface.api import set_push_store
@@ -149,6 +151,11 @@ def wire() -> None:
             check_no_gained=lambda eid, had, owned: mine.check_no_gained_guests(db, eid, had, owned),
         )
 
+    def availability(db: Session) -> Availability:
+        booking = booking_resources(db)
+        return Availability(SqlAvailabilityStore(db), booking, booking.allocate, booking.unit_exists)
+
+    _ops.set_availability(availability)
     context.set_booking_resources(booking_resources)
     directories_api.set_resources(lambda db: Directories(
         SqlStayCatalog(db), SqlGuestDictionaries(db),

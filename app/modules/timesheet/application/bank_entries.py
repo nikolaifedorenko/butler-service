@@ -52,13 +52,16 @@ def adjust[Row: AdjustmentRow](store: BankEntries[Row], principal: Principal, em
         if not payload.note.strip():
             raise Validation("Укажите причину корректировки — она попадёт в историю")
         eff = parse_date(payload.date) or local_date()
+        # Порядок как при закрытии периода: настройки, сотрудник, затем чтение состояния.
+        ports = store.engine(principal, now_utc())
+        ports.store.lock_period_settings()
+        store.lock(employee_id)
         # точка ввода корректировок (7.2, v7.1/R37): посев — только первый период;
         # закрытый период — только через пересчёт
         # отказ (ApplicationError) общий обработчик переводит в 409
         bank_adjustment.validate_adjustment_entry(str(employee_id), eff,
                                                   payload.reason_code or "manual",
-                                                  store.engine(principal, now_utc()))
-        store.lock(employee_id)            # корректировка — вход закрытия периода (TOCTOU)
+                                                  ports)
         data = NewAdjustment(employee_id=employee_id, hours=hours, effective_date=eff,
                              note=payload.note.strip(), reason_code=(payload.reason_code or "manual"),
                              author_id=principal.user.id,
@@ -74,11 +77,11 @@ def adjust[Row: AdjustmentRow](store: BankEntries[Row], principal: Principal, em
 def delete_adjustment[Row: AdjustmentRow](store: BankEntries[Row], principal: Principal, employee_id: int, adjustment_id: int) -> float:
     """Отменить корректировку. Возвращает банк сотрудника после отмены."""
     with store.transaction():
+        store.lock(employee_id)
         adj = store.find(adjustment_id)
         if not adj or adj.employee_id != employee_id:
             raise NotFound("Корректировка не найдена")
         data = adjustment_dict(adj)
-        store.lock(employee_id)
         store.delete(adj)
         store.audit(principal, "bank_adjust_delete", f"employee:{employee_id}", data)
         store.flush()

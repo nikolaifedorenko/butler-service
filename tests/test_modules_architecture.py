@@ -412,8 +412,8 @@ _STORAGE_IMPORTS = {
         "notify": "catalog",
         "people": "catalog",
         "stays": (
-            "block_edit blocks catalog context coverage coverage_edit demo fund_publish "
-            "fund_reset guest_merge mine ooo ooo_edit"
+            "catalog context coverage coverage_edit demo fund_publish "
+            "fund_reset guest_merge mine"
         ),
         "timesheet": (
             "absence_statement catalog doublepay_edit "
@@ -427,8 +427,8 @@ _STORAGE_IMPORTS = {
         "guests": "family guests",
         "settings": "rules",
         "stays": (
-            "blocks context coverage demo fund_publish fund_reset guest_merge "
-            "mine ooo"
+            "context coverage demo fund_publish fund_reset guest_merge "
+            "mine"
         ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card engine_settings "
@@ -444,9 +444,9 @@ _STORAGE_IMPORTS = {
         "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
-            "block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
+            "context coverage coverage_edit demo duty fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
-            "mine ooo ooo_edit "
+            "mine "
             "visibility"
         ),
         "timesheet": (
@@ -712,7 +712,10 @@ def test_calculation_inputs_use_ports(scenario):
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
 
 
-@pytest.mark.parametrize("scenario", ["reservations", "reservation_edit", "preview", "previewed", "allocation"])
+@pytest.mark.parametrize("scenario", [
+    "reservations", "reservation_edit", "preview", "previewed", "allocation",
+    "blocks", "block_edit", "ooo", "ooo_edit",
+])
 def test_reservation_operations_use_ports(scenario):
     """Сессия, запросы, запись журнала и блокировка остаются в адаптерах."""
     path = _mod_root("stays") / "application" / f"{scenario}.py"

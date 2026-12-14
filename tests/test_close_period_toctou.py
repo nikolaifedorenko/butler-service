@@ -274,3 +274,100 @@ def test_waiting_edit_respects_later_close(app_stack, closing_race_employee, edi
         assert outcome["cleared"] == outcome["written"] == 0 and outcome["locked_skipped"] == [emp_id]
     else:
         assert outcome["cleared"] == 0 and outcome["skipped_employees"] == 1
+
+
+def _bank_race(app_stack, emp_id, admin_id, holding, waiting):
+    """Владелец блокировки меняет данные лишь после подтверждения ожидания в PostgreSQL."""
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+
+    from sqlalchemy import text
+
+    from app.core.auth import Principal
+    from app.core.db import lock_employee
+    from app.core.identity import User
+
+    session = app_stack["SessionLocal"]
+    worker_pid = Queue()
+
+    def worker():
+        with session() as db:
+            db.execute(text("SET LOCAL statement_timeout = '15s'"))
+            worker_pid.put(db.scalar(text("SELECT pg_backend_pid()")))
+            return waiting(db, Principal(db.get(User, admin_id), None))
+
+    with ThreadPoolExecutor(max_workers=1) as pool, session() as owner:
+        lock_employee(owner, emp_id)
+        owner_pid = owner.scalar(text("SELECT pg_backend_pid()"))
+        future = pool.submit(worker)
+        pid = worker_pid.get(timeout=5)
+        deadline = time.monotonic() + 5
+        while not owner.scalar(text("SELECT :owner = ANY(pg_blocking_pids(:writer))"),
+                               {"owner": owner_pid, "writer": pid}):
+            if future.done():
+                pytest.fail(f"Правка банка вернулась без ожидания блокировки: {future.result()}")
+            assert time.monotonic() < deadline, "Правка банка не дождалась блокировки сотрудника"
+            time.sleep(0.01)
+        holding(owner, Principal(owner.get(User, admin_id), None))
+        return future.exception(timeout=5)
+
+
+def test_waiting_bank_adjustment_rechecks_period_after_close(app_stack, closing_race_employee):
+    from app.core.audit import AuditLog
+    from app.modules.timesheet.adapters.orm import BankAdjustment, PeriodClosing
+    from app.modules.timesheet.application import bank_entries
+    from app.modules.timesheet.application.errors import AdjustmentClosedPeriodError
+    from app.modules.timesheet.composition import engine_ports
+
+    emp_id, admin_id, _, later, now, _ = closing_race_employee
+    data = bank_entries.BankAdjustIn(hours=2, date=later.start.isoformat(), note="Параллельно с закрытием")
+
+    def close(db, admin):
+        close_period(str(emp_id), later, now, engine_ports(db, admin, now))
+
+    def adjust(db, admin):
+        return bank_entries.adjust(SqlBankEntries(db), admin, emp_id, data)
+
+    error = _bank_race(app_stack, emp_id, admin_id, close, adjust)
+    with app_stack["SessionLocal"]() as db:
+        assert db.scalar(select(PeriodClosing.id).where(PeriodClosing.employee_id == emp_id,
+                                                        PeriodClosing.period_start == later.start))
+        assert db.scalar(select(BankAdjustment.id).where(BankAdjustment.employee_id == emp_id,
+                                                         BankAdjustment.effective_date == later.start)) is None
+        audits = db.scalars(select(AuditLog.payload).where(AuditLog.action == "bank_adjust",
+                                                           AuditLog.target == f"employee:{emp_id}"))
+        assert not any(item["note"] == data.note for item in audits)
+    assert isinstance(error, AdjustmentClosedPeriodError), error
+
+
+def test_concurrent_bank_deletes_record_only_one_audit(app_stack, closing_race_employee):
+    from app.core.audit import AuditLog
+    from app.core.auth import Principal
+    from app.core.errors import NotFound
+    from app.core.identity import User
+    from app.modules.timesheet.adapters.orm import BankAdjustment
+    from app.modules.timesheet.application import bank_entries
+
+    emp_id, admin_id, _, later, _, _ = closing_race_employee
+    with app_stack["SessionLocal"]() as db:
+        admin = Principal(db.get(User, admin_id), None)
+        saved = bank_entries.adjust(SqlBankEntries(db), admin, emp_id, bank_entries.BankAdjustIn(
+            hours=1.5, date=later.start.isoformat(), note="Одновременная отмена"))
+        adjustment_id = saved["adjustment"]["id"]
+
+    def cancel(db, admin):
+        return bank_entries.delete_adjustment(SqlBankEntries(db), admin, emp_id, adjustment_id)
+
+    def cancel_with_cached_row(db, admin):
+        # До ожидания этот запрос уже прочитал историю сотрудника.
+        previous = db.get(BankAdjustment, adjustment_id)
+        assert previous is not None
+        return cancel(db, admin)
+
+    error = _bank_race(app_stack, emp_id, admin_id, cancel, cancel_with_cached_row)
+    with app_stack["SessionLocal"]() as db:
+        assert db.get(BankAdjustment, adjustment_id) is None
+        audits = db.scalars(select(AuditLog.payload).where(AuditLog.action == "bank_adjust_delete",
+                                                           AuditLog.target == f"employee:{emp_id}"))
+        assert [item for item in audits if item["id"] == adjustment_id] == [saved["adjustment"]]
+    assert isinstance(error, NotFound), error

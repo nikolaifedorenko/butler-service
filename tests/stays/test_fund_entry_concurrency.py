@@ -11,6 +11,7 @@ from app.core.db import transaction
 from app.core.identity import User
 from app.modules.stays.adapters.orm import Block, Ooo
 from app.modules.stays.application import block_edit, ooo_edit
+from app.modules.stays.interface._ops import availability
 
 from .helpers import API, make_category
 
@@ -37,7 +38,7 @@ def test_stale_update_or_delete_after_waiting_for_fund_lock(
         with transaction(first):
             actor = first.scalar(select(User).where(User.username == "admin"))
             principal = Principal(actor, None, gate_permissions={"stays.overbook"})
-            saved = service.save(first, principal, payload.model_validate({
+            saved = service.save(availability(first), principal, payload.model_validate({
                 **body, "version": 1, field: "Первая правка",
             }), row_id, preview_only=False)
             assert saved["result"]["version"] == 2
