@@ -36,6 +36,7 @@ from ..adapters.orm import (
 from ..adapters.settings_codec import from_payload, to_payload
 from ..adapters.sql_closings import closed_periods, lock_period_settings
 from ..adapters.sql_settings import SCOPE_GROUPS, SqlSettingsAdapter, base_version
+from ..composition import period_employees
 from ..domain.settings.defaults import default_settings
 from ..domain.settings.resolve_modifier import resolve_modifier_trace
 from ..domain.settings.types import (
@@ -50,7 +51,6 @@ from ..domain.types.entities import Day, Period
 from ..domain.types.errors import ConfigError
 from .base_schedule import load_base_config, pattern_for_date
 from .calendar_periods import month_period, period_granularity
-from .engine_common import period_employees
 from .months import next_period, period_containing
 from .period_params import ensure_period
 from .texts import config_violation_text, error_text

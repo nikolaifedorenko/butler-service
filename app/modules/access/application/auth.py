@@ -31,6 +31,7 @@ from app.core.sessions import open_session, revoke_session, revoke_user_sessions
 from app.core.time import local_iso, local_now, now, to_local
 from app.modules.people.application import Employee
 from app.modules.timesheet.application.punch_plan import plan_for_date
+from app.modules.timesheet.composition import SqlScreenReader
 
 # лимит входа: неудачи за окно — на пару «адрес + логин» и на адрес целиком (перебор логинов).
 # Счётчик — таблица login_attempts: он общий для всех процессов сервера.
@@ -160,7 +161,7 @@ def me(db: Session, principal: Principal) -> dict:
             **manifest.ui_for(perms, has_employee=principal.employee is not None)}
     if principal.employee:
         today = clock.date()
-        shift, planned_start, planned_end, _plan_date, parts = plan_for_date(db, principal.employee.id, today)
+        shift, planned_start, planned_end, _plan_date, parts = plan_for_date(SqlScreenReader(db), principal.employee.id, today)
         data["today"] = {
             "date": today.isoformat(),
             "shift": shift,              # отрезок Графика либо None

@@ -11,11 +11,12 @@ from __future__ import annotations
 def period_action(kind: str, employee_id: int, year: int, month: int) -> dict:
     from app.core.db import SessionLocal
     from app.modules.timesheet.application.close_period import close_period
-    from app.modules.timesheet.application.engine_common import engine_ports, now_utc
+    from app.modules.timesheet.application.engine_common import now_utc
     from app.modules.timesheet.application.errors import ApplicationError
     from app.modules.timesheet.application.months import month_period
     from app.modules.timesheet.application.recalculate import recalculate
     from app.modules.timesheet.application.texts import error_text
+    from app.modules.timesheet.composition import engine_ports
     from app.modules.timesheet.domain.types.errors import DomainError
 
     action = close_period if kind == "close" else recalculate

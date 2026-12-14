@@ -15,7 +15,7 @@ from ..domain.types.entities import Period
 from ..ports.engine import EnginePorts
 from ..ports.screens import Absence, Cell, Colors, Contact, EmployeeBrief, Kind, Shift
 from .factory import build_ports
-from .orm import ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
+from .orm import DoublePayDay, ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
 from .sql_settings import base_version
 
 
@@ -148,7 +148,7 @@ class SqlScreenReader:
         query = select(ScheduleShift).where(
             ScheduleShift.employee_id.in_(ids), ScheduleShift.start_utc < hi,
             ScheduleShift.end_utc > lo).order_by(ScheduleShift.start_utc)
-        return [Shift(r.employee_id, r.date, r.start_utc, r.end_utc) for r in self.db.scalars(query)] if ids else []
+        return [Shift(r.id, r.source, r.employee_id, r.date, r.start_utc, r.end_utc) for r in self.db.scalars(query)] if ids else []
 
     def absences(self, ids: list[int], lo: dt.datetime, hi: dt.datetime) -> list[Absence]:
         query = select(ScheduleAbsence).where(
@@ -173,3 +173,7 @@ class SqlScreenReader:
 
     def code_documents(self) -> dict[str, str]:
         return {code: row["doc_type"] for code, row in day_code_rows(self.db).items()}
+
+    def double_days(self, start: dt.date, end: dt.date) -> list[tuple[dt.date, str]]:
+        rows = self.db.scalars(select(DoublePayDay).where(DoublePayDay.date >= start, DoublePayDay.date <= end))
+        return [(row.date, row.scope) for row in rows]

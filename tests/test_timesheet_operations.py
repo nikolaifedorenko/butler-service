@@ -25,6 +25,7 @@ from app.modules.timesheet.application import (
 )
 from app.modules.timesheet.application.errors import TimesheetLockedError
 from app.modules.timesheet.application.period_params import ensure_period
+from app.modules.timesheet.composition import SqlBankEntries
 
 from .conftest import isolated_employee
 
@@ -304,18 +305,23 @@ def test_bank_adjustment_is_all_or_nothing(app_stack, db, admin, staff, monkeypa
     def broken_audit(*args, **kwargs):
         raise RuntimeError("журнал недоступен")
 
-    monkeypatch.setattr(bank_entries, "audit", broken_audit)
+    monkeypatch.setattr(SqlBankEntries, "audit", broken_audit)
     with pytest.raises(RuntimeError):
-        bank_entries.adjust(db, admin, emp, payload)
+        bank_entries.adjust(SqlBankEntries(db), admin, emp, payload)
     monkeypatch.undo()
     assert _count(app_stack, BankAdjustment, *mine) == 0
 
-    done = bank_entries.adjust(db, admin, emp, payload)
+    done = bank_entries.adjust(SqlBankEntries(db), admin, emp, payload)
     assert done["adjustment"]["hours"] == 1.5 and _count(app_stack, BankAdjustment, *mine) == 1
-    bank_entries.delete_adjustment(db, admin, emp, done["adjustment"]["id"])
+    with monkeypatch.context() as patch:
+        patch.setattr(SqlBankEntries, "audit", broken_audit)
+        with pytest.raises(RuntimeError, match="журнал недоступен"):
+            bank_entries.delete_adjustment(SqlBankEntries(db), admin, emp, done["adjustment"]["id"])
+    assert _count(app_stack, BankAdjustment, *mine) == 1
+    bank_entries.delete_adjustment(SqlBankEntries(db), admin, emp, done["adjustment"]["id"])
     assert _count(app_stack, BankAdjustment, *mine) == 0
     with pytest.raises(errors.NotFound):
-        bank_entries.delete_adjustment(db, admin, emp, done["adjustment"]["id"])
+        bank_entries.delete_adjustment(SqlBankEntries(db), admin, emp, done["adjustment"]["id"])
 
 
 def test_bank_adjustment_refusals(db, admin, staff):
@@ -323,7 +329,7 @@ def test_bank_adjustment_refusals(db, admin, staff):
 
     def refuse(cls, **fields):
         with pytest.raises(cls) as refusal:
-            bank_entries.adjust(db, admin, fields.pop("employee", staff[0]),
+            bank_entries.adjust(SqlBankEntries(db), admin, fields.pop("employee", staff[0]),
                                 bank_entries.BankAdjustIn(**{"hours": 1, "note": "проверка операций", **fields}))
         return str(refusal.value)
 

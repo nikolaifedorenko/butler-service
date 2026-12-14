@@ -23,6 +23,7 @@ from app.core.time import from_local, local_midnight
 from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.application.close_period import close_period
 from app.modules.timesheet.application.recalculate import recalculate
+from app.modules.timesheet.composition import SqlBankEntries
 from tests.engine.helpers import EMP, at
 from tests.engine.test_application import OCT, _stand
 
@@ -129,8 +130,8 @@ def closing_race_employee(db):
         TabelDay,
     )
     from app.modules.timesheet.application import bank_entries, schedule_edit, tabel_screen
-    from app.modules.timesheet.application.engine_common import engine_ports
     from app.modules.timesheet.application.months import month_period
+    from app.modules.timesheet.composition import engine_ports
 
     first = month_period(DAY.year, DAY.month)
     later = month_period(DAY.year, DAY.month + 1)
@@ -143,7 +144,7 @@ def closing_race_employee(db):
     db.commit()
     try:
         admin = Principal(db.scalar(select(User).where(User.username == "admin")), None)
-        bank_entries.adjust(db, admin, emp_id, bank_entries.BankAdjustIn(
+        bank_entries.adjust(SqlBankEntries(db), admin, emp_id, bank_entries.BankAdjustIn(
             hours=0, date=first.start.isoformat(), note="Начальный банк", reason_code="OPENING_SEED"))
         dates = [first.start + dt.timedelta(days=i) for i in range((later.end - first.start).days + 1)]
         result = tabel_screen.bulk(time_bootstrap.tabel_store(db), admin, tabel_screen.BulkIn(employee_ids=[emp_id], dates=dates, code="В"))
@@ -184,8 +185,8 @@ def test_waiting_edit_respects_later_close(app_stack, closing_race_employee, edi
     from app.core.identity import User
     from app.modules.timesheet.adapters.orm import PeriodClosing, ScheduleAbsence, ScheduleShift, TabelDay
     from app.modules.timesheet.application import schedule_edit, tabel_screen
-    from app.modules.timesheet.application.engine_common import engine_ports
     from app.modules.timesheet.application.errors import TimesheetLockedError
+    from app.modules.timesheet.composition import engine_ports
 
     emp_id, admin_id, first, later, now, absence_id = closing_race_employee
     session = app_stack["SessionLocal"]

@@ -150,11 +150,12 @@ def test_old_period_configuration_cannot_hide_or_overwrite_closed_month(admin_cl
 
 
 def test_direct_read_and_recalculate_require_saved_period_end(admin_client, staff, db):
-    from app.modules.timesheet.application.engine_common import engine_ports, now_utc
+    from app.modules.timesheet.application.engine_common import now_utc
     from app.modules.timesheet.application.errors import PeriodConfigurationMismatchError
     from app.modules.timesheet.application.months import half_month_period
     from app.modules.timesheet.application.recalculate import recalculate
     from app.modules.timesheet.application.view_period import view_period
+    from app.modules.timesheet.composition import engine_ports
 
     _fill(admin_client, staff["bad"])
     close = admin_client.post("/api/mgmt/close", json=BODY)

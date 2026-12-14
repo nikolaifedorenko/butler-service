@@ -6,8 +6,8 @@ from collections.abc import Sequence
 
 from sqlalchemy.orm import Session
 
-from app.modules.timesheet.application.engine_common import engine_ports
 from app.modules.timesheet.application.roster import roster
+from app.modules.timesheet.composition import engine_ports
 
 from ..ports.duty import DutyDay
 

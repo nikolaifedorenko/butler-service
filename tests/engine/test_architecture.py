@@ -30,9 +30,8 @@ DIRTY_CALLS = {"now", "today"}          # datetime.now() / date.today()
 # поэтому читает таблицы модуля и справочник сотрудников (people).
 SCREEN_OPERATION_FILES = {"schedule_grid.py", "schedule_edit.py", "absence_statement.py", "punches.py",
                           "mgmt_screen.py",
-                          "bank_entries.py", "doublepay_edit.py", "shift_dictionary.py", "engine_settings.py"}
+                          "doublepay_edit.py", "shift_dictionary.py", "engine_settings.py"}
 TRANSIT_APPLICATION_FILES = {"base_schedule.py", "schedule_helpers.py",
-                             "doublepay.py", "engine_common.py", "punch_plan.py",
                              "shiftrev.py", "catalog.py", "exports.py"} | SCREEN_OPERATION_FILES
 TRANSIT_APP_PREFIXES = ("app.modules.people", "app.modules.exchange")
 

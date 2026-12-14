@@ -40,7 +40,7 @@ def test_day_code_colors_follow_object_date(db):
     from app.core.time import local_date
     from app.modules.timesheet.adapters.orm import EngineSettingsVersion
     from app.modules.timesheet.adapters.settings_codec import to_payload
-    from app.modules.timesheet.application.engine_common import day_code_colors
+    from app.modules.timesheet.adapters.sql_screens import day_code_colors
     from app.modules.timesheet.domain.settings.defaults import default_settings
 
     with freeze_time(UTC_EVENING):

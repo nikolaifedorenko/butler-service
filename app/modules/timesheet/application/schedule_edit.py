@@ -20,11 +20,12 @@ from app.core.time import TZ
 from app.modules.people.application import Employee, employed_on, periods_of
 
 from ..adapters.orm import ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
+from ..composition import engine_ports, lock_employee_inputs
 from ..domain.types.entities import Shift
 from ..domain.types.errors import DomainError
 from . import schedule_view, timesheet_edit
 from .bulk import NothingWritten, all_or_nothing
-from .engine_common import engine_ports, lock_employee_inputs, now_utc
+from .engine_common import now_utc
 from .errors import ApplicationError, TimesheetLockedError
 from .months import month_period
 from .period_params import ensure_period

@@ -38,6 +38,8 @@ class Cell:
 
 @dataclass(frozen=True, slots=True)
 class Shift:
+    id: int
+    source: str
     employee_id: int
     date: dt.date
     start_utc: dt.datetime

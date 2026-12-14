@@ -20,10 +20,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from ..adapters.orm import DoublePayDay
+from ..ports.calculations import CalendarReader
 
 SCOPE_SHIFT = "shift"     # сменные графики (2/2, 3/3, сутки через трое…)
 SCOPE_WEEK5 = "week5"     # пятидневка
@@ -43,8 +40,6 @@ REASON_TITLES = {
 }
 
 
-def calendar_map(db: Session, start: dt.date, end: dt.date) -> dict[dt.date, str]:
+def calendar_map(reader: CalendarReader, start: dt.date, end: dt.date) -> dict[dt.date, str]:
     """Дни календаря двойной оплаты за период: дата → scope."""
-    return {d.date: (d.scope or SCOPE_ALL) for d in db.scalars(select(DoublePayDay).where(
-        DoublePayDay.date >= start, DoublePayDay.date <= end))}
-
+    return {day: scope or SCOPE_ALL for day, scope in reader.double_days(start, end)}

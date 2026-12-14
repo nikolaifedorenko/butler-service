@@ -27,6 +27,7 @@ from app.core.errors import Conflict, NotFound
 from app.core.permissions import principal_permissions
 from app.modules.exchange.application.tables import write_xlsx
 
+from ..composition import emp_brief, engine_ports, lock_employee_inputs, period_employees
 from ..domain.settings.types import GRANULARITY_HALF_MONTH
 from ..domain.time.local_midnight import next_midnight
 from ..domain.types.entities import Employment, Period
@@ -35,7 +36,7 @@ from ..ports.engine import EnginePorts
 from . import exports
 from .calendar_periods import period_granularity
 from .close_period import check_close, close_period
-from .engine_common import emp_brief, engine_ports, lock_employee_inputs, now_utc, period_employees
+from .engine_common import now_utc
 from .errors import ApplicationError, PeriodConfigurationMismatchError, PreviousPeriodNotClosedError
 from .months import half_month_period, month_period, period_containing
 from .period_params import ensure_period
