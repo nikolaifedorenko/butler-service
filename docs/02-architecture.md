@@ -183,6 +183,11 @@ interface  →  application  →  domain
 [календарь двойной оплаты](../app/modules/timesheet/application/doublepay.py) получают смены,
 отсутствия и даты через [порты чтения](../app/modules/timesheet/ports/calculations.py).
 [Сборка портов](../app/modules/timesheet/composition.py) привязывает движок к сессии запроса.
+[Реестр приложения](../app/bootstrap/registry.py) подключает чтение плана к личному кабинету,
+чтение закрытого остатка к карточке сотрудника и календарь к сетке Графика и её выгрузкам.
+Для отметок [PunchReaders](../app/modules/timesheet/ports/calculations.py) объединяет план
+и закрытый остаток в той же сессии, что и запись отметки. При восстановлении пары отметок
+оба момента проверяются через один порт плана.
 План учитывает переходящие через полночь смены. Для календаря обе границы периода включены.
 
 [Корректировки банка](../app/modules/timesheet/application/bank_entries.py) выполняются
