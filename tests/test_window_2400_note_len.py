@@ -22,6 +22,7 @@ from app.modules.timesheet.adapters.sql_schedule import SqlScheduleStore
 from app.modules.timesheet.application.schedule_edit import day_window_hhmm
 from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.settings.types import Window
+from app.modules.timesheet.interface import readers
 
 DAY = dt.date(2029, 3, 5)
 
@@ -37,7 +38,7 @@ def test_window_until_midnight_is_next_day_0000(db, emp):
     db.add(TabelDay(employee_id=emp.id, date=DAY, code="Я", plan_minutes=240, source="manual"))
     db.flush()
     try:
-        assert day_window_hhmm(db, st, emp.id, DAY) == ("20:00", "00:00", True)
+        assert day_window_hhmm(readers.schedule(db), st, emp.id, DAY) == ("20:00", "00:00", True)
         absence_id = SqlScheduleStore(db, TZ).save_absence(str(emp.id), DAY, "20:00", "00:00", True)
         row = db.get(ScheduleAbsence, absence_id)
         assert row.end_utc - row.start_utc == dt.timedelta(hours=4)

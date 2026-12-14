@@ -36,13 +36,13 @@ router = APIRouter(prefix="/api/schedule", tags=["schedule"])
 def get_grid(year: int, month: int, principal: Principal = Depends(require_perm("schedule.view")),
              db: Session = Depends(get_db)):
     """Сетка Графика: ФИО × дни месяца."""
-    return schedule_grid.grid(db, principal, year, month, readers.calendar(db))
+    return schedule_grid.grid(readers.schedule(db), principal, year, month, readers.calendar(db))
 
 
 @router.put("/shift", response_model=Ok)
 def put_manual_shift(payload: ManualShiftIn, principal: Principal = Depends(require_perm("schedule.edit")),
                      db: Session = Depends(get_db)):
-    schedule_edit.put_manual_shift(db, principal, payload)
+    schedule_edit.put_manual_shift(readers.schedule(db), principal, payload)
     return Ok()
 
 
@@ -51,7 +51,7 @@ def delete_manual_shift(employee_id: int, date: dt.date,
                         principal: Principal = Depends(require_perm("schedule.edit")),
                         db: Session = Depends(get_db)):
     """Удаление ручной смены — день возвращается к генерации из Табеля."""
-    schedule_edit.delete_manual_shift(db, principal, employee_id, date)
+    schedule_edit.delete_manual_shift(readers.schedule(db), principal, employee_id, date)
     return Ok()
 
 
@@ -59,13 +59,13 @@ def delete_manual_shift(employee_id: int, date: dt.date,
 def add_absence(payload: AbsenceIn, principal: Principal = Depends(require_perm("schedule.edit")),
                 db: Session = Depends(get_db)):
     """«Пропуск/отлучка» — согласованное отсутствие на часть смены или на всю смену."""
-    return {"ok": True, "id": schedule_edit.add_absence(db, principal, payload)}
+    return {"ok": True, "id": schedule_edit.add_absence(readers.schedule(db), principal, payload)}
 
 
 @router.delete("/absence/{absence_id}", response_model=Ok)
 def remove_absence(absence_id: int, principal: Principal = Depends(require_perm("schedule.edit")),
                    db: Session = Depends(get_db)):
-    schedule_edit.remove_absence(db, principal, absence_id)
+    schedule_edit.remove_absence(readers.schedule(db), principal, absence_id)
     return Ok()
 
 
@@ -73,7 +73,7 @@ def remove_absence(absence_id: int, principal: Principal = Depends(require_perm(
 def range_absence(payload: RangeAbsenceIn, principal: Principal = Depends(require_perm("schedule.edit")),
                   db: Session = Depends(get_db)):
     """«Назначить отсутствие» на период: кодом Табеля либо согласованным отсутствием Графика."""
-    return schedule_edit.range_absence(db, principal, payload)
+    return schedule_edit.range_absence(readers.schedule(db), principal, payload)
 
 
 @router.get("/timeoff-hours", response_model=TimeoffHoursOut)
@@ -95,14 +95,14 @@ def absence_period(employee_id: int, date: dt.date, absence_id: int | None = Non
 def reset_month(payload: ClearMonthIn, principal: Principal = Depends(require_perm("schedule.edit")),
                 db: Session = Depends(get_db)):
     """«Сбросить месяц»: убрать ручные смены и согласованные отсутствия, График — из Табеля."""
-    return schedule_edit.reset_month(db, principal, payload)
+    return schedule_edit.reset_month(readers.schedule(db), principal, payload)
 
 
 @router.get("/xlsx", response_class=Response)
 def export_xlsx(year: int, month: int, principal: Principal = Depends(require_perm("schedule.edit")),
                 db: Session = Depends(get_db)):
     """График в Excel."""
-    content, filename = schedule_grid.export_xlsx(db, principal, year, month, readers.calendar(db))
+    content, filename = schedule_grid.export_xlsx(readers.schedule(db), principal, year, month, readers.calendar(db))
     return Response(content=content, media_type=XLSX_MEDIA_TYPE, headers=attachment(filename))
 
 
@@ -110,6 +110,6 @@ def export_xlsx(year: int, month: int, principal: Principal = Depends(require_pe
 def export_pdf(year: int, month: int, principal: Principal = Depends(require_perm("schedule.view")),
                db: Session = Depends(get_db)):
     """График на месяц в PDF: та же таблица, что в «Печать» и Excel."""
-    content, filename = schedule_grid.export_pdf(db, principal, year, month, readers.calendar(db))
+    content, filename = schedule_grid.export_pdf(readers.schedule(db), principal, year, month, readers.calendar(db))
     return Response(content=content, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
