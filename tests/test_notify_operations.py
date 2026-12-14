@@ -146,3 +146,45 @@ def test_journal_preserves_session_identity_and_order_on_equal_times(db):
         assert journal_of(db, domain, limit=0) == [last]
     finally:
         db.rollback()
+
+
+def test_public_chat_catalog_uses_callers_session(db):
+    from uuid import uuid4
+
+    from app.modules.notify.application import NotifyConfig, list_chats, refresh_chats
+
+    chat_id = -(uuid4().int % (2**52 - 1) + 1)
+
+    class Bot:
+        def get_updates(self):
+            return [{"message": {"chat": {"id": chat_id, "title": "Проверка каталога", "type": "group"}}}]
+
+    try:
+        result = refresh_chats(db=db, cfg=NotifyConfig(), bot=Bot())
+        assert result["added"] == 1
+        chats = list_chats(db=db)
+        assert result["chats"] == chats
+        assert [row["title"] for row in chats if row["chat_id"] == chat_id] == ["Проверка каталога"]
+    finally:
+        db.rollback()
+    assert all(row["chat_id"] != chat_id for row in list_chats(db))
+
+
+def test_public_templates_use_callers_session(db):
+    from uuid import uuid4
+
+    from app.modules.notify.application import NotifyTemplate, save_template, templates_payload
+
+    def night_template():
+        return next(row for row in templates_payload(db=db) if row["domain"] == "night")
+
+    before = night_template()
+    text = f"Проверка {uuid4().hex}"
+    try:
+        row = save_template(db=db, domain="night", text=text)
+        assert isinstance(row, NotifyTemplate)
+        assert row.domain == "night" and row.text == text
+        assert night_template()["text"] == text
+    finally:
+        db.rollback()
+    assert night_template() == before
