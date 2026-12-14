@@ -15,6 +15,7 @@ from app.modules.night.application.night_export import (
     build_docx,
     render_night_report_docx,
 )
+from app.modules.night.application.shift import export_source
 
 DAY = dt.date(2029, 1, 15)
 BAD_ID = 10**9 + 7
@@ -94,7 +95,7 @@ def test_interceptions_block_rendered():
 
 def test_render_unknown_report(db):
     with pytest.raises(KeyError, match="Отчёт не найден"):
-        render_night_report_docx(db, BAD_ID)
+        render_night_report_docx(export_source(db), BAD_ID)
 
 
 def test_render_report_with_unrecognized_area_status(db):
@@ -104,4 +105,4 @@ def test_render_report_with_unrecognized_area_status(db):
     )
     db.add(report)
     db.flush()
-    assert "Архивная область" in _doc_text(render_night_report_docx(db, report.id))
+    assert "Архивная область" in _doc_text(render_night_report_docx(export_source(db), report.id))

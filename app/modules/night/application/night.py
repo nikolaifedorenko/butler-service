@@ -23,24 +23,27 @@ import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.core.db import transaction, transactional
-from app.core.media import photos_of
 from app.core.time import TZ, local_iso, local_now, to_local
 from app.modules.cars.ports.store import CarStore
 
-from ..adapters.orm import (
-    NightArea,
-    NightAreaSection,
-    NightCheckItem,
-    NightInterception,
-    NightReport,
-    NightZone,
-)
 from ..ports.dictionaries import DictionaryStore
+from ..ports.reports import AreaSnapshot, CheckItem, NewItem, NewSection, Report, ReportSection, ReportStore
 from .dictionaries import effective_items
+
+_report_store: Callable[[Session], ReportStore]
+
+
+def set_report_store(factory: Callable[[Session], ReportStore]) -> None:
+    global _report_store
+    _report_store = factory
+
+
+def report_store(db: Session) -> ReportStore:
+    return _report_store(db)
+
 
 _dictionary_store: Callable[[Session], DictionaryStore]
 
@@ -93,14 +96,15 @@ def close_deadline(shift_d: dt.date) -> dt.datetime:
 
 
 @transactional
-def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> NightReport | None:
+def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> Report | None:
     """Создать отчёт за смену, если его ещё нет (идемпотентно).
 
     Снимок областей: активные области справочника + их активные пункты.
     Отчёт за текущую (ещё не начавшуюся) смену создаётся только начиная с 20:00,
     чтобы батлеры не видели «будущий» отчёт днём.
     """
-    report = db.scalar(select(NightReport).where(NightReport.date == shift_d))
+    store = report_store(db)
+    report = store.by_date(shift_d)
     if report:
         return report
     # Будущую смену раньше её начала не создаём. Сравниваем именно с моментом старта
@@ -110,45 +114,39 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> N
     if local_now() < shift_start(shift_d):
         return None
 
-    report = NightReport(date=shift_d)
-    db.add(report)
-    db.flush()
+    report = store.add_report(shift_d)
+    store.flush()
 
     order = 10
-    areas = list(db.scalars(select(NightArea).where(NightArea.active.is_(True))
-                            .order_by(NightArea.sort_order, NightArea.id)))
-    zones = {z.id: z.name for z in db.scalars(select(NightZone))}
     dictionaries = _dictionary_store(db)
+    areas = list(dictionaries.areas(active_only=True))
+    zones = {z.id: z.name for z in dictionaries.zones()}
     for area in areas:
         # чек-лист объекта = шаблон зоны + свои пункты − отключённые (снимком в отчёт)
         snap = effective_items(dictionaries, area)
-        section = NightAreaSection(
+        section = store.add_section(AreaSnapshot(
             report_id=report.id, area_id=area.id, name=area.name, category=area.category,
             zone_id=area.zone_id, zone_name=zones.get(area.zone_id or 0, area.category or ""),
-            snapshot=snap, sort_order=order)
-        db.add(section)
-        db.flush()
+            snapshot=snap, sort_order=order))
+        store.flush()
         for i, s in enumerate(snap):
-            db.add(NightCheckItem(section_id=section.id,
-                                  item_id=s["id"] if s["src"] == "area" else None,
-                                  zone_item_id=s["id"] if s["src"] == "zone" else None,
-                                  text=s["text"], sort_order=(i + 1) * 10,
-                                  service_id=s.get("service_id"),
-                                  service_name=s.get("service_name") or ""))
+            store.add_item(NewItem(
+                section_id=section.id, item_id=s["id"] if s["src"] == "area" else None,
+                zone_item_id=s["id"] if s["src"] == "zone" else None,
+                text=s["text"], sort_order=(i + 1) * 10,
+                service_id=s.get("service_id"), service_name=s.get("service_name") or ""))
         order += 10
 
     if cars_step:
-        db.add(NightAreaSection(report_id=report.id, area_id=None, name=CAR_AREA_NAME,
-                                category="cars", snapshot=[], sort_order=order))
+        store.add_section(NewSection(
+            report_id=report.id, area_id=None, name=CAR_AREA_NAME,
+            category="cars", snapshot=[], sort_order=order))
     return report
 
 
-def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> NightReport | None:
+def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> Report | None:
     """Взять общий замок операций смены до commit и перечитать состояние отчёта."""
-    options = (selectinload(NightReport.areas).selectinload(NightAreaSection.items),) if with_areas else ()
-    # FOR NO KEY UPDATE сериализует правки, оставляя доступными проверки внешних ключей.
-    return db.get(NightReport, report_id, options=options, populate_existing=True,
-                  with_for_update={"key_share": True})
+    return report_store(db).lock_report(report_id, with_areas=with_areas)
 
 
 # sync_reports() — обслуживание раздела: раньше он выполнялся прямо в GET /today и
@@ -179,7 +177,8 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
     closed: list[str] = []
     with transaction(db):
         today = current_shift_date()
-        have = {d for (d,) in db.execute(select(NightReport.date).where(NightReport.date <= today))}
+        store = report_store(db)
+        have = store.dates_through(today)
         # «задним числом» досоздаём максимум последних BACKFILL_DAYS смен
         d = today - dt.timedelta(days=BACKFILL_DAYS)
         while d <= today:
@@ -189,9 +188,7 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
                     created.append(d.isoformat())
             d += dt.timedelta(days=1)
         now = local_now()
-        candidates = db.execute(select(NightReport.id, NightReport.date)
-                                .where(NightReport.status == "open", NightReport.reopened_at.is_(None))
-                                .order_by(NightReport.id))
+        candidates = store.auto_close_candidates()
         due = [report_id for report_id, date in candidates if now >= close_deadline(date)]
         for report_id in due:
             rep = lock_report(db, report_id, with_areas=True)
@@ -202,7 +199,7 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
     return {"created": created, "closed": closed}
 
 
-def finalize_report(rep: NightReport, *, reason: str = "auto") -> str:
+def finalize_report(rep: Report, *, reason: str = "auto") -> str:
     """Закрыть отчёт: посчитать результат full/partial. Возвращает result.
 
     reason — причина закрытия ("auto" | "manual") для архива и DOCX-выгрузки:
@@ -225,7 +222,7 @@ ANSWER_TITLES = {"": "не отмечено", "ok": "ОК", "bad": "Не ОК"}
 SECTION_TITLES = {"free": "свободна", "taken": "в работе", "done": "закрыта"}
 
 
-def item_dict(it: NightCheckItem) -> dict:
+def item_dict(it: CheckItem) -> dict:
     return {
         "id": it.id, "item_id": it.item_id, "text": it.text, "sort_order": it.sort_order,
         # ответственная служба — снимком: переименование службы не меняет закрытые смены
@@ -237,14 +234,14 @@ def item_dict(it: NightCheckItem) -> dict:
     }
 
 
-def progress_of(sections: list[NightAreaSection]) -> dict:
+def progress_of(sections: list[ReportSection]) -> dict:
     total = len(sections)
     done = sum(1 for s in sections if s.status == "done")
     taken = sum(1 for s in sections if s.status == "taken")
     return {"total": total, "done": done, "taken": taken, "free": total - done - taken}
 
 
-def section_dict(sec: NightAreaSection, *, with_items: bool = True) -> dict:
+def section_dict(sec: ReportSection, *, with_items: bool = True) -> dict:
     items = sorted(sec.items, key=lambda x: (x.sort_order, x.id))
     answered = sum(1 for i in items if i.answer)
     data: dict[str, Any] = {
@@ -295,7 +292,7 @@ def zones_progress(section_dicts: list[dict]) -> list[dict]:
     return [by[k] for k in order]
 
 
-def duty_of(rep: NightReport) -> str:
+def duty_of(rep: Report) -> str:
     """Ночные батлеры смены для плейсхолдера {duty} в сообщении службам.
 
     Берём тех, кто реально вёл обход: закреплял области и отмечал пункты. График
@@ -310,7 +307,7 @@ def duty_of(rep: NightReport) -> str:
     return ", ".join(sorted(names)) or "—"
 
 
-def defects_of(db: Session, rep: NightReport) -> dict:
+def defects_of(db: Session, rep: Report) -> dict:
     """Недостатки смены для консолидированной отправки службам (этап 5).
 
     В отчёт попадают три рода позиций:
@@ -330,10 +327,10 @@ def defects_of(db: Session, rep: NightReport) -> dict:
     """
     sections = [s for s in sorted(rep.areas, key=lambda x: (x.sort_order, x.id))
                 if not (s.area_id is None and s.category == "cars")]
-    rows: list[NightCheckItem] = []
+    rows: list[CheckItem] = []
     for sec in sections:
         rows.extend(sorted(sec.items, key=lambda x: (x.sort_order, x.id)))
-    media = photos_of(db, "night_item", [r.id for r in rows]) or {}
+    media = report_store(db).photos("night_item", [r.id for r in rows]) or {}
 
     items: list[dict] = []
     for ni in rows:
@@ -380,11 +377,11 @@ def defects_of(db: Session, rep: NightReport) -> dict:
     }
 
 
-def car_checks_of(db: Session, rep: NightReport) -> tuple[list[dict], list[dict]]:
+def car_checks_of(db: Session, rep: Report) -> tuple[list[dict], list[dict]]:
     """Снимок обхода электрокаров за смену + перехваты (нужны и API, и выгрузке DOCX)."""
     out = []
     checks = car_store(db).report_checks(rep.id)
-    pmap = photos_of(db, "car_check", [check.id for check, _ in checks])
+    pmap = report_store(db).photos("car_check", [check.id for check, _ in checks])
     for c, last_taken_at in checks:
         taken_after = bool(c.car_id and last_taken_at and c.checked_at and last_taken_at > c.checked_at)
         out.append({
@@ -400,8 +397,7 @@ def car_checks_of(db: Session, rep: NightReport) -> tuple[list[dict], list[dict]
         })
     interceptions = []
     sections_by_id = {s.id: s for s in rep.areas}
-    for x in db.scalars(select(NightInterception).where(NightInterception.report_id == rep.id)
-                       .order_by(NightInterception.ts, NightInterception.id)):
+    for x in report_store(db).interceptions(rep.id):
         sec = sections_by_id.get(x.section_id)
         interceptions.append({
             "id": x.id,
@@ -412,7 +408,7 @@ def car_checks_of(db: Session, rep: NightReport) -> tuple[list[dict], list[dict]
     return out, interceptions
 
 
-def report_dict(rep: NightReport, *, with_items: bool = True, db=None) -> dict:
+def report_dict(rep: Report, *, with_items: bool = True, db: Session | None = None) -> dict:
     sections = sorted(rep.areas, key=lambda s: (s.sort_order, s.id))
     prog = progress_of(sections)
     data: dict[str, Any] = {
@@ -442,15 +438,15 @@ def photo_delete_blocker(db: Session, photo) -> str | None:
     report_id = None
     sec = None
     if photo.kind == "night_item":
-        item = db.get(NightCheckItem, photo.ref_id)
-        sec = db.get(NightAreaSection, item.section_id) if item else None
+        item = report_store(db).item(photo.ref_id)
+        sec = report_store(db).section(item.section_id) if item else None
         report_id = sec.report_id if sec else None
     elif photo.kind == "car_check":
         check = car_store(db).check_by_id(photo.ref_id)
         report_id = check.report_id if check else None
     rep = lock_report(db, report_id) if report_id is not None else None
     if sec is not None:
-        sec = db.get(NightAreaSection, sec.id, populate_existing=True)
+        sec = report_store(db).section(sec.id, refresh=True)
         if sec is not None and sec.status == "done":
             return f"Область «{sec.name}» закрыта — переоткройте её, чтобы удалить фото"
     if rep is not None and rep.status == "closed":

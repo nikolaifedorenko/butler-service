@@ -7,25 +7,32 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transactional
 from app.core.errors import ConfirmationRequired, Conflict, NotFound, Rejected, Validation
-from app.core.media import UploadRef, photos_of, save_photo_ref
+from app.core.media import UploadRef, save_photo_ref
 from app.core.permissions import has_perm
-from app.core.settings_store import Setting
 from app.core.time import local_now, to_local
 from app.modules.cars.application.cars import CarOpError, check_car_night, finish_cars_step, night_cars_state
 from app.modules.exchange.application.documents import docx_to_pdf
+from app.modules.notify.application.dispatch import dispatch_dict, journal_of
 
-from ..adapters.orm import NightAreaSection, NightCheckItem, NightInterception, NightReport
-from .night import car_store, current_shift_date, finalize_report, lock_report, report_dict, section_dict, shift_start
+from ..ports.reports import CheckItem, Report, ReportExport, ReportSection
+from .night import (
+    car_store,
+    current_shift_date,
+    defects_of,
+    finalize_report,
+    lock_report,
+    report_dict,
+    report_store,
+    section_dict,
+    shift_start,
+)
 from .night_export import render_night_report_docx
-
-_REPORT_SECTIONS = selectinload(NightReport.areas).selectinload(NightAreaSection.items)
 
 # ─────────────────────────── общие проверки ───────────────────────────
 
@@ -36,40 +43,38 @@ def actor_name(principal: Principal) -> str:
 
 
 def get_report(db: Session, report_id: int, *, for_write: bool = False,
-               with_areas: bool = False) -> NightReport:
+               with_areas: bool = False) -> Report:
     if for_write:
         rep = lock_report(db, report_id, with_areas=with_areas)
     else:
-        options = (_REPORT_SECTIONS,) if with_areas else ()
-        rep = db.get(NightReport, report_id, options=options)
+        rep = report_store(db).by_id(report_id, with_areas=with_areas)
     if rep is None:
         raise NotFound("Отчёт не найден")
     return rep
 
 
-def _open_report(db: Session, report_id: int) -> NightReport:
+def _open_report(db: Session, report_id: int) -> Report:
     rep = get_report(db, report_id, for_write=True)
     if rep.status == "closed":
         raise Conflict(f"Смена {rep.date.strftime('%d.%m.%Y')} закрыта — правки недоступны")
     return rep
 
 
-def _open_section(db: Session, section_id: int) -> NightAreaSection:
+def _open_section(db: Session, section_id: int) -> ReportSection:
     """Проверить состояние объекта только после взятия замка смены."""
-    report_id = db.scalar(select(NightAreaSection.report_id).where(NightAreaSection.id == section_id))
+    report_id = report_store(db).section_report_id(section_id)
     if report_id is None:
         raise NotFound("Область не найдена")
     _open_report(db, report_id)
-    sec = db.get(NightAreaSection, section_id, populate_existing=True,
-                 options=(selectinload(NightAreaSection.items),))
+    sec = report_store(db).section(section_id, refresh=True, with_items=True)
     if sec is None:
         raise NotFound("Область не найдена")
     return sec
 
 
-def _item_for_marks(db: Session, item_id: int) -> tuple[NightCheckItem, NightAreaSection]:
+def _item_for_marks(db: Session, item_id: int) -> tuple[CheckItem, ReportSection]:
     """Пункт, который можно менять: смена открыта и объект не закрыт."""
-    section_id = db.scalar(select(NightCheckItem.section_id).where(NightCheckItem.id == item_id))
+    section_id = report_store(db).item_section_id(item_id)
     if section_id is None:
         raise NotFound("Пункт не найден")
     sec = _open_section(db, section_id)
@@ -82,18 +87,14 @@ def _item_for_marks(db: Session, item_id: int) -> tuple[NightCheckItem, NightAre
     return item, sec
 
 
-def _cars_section(db: Session, report_id: int) -> NightAreaSection:
-    sec = db.scalar(select(NightAreaSection)
-                    .where(NightAreaSection.report_id == report_id, NightAreaSection.area_id.is_(None),
-                           NightAreaSection.category == "cars")
-                    .order_by(NightAreaSection.sort_order, NightAreaSection.id)
-                    .limit(1).execution_options(populate_existing=True))
+def _cars_section(db: Session, report_id: int) -> ReportSection:
+    sec = report_store(db).cars_section(report_id)
     if sec is None:
         raise NotFound("Шаг «Проверка электрокаров» не найден в отчёте")
     return sec
 
 
-def _take(sec: NightAreaSection, principal: Principal) -> None:
+def _take(sec: ReportSection, principal: Principal) -> None:
     sec.status = "taken"
     sec.taken_by = principal.user.id
     sec.taken_by_name = actor_name(principal)
@@ -102,11 +103,11 @@ def _take(sec: NightAreaSection, principal: Principal) -> None:
 
 # ─────────────────────────── чтение ───────────────────────────
 
-def report_payload(db: Session, rep: NightReport) -> dict:
+def report_payload(db: Session, rep: Report) -> dict:
     """Отчёт для экрана хода смены: объекты с пунктами и фото, обход каров, перехваты."""
     data = report_dict(rep, db=db)
     item_ids = [i["id"] for s in data["areas"] for i in s.get("items", [])]
-    photos = photos_of(db, "night_item", item_ids) if item_ids else {}
+    photos = report_store(db).photos("night_item", item_ids) if item_ids else {}
     for sec in data["areas"]:
         for item in sec.get("items", []):
             item["photos"] = photos.get(item["id"], [])
@@ -117,7 +118,7 @@ def current_report(db: Session) -> dict:
     """Отчёт текущей ночной смены. Чтение без записи: отчёт создаёт и закрывает фоновая
     синхронизация. Пока отчёта нет — пояснение, почему."""
     shift_d = current_shift_date()
-    rep = db.scalar(select(NightReport).where(NightReport.date == shift_d).options(_REPORT_SECTIONS))
+    rep = report_store(db).by_date(shift_d, with_areas=True)
     if rep is not None:
         return {"available": True, "report": report_payload(db, rep)}
     if local_now() < shift_start(shift_d):
@@ -131,10 +132,8 @@ def current_report(db: Session) -> dict:
 
 def list_reports(db: Session, limit: int = 60) -> list[dict]:
     """Архив отчётов с итогами, новые первыми; пункты объектов в список не входят."""
-    query = (select(NightReport)
-             .options(_REPORT_SECTIONS)
-             .order_by(NightReport.date.desc()).limit(max(1, min(limit, 365))))
-    return [report_dict(rep, with_items=False) for rep in db.scalars(query)]
+    reports = report_store(db).archive(max(1, min(limit, 365)))
+    return [report_dict(rep, with_items=False) for rep in reports]
 
 
 def report(db: Session, report_id: int) -> dict:
@@ -163,9 +162,7 @@ def take_section(db: Session, principal: Principal, section_id: int, *, ack: boo
             raise ConfirmationRequired(
                 f"Эту область уже проверяет {sec.taken_by_name} (с {to_local(sec.taken_at):%H:%M}). "
                 f"Продолжить? Отметка перейдёт вам.", interception=True)
-        db.add(NightInterception(report_id=sec.report_id, section_id=sec.id,
-                                 from_user_id=sec.taken_by, from_user_name=sec.taken_by_name,
-                                 to_user_id=me, to_user_name=actor_name(principal)))
+        report_store(db).intercept(sec, me, actor_name(principal))
         warning = f"Вы перехватили область у {sec.taken_by_name}"
     if sec.status == "done":
         if me != sec.closed_by and not has_perm(db, principal, "night.reopen_any"):
@@ -331,11 +328,21 @@ def reopen_report(db: Session, principal: Principal, report_id: int) -> dict:
 
 # ─────────────────────────── выгрузка ───────────────────────────
 
-def _docx(db: Session, rep: NightReport) -> bytes:
-    company = db.get(Setting, "doc_company")
-    photos = photos_of(db, "night_item", [i.id for s in rep.areas for i in s.items])
-    return render_night_report_docx(db, rep.id, company=(company.value if company and company.value else ""),
-                                    photos_map=photos)
+def export_source(db: Session) -> ReportExport:
+    """Экспорт использует те же данные о карах и перехватах, что и экран смены."""
+    return ReportExport(
+        reader=report_store(db),
+        describe=lambda rep: report_dict(rep, db=db),
+        defects=lambda rep: defects_of(db, rep),
+        journal=lambda rid: [dispatch_dict(d) for d in journal_of(db, "night", rid, limit=200)],
+    )
+
+
+def _docx(db: Session, rep: Report) -> bytes:
+    source = export_source(db)
+    company = source.reader.company()
+    photos = source.reader.photos("night_item", [i.id for s in rep.areas for i in s.items])
+    return render_night_report_docx(source, rep.id, company=company, photos_map=photos)
 
 
 def export_docx(db: Session, report_id: int) -> tuple[bytes, str]:
