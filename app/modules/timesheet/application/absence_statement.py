@@ -16,6 +16,7 @@ from app.core.errors import NotFound
 from app.core.format import hours_text
 from app.core.time import TZ
 from app.modules.people.application import Employee, suggest_genitive
+from app.modules.timesheet.composition import schedule_config
 
 from ..adapters.orm import ScheduleAbsence, ShiftType, TabelDay
 from ..composition import day_code_colors, day_code_rows
@@ -85,7 +86,7 @@ def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[float | None
     known = [v for v in lengths if v is not None]
     if known:
         return Counter(known).most_common(1)[0][0], "timesheet_mode"
-    rules = load_rules(db)
+    rules = load_rules(schedule_config(db))
     try:
         return float(rules.get("timeoff_default_hours", DEFAULT_RULES["timeoff_default_hours"])), "default"
     except (TypeError, ValueError):
@@ -94,7 +95,7 @@ def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[float | None
 
 def st_day(db: Session, day: dt.date):
     """Настройки периода, содержащего день (для вывода часов отсутствия)."""
-    return period_settings(db, month_period(day.year, day.month))
+    return period_settings(schedule_config(db), month_period(day.year, day.month))
 
 
 def _covers_whole_day(db: Session, st, employee_id: int, day: dt.date,
@@ -120,7 +121,7 @@ def timeoff_hours(db: Session, employee_id: int, date: dt.date) -> dict:
     emp = db.get(Employee, employee_id)
     if emp is None:
         raise NotFound("Сотрудник не найден")
-    st = period_settings(db, month_period(date.year, date.month))
+    st = period_settings(schedule_config(db), month_period(date.year, date.month))
     value, source = standard_day_hours(db, st, emp, date)
     return {"employee_id": employee_id, "date": date.isoformat(), "hours": value,
             "hours_source": source}
@@ -247,7 +248,7 @@ def absence_period(db: Session, employee_id: int, date: dt.date,
     doc_type = code_doc if code_doc and statement_kind_exists(db, code_doc) else ""
     if not doc_type:
         raise NotFound(f"Для кода «{anchor.code}» не настроен тип заявления")
-    st = period_settings(db, month_period(start.year, start.month))
+    st = period_settings(schedule_config(db), month_period(start.year, start.month))
     hours_value, hours_source = standard_day_hours(db, st, emp, start)
     return {"employee": employee_payload,
             "source": "tabel_code", "whole_shift": True,
