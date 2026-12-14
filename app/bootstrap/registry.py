@@ -77,7 +77,10 @@ def wire() -> None:
     from app.modules.tasks.application.notifications import TaskResources
     from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
     from app.modules.tasks.interface import providers as task_providers
+    from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
+    from app.modules.timesheet.interface import readers as time_readers
+    time_readers.screens = SqlScreenReader
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)

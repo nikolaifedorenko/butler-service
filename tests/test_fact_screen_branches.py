@@ -21,6 +21,7 @@ from app.core.identity import User
 from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
 from app.modules.timesheet.adapters.settings_codec import to_payload
+from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
 from app.modules.timesheet.application import fact_screen as fs
 from app.modules.timesheet.application.catalog import (
     BlockAssignment,
@@ -96,9 +97,9 @@ def test_sessions_range_limits(db, admin):
     emp = _emp(db)
     try:
         with pytest.raises(Validation, match="92"):
-            fs.sessions(db, admin, emp.id, DAY, DAY + dt.timedelta(days=93))
+            fs.sessions(SqlScreenReader(db), admin, emp.id, DAY, DAY + dt.timedelta(days=93))
         with pytest.raises(Validation, match="92"):
-            fs.sessions(db, admin, emp.id, DAY, DAY - dt.timedelta(days=1))
+            fs.sessions(SqlScreenReader(db), admin, emp.id, DAY, DAY - dt.timedelta(days=1))
     finally:
         _drop(db, emp)
 
@@ -117,7 +118,7 @@ def test_sessions_employee_reads_own_history(db):
     db.add(user)
     db.commit()
     try:
-        out = fs.sessions(db, Principal(user, emp), emp.id, DAY - dt.timedelta(days=1), DAY)
+        out = fs.sessions(SqlScreenReader(db), Principal(user, emp), emp.id, DAY - dt.timedelta(days=1), DAY)
         assert out["employee"]["id"] == emp.id
         assert out["sessions"] == []
     finally:
@@ -135,7 +136,7 @@ def test_month_shows_open_session_inside_month(db, admin):
         start = dt.datetime.combine(DAY, dt.time(10), fs.TZ)
         db.add(_punch(emp.id, start, "IN"))
         db.commit()
-        row = _row(fs.month(db, admin, DAY.year, DAY.month), emp.id)
+        row = _row(fs.month(SqlScreenReader(db), admin, DAY.year, DAY.month), emp.id)
         assert row["sessions"] == [
             {"start": start.isoformat(timespec="minutes"), "end": None, "open": True}
         ]
@@ -150,7 +151,7 @@ def test_month_skips_open_session_starting_after_month_end(db, admin):
     try:
         db.add(_punch(emp.id, dt.datetime.combine(MONTH_LAST, dt.time(23, 30), fs.TZ), "IN"))
         db.commit()
-        row = _row(fs.month(db, admin, DAY.year, DAY.month), emp.id)
+        row = _row(fs.month(SqlScreenReader(db), admin, DAY.year, DAY.month), emp.id)
         assert row["sessions"] == []
     finally:
         _drop(db, emp)
@@ -162,7 +163,7 @@ def test_month_skips_closed_session_beyond_month_end(db, admin):
         db.add(_punch(emp.id, dt.datetime.combine(MONTH_LAST, dt.time(23, 30), fs.TZ), "IN"))
         db.add(_punch(emp.id, dt.datetime.combine(MONTH_LAST, dt.time(23, 45), fs.TZ), "OUT"))
         db.commit()
-        row = _row(fs.month(db, admin, DAY.year, DAY.month), emp.id)
+        row = _row(fs.month(SqlScreenReader(db), admin, DAY.year, DAY.month), emp.id)
         assert row["sessions"] == []
     finally:
         _drop(db, emp)
@@ -178,7 +179,7 @@ def test_month_recovers_when_pairing_fails(db, admin, monkeypatch):
         db.add(_punch(emp.id, dt.datetime.combine(FIRST, dt.time(20, 0), fs.TZ), "OUT"))
         db.commit()
         _break_pairing(monkeypatch)
-        row = _row(fs.month(db, admin, DAY.year, DAY.month), emp.id)
+        row = _row(fs.month(SqlScreenReader(db), admin, DAY.year, DAY.month), emp.id)
         assert [(s["start"][11:16], s["end"][11:16], s["open"]) for s in row["sessions"]] == \
                [("08:00", "20:00", False)]
     finally:
@@ -197,7 +198,7 @@ def test_month_counts_shift_started_before_month(db, admin):
                              start_utc=start.astimezone(UTC), end_utc=end.astimezone(UTC)))
         db.add(TabelDay(employee_id=emp.id, date=FIRST, code="В"))
         db.commit()
-        row = _row(fs.month(db, admin, DAY.year, DAY.month), emp.id)
+        row = _row(fs.month(SqlScreenReader(db), admin, DAY.year, DAY.month), emp.id)
         assert row["days"][FIRST.isoformat()]["color"] == "#c3cdd9"
     finally:
         _drop(db, emp)
@@ -218,7 +219,7 @@ def test_month_whole_off_uses_default_color_when_kind_has_none(db, admin):
         db.add(ScheduleAbsence(employee_id=emp.id, kind_id=kind.id,
                                start_utc=a_lo.astimezone(UTC), end_utc=a_hi.astimezone(UTC)))
         db.commit()
-        row = _row(fs.month(db, admin, DAY.year, DAY.month), emp.id)
+        row = _row(fs.month(SqlScreenReader(db), admin, DAY.year, DAY.month), emp.id)
         assert row["days"][DAY.isoformat()]["color"] == "#0e9aa7"
     finally:
         db.rollback()
@@ -235,7 +236,7 @@ def test_day_grid_open_session_inside_day(db, admin):
     try:
         db.add(_punch(emp.id, dt.datetime.combine(DAY, dt.time(8, 0), fs.TZ), "IN"))
         db.commit()
-        row = _row(fs.day(db, admin, DAY), emp.id)
+        row = _row(fs.day(SqlScreenReader(db), admin, DAY), emp.id)
         assert row["segments"] == [{"start": "08:00", "end": None, "open": True,
                                     "crosses_midnight": None}]
     finally:
@@ -249,7 +250,7 @@ def test_day_grid_skips_open_session_beyond_day_end(db, admin):
     try:
         db.add(_punch(emp.id, dt.datetime.combine(DAY, dt.time(23, 30), fs.TZ), "IN"))
         db.commit()
-        row = _row(fs.day(db, admin, DAY), emp.id)
+        row = _row(fs.day(SqlScreenReader(db), admin, DAY), emp.id)
         assert row["segments"] == []
         assert [m["at"] for m in row["marks"]] == ["23:30"]
     finally:
@@ -265,7 +266,7 @@ def test_day_grid_skips_session_collapsed_to_midnight(db, admin):
         db.add(_punch(emp.id, dt.datetime.combine(prev, dt.time(23, 30), fs.TZ), "IN"))
         db.add(_punch(emp.id, dt.datetime.combine(DAY, dt.time(0, 15), fs.TZ), "OUT"))
         db.commit()
-        row = _row(fs.day(db, admin, DAY), emp.id)
+        row = _row(fs.day(SqlScreenReader(db), admin, DAY), emp.id)
         assert row["segments"] == []
         assert [m["at"] for m in row["marks"]] == ["00:15"]
     finally:
@@ -283,7 +284,7 @@ def test_day_grid_recovers_when_pairing_fails(db, admin, monkeypatch):
         db.add(_punch(emp.id, dt.datetime.combine(DAY, dt.time(20, 0), fs.TZ), "OUT"))
         db.commit()
         _break_pairing(monkeypatch)
-        row = _row(fs.day(db, admin, DAY), emp.id)
+        row = _row(fs.day(SqlScreenReader(db), admin, DAY), emp.id)
         assert [(s["start"], s["end"], s["open"]) for s in row["segments"]] == \
                [("08:00", "20:00", False)]
     finally:
@@ -331,7 +332,7 @@ def test_day_conflicts_on_corrupt_settings(db, admin):
     db.commit()
     try:
         with pytest.raises(Conflict):
-            fs.day(db, admin, DAY)
+            fs.day(SqlScreenReader(db), admin, DAY)
     finally:
         db.rollback()
         db.execute(delete(EngineSettingsVersion).where(EngineSettingsVersion.id == ver.id))

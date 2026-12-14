@@ -21,108 +21,33 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transactional
 from app.core.errors import ServiceError, Validation
-from app.core.permissions import principal_permissions
-from app.core.time import local_date
 from app.modules.people.application import Employee, employed_on, periods_of
 
 from ..adapters.orm import TabelDay
-from ..adapters.sql_settings import SqlSettingsAdapter, base_version
+from ..adapters.sql_settings import SqlSettingsAdapter
 from ..domain.types.entities import Period
 from ..domain.types.errors import DomainError
 from . import timesheet_edit
 from .bulk import NothingWritten, all_or_nothing
 from .engine_common import (
-    day_code_colors,
-    day_code_rows,
-    emp_brief,
     engine_ports,
     lock_employee_inputs,
     now_utc,
     period_employees,
 )
 from .errors import ApplicationError
-from .months import half_month_period, month_period
+from .months import month_period
 from .period_params import ensure_period
 from .schedule_helpers import employment_store
 from .schedule_view import rebuild_generated_for_days, rebuild_generated_schedule
 from .tabel_fill import fill_timesheet_from_cycles
-from .texts import error_text, fmt_hours_strict, hm
+from .tabel_view import grid_period
+from .texts import error_text
 
 
 def _settings(db: Session, period: Period):
     # повреждённые настройки — ConfigError: общий обработчик отвечает 409
     return SqlSettingsAdapter(db).load(period)
-
-
-def _granularity(db: Session, period: Period) -> str:
-    return _settings(db, period).period_granularity
-
-
-def _code_titles(db: Session) -> dict[str, str]:
-    """Человеческие подписи кодов CFG-DAY-CODES — данные приложения в payload версии
-    (домен Settings их не знает, 8.4)."""
-    version = base_version(db, local_date())
-    payload = version.payload if version else {}
-    return {code: row.get("title", "") for code, row in payload.get("day_code_policy", {}).items()}
-
-
-def _code_colors(db: Session) -> dict[str, str]:
-    """Цвета кодов Табеля (presentation версии справочников) — общий сервис:
-    тот же источник использует График для цветов ячеек."""
-    return day_code_colors(db)
-
-
-def tabel(db: Session, principal: Principal, year: int, month: int,
-          half: int | None = None) -> dict:
-    ensure_period(year, month)
-    granularity = _granularity(db, month_period(year, month))
-    period = _period_of(db, year, month, half)
-    st = _settings(db, period)
-    emps = period_employees(db, period.start, period.end)
-    rows = {(r.employee_id, r.date): r for r in db.scalars(select(TabelDay).where(
-        TabelDay.employee_id.in_([e.id for e in emps]), TabelDay.date >= period.start,
-        TabelDay.date <= period.end))} if emps else {}
-    days = [period.start + dt.timedelta(days=i)
-            for i in range((period.end - period.start).days + 1)]
-    titles = _code_titles(db)
-
-    code_rows = day_code_rows(db)
-    p = ports(db, principal)
-    locks = timesheet_edit.lock_states([str(e.id) for e in emps], period.start, p)
-    out = []
-    for e in emps:
-        cells, plan, missing = {}, 0, []
-        for d in days:
-            r = rows.get((e.id, d))
-            if r:
-                policy = st.day_code_policy.get(r.code)
-                value = (f"{r.code} {fmt_hours_strict(r.plan_minutes, e.id, d)}"
-                         if policy and policy.carries_hours else r.code)
-                cells[d.isoformat()] = {"code": r.code, "hours": r.plan_minutes / 60,
-                                        "source": r.source, "note": r.note, "value": value}
-                plan += r.plan_minutes
-            else:
-                missing.append(d.isoformat())
-        out.append({"employee": emp_brief(e), "cells": cells, "plan_hours": plan / 60,
-                    "missing_days": missing, "lock": locks[str(e.id)]})
-    perms = principal_permissions(db, principal)
-    return {"year": year, "month": month, "half": half, "granularity": granularity,
-            "period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
-            "days": [d.isoformat() for d in days],
-            "colors": _code_colors(db),
-            "codes": [{"code": code, "title": titles.get(code, ""),
-                       "carries_hours": p.carries_hours, "accepts_ut": p.accepts_ut,
-                       "counts_in_ut": p.counts_in_ut, "plan_equals_fact_auto": p.plan_equals_fact_auto,
-                       # шаблон заявления кода: слой 0 печатает по коду,
-                       # словарь смен в заявлениях больше не участвует
-                       "doc_type": (code_rows.get(code) or {}).get("doc_type") or ""}
-                      for code, p in st.day_code_policy.items()],
-            "values": sorted(st.windows.keys()),
-            # границы окон по значениям («Я 12» → 08:00–20:00): подсказки плашек
-            # в редакторе ячейки — редактор собирает значения только из справочников
-            "windows": {v: [hm(w.start_minute), hm(w.end_minute)]
-                        for v, w in st.windows.items()},
-            "can_edit": "tabel.edit" in perms, "rows": out}
 
 
 def ports(db: Session, principal: Principal | None):
@@ -252,9 +177,8 @@ def fill(db: Session, principal: Principal, payload: FillIn) -> dict:
 
 def _period_of(db: Session, year: int, month: int, half: int | None) -> Period:
     """Период экрана: месяц либо половина месяца (настройка period_granularity, v7.1/R36)."""
-    if _granularity(db, month_period(year, month)) == "half_month" and half:
-        return half_month_period(year, month, 2 if half == 2 else 1)
-    return month_period(year, month)
+    mode = _settings(db, month_period(year, month)).period_granularity
+    return grid_period(year, month, half, mode)
 
 
 def _uncovered(db: Session, emps: list[Employee], period: Period) -> list[dict]:

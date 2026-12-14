@@ -418,7 +418,7 @@ _STORAGE_IMPORTS = {
         ),
         "timesheet": (
             "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
-            "engine_settings fact_screen punch_plan punches schedule_edit schedule_grid shift_dictionary "
+            "engine_settings punch_plan punches schedule_edit schedule_grid shift_dictionary "
             "shiftrev tabel_fill tabel_screen"
         ),
     },
@@ -435,7 +435,7 @@ _STORAGE_IMPORTS = {
         ),
         "timesheet": (
             "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
-            "fact_screen presence_screen punch_plan punches schedule_edit schedule_grid schedule_helpers "
+            "punch_plan punches schedule_edit schedule_grid schedule_helpers "
             "shift_dictionary shiftrev tabel_fill tabel_screen"
         ),
     },
@@ -454,7 +454,7 @@ _STORAGE_IMPORTS = {
         ),
         "timesheet": (
             "absence_statement bank_entries base_schedule bulk doublepay doublepay_edit employee_card "
-            "engine_common engine_settings fact_screen mgmt_screen presence_screen punch_plan punches "
+            "engine_common engine_settings mgmt_screen punch_plan punches "
             "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev tabel_fill tabel_screen"
         ),
     },
@@ -627,3 +627,16 @@ def test_guest_reads_use_ports(scenario):
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name in {"app.core.audit.AuditLog", "app.modules.stays.application.context.load_context"}]
     assert any(name.startswith("app.modules.stays.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("screen", ["fact_screen", "presence_screen", "tabel_view"])
+def test_timesheet_read_operations_use_ports(screen):
+    """Запросы экрана не обращаются к SQL и каталогу моделей даже через соседние модули."""
+    path = _mod_root("timesheet") / "application" / f"{screen}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.permissions", "app.modules.people.application",
+                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.adapters",
+                 "app.modules.timesheet.application.engine_common")
+    assert not [name for name in imports if name.startswith(forbidden)]
+    assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
