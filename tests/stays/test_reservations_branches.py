@@ -12,6 +12,7 @@ import pytest
 
 from app.modules.stays.adapters.orm import Assignment, Reservation
 from app.modules.stays.application import reservations
+from app.modules.stays.application.context import booking_resources
 from app.modules.stays.application.reservations import ReservationInvalid
 
 from .helpers import make_category, uniq
@@ -46,61 +47,61 @@ def _res(cat, **kw) -> Reservation:
 
 def test_save_rejects_unknown_category(db, cat):
     with pytest.raises(ReservationInvalid, match="Категория не найдена"):
-        reservations.save_reservation(db, _doc(cat, category_id=BAD_ID), None, None)
+        reservations.save_reservation(booking_resources(db), _doc(cat, category_id=BAD_ID), None, None)
 
 
 def test_save_rejects_unknown_move_category(db, cat):
     doc = _doc(cat, moves=[{"move_date": dt.date(2029, 3, 3), "category_id": BAD_ID}])
     with pytest.raises(ReservationInvalid, match="Категория переезда не найдена"):
-        reservations.save_reservation(db, doc, None, None)
+        reservations.save_reservation(booking_resources(db), doc, None, None)
 
 
 def test_save_rejects_unknown_label(db, cat):
     with pytest.raises(ReservationInvalid, match="Метка не найдена"):
-        reservations.save_reservation(db, _doc(cat, label_id=BAD_ID), None, None)
+        reservations.save_reservation(booking_resources(db), _doc(cat, label_id=BAD_ID), None, None)
 
 
 def test_save_rejects_unknown_group(db, cat):
     with pytest.raises(ReservationInvalid, match="Группа совместного проживания не найдена"):
-        reservations.save_reservation(db, _doc(cat, group_id=BAD_ID), None, None)
+        reservations.save_reservation(booking_resources(db), _doc(cat, group_id=BAD_ID), None, None)
 
 
 def test_save_rejects_unknown_guest(db, cat):
     occupants = [{"guest_id": BAD_ID, "role": "main", "date_from": CI, "date_to": CO}]
     with pytest.raises(ReservationInvalid, match="Гость не найден"):
-        reservations.save_reservation(db, _doc(cat, occupants=occupants), None, None)
+        reservations.save_reservation(booking_resources(db), _doc(cat, occupants=occupants), None, None)
 
 
 def test_save_rejects_unknown_companion_kind(db, cat):
     companions = [{"kind": "security", "description": "охрана"},
                   {"kind": "wizard", "description": "волшебник"}]
     with pytest.raises(ReservationInvalid, match="Неизвестный тип сопровождающего"):
-        reservations.save_reservation(db, _doc(cat, companions=companions), None, None)
+        reservations.save_reservation(booking_resources(db), _doc(cat, companions=companions), None, None)
 
 
 def test_save_rejects_unknown_logistics_kind(db, cat):
     logistics = [{"kind": "helicopter", "date": None, "time": "", "description": ""}]
     with pytest.raises(ReservationInvalid, match="Неизвестный тип логистики"):
-        reservations.save_reservation(db, _doc(cat, logistics=logistics), None, None)
+        reservations.save_reservation(booking_resources(db), _doc(cat, logistics=logistics), None, None)
 
 
 # ── создание и адресация ─────────────────────────────────────────────────────
 
 def test_new_reservation_rejects_non_initial_status(db, cat):
     with pytest.raises(ReservationInvalid, match="предварительная или подтверждённая"):
-        reservations.save_reservation(db, _doc(cat, status="cancelled"), None, None)
+        reservations.save_reservation(booking_resources(db), _doc(cat, status="cancelled"), None, None)
 
 
 def test_save_unknown_reservation(db, cat):
     with pytest.raises(ReservationInvalid, match="Бронь не найдена"):
-        reservations.save_reservation(db, _doc(cat), BAD_ID, 0)
+        reservations.save_reservation(booking_resources(db), _doc(cat), BAD_ID, 0)
 
 
 def test_set_status_unknown_reservation(db):
     roster = SimpleNamespace(move_dates=lambda rid: [], occupants=lambda rid: {},
                              apply=lambda rid, plan: None)
     with pytest.raises(ReservationInvalid, match="Бронь не найдена"):
-        reservations.set_status(db, BAD_ID, "cancelled", 0, roster=roster)
+        reservations.set_status(booking_resources(db), BAD_ID, "cancelled", 0, roster=roster)
 
 
 # ── код главного гостя ───────────────────────────────────────────────────────
@@ -111,7 +112,7 @@ def test_set_main_code_skips_unchanged(db, cat):
     db.add(r)
     db.commit()
     try:
-        assert reservations.set_main_code(db, [r], None) == []
+        assert reservations.set_main_code(booking_resources(db), [r], None) == []
         assert r.version == 3
     finally:
         db.delete(r)
@@ -131,7 +132,7 @@ def test_apply_pins_tolerates_part_without_start_pos(db, cat):
     db.add(part)
     db.commit()
     try:
-        reservations._apply_pins(db, [r], [], {"0": None}, {r.id})
+        reservations._apply_pins(booking_resources(db), [r], [], {"0": None}, {r.id})
         db.refresh(part)
         assert part.pinned is False, "закрепление снято по плану «без объекта»"
         assert r.version == 3, "бронь в versioned — повторный бамп не нужен"
@@ -152,7 +153,7 @@ def test_set_status_late_arrival_rejects_bad_dates(db, cat):
                              apply=lambda rid, plan: None)
     try:
         with pytest.raises(ReservationInvalid, match="Выезд должен быть позже заезда"):
-            reservations.set_status(db, r.id, "confirmed", 3, dt.date(2029, 3, 6), roster=roster)
+            reservations.set_status(booking_resources(db), r.id, "confirmed", 3, dt.date(2029, 3, 6), roster=roster)
     finally:
         db.delete(r)
         db.commit()
@@ -165,7 +166,7 @@ def test_cohabit_candidates_empty(db, cat):
     db.add(r)
     db.commit()
     try:
-        assert reservations.cohabit_candidates(db, r.id) == []
+        assert reservations.cohabit_candidates(booking_resources(db), r.id) == []
     finally:
         db.delete(r)
         db.commit()

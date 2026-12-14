@@ -11,6 +11,7 @@ from app.core.auth import Principal
 from app.core.identity import User
 from app.modules.stays.adapters.orm import Reservation
 from app.modules.stays.application import reservations
+from app.modules.stays.application.context import booking_resources
 from app.modules.stays.application.reservation_edit import LeaveIn, leave_group
 
 
@@ -21,13 +22,12 @@ def test_leave_group_requires_cohabitation(db, monkeypatch):
                               category_id=1, search_text="lg1")
     db.add(reservation)
     db.flush()
-    monkeypatch.setattr("app.modules.stays.application.reservation_edit.lock_module", lambda db: None)
     monkeypatch.setattr("app.modules.stays.application.reservation_edit.edit_lease.guard", lambda *a, **k: None)
     groups = SimpleNamespace(bookings=lambda rids: {reservation.id: reservation})
     user = db.scalar(select(User).where(User.username == "admin"))
     try:
         with pytest.raises(reservations.ReservationInvalid, match="не в группе"):
-            leave_group(db, Principal(user, None), LeaveIn(reservation_id=reservation.id),
+            leave_group(booking_resources(db), Principal(user, None), LeaveIn(reservation_id=reservation.id),
                         leases=SimpleNamespace(), groups=groups, preview_only=False)
     finally:
         db.rollback()

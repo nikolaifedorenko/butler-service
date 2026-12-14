@@ -413,8 +413,7 @@ _STORAGE_IMPORTS = {
         "people": "catalog",
         "stays": (
             "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
-            "fund_reset guest_merge mine ooo ooo_edit preview "
-            "reservation_edit reservations"
+            "fund_reset guest_merge mine ooo ooo_edit"
         ),
         "timesheet": (
             "absence_statement base_schedule catalog doublepay_edit "
@@ -431,7 +430,7 @@ _STORAGE_IMPORTS = {
         "settings": "rules",
         "stays": (
             "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
-            "mine ooo preview reservations"
+            "mine ooo"
         ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card engine_settings "
@@ -449,7 +448,7 @@ _STORAGE_IMPORTS = {
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
-            "mine ooo ooo_edit preview previewed reservation_edit reservations "
+            "mine ooo ooo_edit "
             "visibility"
         ),
         "timesheet": (
@@ -703,3 +702,15 @@ def test_calculation_inputs_use_ports(scenario):
     assert not [name for name in imports if name.startswith(forbidden)]
     assert not _storage_imports(imports)
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("scenario", ["reservations", "reservation_edit", "preview", "previewed"])
+def test_reservation_operations_use_ports(scenario):
+    """Сессия, запросы, запись журнала и блокировка остаются в адаптерах."""
+    path = _mod_root("stays") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.audit", "app.modules.fund.application.locking",
+                 "app.core.external.find_external", "app.core.external.set_external")
+    assert not [i for i in imports if i.startswith(forbidden) or ".catalog." in i or ".adapters." in i]
+    assert any(i.startswith("app.modules.stays.ports.") for i in imports)

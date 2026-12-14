@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import func, select
 
+from app.modules.stays.adapters import reservations as reservation_store
 from app.modules.stays.adapters.orm import Reservation, StayGroup
-from app.modules.stays.application import reservation_edit
 
 from .helpers import API, create_res, make_category, make_guest, units_of
 
@@ -87,7 +87,7 @@ def test_join_rolls_back_new_group_and_both_bookings_when_audit_fails(
         raise RuntimeError("журнал недоступен")
 
     with monkeypatch.context() as patch:
-        patch.setattr(reservation_edit, "audit", fail_audit)
+        patch.setattr(reservation_store, "audit", fail_audit)
         with pytest.raises(RuntimeError, match="журнал недоступен"):
             manager_client.post(f"{API}/groups/join", json={"reservation_ids": ids})
     assert [_get(manager_client, rid) for rid in ids] == before

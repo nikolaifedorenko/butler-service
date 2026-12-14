@@ -57,6 +57,7 @@ def wire() -> None:
     from app.modules.employees.adapters.store import SqlEmployeeStore
     from app.modules.employees.interface.employees import set_employee_store
     from app.modules.fund.adapters.read import SqlFundReader
+    from app.modules.fund.application import fund_versions
     from app.modules.fund.application.fund_versions import set_version_reader
     from app.modules.fund.interface.fund_api import set_fund_reader
     from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
@@ -75,7 +76,16 @@ def wire() -> None:
     from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
     from app.modules.stays.adapters.guest_history import SqlGuestHistory
     from app.modules.stays.adapters.guest_profile import SqlGuestProfile, link_guests
-    from app.modules.stays.application import context, guest_edit, guest_merge, mine, reservations
+    from app.modules.stays.adapters.reservations import SqlReservationStore
+    from app.modules.stays.application import (
+        allocation,
+        context,
+        coverage,
+        guest_edit,
+        guest_merge,
+        mine,
+        reservations,
+    )
     from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
     from app.modules.stays.application.stays_directories import Directories
@@ -99,10 +109,35 @@ def wire() -> None:
 
     guests.set_guest_dictionaries(SqlGuestDictionaries)
     context.set_catalog_store(SqlStayCatalog)
+
+    def booking_resources(db: Session) -> reservations.Resources:
+        return reservations.Resources(
+            store=SqlReservationStore(db, allocation.CACHE_KEY),
+            state=lambda: allocation.current_state(db),
+            context=lambda first, last, duty: context.load_context(db, first, last, duty),
+            fund=lambda first, last: fund_versions.fund_for(db, first, last),
+            dictionaries=SqlGuestDictionaries(db),
+            fund_on=lambda day: fund_versions.fund_on(db, day),
+            fund_for_stays=lambda first, last: fund_versions.fund_for_stays(db, first, last),
+            category_exists=lambda cid: fund_versions.category_exists(db, cid),
+            unit_exists=lambda uid: fund_versions.unit_exists(db, uid),
+            version_cuts=lambda: fund_versions.version_cuts(db),
+            validate_fields=lambda fields: guests.validate_fields(db, "reservation", fields),
+            searchable_codes=lambda: guests.searchable_codes(db, "reservation"),
+            allocate=lambda: allocation.run_allocation(db),
+            escort=lambda row: context.reservation_escort(db, row),
+            cleanup=lambda rid, group: coverage.cleanup_lines(db, rid, group),
+            owns_reservation=lambda eid, rid: mine.owns_reservation(db, eid, rid),
+            check_change=lambda current, doc: mine.check_reservation_change(db, current, doc),
+            owned_among=lambda eid, ids: mine.owned_among(db, eid, ids),
+            check_no_gained=lambda eid, had, owned: mine.check_no_gained_guests(db, eid, had, owned),
+        )
+
+    context.set_booking_resources(booking_resources)
     directories_api.set_resources(lambda db: Directories(
         SqlStayCatalog(db), SqlGuestDictionaries(db),
-        lambda: guests.reindex_search(db), lambda: reservations.reindex_search(db),
-        lambda code_id: reservations.vip_code_in_use(db, code_id),
+        lambda: guests.reindex_search(db), lambda: reservations.reindex_search(booking_resources(db)),
+        booking_resources(db).store.vip_code_in_use,
     ))
 
     def guest_readers(db: Session) -> GuestReaders[Guest]:
@@ -113,7 +148,9 @@ def wire() -> None:
         )
         return GuestReaders(
             SqlGuestDirectory(db), SqlGuestHistory(db), access,
-            lambda g: SqlGuestProfile(db, g, reservations.guest_profile_extra),
+            lambda g: SqlGuestProfile(db, g, lambda session, guest: reservations.guest_profile_extra(
+                booking_resources(session), guest.id, guest.vip_code_id,
+            )),
         )
 
     def view_reader(db: Session) -> SqlViewReader:

@@ -12,6 +12,7 @@ from app.modules.fund.application.catalog import FundVersion, UnitFlag
 from app.modules.fund.application.fund import FundConflict, FundError
 from app.modules.fund.application.fund_xlsx import FileError
 from app.modules.stays.application.blocks import BlockNotFound
+from app.modules.stays.application.context import booking_resources
 from app.modules.stays.application.coverage import CoverageForbidden
 from app.modules.stays.application.mine import MineForbidden
 from app.modules.stays.application.ooo import OooConflict, OooNotFound
@@ -59,7 +60,7 @@ def test_file_error_body_is_list_of_errors():
 
 def test_discarded_rolls_back_everything_it_wrote(db):
     title = "апи-флаг-" + uniq()
-    result = discarded(db, lambda: {"id": fd.save_flag(db, {"title": title, "color": "#112233",
+    result = discarded(booking_resources(db), lambda: {"id": fd.save_flag(db, {"title": title, "color": "#112233",
                                                             "sort_order": 1}, None)})
     assert result["id"]
     assert db.scalar(select(UnitFlag).where(UnitFlag.title == title)) is None

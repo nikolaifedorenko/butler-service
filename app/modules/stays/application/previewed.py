@@ -10,12 +10,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy.orm import Session
-
-from app.core.db import transaction
 from app.core.errors import Conflict
 
 from ..ports.duty import DutyPort
+from ..ports.reservations import PreviewStore
 from . import preview
 
 
@@ -35,12 +33,12 @@ class _Discard(Exception):
     """Служебный выход из транзакции: откатить всё, что записано внутри."""
 
 
-def discarded[T](db: Session, action: Callable[[], T]) -> T:
+def discarded[T](resources: preview.Preview[PreviewStore], action: Callable[[], T]) -> T:
     """Выполнить ``action`` и отменить все её записи. Результат ``action`` должен быть уже
     готовым словарём: после отката ORM-объекты просрочены."""
     box: list[T] = []
     try:
-        with transaction(db):
+        with resources.store.transaction():
             box.append(action())
             raise _Discard
     except _Discard:
@@ -48,8 +46,9 @@ def discarded[T](db: Session, action: Callable[[], T]) -> T:
     return box[0]
 
 
-def run_previewed(db: Session, operation: Callable[[], Any], *, preview_only: bool, may_overbook: bool,
-                  window: preview.WindowInput | None = None, duty: DutyPort | None = None) -> dict:
+def run_previewed(resources: preview.Preview[PreviewStore], operation: Callable[[], Any], *,
+                  preview_only: bool, may_overbook: bool, window: preview.WindowInput | None = None,
+                  duty: DutyPort | None = None) -> dict:
     """``{"preview", "result", "diff", "overbook_refused"}`` (последнее — ``None``, если отказа нет). ``operation`` пишет и журнал
     аудита и возвращает сериализованный результат."""
     refused: str | None = None
@@ -57,7 +56,7 @@ def run_previewed(db: Session, operation: Callable[[], Any], *, preview_only: bo
     def attempt() -> tuple[Any, dict]:
         nonlocal refused
         try:
-            result, diff = preview.run_operation(db, operation, window, duty if window else None,
+            result, diff = preview.run_operation(resources, operation, window, duty if window else None,
                                                  may_overbook=may_overbook)
         except preview.OverbookRefused as e:
             if not preview_only:
@@ -67,8 +66,8 @@ def run_previewed(db: Session, operation: Callable[[], Any], *, preview_only: bo
         return result, diff
 
     if preview_only:
-        result, diff = discarded(db, attempt)
+        result, diff = discarded(resources, attempt)
     else:
-        with transaction(db):
+        with resources.store.transaction():
             result, diff = attempt()
     return {"preview": preview_only, "result": result, "diff": diff, "overbook_refused": refused}
