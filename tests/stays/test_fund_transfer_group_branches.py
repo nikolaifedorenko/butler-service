@@ -11,6 +11,7 @@ from app.core.auth import Principal
 from app.core.identity import User
 from app.modules.stays.adapters.orm import Reservation, StayGroup
 from app.modules.stays.application import allocation, fund_publish
+from app.modules.stays.application.context import allocation_store
 
 
 def test_transfer_covers_group_members(db):
@@ -29,7 +30,7 @@ def test_transfer_covers_group_members(db):
     db.flush()
     # Стабилизируем юниты по всему окну, чтобы снимки членов группы совпадали
     # и ложная ветка срабатывала не на последней итерации.
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     user = db.scalar(select(User).where(User.username == "admin"))
     version = SimpleNamespace(valid_from=day, id=1)
     try:

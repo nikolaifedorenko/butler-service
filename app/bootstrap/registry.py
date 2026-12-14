@@ -75,6 +75,7 @@ def wire() -> None:
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
+    from app.modules.stays.adapters.allocation import SqlAllocationStore
     from app.modules.stays.adapters.dictionaries import SqlStayCatalog
     from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
     from app.modules.stays.adapters.guest_history import SqlGuestHistory
@@ -118,11 +119,13 @@ def wire() -> None:
 
     guests.set_guest_dictionaries(SqlGuestDictionaries)
     context.set_catalog_store(SqlStayCatalog)
+    context.set_allocation_store(SqlAllocationStore[allocation.AllocationState])
 
     def booking_resources(db: Session) -> reservations.Resources:
+        store = context.allocation_store(db)
         return reservations.Resources(
-            store=SqlReservationStore(db, allocation.CACHE_KEY),
-            state=lambda: allocation.current_state(db),
+            store=SqlReservationStore(db, store.invalidate),
+            state=lambda: allocation.current_state(store),
             context=lambda first, last, duty: context.load_context(db, first, last, duty),
             fund=lambda first, last: fund_versions.fund_for(db, first, last),
             dictionaries=SqlGuestDictionaries(db),
@@ -133,7 +136,7 @@ def wire() -> None:
             version_cuts=lambda: fund_versions.version_cuts(db),
             validate_fields=lambda fields: guests.validate_fields(db, "reservation", fields),
             searchable_codes=lambda: guests.searchable_codes(db, "reservation"),
-            allocate=lambda: allocation.run_allocation(db),
+            allocate=lambda: allocation.run_allocation(store),
             escort=lambda row: context.reservation_escort(db, row),
             cleanup=lambda rid, group: coverage.cleanup_lines(db, rid, group),
             owns_reservation=lambda eid, rid: mine.owns_reservation(db, eid, rid),

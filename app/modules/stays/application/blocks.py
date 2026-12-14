@@ -16,6 +16,7 @@ from app.modules.fund.application.fund_versions import fund_for
 
 from ..adapters.orm import Block, BlockNight
 from . import allocation
+from .context import allocation_store
 from .view_filters import ViewError
 
 SORTS = ("title", "start", "end", "nights", "placed", "short", "created_at")
@@ -140,7 +141,7 @@ def save_block(db: Session, data: dict, bid: int | None, author_id: int | None =
     _check_grid(db, start, end, grid)
     b.title, b.start, b.end = data["title"], start, end
     _write(db, b, grid)
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     return b, before, dropped
 
 
@@ -168,7 +169,7 @@ def set_nights(db: Session, bid: int, version: int, category_id: int, first: dt.
             by.pop(n, None)
     b.version += 1
     _write(db, b, grid)
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     return b, before
 
 
@@ -178,7 +179,7 @@ def delete_block(db: Session, bid: int, version: int) -> dict:
     db.execute(delete(BlockNight).where(BlockNight.block_id == bid))
     db.delete(b)
     db.flush()
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     return before
 
 
@@ -195,7 +196,7 @@ def block_card(db: Session, bid: int) -> dict:
     if b is None:
         raise LookupError("Блок не найден")
     grid = grid_of(db, bid)
-    short = shortage(allocation.current_state(db), bid)
+    short = shortage(allocation.current_state(allocation_store(db)), bid)
     return {**_row(b, grid, short, _codes(db, {b.id: grid}, [b])), **block_dict(db, b, grid), "short": short}
 
 
@@ -259,7 +260,7 @@ def list_blocks(db: Session, q: BlockQuery) -> dict:
     grids: dict[int, Grid] = {b.id: {} for b in blocks}
     for n in db.scalars(select(BlockNight).where(BlockNight.block_id.in_([b.id for b in blocks]))):
         grids[n.block_id].setdefault(n.category_id, {})[n.night] = n.quantity
-    state = allocation.current_state(db)
+    state = allocation.current_state(allocation_store(db))
     codes = _codes(db, grids, blocks)
     rows = []
     for b in blocks:

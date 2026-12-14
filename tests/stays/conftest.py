@@ -4,6 +4,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import func, select
 
+from app.modules.stays.application.context import allocation_store
+
 
 def _role_user(app_stack, username: str, role: str, *, employee_id: int | None = None):
     from app.core.db import SessionLocal
@@ -155,7 +157,7 @@ def big_fund(app_stack):
                 s.flush()
                 s.add(Occupant(reservation_id=r.id, guest_id=g.id, date_from=r.check_in,
                                date_to=r.check_out, role="main"))
-            run_allocation(s)
+            run_allocation(allocation_store(s))
             s.commit()
     return {"first": "2029-06-01", "last": "2029-06-30"}
 

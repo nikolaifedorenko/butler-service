@@ -24,6 +24,7 @@ from app.modules.guests.application.catalog import Guest
 
 from ..adapters.orm import CoverageGuest, Occupant, Reservation
 from . import allocation
+from .context import allocation_store
 
 # Перенос источников задач дубля оставляемому; подключает bootstrap (модуль задач — слоем выше).
 _task_guest_repoint: Callable[[Session, int, int], int] | None = None
@@ -129,7 +130,7 @@ def merge_guests(db: Session, keep_id: int, drop_id: int) -> dict:
     db.flush()
     keep.search_text = guests.guest_search_text(keep, guests.searchable_codes(db, "guest"))
     db.flush()
-    allocation.run_allocation(db)               # пожелания keep теперь действуют на перенесённые брони
+    allocation.run_allocation(allocation_store(db))               # пожелания keep теперь действуют на перенесённые брони
     return {"keep_id": keep_id, "drop_id": drop_id, "not_carried": guests.not_carried(dropped, guests.guest_dict(keep)),
             "moves": {"reservations": moved, "links": links, "coverage": covered, "prefs": prefs,
                       "tasks": tasks, **merged}}

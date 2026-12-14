@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import cast
 
@@ -26,9 +26,9 @@ from .reservation_placement import apply_pin_changes, load_pin_rows, other_group
 
 
 class SqlReservationStore:
-    def __init__(self, db: Session, allocation_key: str) -> None:
+    def __init__(self, db: Session, invalidate: Callable[[], None]) -> None:
         self.db = db
-        self.allocation_key = allocation_key
+        self._invalidate = invalidate
 
     def transaction(self) -> AbstractContextManager[None]:
         return transaction(self.db)
@@ -37,7 +37,7 @@ class SqlReservationStore:
         lock_module(self.db)
 
     def invalidate_allocation(self) -> None:
-        self.db.info.pop(self.allocation_key, None)
+        self._invalidate()
 
     def flush(self) -> None:
         self.db.flush()
