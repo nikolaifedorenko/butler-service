@@ -49,7 +49,8 @@ class SqlBankEntries:
         return row
 
     def find(self, adjustment_id: int) -> BankAdjustment | None:
-        return self.db.get(BankAdjustment, adjustment_id)
+        # Другая транзакция могла отменить уже прочитанную корректировку, пока ждали сотрудника.
+        return self.db.get(BankAdjustment, adjustment_id, populate_existing=True)
 
     def delete(self, row: BankAdjustment) -> None:
         self.db.delete(row)
