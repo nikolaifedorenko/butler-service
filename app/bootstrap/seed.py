@@ -379,14 +379,15 @@ def _fill_empty(db: Session) -> None:
 
     # ───────────────────── Табель из циклов + График из Табеля (движок v7.1) ─────────────────────
     from ..modules.timesheet.adapters.factory import build_ports
+    from ..modules.timesheet.adapters.sql_tabel import worker
     from ..modules.timesheet.application.engine_common import now_utc
     from ..modules.timesheet.application.schedule_view import rebuild_generated_schedule
     from ..modules.timesheet.application.tabel_fill import fill_timesheet_from_cycles
-    from ..modules.timesheet.bootstrap import bootstrap_engine
+    from ..modules.timesheet.bootstrap import bootstrap_engine, tabel_store
     from ..modules.timesheet.domain.types.entities import Period
     bootstrap_engine(db)                                  # версия справочников v7.1
     fill_result = fill_timesheet_from_cycles(
-        db, [e for e, _, _ in employees], acc_start, today + dt.timedelta(days=40))
+        tabel_store(db), [worker(e) for e, _, _ in employees], acc_start, today + dt.timedelta(days=40))
     assert not fill_result["warnings"], fill_result["warnings"][:3]
 
     # «отпросился» — согласованное отсутствие (логический разрез Графика, v7/R17):

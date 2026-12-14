@@ -38,7 +38,16 @@ from app.modules.people.application import Employee
 
 from .adapters.orm import EngineSettingsVersion, TabelDay
 from .adapters.settings_codec import to_payload
+from .adapters.sql_tabel import SqlTabelStore
+from .application.schedule_helpers import employment_store
 from .domain.settings.defaults import default_settings
+from .ports.tabel import TabelStore
+
+
+def tabel_store(db: Session) -> TabelStore:
+    """Команды и заполнение при первом запуске используют кадровый порт общей сессии."""
+    return SqlTabelStore(db, employment_store(db))
+
 
 # правила старого движка, которых в v7.1 нет (округление длительностей, ворота, автозакрытие …)
 OBSOLETE_RULES = ("round_mode", "count_early_arrival", "count_late_departure", "min_session_min",
@@ -207,10 +216,11 @@ def bootstrap_engine(db: Session, first: dt.date | None = None, last: dt.date | 
     from sqlalchemy import delete
     db.execute(delete(Setting).where(Setting.key.in_(OBSOLETE_RULES)))
     if not db.scalar(select(TabelDay.id)):
+        from .adapters.sql_tabel import worker
         from .application.tabel_fill import fill_timesheet_from_cycles
         today = local_date()
-        fill_timesheet_from_cycles(db, list(db.scalars(select(Employee).where(
-            Employee.deleted_at.is_(None)))),
+        employees = db.scalars(select(Employee).where(Employee.deleted_at.is_(None)))
+        fill_timesheet_from_cycles(tabel_store(db), [worker(e) for e in employees],
             first or (today.replace(day=1) - dt.timedelta(days=62)).replace(day=1),
             last or (today.replace(day=28) + dt.timedelta(days=40)))
     db.flush()
