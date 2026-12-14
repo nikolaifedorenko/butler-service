@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.cars.adapters.orm import Car, CarNightCheck
 from app.modules.night.application import night
-from app.modules.night.application.catalog import NightAreaSection
+from app.modules.night.application.catalog import NightAreaSection, NightReport
 
 
 def test_ensure_report_skips_future_shift_before_start(db, freeze):
@@ -33,8 +33,8 @@ def test_sync_reports_before_start_skips_todays_shift(db, freeze, monkeypatch):
     ):
         result = night.sync_reports(session, force=True)
         assert result["created"] == ["2093-04-05"]
-        assert session.scalar(select(night.NightReport.id).where(
-            night.NightReport.date == dt.date(2093, 4, 6))) is None
+        assert session.scalar(select(NightReport.id).where(
+            NightReport.date == dt.date(2093, 4, 6))) is None
 
 
 def test_sync_reports_throttled_within_interval(db):
