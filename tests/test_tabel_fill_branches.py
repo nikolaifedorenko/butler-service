@@ -7,13 +7,14 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from types import SimpleNamespace
 
 from sqlalchemy import delete, select
 
 from app.core.identity import User
 from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
+from app.modules.timesheet import bootstrap as time_bootstrap
+from app.modules.timesheet.adapters.sql_tabel import worker
 from app.modules.timesheet.application import tabel_fill as tf
 from app.modules.timesheet.application.catalog import BlockAssignment, TabelDay
 from app.modules.timesheet.domain.settings.defaults import default_settings
@@ -27,37 +28,31 @@ def _admin(db):
     return user.id
 
 
-def test_value_for_day_manual_pattern(db, monkeypatch):
-    monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "manual"})
-    assert tf._value_for_day(db, SimpleNamespace(id=1), DAY, default_settings(), {}, None) == (None, 0, "")
+def test_value_for_day_manual_pattern():
+    assert tf._value_for_day({"kind": "manual"}, DAY, default_settings(), {}) == (None, 0, "")
 
 
-def test_value_for_day_broken_cycle(db, monkeypatch):
-    monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "cycle", "value": "Я 12"})
-    monkeypatch.setattr(tf, "working_flag", lambda *a, **k: (_ for _ in ()).throw(ValueError("битый цикл")))
-    code, minutes, warn = tf._value_for_day(db, SimpleNamespace(id=1), DAY, default_settings(), {}, None)
-    assert code is None and "некорректный цикл" in warn
+def test_value_for_day_broken_cycle():
+    pattern = {"kind": "cycle", "cycle": "0/2", "value": "Я 12"}
+    code, minutes, warn = tf._value_for_day(pattern, DAY, default_settings(), {})
+    assert code is None and minutes == 0 and "некорректный цикл" in warn
 
 
-def test_value_for_day_off_and_empty_value(db, monkeypatch):
-    monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "cycle", "value": "Я 12"})
-    monkeypatch.setattr(tf, "working_flag", lambda *a, **k: False)
-    assert tf._value_for_day(db, SimpleNamespace(id=1), DAY, default_settings(), {}, None) == ("В", 0, "")
-    monkeypatch.setattr(tf, "working_flag", lambda *a, **k: True)
-    monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "cycle", "value": "  "})
-    _, _, warn = tf._value_for_day(db, SimpleNamespace(id=1), DAY, default_settings(), {}, None)
+def test_value_for_day_off_and_empty_value():
+    st = default_settings()
+    pattern = {"kind": "week5", "off_weekdays": [DAY.weekday()]}
+    assert tf._value_for_day(pattern, DAY, st, {}) == ("В", 0, "")
+    _, _, warn = tf._value_for_day({"kind": "cycle", "value": "  "}, DAY, st, {"anchor": DAY.isoformat()})
     assert "не задано значение" in warn
 
 
-def test_value_for_day_window_and_hours_policy(db, monkeypatch):
+def test_value_for_day_window_and_hours_policy():
     st = default_settings()
-    monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "cycle", "value": "ZZZ 8"})
-    monkeypatch.setattr(tf, "working_flag", lambda *a, **k: True)
-    _, _, warn = tf._value_for_day(db, SimpleNamespace(id=1), DAY, st, {}, None)
+    cfg = {"anchor": DAY.isoformat()}
+    _, _, warn = tf._value_for_day({"kind": "cycle", "value": "ZZZ 8"}, DAY, st, cfg)
     assert "нет в справочнике рабочих окон" in warn
     st2 = dataclasses.replace(st, windows={"X 8": Window(8 * 60, 16 * 60)})
-    monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "cycle", "value": "X 8"})
-    _, _, warn = tf._value_for_day(db, SimpleNamespace(id=1), DAY, st2, {}, None)
+    _, _, warn = tf._value_for_day({"kind": "cycle", "value": "X 8"}, DAY, st2, cfg)
     assert "не несёт часов" in warn
 
 
@@ -91,11 +86,11 @@ def test_fill_keeps_manual_row_unless_overwrite(db):
                         source="manual", note="ручная строка"))
         db.commit()
         st = default_settings()
-        out = tf.fill_timesheet_from_cycles(db, [emp], first, first + dt.timedelta(days=2),
+        out = tf.fill_timesheet_from_cycles(time_bootstrap.tabel_store(db), [worker(emp)], first, first + dt.timedelta(days=2),
                                             st=st, overwrite=False, actor_id=_admin(db))
         row = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp.id, TabelDay.date == first))
         assert out["skipped"] >= 1 and row.code == "ОТ" and row.source == "manual"
-        out = tf.fill_timesheet_from_cycles(db, [emp], first, first + dt.timedelta(days=2),
+        out = tf.fill_timesheet_from_cycles(time_bootstrap.tabel_store(db), [worker(emp)], first, first + dt.timedelta(days=2),
                                             st=st, overwrite=True, actor_id=_admin(db))
         row = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp.id, TabelDay.date == first))
         assert out["written"] >= 1 and row.source == "cycle"
@@ -108,9 +103,9 @@ def test_fill_collects_day_warnings(db, monkeypatch):
     emp = _emp_with_demo_cycle(db)
     try:
         day = DAY - dt.timedelta(days=20)
-        monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "cycle", "value": "ZZZ 8"})
+        monkeypatch.setattr(tf, "effective_pattern", lambda *a, **k: {"kind": "cycle", "value": "ZZZ 8"})
         monkeypatch.setattr(tf, "working_flag", lambda *a, **k: True)
-        out = tf.fill_timesheet_from_cycles(db, [emp], day, day, st=default_settings(),
+        out = tf.fill_timesheet_from_cycles(time_bootstrap.tabel_store(db), [worker(emp)], day, day, st=default_settings(),
                                             overwrite=False, actor_id=_admin(db))
         assert out["warnings"] and emp.display_name in out["warnings"][0]
     finally:
@@ -124,8 +119,8 @@ def test_fill_none_code_keeps_existing_row(db, monkeypatch):
         day = DAY - dt.timedelta(days=20)
         db.add(TabelDay(employee_id=emp.id, date=day, code="ОТ", plan_minutes=0, source="manual"))
         db.commit()
-        monkeypatch.setattr(tf, "pattern_for_date", lambda *a, **k: {"kind": "manual"})
-        out = tf.fill_timesheet_from_cycles(db, [emp], day, day, st=default_settings(),
+        monkeypatch.setattr(tf, "effective_pattern", lambda *a, **k: {"kind": "manual"})
+        out = tf.fill_timesheet_from_cycles(time_bootstrap.tabel_store(db), [worker(emp)], day, day, st=default_settings(),
                                             overwrite=False, actor_id=_admin(db))
         row = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp.id, TabelDay.date == day))
         assert out["written"] == 0 and out["skipped"] == 0 and row.source == "manual"

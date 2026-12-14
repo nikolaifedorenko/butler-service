@@ -14,7 +14,6 @@
 """
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import re
 
@@ -24,37 +23,12 @@ from app.modules.people.application import GROUP_META, Employee, normalize_group
 
 from ..adapters.block_assignments import BlockIndex, assignment_for_date
 from ..adapters.orm import BaseScheduleConfig
-from .schedule_patterns import parse_custom_cycle
+from ..adapters.sql_cycles import DEFAULT_BASE, load_base_config
+from ..ports.tabel import Assignment
+from .schedule_patterns import PATTERN_KINDS, effective_pattern, parse_custom_cycle, parse_pattern, working_flag
 
-DEFAULT_BASE = {
-    "cycle": "2/2",
-    "anchor": "2024-01-01",          # любой день в прошлом, когда Смена 1 была РАБОЧЕЙ
-    # Смена 2 работает в противофазе со Сменой 1 — системное правило,
-    # не настройка. Значение рабочего дня («Я 10,75»…) живёт в шаблоне сотрудника.
-    "groups": {
-        "Смена 1": {},
-        "Смена 2": {},
-        "Пятидневка": {"off_weekdays": [5, 6]},
-    },
-}
-
-PATTERN_KINDS = ("base", "week5", "cycle", "manual")
-
-
-def load_base_config(db: Session) -> dict:
-    """Базовый цикл объекта; пока он не сохранён, действуют значения по умолчанию."""
-    cfg = copy.deepcopy(DEFAULT_BASE)
-    row = db.get(BaseScheduleConfig, 1)
-    if row is None:
-        return cfg
-    if row.cycle:
-        cfg["cycle"] = row.cycle
-    if row.anchor:
-        cfg["anchor"] = row.anchor
-    # старые названия блоков («Администрация») приводим к текущим
-    cfg["groups"] = {normalize_group(k): v for k, v in (row.groups or {}).items()}
-    return cfg
-
+__all__ = ["DEFAULT_BASE", "PATTERN_KINDS", "clean_pattern", "load_base_config", "parse_pattern",
+           "pattern_for_date", "save_base_config", "validate_pattern_label", "working_flag"]
 
 def save_base_config(db: Session, cfg: dict) -> None:
     row = db.get(BaseScheduleConfig, 1)
@@ -64,13 +38,6 @@ def save_base_config(db: Session, cfg: dict) -> None:
     row.cycle = cfg.get("cycle", "2/2")
     row.anchor = cfg.get("anchor", "2024-01-01")
     row.groups = {normalize_group(k): v for k, v in (cfg.get("groups") or {}).items()}
-
-
-def parse_pattern(pattern: dict | None) -> dict:
-    """Индивидуальный шаблон из BlockAssignment.pattern — копия; пусто или неизвестный вид — нет шаблона."""
-    if not pattern or (pattern.get("kind") or "") not in PATTERN_KINDS:
-        return {}
-    return dict(pattern)
 
 
 def clean_pattern(pattern: dict | None) -> dict:
@@ -115,56 +82,5 @@ def pattern_for_date(db: Session, emp: Employee, date: dt.date,
     cfg = cfg or load_base_config(db)
     a = assignment_for_date(db, emp, date, index=index)
     group = normalize_group(a.group) if a else normalize_group(emp.schedule_group or "")
-    own = parse_pattern(a.pattern) if a is not None else {}
-    gcfg = (cfg.get("groups") or {}).get(group) or {}
-    kind = own.get("kind") or GROUP_META.get(group, {}).get("kind") or "base"
-
-    pat = {
-        "kind": kind,
-        "group": group,
-        # значение рабочего дня (ключ CFG-WINDOWS, «Я 10,75»): своё из истории
-        # переводов, иначе значение блока из общих настроек
-        "value": own.get("value") or gcfg.get("value") or "",
-        "shift_code": own.get("shift_code") or gcfg.get("shift_code") or "",
-        # Смена 2 — всегда противофаза: системное правило, не настройка
-        "invert": bool(own.get("invert", gcfg.get("invert", False)))
-        or group == "Смена 2",
-        "cycle": own.get("cycle") or "",
-        "anchor": own.get("anchor") or "",
-        "off_weekdays": list(own.get("off_weekdays") or gcfg.get("off_weekdays") or []),
-        "label": own.get("label") or "",
-    }
-    if kind == "week5" and not pat["off_weekdays"]:
-        pat["off_weekdays"] = [5, 6]
-    return pat
-
-
-def working_flag(cfg: dict, pat: dict, date: dt.date) -> bool:
-    """Рабочий ли день по шаблону. Устойчиво к любой опорной дате (прошлой и будущей):
-    фаза считается через математический остаток, отрицательные индексы корректны."""
-    kind = pat.get("kind") or "base"
-
-    if kind == "week5":
-        off_weekdays = set(pat.get("off_weekdays") or [5, 6])
-        return date.weekday() not in off_weekdays
-
-    cycle = (pat.get("cycle") or "").strip() or (cfg.get("cycle") or "2/2")
-    anchor_raw = pat.get("anchor") or cfg.get("anchor") or "2024-01-01"
-    try:
-        anchor = dt.date.fromisoformat(str(anchor_raw))
-    except ValueError:
-        anchor = dt.date(2024, 1, 1)
-    idx = (date - anchor).days
-
-    if cycle.startswith("custom:"):
-        seq = parse_custom_cycle(cycle[7:])
-        return seq[idx % len(seq)]
-    m = re.fullmatch(r"(\d+)\s*/\s*(\d+)", cycle)
-    if not m:
-        raise ValueError(f"Некорректный цикл: {cycle}")
-    work_n, off_n = int(m.group(1)), int(m.group(2))
-    if work_n <= 0 or work_n + off_n <= 0:
-        raise ValueError(f"Некорректный цикл: {cycle}")
-    flag = (idx % (work_n + off_n)) < work_n
-    return (not flag) if pat.get("invert") else flag
-
+    return effective_pattern(cfg, Assignment(group, GROUP_META.get(group, {}).get("kind") or "base",
+                                             a.pattern if a is not None else None))

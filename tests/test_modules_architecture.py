@@ -419,7 +419,7 @@ _STORAGE_IMPORTS = {
         "timesheet": (
             "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
             "engine_settings punch_plan punches schedule_edit schedule_grid shift_dictionary "
-            "shiftrev tabel_fill tabel_screen"
+            "shiftrev"
         ),
     },
     "SQLAlchemy": {
@@ -436,7 +436,7 @@ _STORAGE_IMPORTS = {
         "timesheet": (
             "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
             "punch_plan punches schedule_edit schedule_grid schedule_helpers "
-            "shift_dictionary shiftrev tabel_fill tabel_screen"
+            "shift_dictionary shiftrev"
         ),
     },
     "Session": {
@@ -453,9 +453,9 @@ _STORAGE_IMPORTS = {
             "visibility"
         ),
         "timesheet": (
-            "absence_statement bank_entries base_schedule bulk doublepay doublepay_edit employee_card "
+            "absence_statement bank_entries base_schedule doublepay doublepay_edit employee_card "
             "engine_common engine_settings mgmt_screen punch_plan punches "
-            "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev tabel_fill tabel_screen"
+            "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev"
         ),
     },
 }
@@ -669,3 +669,14 @@ def test_guest_and_stay_dictionaries_use_ports(module, scenario):
                 or name.startswith(("app.core.db", "app.core.audit", "app.modules.fund.application.locking"))
                 or name == "app.modules.fund.application.fund.upsert_row"]
     assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("scenario", ["tabel_screen", "tabel_fill", "bulk"])
+def test_tabel_writes_own_transaction_without_sql(scenario):
+    path = _mod_root("timesheet") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.audit", "app.modules.people.application",
+                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.application.engine_common",
+                 "app.modules.timesheet.adapters")
+    assert not [name for name in imports if name.startswith(forbidden)]

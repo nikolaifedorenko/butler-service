@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import lock_employee, transactional
+from app.core.db import lock_employee, transaction, transactional
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.time import TZ
 from app.modules.people.application import Employee, employed_on, periods_of
@@ -309,7 +309,7 @@ def range_absence(db: Session, principal: Principal, payload: RangeAbsenceIn) ->
     if not code and kind is not None:
         # вид без кода Табеля — «отпросился (выходной за часы)»: согласованное
         # отсутствие в График, Табель не трогается
-        return all_or_nothing(db, lambda: _range_absence_as_schedule(db, principal, payload, kind))
+        return all_or_nothing(transaction(db), lambda: _range_absence_as_schedule(db, principal, payload, kind))
     st = period_settings(db, month_period(payload.first.year, payload.first.month))
     policy = st.day_code_policy.get(code)
     if policy is None:
@@ -317,7 +317,7 @@ def range_absence(db: Session, principal: Principal, payload: RangeAbsenceIn) ->
                          "Выберите другой код или проверьте настройки вида отсутствия.")
     if policy.carries_hours:
         raise Validation("Код несёт плановые часы — это не отсутствие")
-    return all_or_nothing(db, lambda: _range_absence_as_code(db, principal, payload, code, st))
+    return all_or_nothing(transaction(db), lambda: _range_absence_as_code(db, principal, payload, code, st))
 
 
 def _range_absence_as_code(db: Session, principal: Principal, payload: RangeAbsenceIn, code: str,
