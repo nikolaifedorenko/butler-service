@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.time import local_date
 
-from ..composition import SqlBankEntries
+from ..ports.calculations import ClosingReader
 from .bank_entries import adjustment_dict, bank_as_of
 from .base_schedule import load_base_config, parse_pattern, pattern_for_date, validate_pattern_label
 from .catalog import BankAdjustment, BlockAssignment
@@ -35,7 +35,7 @@ def current_value(db: Session, emp) -> str:
         return ""
 
 
-def history(db: Session, emp) -> dict:
+def history(db: Session, emp, closing: ClosingReader) -> dict:
     """Блоки графика с датами, значение рабочего дня, корректировки банка и банк на сегодня."""
     blocks = db.scalars(select(BlockAssignment).where(BlockAssignment.employee_id == emp.id)
                         .order_by(BlockAssignment.start_date)).all()
@@ -48,5 +48,5 @@ def history(db: Session, emp) -> dict:
                     "pattern_label": _block_label(b)} for b in blocks],
         "current_value": current_value(db, emp),
         "bank_adjustments": [adjustment_dict(a) for a in adjustments],
-        "bank_now": bank_as_of(SqlBankEntries(db), emp.id),
+        "bank_now": bank_as_of(closing, emp.id),
     }
