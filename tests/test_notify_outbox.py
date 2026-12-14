@@ -331,3 +331,45 @@ def test_telegram_unknown_part_has_priority_over_receipts(db, rows, admin_client
     assert dispatch["status"] == "sent" and dispatch["external_id"] == "301"
     assert calls == [first, tail, tail]
     assert _row(db, rid).telegram_progress["receipts"] == {"text:0": 301, "text:1": 303}
+
+
+def test_failed_retry_hook_rolls_back_claim(db, rows, monkeypatch):
+    from app.core.db import SessionLocal
+    from app.modules.notify.application import dispatch
+
+    rid = rows("failed", attempts=1, items=[{"id": 47}])
+    _row(db, rid).group_id = rid
+    db.commit()
+
+    def refuse(session, group_id, item_ids):
+        assert session is db and group_id == rid and item_ids == [47]
+        assert _row(session, rid).status == "sending"
+        raise RuntimeError("пункты уже заняты")
+
+    monkeypatch.setitem(dispatch._group_hooks, DOMAIN, dispatch.GroupHooks(lambda *_: None, refuse))
+    with pytest.raises(RuntimeError, match="пункты уже заняты"):
+        dispatch.claim(db, rid, "failed")
+    with SessionLocal() as observer:
+        saved = _row(observer, rid)
+        assert saved.status == "failed" and saved.attempts == 1 and saved.sending_at is None
+
+
+def test_each_claim_and_result_are_visible_before_next_delivery(db, rows, monkeypatch):
+    from app.core.db import SessionLocal
+    from app.modules.notify.application import dispatch
+
+    first = rows("queued", target="-101")
+    second = rows("queued", target="-102")
+    observed = []
+
+    def inspect(**kwargs):
+        with SessionLocal() as observer:
+            observed.append((kwargs["target"], _row(observer, first).status, _row(observer, second).status))
+        return "42"
+
+    monkeypatch.setattr(dispatch, "deliver", inspect)
+    assert dispatch.run_outbox(db, ids=[], cfg=object()) == []
+    dispatch.run_outbox(db, ids=[second, first], cfg=object())
+    assert observed == [("-101", "sending", "queued"), ("-102", "sent", "sending")]
+    with SessionLocal() as observer:
+        assert _row(observer, second).status == "sent"
