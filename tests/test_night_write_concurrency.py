@@ -10,7 +10,7 @@ from sqlalchemy import delete, select, text
 
 from app.core import errors, media
 from app.core.db import transaction
-from app.modules.cars.application.catalog import Car, CarHistory, CarNightCheck
+from app.modules.cars.adapters.orm import Car, CarHistory, CarNightCheck
 from app.modules.night.application import night, shift
 from app.modules.night.application.catalog import NightAreaSection, NightCheckItem, NightInterception, NightReport
 from tests.test_night_shift_operations import _principal

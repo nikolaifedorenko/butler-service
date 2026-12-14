@@ -32,7 +32,7 @@ def test_start_bank_field_is_gone(admin_client, manager_client, db):
 def test_give_does_not_bypass_maintenance(manager_client, db):
     """BUG-02 (EXP-GIVEMAINT): супервайзер не может снять кар с обслуживания, но «выдавал» его —
     кар становился «занят». Отключённый кар тоже выдавался."""
-    from app.modules.cars.application.catalog import Car
+    from app.modules.cars.adapters.orm import Car
 
     car = db.scalars(select(Car).where(Car.status == "free", Car.holder_user_id.is_(None))).first()
     emp_id = _employee(manager_client)["id"]

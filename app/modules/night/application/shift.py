@@ -19,11 +19,10 @@ from app.core.permissions import has_perm
 from app.core.settings_store import Setting
 from app.core.time import local_now, to_local
 from app.modules.cars.application.cars import CarOpError, check_car_night, finish_cars_step, night_cars_state
-from app.modules.cars.application.catalog import Car
 from app.modules.exchange.application.documents import docx_to_pdf
 
 from ..adapters.orm import NightAreaSection, NightCheckItem, NightInterception, NightReport
-from .night import current_shift_date, finalize_report, lock_report, report_dict, section_dict, shift_start
+from .night import car_store, current_shift_date, finalize_report, lock_report, report_dict, section_dict, shift_start
 from .night_export import render_night_report_docx
 
 _REPORT_SECTIONS = selectinload(NightReport.areas).selectinload(NightAreaSection.items)
@@ -144,7 +143,7 @@ def report(db: Session, report_id: int) -> dict:
 
 def cars_state(db: Session, report_id: int) -> dict:
     """Обход электрокаров за смену: кары и отметки."""
-    return night_cars_state(db, get_report(db, report_id))
+    return night_cars_state(car_store(db), get_report(db, report_id))
 
 
 # ─────────────────────────── объекты обхода ───────────────────────────
@@ -248,12 +247,13 @@ def check_car(db: Session, principal: Principal, report_id: int, car_id: int, *,
     ``location`` — куда переставлен (``moved``). Отметка обновляет карточку кара; «не ОК» и
     «не найден» идут в замечания. Первая отметка берёт шаг обхода каров в работу."""
     rep = _open_report(db, report_id)
-    car = db.get(Car, car_id, populate_existing=True, with_for_update={"key_share": True})
+    store = car_store(db)
+    car = store.lock_car(car_id)
     if car is None:
         raise NotFound("Кар не найден")
     sec = _cars_section(db, rep.id)
     try:
-        result = check_car_night(db, rep, car, principal, found=found, found_location=found_location,
+        result = check_car_night(store, rep, car, principal, found=found, found_location=found_location,
                                  moved=moved, location=location, canopy=canopy, charge=charge,
                                  on_charge=on_charge, condition=condition, trash=trash, clean=clean,
                                  comment=comment, photo_refs=photo_refs)
@@ -271,12 +271,13 @@ def finish_cars(db: Session, principal: Principal, report_id: int, *, ack: bool 
     """Завершить шаг «Проверка электрокаров». С непроверенными карами — только после
     подтверждения (``ack``)."""
     rep = _open_report(db, report_id)
-    state = night_cars_state(db, rep)
+    store = car_store(db)
+    state = night_cars_state(store, rep)
     if state["unchecked"] > 0 and not ack:
         raise ConfirmationRequired(f"Не проверено каров: {state['unchecked']}. Завершить шаг всё равно?",
                                    interception=False)
     try:
-        result = finish_cars_step(db, rep, principal)
+        result = finish_cars_step(store, rep, principal)
     except CarOpError as exc:
         raise Conflict(str(exc)) from exc
     sec = _cars_section(db, rep.id)

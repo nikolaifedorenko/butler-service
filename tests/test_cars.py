@@ -47,7 +47,7 @@ def _nochnaya_smena(db, freeze, shift_d: dt.date):
     from sqlalchemy import select
 
     from app.core.media import Photo, unlink_photo
-    from app.modules.cars.application.catalog import CarNightCheck
+    from app.modules.cars.adapters.orm import CarNightCheck
     from app.modules.night.application.catalog import NightReport
     from app.modules.night.application.night import ensure_report
 
@@ -532,7 +532,7 @@ def test_otkaz_vozvrata_ne_ostavlyaet_sledov(manager_client, admin_client, db):
     from sqlalchemy import func, select
 
     from app.core.audit import AuditLog
-    from app.modules.cars.application.catalog import CarHistory
+    from app.modules.cars.adapters.orm import CarHistory
 
     def counts() -> tuple[int, int]:
         db.rollback()

@@ -14,7 +14,7 @@ def test_car_history_negative_limit_is_clamped(manager_client, db):
 
     from sqlalchemy import delete
 
-    from app.modules.cars.application.catalog import Car, CarHistory
+    from app.modules.cars.adapters.orm import Car, CarHistory
 
     car_id = db.scalar(select(Car.id).order_by(Car.id).limit(1))
     db.add_all([CarHistory(car_id=car_id, ts=dt.datetime(2029, 1, 1, 9, m, tzinfo=dt.UTC), action="status",

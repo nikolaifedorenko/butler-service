@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
@@ -14,6 +16,7 @@ from app.core.permissions import require_perm
 from app.core.schemas import Ok
 
 from ..application import cars
+from ..ports.store import CarStore
 from .schemas import (
     AssignIn,
     CarEditIn,
@@ -33,76 +36,84 @@ from .schemas import (
     TakeIn,
 )
 
+_car_store: Callable[[Session], CarStore]
+
+
+def set_car_store(factory: Callable[[Session], CarStore]) -> None:
+    global _car_store
+    _car_store = factory
+
+
 router = APIRouter(prefix="/api/cars", tags=["cars"])
 
 
 @router.get("/meta", response_model=MetaOut)
 def meta(db: Session = Depends(get_db), principal: Principal = Depends(require_perm("cars.view"))):
     """Справочные словари для интерфейса и права пользователя."""
-    return cars.meta(db, principal)
+    return cars.meta(_car_store(db), principal)
 
 
 @router.delete("/locations/{loc_id}", response_model=Ok)
 def location_delete(loc_id: int, db: Session = Depends(get_db),
                     principal: Principal = Depends(require_perm("cars.manage"))):
-    cars.delete_location(db, principal, loc_id)
+    cars.delete_location(_car_store(db), principal, loc_id)
     return Ok()
 
 
 @router.get("/locations", response_model=LocationsOut)
 def locations(db: Session = Depends(get_db), principal: Principal = Depends(require_perm("cars.view"))):
-    return {"locations": cars.list_locations(db, principal)}
+    return {"locations": cars.list_locations(_car_store(db), principal)}
 
 
 @router.post("/locations", response_model=LocationAddedOut)
 def location_add(payload: LocationIn, db: Session = Depends(get_db),
                  principal: Principal = Depends(require_perm("cars.manage"))):
-    return cars.add_location(db, principal, payload.name)
+    return cars.add_location(_car_store(db), principal, payload.name)
 
 
 @router.put("/locations/{loc_id}", response_model=Ok)
 def location_update(loc_id: int, payload: LocationEditIn, db: Session = Depends(get_db),
                     principal: Principal = Depends(require_perm("cars.manage"))):
-    cars.update_location(db, principal, loc_id, name=payload.name, active=payload.active)
+    cars.update_location(_car_store(db), principal, loc_id, name=payload.name, active=payload.active)
     return Ok()
 
 
 @router.get("", response_model=ParkOut)
 def park(db: Session = Depends(get_db), principal: Principal = Depends(require_perm("cars.view"))):
     """Парк целиком (видно всем ролям)."""
-    return cars.park(db, principal)
+    return cars.park(_car_store(db), principal)
 
 
 @router.post("", response_model=CarOut)
 def car_add(payload: CarIn, db: Session = Depends(get_db),
             principal: Principal = Depends(require_perm("cars.manage"))):
-    return cars.create_car(db, principal, payload.number, payload.location)
+    return cars.create_car(_car_store(db), principal, payload.number, payload.location)
 
 
 @router.put("/{car_id}", response_model=CarOut)
 def car_edit(car_id: int, payload: CarEditIn, db: Session = Depends(get_db),
              principal: Principal = Depends(require_perm("cars.manage"))):
-    return cars.edit_car(db, principal, car_id, payload.model_dump(exclude_none=True))
+    return cars.edit_car(_car_store(db), principal, car_id, payload.model_dump(exclude_none=True))
 
 
 @router.get("/{car_id}/history", response_model=HistoryOut)
 def car_history(car_id: int, limit: int = 200, db: Session = Depends(get_db),
                 principal: Principal = Depends(require_perm("cars.view"))):
     """История кара: записи только добавляются."""
-    return {"history": cars.car_history(db, car_id, limit)}
+    return {"history": cars.car_history(_car_store(db), car_id, limit)}
 
 
 @router.post("/{car_id}/take", response_model=CarOperationOut)
 def car_take(car_id: int, payload: TakeIn, db: Session = Depends(get_db),
              principal: Principal = Depends(require_perm("cars.use"))):
-    return {"car": cars.take_car(db, principal, car_id, ack_assigned=payload.ack_assigned)}
+    return {"car": cars.take_car(_car_store(db), principal, car_id, ack_assigned=payload.ack_assigned)}
 
 
 @router.post("/{car_id}/handover", response_model=CarOperationOut)
 def car_handover(car_id: int, payload: HandoverIn, db: Session = Depends(get_db),
                  principal: Principal = Depends(require_perm("cars.use"))):
     """Передать другому: внутренний — по id, внешний — по ФИО."""
-    return {"car": cars.handover_car(db, principal, car_id, employee_id=payload.employee_id, name=payload.name,
+    return {"car": cars.handover_car(_car_store(db), principal, car_id, employee_id=payload.employee_id, name=payload.name,
                                      with_key=payload.with_key, comment=payload.comment)}
 
 
@@ -110,7 +121,7 @@ def car_handover(car_id: int, payload: HandoverIn, db: Session = Depends(get_db)
 def car_give(car_id: int, payload: GiveIn, db: Session = Depends(get_db),
              principal: Principal = Depends(require_perm("cars.issue"))):
     """Выдать кар сотруднику: внутренний — по id, внешний — по ФИО."""
-    return {"car": cars.give_car(db, principal, car_id, employee_id=payload.employee_id, name=payload.name,
+    return {"car": cars.give_car(_car_store(db), principal, car_id, employee_id=payload.employee_id, name=payload.name,
                                  with_key=payload.with_key)}
 
 
@@ -139,7 +150,7 @@ def car_return(car_id: int,
                 refs.append(ref)
             else:
                 ref.discard()
-        car = cars.return_car(db, principal, car_id, by_employee_id=by_employee_id, by_name=by_name,
+        car = cars.return_car(_car_store(db), principal, car_id, by_employee_id=by_employee_id, by_name=by_name,
                               location=location, charge=charge, canopy=canopy, condition=condition,
                               trash=trash, clean=clean, on_charge=on_charge, key_returned=key_returned,
                               comment=comment, photo_refs=refs)
@@ -153,11 +164,11 @@ def car_return(car_id: int,
 def car_assign(car_id: int, payload: AssignIn, db: Session = Depends(get_db),
                principal: Principal = Depends(require_perm("cars.issue"))):
     """Закрепление кара за сотрудником — рекомендательное."""
-    return {"car": cars.assign_employee(db, principal, car_id, payload.employee_id)}
+    return {"car": cars.assign_employee(_car_store(db), principal, car_id, payload.employee_id)}
 
 
 @router.post("/{car_id}/status", response_model=CarOperationOut)
 def car_set_status(car_id: int, payload: StatusIn, db: Session = Depends(get_db),
                    principal: Principal = Depends(require_perm("cars.issue"))):
     """Ручная смена статуса."""
-    return {"car": cars.set_status(db, principal, car_id, payload.status, payload.note)}
+    return {"car": cars.set_status(_car_store(db), principal, car_id, payload.status, payload.note)}

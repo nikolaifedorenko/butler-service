@@ -16,7 +16,7 @@ _STATE = ("status", "holder_user_id", "holder_name", "has_key", "on_charge", "la
 
 @contextmanager
 def _restore(SessionLocal, *car_ids):
-    from app.modules.cars.application.catalog import Car
+    from app.modules.cars.adapters.orm import Car
 
     with SessionLocal() as s:
         saved = {cid: {f: getattr(s.get(Car, cid), f) for f in _STATE} for cid in car_ids}
@@ -33,7 +33,7 @@ def _restore(SessionLocal, *car_ids):
 def _free_cars_and_users(db, n_cars):
     from app.core.auth import Principal
     from app.core.identity import User
-    from app.modules.cars.application.catalog import Car
+    from app.modules.cars.adapters.orm import Car
     from app.modules.people.adapters.orm import Employee
 
     cars = db.scalars(select(Car).where(Car.status == "free", Car.assigned_to.is_(None))
@@ -47,8 +47,9 @@ def _free_cars_and_users(db, n_cars):
 
 
 def test_two_takes_of_one_car_second_gets_conflict(app_stack, db):
+    from app.modules.cars.adapters.orm import Car, CarHistory
+    from app.modules.cars.adapters.store import SqlCarStore
     from app.modules.cars.application.cars import CarConflict, take_car
-    from app.modules.cars.application.catalog import Car, CarHistory
 
     SessionLocal = app_stack["SessionLocal"]
     (car_id,), (uid1, uid2), Principal, User, Employee = _free_cars_and_users(db, 1)
@@ -63,9 +64,9 @@ def test_two_takes_of_one_car_second_gets_conflict(app_stack, db):
             p2 = Principal(u2, s2.get(Employee, u2.employee_id))
             c1, c2 = s1.get(Car, car_id), s2.get(Car, car_id)
             assert c1.status == c2.status == "free"          # оба прочитали до коммита соседа
-            take_car(s1, p1, car_id)                         # операция сама фиксирует транзакцию
+            take_car(SqlCarStore(s1), p1, car_id)                         # операция сама фиксирует транзакцию
             with pytest.raises(CarConflict) as exc:
-                take_car(s2, p2, car_id)                     # s2 всё ещё видит кар свободным
+                take_car(SqlCarStore(s2), p2, car_id)                     # s2 всё ещё видит кар свободным
             assert exc.value.status_code == 409
         finally:
             s1.close()
@@ -82,8 +83,9 @@ def test_two_takes_of_one_car_second_gets_conflict(app_stack, db):
 def test_second_car_for_same_holder_is_rejected_by_index(app_stack, db):
     """Проверка «у вас уже есть кар» читает базу; параллельный запрос мог дать человеку
     второй кар между проверкой и записью — это ловит частичный unique-индекс."""
+    from app.modules.cars.adapters.orm import Car
+    from app.modules.cars.adapters.store import SqlCarStore
     from app.modules.cars.application.cars import CarConflict, add_history
-    from app.modules.cars.application.catalog import Car
 
     SessionLocal = app_stack["SessionLocal"]
     (a, b), (uid, _), *_ = _free_cars_and_users(db, 2)
@@ -95,15 +97,16 @@ def test_second_car_for_same_holder_is_rejected_by_index(app_stack, db):
             car = s.get(Car, b)
             car.holder_user_id = uid
             with pytest.raises(CarConflict):
-                add_history(s, car, "give", None)
+                add_history(SqlCarStore(s), car, "give", None)
             s.rollback()
 
 
 def test_second_car_for_same_assignee_is_rejected_by_index(app_stack, db):
     """Закрепление: assign_employee проверяет «уже закреплён» чтением, параллельный запрос
     мог закрепить за человеком второй кар между проверкой и записью — ловит индекс."""
+    from app.modules.cars.adapters.orm import Car
+    from app.modules.cars.adapters.store import SqlCarStore
     from app.modules.cars.application.cars import CarConflict, add_history
-    from app.modules.cars.application.catalog import Car
 
     SessionLocal = app_stack["SessionLocal"]
     (a, b), (uid, _), _p, User, _e = _free_cars_and_users(db, 2)
@@ -118,7 +121,7 @@ def test_second_car_for_same_assignee_is_rejected_by_index(app_stack, db):
             car = s.get(Car, b)
             car.assigned_to = emp_id
             with pytest.raises(CarConflict) as exc:
-                add_history(s, car, "assign", None)
+                add_history(SqlCarStore(s), car, "assign", None)
             s.rollback()
             assert exc.value.status_code == 409
             assert "закреплён" in str(exc.value)

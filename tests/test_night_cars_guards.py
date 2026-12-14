@@ -98,7 +98,7 @@ def _smena_rt(db, freeze, shift_d: dt.date):
     (checked_at пишется текущим моментом — под непрерывным freeze время стояло бы на
     месте) и run_sync_once (закрывает отчёт по РЕАЛЬНО прошедшему дедлайну).
     Уборка: ночные отметки каров + сам отчёт (каскад)."""
-    from app.modules.cars.application.catalog import CarNightCheck
+    from app.modules.cars.adapters.orm import CarNightCheck
     from app.modules.night.application.catalog import NightReport
 
     with freeze(f"{shift_d.isoformat()} 23:00:00"):   # 02:00 МСК следующих суток — смена идёт
@@ -328,7 +328,7 @@ def test_povtornaya_otmetka_kara_obnovlyaet_checked_at(manager_client, db, freez
     До фикса ch.checked_at оставался от ПЕРВОЙ отметки: car.last_checked_at старел,
     а taken_after_check («кар взяли после проверки») ложно горел, когда кар брали
     между двумя отметками."""
-    from app.modules.cars.application.catalog import Car
+    from app.modules.cars.adapters.orm import Car
 
     with _smena_rt(db, freeze, D_CARS) as rep:
         entry = _obhod(manager_client, rep.id)["list"][0]

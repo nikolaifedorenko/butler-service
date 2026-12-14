@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import Exists, select
@@ -29,7 +30,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.db import transaction, transactional
 from app.core.media import Photo, photos_of
 from app.core.time import TZ, local_iso, local_now, to_local
-from app.modules.cars.application.catalog import Car, CarNightCheck
+from app.modules.cars.ports.store import CarStore
 from app.modules.notify.application.catalog import ResponsibilityService
 
 from ..adapters.orm import (
@@ -43,6 +44,19 @@ from ..adapters.orm import (
     NightZone,
     ZoneChecklistItem,
 )
+
+_car_store: Callable[[Session], CarStore]
+
+
+def set_car_store(factory: Callable[[Session], CarStore]) -> None:
+    global _car_store
+    _car_store = factory
+
+
+def car_store(db: Session) -> CarStore:
+    """Без открытия второй сессии — замки отчёта действуют до завершения всей операции."""
+    return _car_store(db)
+
 
 SHIFT_START = dt.time(20, 0)   # начало ночной смены
 SHIFT_END = dt.time(8, 0)      # автозакрытие
@@ -484,10 +498,7 @@ def defects_of(db: Session, rep: NightReport) -> dict:
 def car_checks_of(db: Session, rep: NightReport) -> tuple[list[dict], list[dict]]:
     """Снимок обхода электрокаров за смену + перехваты (нужны и API, и выгрузке DOCX)."""
     out = []
-    checks = db.execute(select(CarNightCheck, Car.last_taken_at)
-                        .outerjoin(Car, Car.id == CarNightCheck.car_id)
-                        .where(CarNightCheck.report_id == rep.id)
-                        .order_by(CarNightCheck.checked_at, CarNightCheck.id)).all()
+    checks = car_store(db).report_checks(rep.id)
     pmap = photos_of(db, "car_check", [check.id for check, _ in checks])
     for c, last_taken_at in checks:
         taken_after = bool(c.car_id and last_taken_at and c.checked_at and last_taken_at > c.checked_at)
@@ -550,7 +561,7 @@ def photo_delete_blocker(db: Session, photo) -> str | None:
         sec = db.get(NightAreaSection, item.section_id) if item else None
         report_id = sec.report_id if sec else None
     elif photo.kind == "car_check":
-        check = db.get(CarNightCheck, photo.ref_id)
+        check = car_store(db).check_by_id(photo.ref_id)
         report_id = check.report_id if check else None
     rep = lock_report(db, report_id) if report_id is not None else None
     if sec is not None:
