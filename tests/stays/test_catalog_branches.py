@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from app.modules.fund.application.catalog import CategoryState
 from app.modules.fund.application.fund import FundConflict, FundError
+from app.modules.stays.adapters.dictionaries import SqlStayCatalog
 from app.modules.stays.adapters.orm import Label, Reservation, StaysSettings
 from app.modules.stays.application import stays_catalog
 
@@ -25,7 +26,7 @@ def test_save_label_conflict(db):
     db.commit()
     try:
         with pytest.raises(FundConflict, match="уже есть"):
-            stays_catalog.save_label(db, {"title": title, "color": "#445566"}, None)
+            stays_catalog.save_label(SqlStayCatalog(db), {"title": title, "color": "#445566"}, None)
     finally:
         db.delete(lb)
         db.commit()
@@ -33,7 +34,7 @@ def test_save_label_conflict(db):
 
 def test_delete_label_missing(db):
     with pytest.raises(FundError, match="Метка не найдена"):
-        stays_catalog.delete_label(db, BAD_ID)
+        stays_catalog.delete_label(SqlStayCatalog(db), BAD_ID)
 
 
 def test_delete_label_in_use(db):
@@ -47,7 +48,7 @@ def test_delete_label_in_use(db):
     db.commit()
     try:
         with pytest.raises(FundConflict, match="используется"):
-            stays_catalog.delete_label(db, lb.id)
+            stays_catalog.delete_label(SqlStayCatalog(db), lb.id)
     finally:
         db.delete(r)
         db.flush()
@@ -57,7 +58,7 @@ def test_delete_label_in_use(db):
 
 def test_set_escort_unknown_employee(db):
     with pytest.raises(FundError, match="Сотрудник не найден"):
-        stays_catalog.set_escort(db, BAD_ID, True)
+        stays_catalog.set_escort(SqlStayCatalog(db), BAD_ID, True)
 
 
 def test_get_settings_creates_missing_row(db):
@@ -67,7 +68,7 @@ def test_get_settings_creates_missing_row(db):
     try:
         db.delete(row)
         db.flush()
-        created = stays_catalog.get_settings(db)
+        created = stays_catalog.get_settings(SqlStayCatalog(db))
         assert created.id == 1
     finally:
         db.rollback()
@@ -75,6 +76,6 @@ def test_get_settings_creates_missing_row(db):
 
 def test_save_settings_rejects_bad_values(db):
     with pytest.raises(FundError, match="больше нуля"):
-        stays_catalog.save_settings(db, None, 0, "ОТ")
+        stays_catalog.save_settings(SqlStayCatalog(db), None, 0, "ОТ")
     with pytest.raises(FundError, match="от 0,1 до 99"):
-        stays_catalog.save_settings(db, 100.0, 8.0, "ОТ")
+        stays_catalog.save_settings(SqlStayCatalog(db), 100.0, 8.0, "ОТ")

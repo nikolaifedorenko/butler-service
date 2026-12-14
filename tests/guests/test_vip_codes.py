@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import delete, select
 
+from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
 from app.modules.guests.application.catalog import Guest, VipCode
 from app.modules.stays.adapters.orm import Reservation, StaysSettings
 from tests.stays.helpers import API
@@ -138,15 +139,15 @@ def test_check_selectable(manager_role_client, db):
     live, old = _new(c), _new(c)
     c.put(f"{API}/vip-codes/{old['id']}/archive", json={"archived": True})
     db.expire_all()
-    check_selectable(db, None, None)
-    check_selectable(db, live["id"], None)
-    check_selectable(db, old["id"], old["id"])               # архивный, уже стоящий, — можно оставить
+    check_selectable(SqlGuestDictionaries(db), None, None)
+    check_selectable(SqlGuestDictionaries(db), live["id"], None)
+    check_selectable(SqlGuestDictionaries(db), old["id"], old["id"])               # архивный, уже стоящий, — можно оставить
     with pytest.raises(FundError, match="архив"):
-        check_selectable(db, old["id"], None)
+        check_selectable(SqlGuestDictionaries(db), old["id"], None)
     with pytest.raises(FundError, match="архив"):
-        check_selectable(db, old["id"], live["id"])
+        check_selectable(SqlGuestDictionaries(db), old["id"], live["id"])
     with pytest.raises(FundError):
-        check_selectable(db, 999999, None)
+        check_selectable(SqlGuestDictionaries(db), 999999, None)
 
 
 def test_codes_need_setup_perm(manager_client, employee_client, manager_role_client):

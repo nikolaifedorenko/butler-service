@@ -21,7 +21,7 @@ from app.modules.fund.application.fund_versions import (
 )
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application.catalog import Guest, VipCode
-from app.modules.guests.application.guests import searchable_codes, short_name, validate_fields
+from app.modules.guests.application.guests import guest_dictionaries, searchable_codes, short_name, validate_fields
 from app.modules.guests.application.vip_codes import check_selectable
 
 from ..adapters.orm import Assignment, Companion, Label, Logistics, Move, Occupant, Reservation, StayGroup
@@ -165,7 +165,7 @@ def _vip_code(db: Session, r: Reservation, doc: ReservationDocument, rid: int | 
         code = doc.get("vip_code_id")
         own = _guest_code(db, main)
         if code != own:
-            check_selectable(db, code, prev)
+            check_selectable(guest_dictionaries(db), code, prev)
     elif rid is None or main != _main_on_arrival(
             [{"guest_id": o.guest_id, "role": o.role, "date_from": o.date_from, "date_to": o.date_to}
              for o in db.scalars(select(Occupant).where(Occupant.reservation_id == rid))], r.check_in):
