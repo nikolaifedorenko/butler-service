@@ -5,7 +5,7 @@ import {
 } from '../core.js';
 import { dataState } from '../ui/data_state.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { openReservationCard } from './stays.js';
+import { openReservationCard } from './stays_card.js';
 import { openGuestCard } from './stays_forms.js';
 
 export const taskStatuses = {

@@ -2,6 +2,12 @@ import { can } from '../app.js';
 import { authContextIsCurrent, authContextSnapshot, toast } from '../core.js';
 import { html, nothing } from '../ui/html.js';
 
+let loadTaskActions;
+
+export function configureTaskContext(loadTasks) {
+  loadTaskActions = loadTasks;
+}
+
 export function taskContextAction(source) {
   if (!can('tasks.assign')) return nothing;
   async function open(event) {
@@ -9,7 +15,7 @@ export function taskContextAction(source) {
     const auth = authContextSnapshot();
     const current = () => authContextIsCurrent(auth) && trigger.isConnected && !trigger.closest('[inert]');
     try {
-      const { openTaskForm } = await import('./tasks.js');
+      const { openTaskForm } = await loadTaskActions();
       if (current()) await openTaskForm({ source, returnFocusTo: () => trigger });
     } catch {
       if (current()) toast('Не удалось открыть форму задачи. Обновите страницу и попробуйте ещё раз.', 'err');
