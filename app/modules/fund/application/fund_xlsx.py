@@ -3,6 +3,7 @@
 бросает исключение на плохом входе: всё уходит в список FileError (лист, строка, сообщение)."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from app.modules.exchange.application.tables import (
@@ -17,8 +18,8 @@ from app.modules.exchange.application.tables import (
     write_xlsx,
 )
 
-from ..adapters.orm import UnitFlag
-from .fund_versions import FundSnapshot
+from ..domain.snapshots import FundSnapshot
+from ..ports.read import Flag
 
 SHEET_CATEGORIES = "Категории"
 SHEET_TREE = "Дерево"
@@ -118,7 +119,7 @@ def _sheet(title: str, headers: list[str], widths: list[int], rows: list[list],
         freeze="A2", protect=EDITABLE, validations=validations)
 
 
-def fund_sheets(snapshot: FundSnapshot, flags: list[UnitFlag]) -> list[Sheet]:
+def fund_sheets(snapshot: FundSnapshot, flags: Sequence[Flag]) -> list[Sheet]:
     used = {f for u in snapshot.units.values() for f in u.flags}
     cols = sorted((f for f in flags if not f.archived or f.id in used), key=lambda f: (f.sort_order, f.id))
     groups = sorted(snapshot.groups.values(), key=lambda g: ([snapshot.groups[i].sort_order for i in g.path], g.id))
@@ -160,7 +161,7 @@ def fund_sheets(snapshot: FundSnapshot, flags: list[UnitFlag]) -> list[Sheet]:
     return [categories, tree, flag_sheet, units, lists]
 
 
-def export_fund(snapshot: FundSnapshot, flags: list[UnitFlag]) -> bytes:
+def export_fund(snapshot: FundSnapshot, flags: Sequence[Flag]) -> bytes:
     return write_xlsx(fund_sheets(snapshot, flags))
 
 

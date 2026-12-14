@@ -36,8 +36,9 @@ from ..adapters.orm import (
     UnitState,
     UnitStateFlag,
 )
+from ..domain.snapshots import FundDiff, compare
 from .fund import FundConflict, FundError, StaleFundDraft
-from .fund_versions import INITIAL_DATE, FundSnapshot, snapshot_of
+from .fund_versions import INITIAL_DATE, snapshot_of
 from .fund_xlsx import SHEET_CATEGORIES, SHEET_FLAGS, SHEET_TREE, SHEET_UNITS, FileError, ParsedFund
 from .locking import lock_module
 
@@ -436,54 +437,8 @@ def set_flag(db: Session, draft_id: int, rev: int, flag_id: int, unit_ids: list[
 # ── разница ────────────────────────────────────────────────────────────────
 
 
-@dataclass
-class FundDiff:
-    units: list[dict] = field(default_factory=list)
-    categories: list[dict] = field(default_factory=list)
-    groups: list[dict] = field(default_factory=list)
-    flags: list[dict] = field(default_factory=list)
-
-    def empty(self) -> bool:
-        return not (self.units or self.categories or self.groups or self.flags)
-
-
-def _entries(before: dict[int, dict], after: dict[int, dict]) -> list[dict]:
-    out = []
-    for i in sorted(before.keys() | after.keys()):
-        if i not in before:
-            out.append({"id": i, "kind": "added", "before": {}, "after": after[i]})
-        elif i not in after:
-            out.append({"id": i, "kind": "retired", "before": before[i], "after": {}})
-        elif before[i] != after[i]:
-            out.append({"id": i, "kind": "changed", "before": before[i], "after": after[i]})
-    return out
-
-
-def _plain(s: FundSnapshot):
-    def cat(c):
-        return {"code": c.code, "title": c.title, "kind_id": c.kind_id, "weight": c.weight,
-                "escorted": c.escorted, "sort_order": c.sort_order}
-
-    def grp(g):
-        return {"parent_id": g.parent_id, "title": g.title, "sort_order": g.sort_order, "escorted": g.escorted}
-
-    def unit(u):
-        return {"label": u.label, "category_id": u.category_id, "group_id": u.group_id, "floor": u.floor}
-    return ({i: cat(c) for i, c in s.categories.items()}, {i: grp(g) for i, g in s.groups.items()},
-            {i: unit(u) for i, u in s.units.items()}, {i: sorted(u.flags) for i, u in s.units.items()})
-
-
 def diff(db: Session, base_id: int, other_id: int) -> FundDiff:
-    bc, bg, bu, bf = _plain(snapshot_of(db, base_id))
-    oc, og, ou, of = _plain(snapshot_of(db, other_id))
-    units = _entries(bu, ou)
-    for e in units:
-        if e["kind"] != "changed":                     # у нового / выведенного объекта флаги в карточке
-            side = bf if e["kind"] == "retired" else of
-            e["before" if e["kind"] == "retired" else "after"]["flags"] = side[e["id"]]
-    flags = [{"id": i, "kind": "changed", "before": {"flags": bf[i]}, "after": {"flags": of[i]}}
-             for i in sorted(bf.keys() & of.keys()) if bf[i] != of[i]]
-    return FundDiff(units=units, categories=_entries(bc, oc), groups=_entries(bg, og), flags=flags)
+    return compare(snapshot_of(db, base_id), snapshot_of(db, other_id))
 
 
 # ── перенос в поздние версии (§4.4) ────────────────────────────────────────
