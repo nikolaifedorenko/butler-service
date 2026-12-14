@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.errors import Conflict
+from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
 from app.modules.timesheet.application import presence_screen, roster
 from app.modules.timesheet.application.close_period import close_period
 from app.modules.timesheet.application.errors import PeriodConfigurationMismatchError
@@ -23,7 +24,7 @@ def test_presence_board_wraps_settings_failure(db, monkeypatch):
     monkeypatch.setattr(presence_screen, "settings_for_now",
                         lambda now, ports: (_ for _ in ()).throw(ValueError("битые настройки")))
     with pytest.raises(Conflict, match="битые настройки"):
-        presence_screen.board(db, SimpleNamespace())
+        presence_screen.board(SqlScreenReader(db), SimpleNamespace())
 
 
 def test_roster_skips_shift_outside_window():

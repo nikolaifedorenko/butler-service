@@ -116,9 +116,10 @@ def test_ensure_period_shared_by_all_period_endpoints():
         schedule_edit,
         schedule_grid,
         tabel_screen,
+        tabel_view,
     )
 
-    for mod in (engine_settings, mgmt_screen, fact_screen, schedule_edit, schedule_grid, tabel_screen):
+    for mod in (engine_settings, mgmt_screen, fact_screen, schedule_edit, schedule_grid, tabel_screen, tabel_view):
         src = pathlib.Path(mod.__file__).read_text(encoding="utf-8")
         assert "ensure_period(" in src, f"{mod.__name__}: нет вызова ensure_period"
         assert "1 <= month <= 12" not in src, f"{mod.__name__}: проверка скопирована текстом"
