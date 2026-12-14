@@ -15,10 +15,8 @@ from .chats import chats_from_updates, list_chats, refresh_chats  # noqa: F401
 from .config import (  # noqa: F401
     NOTIFY_KEYS,
     NotifyConfig,
-    load_config,
     mask_secret,
     public_config,
-    save_config,
 )
 from .dispatch import (  # noqa: F401
     Attachment,
@@ -31,13 +29,13 @@ from .dispatch import (  # noqa: F401
     queue_group,
     run_outbox,
 )
-from .recipients import group_by_service, message_context, service_chat_ids  # noqa: F401
+from .recipients import message_context, service_chat_ids  # noqa: F401
+from .settings import group_by_service, load_config, save_config, template_of  # noqa: F401
 from .templates import (  # noqa: F401
     DEFAULT_TEMPLATES,
     DOMAIN_TITLES,
     PLACEHOLDERS,
     render_template,
     save_template,
-    template_of,
     templates_payload,
 )

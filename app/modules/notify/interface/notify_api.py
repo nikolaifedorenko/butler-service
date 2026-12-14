@@ -18,8 +18,9 @@ from app.core.db import get_db
 from app.core.permissions import require_perm
 from app.modules.exchange.application.tables import CSV_MEDIA_TYPE, attachment
 
-from ..application import settings
+from ..application import checks, settings
 from ..application.chats import list_chats
+from ..application.dispatch import notify_store
 from ..application.templates import templates_payload
 from .schemas import (
     BotCheckedOut,
@@ -43,6 +44,10 @@ from .schemas import (
 router = APIRouter(prefix="/api/notify", tags=["notify"])
 
 EDIT = require_perm("settings.edit")
+
+
+def overview_checks(db: Session) -> list[dict]:
+    return checks.overview_checks(notify_store(db))
 
 
 @router.get("/config", response_model=ConfigOut)
@@ -73,7 +78,7 @@ def telegram_chats(principal: Principal = Depends(EDIT), db: Session = Depends(g
 def get_chats(principal: Principal = Depends(require_perm("settings.edit", "night.edit")),
               db: Session = Depends(get_db)):
     """Каталог чатов для карточки службы: какие чаты найдены и кем уже используются."""
-    return {"chats": list_chats(db)}
+    return {"chats": list_chats(notify_store(db))}
 
 
 @router.post("/telegram/test", response_model=MessageSentOut)
@@ -105,7 +110,7 @@ def resend_dispatch(dispatch_id: int, principal: Principal = Depends(EDIT), db: 
 @router.get("/templates", response_model=TemplatesOut)
 def get_templates(principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
     """Шаблоны сообщений по разделам."""
-    return {"templates": templates_payload(db)}
+    return {"templates": templates_payload(notify_store(db))}
 
 
 @router.put("/templates/{domain}", response_model=TemplateSavedOut)

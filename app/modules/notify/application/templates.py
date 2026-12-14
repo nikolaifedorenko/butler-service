@@ -9,13 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.manifest import notify_domains
 
-from ..adapters.orm import NotifyTemplate
 from ..domain.templates import render_template  # noqa: F401 — публичная граница
+from ..ports.store import Template, Templates
 
 
 class _ByDomain(Mapping):
@@ -42,34 +39,33 @@ DEFAULT_TEMPLATES = _ByDomain(lambda d: d.template)
 PLACEHOLDERS = _ByDomain(lambda d: list(d.placeholders))
 
 
-def template_of(db: Session, domain: str) -> str:
+def template_of(store: Templates, domain: str) -> str:
     """Действующий текст шаблона раздела: свой, иначе по умолчанию."""
-    row = db.scalar(select(NotifyTemplate).where(NotifyTemplate.domain == domain))
+    row = store.template(domain)
     if row is not None and row.text.strip():
         return row.text
     return DEFAULT_TEMPLATES.get(domain, "")
 
 
-def save_template(db: Session, domain: str, text: str) -> NotifyTemplate:
+def save_template(store: Templates, domain: str, text: str) -> Template:
     """Сохранить текст шаблона раздела. Пустой текст = вернуть вариант по умолчанию."""
     if domain not in DOMAIN_TITLES:
         raise ValueError("Неизвестный раздел уведомлений")
-    row = db.scalar(select(NotifyTemplate).where(NotifyTemplate.domain == domain))
+    row = store.template(domain)
     clean = (text or "").strip()
     if row is None:
         if not clean or clean == DEFAULT_TEMPLATES[domain]:
-            return NotifyTemplate(domain=domain, text="")     # не храним текст по умолчанию
-        row = NotifyTemplate(domain=domain, text=clean)
-        db.add(row)
+            return store.new_template(domain, "", persist=False)     # не храним текст по умолчанию
+        row = store.new_template(domain, clean, persist=True)
     else:
         row.text = "" if clean == DEFAULT_TEMPLATES[domain] else clean
-    db.flush()
+    store.flush()
     return row
 
 
-def templates_payload(db: Session) -> list[dict]:
+def templates_payload(store: Templates) -> list[dict]:
     """Шаблоны всех разделов для экрана настроек (с признаком «изменён»)."""
-    stored = {t.domain: t.text for t in db.scalars(select(NotifyTemplate))}
+    stored = {t.domain: t.text for t in store.templates()}
     out = []
     for domain, title in DOMAIN_TITLES.items():
         text = stored.get(domain, "").strip() or DEFAULT_TEMPLATES[domain]

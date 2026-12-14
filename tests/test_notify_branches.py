@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import delete, select
 
 from app.core.config import settings as app_settings
+from app.modules.notify.adapters.store import SqlNotifyStore
 from app.modules.notify.application import chats, config, recipients, secrets, settings, templates
 from app.modules.notify.ports.transports import TransportError
 
@@ -33,7 +34,7 @@ def _service(db, **kw):
 
 
 def test_group_without_service_is_not_sendable(db):
-    groups = recipients.group_by_service(db, [{"service_id": None, "sendable": True, "kind": "bad"}])
+    groups = recipients.group_by_service(SqlNotifyStore(db), [{"service_id": None, "sendable": True, "kind": "bad"}])
     assert len(groups) == 1
     group = groups[0]
     assert group["service_name"] == "Без службы" and group["ready"] is False
@@ -45,7 +46,7 @@ def test_group_problems_for_inactive_channelless_and_mailless_services(db):
     silent = _service(db, active=True, use_telegram=False, use_email=False)
     mailless = _service(db, active=True, use_email=True, email_to="")
     rows = [{"service_id": svc.id, "sendable": True, "kind": "bad"} for svc in (off, silent, mailless)]
-    groups = {g["service_id"]: g for g in recipients.group_by_service(db, rows)}
+    groups = {g["service_id"]: g for g in recipients.group_by_service(SqlNotifyStore(db), rows)}
     assert groups[off.id]["problems"] == ["служба отключена"]
     assert groups[silent.id]["problems"] == ["у службы не выбран канал доставки"]
     assert groups[mailless.id]["problems"] == ["не указан почтовый ящик службы"]
@@ -68,7 +69,7 @@ def test_decrypt_without_key_marks_secret_unreadable(monkeypatch):
 
 def test_encrypt_stored_secrets_without_key_and_nothing_plain(db, monkeypatch):
     monkeypatch.setattr(app_settings, "notify_secret_key", "")
-    assert secrets.encrypt_stored_secrets(db, ("нет_такого_ключа",)) == 0
+    assert secrets.encrypt_stored_secrets(SqlNotifyStore(db), ("нет_такого_ключа",)) == 0
 
 
 def test_encrypt_stored_secrets_skips_foreign_ciphertext(db, monkeypatch):
@@ -84,7 +85,7 @@ def test_encrypt_stored_secrets_skips_foreign_ciphertext(db, monkeypatch):
     db.add_all([Setting(key=keys[0], value=mine), Setting(key=keys[1], value=alien)])
     db.flush()
     try:
-        assert secrets.encrypt_stored_secrets(db, keys) == 1        # свой перешифрован, чужой пропущен
+        assert secrets.encrypt_stored_secrets(SqlNotifyStore(db), keys) == 1        # свой перешифрован, чужой пропущен
         rotated = db.get(Setting, keys[0]).value
         assert secrets.decrypt(rotated) == ("мой секрет", True)
         assert db.get(Setting, keys[1]).value == alien
@@ -116,7 +117,7 @@ def test_domain_mappings_have_length():
 
 def test_save_template_rejects_unknown_domain(db):
     with pytest.raises(ValueError, match="Неизвестный раздел"):
-        templates.save_template(db, "нет-такого", "текст")
+        templates.save_template(SqlNotifyStore(db), "нет-такого", "текст")
 
 
 def test_save_template_default_text_is_not_stored(db):
@@ -128,7 +129,7 @@ def test_save_template_default_text_is_not_stored(db):
     db.execute(delete(NotifyTemplate).where(NotifyTemplate.domain == domain))
     db.flush()
     try:
-        row = templates.save_template(db, domain, templates.DEFAULT_TEMPLATES[domain])
+        row = templates.save_template(SqlNotifyStore(db), domain, templates.DEFAULT_TEMPLATES[domain])
         assert row.text == ""
         assert db.scalar(select(NotifyTemplate).where(NotifyTemplate.domain == domain)) is None
     finally:
@@ -147,7 +148,7 @@ def test_save_template_text_wraps_value_error(db, admin, monkeypatch):
 # ── Настройки транспорта ─────────────────────────────────────────────────────
 
 def test_save_config_skips_none_and_secrets_without_permission(db):
-    out = config.save_config(db, {"notify_smtp_host": None, "notify_telegram_token": "секрет"},
+    out = config.save_config(SqlNotifyStore(db), {"notify_smtp_host": None, "notify_telegram_token": "секрет"},
                              allow_secrets=False)
     assert out == {"changed": []}
 

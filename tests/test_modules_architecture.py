@@ -409,7 +409,7 @@ _STORAGE_IMPORTS = {
         "fund": "catalog fund_drafts",
         "guests": "catalog family guests",
         "night": "catalog night night_export night_notify shift",
-        "notify": "catalog chats checks dispatch recipients settings templates",
+        "notify": "catalog dispatch",
         "people": "catalog",
         "stays": (
             "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
@@ -426,7 +426,7 @@ _STORAGE_IMPORTS = {
         "fund": "fund_drafts locking",
         "guests": "family guests",
         "night": "night night_notify shift",
-        "notify": "chats checks config dispatch recipients secrets settings templates",
+        "notify": "dispatch",
         "settings": "rules",
         "stays": (
             "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
@@ -443,7 +443,7 @@ _STORAGE_IMPORTS = {
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_versions locking",
         "guests": "family guests",
         "night": "jobs night night_export night_notify shift",
-        "notify": "chats checks config dispatch jobs recipients secrets settings templates",
+        "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
@@ -690,6 +690,16 @@ def test_tabel_writes_own_transaction_without_sql(scenario):
                  "app.modules.timesheet.application.catalog", "app.modules.timesheet.application.engine_common",
                  "app.modules.timesheet.adapters")
     assert not [name for name in imports if name.startswith(forbidden)]
+
+
+@pytest.mark.parametrize("scenario", ["chats", "checks", "config", "recipients", "secrets", "templates"])
+def test_notify_scenarios_use_store_ports(scenario):
+    path = _mod_root("notify") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters.store" in name
+                or name.startswith(("app.core.db", "app.core.settings_store"))]
+    assert any(name.startswith("app.modules.notify.ports.store.") for name in imports)
 
 
 @pytest.mark.parametrize("scenario", ["bank_entries", "engine_common", "punch_plan", "doublepay"])

@@ -19,13 +19,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.settings_store import Setting
+
+from ..ports.store import Parameters
 
 PREFIX = "enc:v1:"
 KEYGEN_HINT = ('python -c "from cryptography.fernet import Fernet; '
@@ -84,10 +84,10 @@ def decrypt(stored: str) -> tuple[str, bool]:
         return "", False
 
 
-def encrypt_stored_secrets(db: Session, keys) -> int:
+def encrypt_stored_secrets(store: Parameters, keys: Iterable[str]) -> int:
     """При старте: открытые секреты → шифротекст, зашифрованные старым ключом → новым.
     Без NOTIFY_SECRET_KEY открытые секреты остаются (доставка не ломается) — с предупреждением."""
-    rows = [r for r in db.scalars(select(Setting).where(Setting.key.in_(list(keys)))) if r.value]
+    rows = [r for r in store.parameters(keys) if r.value]
     plain = [r for r in rows if not is_encrypted(r.value)]
     f = _fernet()
     if f is None:
@@ -109,5 +109,5 @@ def encrypt_stored_secrets(db: Session, keys) -> int:
                 continue
         changed += 1
     if changed:
-        db.flush()
+        store.flush()
     return changed

@@ -11,31 +11,27 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from ..adapters.orm import ResponsibilityService
 from ..adapters.transports.email import split_addresses
+from ..ports.store import Service, Services
 
 
-def service_chat_ids(svc: ResponsibilityService) -> list[int]:
+def service_chat_ids(svc: Service) -> list[int]:
     """Закреплённые за службой чаты (id из общего каталога Telegram)."""
     # Старые привязки и запрошенный через API список могут повторять ID.
     # Порядок важен для журнала, один чат разных служб получает сообщение от каждой.
     return list(dict.fromkeys(int(cid) for cid in svc.chat_ids))
 
 
-def group_by_service(db: Session, rows: list[dict]) -> list[dict]:
+def group_by_service(store: Services, rows: list[dict]) -> list[dict]:
     """Группы недостатков по службам: каналы, получатели, готовность, состав.
 
     Позиции без службы собираются в группу service_id=None («Без службы») и
     показываются отдельно: отправить их нельзя, пока пункт не закреплён за службой.
     """
-    ids = {r.get("service_id") for r in rows if r.get("service_id")}
-    svcs: dict[int, ResponsibilityService] = {}
+    ids = {r["service_id"] for r in rows if r.get("service_id")}
+    svcs: dict[int, Service] = {}
     if ids:
-        svcs = {s.id: s for s in db.scalars(
-            select(ResponsibilityService).where(ResponsibilityService.id.in_(ids)))}
+        svcs = {s.id: s for s in store.services_by_id(ids)}
 
     groups: dict = {}
     for row in rows:

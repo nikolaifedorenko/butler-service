@@ -27,7 +27,6 @@ from app.core.auth import Principal
 from app.core.errors import Conflict, Validation
 from app.core.startup_lock import try_lock
 from app.core.time import local_now
-from app.modules.notify.application.config import load_config
 from app.modules.notify.application.dispatch import (
     QUEUED,
     SENDING,
@@ -39,8 +38,9 @@ from app.modules.notify.application.dispatch import (
     register_group_hooks,
     run_outbox,
 )
-from app.modules.notify.application.recipients import group_by_service, message_context
-from app.modules.notify.application.templates import PLACEHOLDERS, render_template, template_of
+from app.modules.notify.application.recipients import message_context
+from app.modules.notify.application.settings import group_by_service, load_config, template_of
+from app.modules.notify.application.templates import PLACEHOLDERS, render_template
 
 from ..adapters.orm import NightCheckItem, NightReport
 from .night import defects_of, duty_of

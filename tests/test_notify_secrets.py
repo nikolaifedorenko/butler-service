@@ -18,6 +18,7 @@ from cryptography.fernet import Fernet
 
 from app.core.config import settings
 from app.core.settings_store import Setting
+from app.modules.notify.adapters.store import SqlNotifyStore
 
 TOKEN = "123456:SECRET-TOKEN-abcdefghijklmnop"
 KEY = "notify_telegram_token"
@@ -46,7 +47,7 @@ def test_saved_secret_is_ciphertext_and_readable(admin_client, db, clean_token):
     assert r.status_code == 200, r.text
     stored = _stored(db)
     assert stored.startswith("enc:v1:") and TOKEN not in stored and "SECRET" not in stored
-    assert load_config(db).telegram_token == TOKEN
+    assert load_config(SqlNotifyStore(db)).telegram_token == TOKEN
     cfg = admin_client.get("/api/notify/config").json()["config"]
     assert cfg["telegram"]["token_set"] is True and cfg["unreadable"] == []
     assert TOKEN not in str(cfg)
@@ -58,10 +59,10 @@ def test_legacy_plaintext_secret_is_encrypted_at_startup(db, clean_token):
 
     db.add(Setting(key=KEY, value=TOKEN))             # как хранилось до 25.10.2026
     db.commit()
-    assert load_config(db).telegram_token == TOKEN     # и до перешифровки читается
-    assert encrypt_stored_secrets(db, SECRET_KEYS) == 1
+    assert load_config(SqlNotifyStore(db)).telegram_token == TOKEN     # и до перешифровки читается
+    assert encrypt_stored_secrets(SqlNotifyStore(db), SECRET_KEYS) == 1
     db.commit()
-    assert _stored(db).startswith("enc:v1:") and load_config(db).telegram_token == TOKEN
+    assert _stored(db).startswith("enc:v1:") and load_config(SqlNotifyStore(db)).telegram_token == TOKEN
 
 
 def test_wrong_key_makes_secret_unreadable(admin_client, db, clean_token, monkeypatch):
@@ -69,7 +70,7 @@ def test_wrong_key_makes_secret_unreadable(admin_client, db, clean_token, monkey
 
     assert admin_client.put("/api/notify/config", json={KEY: TOKEN}).status_code == 200
     monkeypatch.setattr(settings, "notify_secret_key", Fernet.generate_key().decode())
-    cfg = load_config(db)
+    cfg = load_config(SqlNotifyStore(db))
     assert cfg.telegram_token == "" and cfg.unreadable == (KEY,)
     assert public_config(cfg)["telegram"]["token_set"] is False
     assert public_config(cfg)["unreadable"] == [KEY]
@@ -84,12 +85,12 @@ def test_key_rotation_reencrypts_with_new_key(admin_client, db, clean_token, mon
     new = Fernet.generate_key().decode()
     monkeypatch.setattr(settings, "notify_secret_key", f"{new},{old}")
     before = _stored(db)
-    assert load_config(db).telegram_token == TOKEN          # старым ключом читается
-    assert encrypt_stored_secrets(db, SECRET_KEYS) == 1
+    assert load_config(SqlNotifyStore(db)).telegram_token == TOKEN          # старым ключом читается
+    assert encrypt_stored_secrets(SqlNotifyStore(db), SECRET_KEYS) == 1
     db.commit()
     assert _stored(db) != before
     monkeypatch.setattr(settings, "notify_secret_key", new)  # старый ключ убран
-    assert load_config(db).telegram_token == TOKEN
+    assert load_config(SqlNotifyStore(db)).telegram_token == TOKEN
 
 
 def test_no_key_refuses_to_store_secret(admin_client, db, clean_token, monkeypatch):
@@ -102,8 +103,8 @@ def test_no_key_refuses_to_store_secret(admin_client, db, clean_token, monkeypat
     assert _stored(db) == ""
     db.add(Setting(key=KEY, value=TOKEN))
     db.commit()
-    assert encrypt_stored_secrets(db, SECRET_KEYS) == 0       # без ключа не трогаем
-    assert load_config(db).telegram_token == TOKEN            # доставка не ломается
+    assert encrypt_stored_secrets(SqlNotifyStore(db), SECRET_KEYS) == 0       # без ключа не трогаем
+    assert load_config(SqlNotifyStore(db)).telegram_token == TOKEN            # доставка не ломается
 
 
 def test_malformed_key_fails_at_startup(monkeypatch):

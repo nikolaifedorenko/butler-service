@@ -9,9 +9,9 @@
 ``application/``  config (учётные данные транспорта), templates (переопределения
                   из БД), recipients (порт «кто получает»), chats (каталог чатов
                   Telegram, getUpdates), dispatch (отправка и общий журнал);
-``ports/``        контракт сбоя доставки TransportError;
-``adapters/``     orm.py (модели notify_*) и transports/ (Telegram Bot API,
-                  SMTP/MS Exchange) — единственные места выхода в сеть и в БД;
+``ports/``        контракты хранилища и ошибок доставки;
+``adapters/``     store.py (справочники, настройки и чтение журнала), orm.py
+                  (модели notify_*) и transports/ (Telegram Bot API, SMTP/MS Exchange);
 ``interface/``    роутер «Чаты и Почта» + журнал отправок.
 
 Другие модули импортируют только ``application``/``ports`` (R3); этот файл —
@@ -24,17 +24,15 @@ from __future__ import annotations
 from .application.config import (
     NOTIFY_KEYS,
     NotifyConfig,
-    load_config,
     mask_secret,
     public_config,
-    save_config,
 )
+from .application.settings import load_config, save_config, template_of
 from .application.templates import (
     DEFAULT_TEMPLATES,
     DOMAIN_TITLES,
     PLACEHOLDERS,
     render_template,
-    template_of,
 )
 
 __all__ = [

@@ -13,12 +13,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.config import settings
-from app.core.settings_store import Setting
 
+from ..ports.store import Parameters
 from .secrets import decrypt, encrypt
 
 # ключ → (значение по умолчанию, секрет?, подпись для интерфейса)
@@ -74,10 +71,9 @@ class NotifyConfig:
         return bool(self.smtp_host.strip() and self.email_from.strip())
 
 
-def load_config(db: Session) -> NotifyConfig:
+def load_config(store: Parameters) -> NotifyConfig:
     """Собрать параметры доставки из настроек объекта (отсутствующие — по умолчанию)."""
-    rows = {s.key: s.value for s in db.scalars(select(Setting)
-                                               .where(Setting.key.in_(list(NOTIFY_KEYS))))}
+    rows = {s.key: s.value for s in store.parameters(NOTIFY_KEYS)}
     values = {k: rows.get(k, default) or default for k, (default, _, _) in NOTIFY_KEYS.items()}
     unreadable = []
     for key in SECRET_KEYS:
@@ -122,7 +118,7 @@ def public_config(cfg: NotifyConfig) -> dict:
     }
 
 
-def save_config(db: Session, values: dict, *, allow_secrets: bool = True) -> dict:
+def save_config(store: Parameters, values: dict, *, allow_secrets: bool = True) -> dict:
     """Сохранить параметры доставки. Возвращает список реально изменённых ключей.
 
     Секрет с пустым значением не трогаем («не менять»): интерфейс не показывает
@@ -130,7 +126,7 @@ def save_config(db: Session, values: dict, *, allow_secrets: bool = True) -> dic
     явным значением "clear" — иначе убрать забытый токен было бы невозможно.
     """
     # SEC-03: куда уходят токен бота и пароль SMTP — не меняется из интерфейса незаметно
-    cur = load_config(db)
+    cur = load_config(store)
     api = str(values.get("notify_telegram_api") or "").strip().rstrip("/")
     if api and api != cur.telegram_api:
         raise ValueError("Адрес Bot API задаётся переменной окружения NOTIFY_TELEGRAM_API "
@@ -163,18 +159,18 @@ def save_config(db: Session, values: dict, *, allow_secrets: bool = True) -> dic
             low, high = (1, 65535) if key == "notify_smtp_port" else (1, 300)
             port = _int(new, _int(default, low, low, high), low, high)
             new = str(port)
-        row = db.get(Setting, key)
+        row = store.parameter(key)
         if row is None:
             if new == default:
                 continue                      # значение по умолчанию можно не хранить
-            db.add(Setting(key=key, value=new))
+            store.add_parameter(key, new)
         elif row.value != new:
             row.value = new
         else:
             continue
         changed.append(key)
     if changed:
-        db.flush()
+        store.flush()
     return {"changed": changed}
 
 
