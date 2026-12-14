@@ -11,6 +11,7 @@ from app.modules.guests.adapters.orm import Guest
 from app.modules.guests.application import guests
 from app.modules.stays.adapters.orm import Reservation
 from app.modules.stays.application import guest_merge, reservations
+from app.modules.stays.application.context import booking_resources
 from tests.stays.helpers import API, create_res, make_category, make_guest, uniq
 
 
@@ -75,17 +76,17 @@ def test_reservation_upsert_creates_then_replaces(manager_client, manager_role_c
     guest = make_guest(manager_client)
     base = db.get(Reservation, create_res(manager_client, cat, "2047-03-10", "2047-03-12",
                                           [(guest["id"], "main", None, None)])["id"])
-    doc = reservations.doc_of(db, base)
+    doc = reservations.doc_of(booking_resources(db), base)
     doc["occupants"] = [{k: v for k, v in o.items() if k != "id"} for o in doc["occupants"]]
     doc["number"] = "X" + uniq()
     ref = _ref()
-    r1, before, created = reservations.upsert_reservation(db, ref, doc)
+    r1, before, created = reservations.upsert_reservation(booking_resources(db), ref, doc)
     assert created and before == {} and r1.id != base.id and r1.ext_id == ref.id
     doc2 = {**doc, "customer": "Новый заказчик"}
-    r2, before2, created2 = reservations.upsert_reservation(db, ref, doc2)
+    r2, before2, created2 = reservations.upsert_reservation(booking_resources(db), ref, doc2)
     assert not created2 and r2.id == r1.id and r2.customer == "Новый заказчик"
     assert _count(db, Reservation, ref) == 1
-    assert reservations.reservation_dict(db, r2)["external"]["id"] == ref.id
+    assert reservations.reservation_dict(booking_resources(db), r2)["external"]["id"] == ref.id
 
 
 def test_api_returns_external_object_or_null(manager_client, manager_role_client, db):

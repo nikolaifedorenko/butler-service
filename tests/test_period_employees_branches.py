@@ -1,11 +1,11 @@
-"""Ветви timesheet/application/engine_common.py: period_employees — сотрудник,
+"""Ветви timesheet/adapters/sql_screens.py: period_employees — сотрудник,
 трудоустроенный в середине окна, виден; период целиком вне окна — не виден."""
 from __future__ import annotations
 
 import datetime as dt
 
 from app.modules.people.application import Employee, EmploymentPeriod
-from app.modules.timesheet.application import engine_common
+from app.modules.timesheet.adapters import sql_screens
 
 
 def test_period_employees_window_branches(db):
@@ -19,7 +19,7 @@ def test_period_employees_window_branches(db):
                             end_date=dt.date(2029, 1, 10)))
     db.flush()
     try:
-        out = engine_common.period_employees(db, dt.date(2029, 3, 1), dt.date(2029, 3, 7))
+        out = sql_screens.period_employees(db, dt.date(2029, 3, 1), dt.date(2029, 3, 7))
         ids = [e.id for e in out]
         assert inside.id in ids       # трудоустроен 03.03 — хотя бы один день окна подошёл
         assert outside.id not in ids  # период целиком до окна — цикл завершился без совпадения

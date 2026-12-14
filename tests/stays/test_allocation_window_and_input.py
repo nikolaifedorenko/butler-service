@@ -1,6 +1,8 @@
 """Ревью этапа 2: окно распределения, замок модуля, группы, ошибки ввода."""
 from __future__ import annotations
 
+from app.modules.stays.application.context import booking_resources
+
 from .helpers import API, FundDraft, create_res, make_category, make_guest, res_body, units_of
 
 
@@ -113,15 +115,15 @@ def test_internal_save_without_group_id_keeps_and_synchronizes_existing_group(de
     lock_module(db)
     a, b = [db.get(Reservation, item["id"]) for item in demo_small.res[1:3]]
     old_group, other_version = a.group_id, b.version
-    doc = reservations.doc_of(db, a)
+    doc = reservations.doc_of(booking_resources(db), a)
     del doc["group_id"]
     day = dt.date(2029, 2, 5)
     doc["moves"] = [{"move_date": day, "category_id": a.category_id}]
-    reservations.save_reservation(db, doc, a.id, a.version)
+    reservations.save_reservation(booking_resources(db), doc, a.id, a.version)
 
     assert a.group_id == b.group_id == old_group
     assert b.version == other_version + 1
-    assert reservations.doc_of(db, b)["moves"] == [{"move_date": day, "category_id": a.category_id}]
+    assert reservations.doc_of(booking_resources(db), b)["moves"] == [{"move_date": day, "category_id": a.category_id}]
 
 
 def test_group_move_outside_member_dates_refused(manager_role_client, manager_client):

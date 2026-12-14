@@ -26,8 +26,8 @@ from app.modules.guests.application.catalog import Guest, GuestLink, VipCode
 from app.modules.guests.application.guests import guest_dictionaries, guest_search_text
 from app.modules.people.application.catalog import Employee
 from app.modules.timesheet.application.catalog import TabelDay
-from app.modules.timesheet.application.engine_common import engine_ports
 from app.modules.timesheet.application.roster import roster
+from app.modules.timesheet.composition import engine_ports
 
 from ..adapters.orm import (
     Assignment,

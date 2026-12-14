@@ -8,8 +8,8 @@ from sqlalchemy import delete, select
 
 from app.core.time import TZ
 from app.modules.timesheet.application.catalog import ScheduleAbsence, ScheduleShift, TabelDay
-from app.modules.timesheet.application.engine_common import engine_ports
 from app.modules.timesheet.application.roster import RosterDay, roster
+from app.modules.timesheet.composition import engine_ports
 
 D0 = dt.date(2033, 3, 1)
 

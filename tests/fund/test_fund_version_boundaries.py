@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from app.modules.stays.application.context import booking_resources
 from tests.stays.helpers import API, create_res, make_category, make_guest
 
 
@@ -80,7 +81,7 @@ def test_check_in_on_version_day_readers(manager_role_client, manager_client, to
     from app.modules.stays.adapters.orm import Reservation
     from app.modules.stays.application.reservations import reservation_snapshot
     db.expire_all()
-    assert reservation_snapshot(db, db.get(Reservation, r["id"]))["units"] == [labels[gone], labels[stays]]
+    assert reservation_snapshot(booking_resources(db), db.get(Reservation, r["id"]))["units"] == [labels[gone], labels[stays]]
 
     guest = manager_client.get(f"{API}/guests/{g['id']}/card").json()["stays"]
     assert next(s for s in guest if s["reservation_id"] == r["id"])["units"] == [labels[gone], labels[stays]]

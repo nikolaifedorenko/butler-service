@@ -7,25 +7,12 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.time import local_date, utc_iso
+from app.core.time import local_date
 
+from ..composition import SqlBankEntries
+from .bank_entries import adjustment_dict, bank_as_of
 from .base_schedule import load_base_config, parse_pattern, pattern_for_date, validate_pattern_label
 from .catalog import BankAdjustment, BlockAssignment
-from .engine_common import last_closed_bank
-
-
-def adjustment_dict(a: BankAdjustment) -> dict:
-    return {"id": a.id, "hours": a.hours, "date": a.effective_date.isoformat(),
-            "note": a.note or "", "author": a.author_name or "",
-            "reason_code": a.reason_code or "",
-            "created_at": utc_iso(a.created_at, "minutes") or ""}
-
-
-def bank_as_of(db: Session, emp) -> float:
-    """Банк = итог последнего ЗАКРЫТОГО периода (чтение из хранилища без домена,
-    RUL-CLOSED-PERIOD-IMMUTABLE); «живой» предварительный банк — в Управленческом табеле."""
-    hours, _period = last_closed_bank(db, emp.id)
-    return hours if hours is not None else 0.0
 
 
 def _block_label(b: BlockAssignment) -> str:
@@ -61,5 +48,5 @@ def history(db: Session, emp) -> dict:
                     "pattern_label": _block_label(b)} for b in blocks],
         "current_value": current_value(db, emp),
         "bank_adjustments": [adjustment_dict(a) for a in adjustments],
-        "bank_now": bank_as_of(db, emp),
+        "bank_now": bank_as_of(SqlBankEntries(db), emp.id),
     }

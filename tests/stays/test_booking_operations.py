@@ -7,8 +7,9 @@ from sqlalchemy import func, select
 
 from app.core.errors import Validation
 from app.modules.board.application import views
+from app.modules.stays.adapters import reservations as reservation_store
 from app.modules.stays.adapters.orm import Block, Ooo, Reservation, StayGroup
-from app.modules.stays.application import block_edit, ooo_edit, reservation_edit
+from app.modules.stays.application import block_edit, ooo_edit
 from app.modules.stays.application.previewed import OverbookRefusedError
 
 from .helpers import API, create_res, make_category, make_guest, res_body, uniq
@@ -31,7 +32,7 @@ def test_overbook_refusal_carries_preview_in_detail():
 
 
 def test_group_is_not_saved_when_audit_fails(manager_client, db, monkeypatch):
-    _broken_audit(reservation_edit, monkeypatch)
+    _broken_audit(reservation_store, monkeypatch)
     before = db.scalar(select(func.count()).select_from(StayGroup))
     with pytest.raises(RuntimeError):
         manager_client.post(f"{API}/groups", json={"title": "Откат"})
@@ -43,7 +44,7 @@ def test_reservation_is_not_saved_when_audit_fails(manager_client, manager_role_
     cat = make_category(manager_role_client, n_units=1)
     guest = make_guest(manager_client)
     number = "R" + uniq()
-    _broken_audit(reservation_edit, monkeypatch)
+    _broken_audit(reservation_store, monkeypatch)
     body = res_body(cat, "2046-05-10", "2046-05-12", [(guest["id"], "main", None, None)], number=number)
     with pytest.raises(RuntimeError):
         manager_client.post(f"{API}/reservations", json=body)

@@ -1,4 +1,4 @@
-"""Ветви общих помощников движка (timesheet/application/engine_common.py): покрытие
+"""Ветви общих помощников движка (timesheet/adapters/sql_screens.py): покрытие
 окна днём (сутки+, нет строки, код без часов, нет окна), выбор цвета ячейки
 (whole_off, смена без цвета, цвет кода, без всего), цвета и карточки кодов Табеля
 (нет версии, строки без цвета/не словарь)."""
@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 
 from app.modules.timesheet.adapters import sql_screens
-from app.modules.timesheet.application import engine_common as ec
+from app.modules.timesheet.application import screen_values as ec
 from app.modules.timesheet.application.catalog import TabelDay
 from app.modules.timesheet.domain.settings.defaults import default_settings
 
@@ -44,28 +44,27 @@ def test_pick_cell_color_lookup_order():
 
 
 def test_day_code_colors_filters_and_missing_version(db, monkeypatch):
-    assert ec.day_code_colors(db) is not None          # версия есть (демо)
+    assert sql_screens.day_code_colors(db) is not None          # версия есть (демо)
     monkeypatch.setattr(sql_screens, "base_version", lambda db, day: None)
-    assert ec.day_code_colors(db) == {}
+    assert sql_screens.day_code_colors(db) == {}
 
     ver = type("V", (), {"payload": {"day_code_policy": {
         "Я": {"color": "#111111"}, "В": {"color": ""}, "Х": "не словарь"}}})()
     monkeypatch.setattr(sql_screens, "base_version", lambda db, day: ver)
-    assert ec.day_code_colors(db) == {"Я": "#111111"}
+    assert sql_screens.day_code_colors(db) == {"Я": "#111111"}
 
 
 def test_day_code_rows_skips_non_dict(db, monkeypatch):
     ver = type("V", (), {"payload": {"day_code_policy": {"Я": {"title": "Явка", "carries_hours": True},
                                                           "Б": "не словарь"}}})()
     monkeypatch.setattr("app.modules.timesheet.adapters.sql_settings.base_version", lambda db, day: ver)
-    rows = ec.day_code_rows(db)
+    rows = sql_screens.day_code_rows(db)
     assert "Я" in rows and "Б" not in rows
 
 
 def test_day_code_rows_without_settings_version(db, monkeypatch):
     """Нет действующей версии справочников — пустой словарь кодов (свежая база)."""
-    from app.modules.timesheet.application import engine_common
 
     monkeypatch.setattr("app.modules.timesheet.adapters.sql_settings.base_version",
                         lambda db, day: None)
-    assert engine_common.day_code_rows(db) == {}
+    assert sql_screens.day_code_rows(db) == {}
