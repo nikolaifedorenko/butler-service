@@ -1,0 +1,77 @@
+"""Контракты справочников и параметров уведомлений в текущей транзакции."""
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Iterable, Sequence
+from typing import Protocol
+
+
+class Service(Protocol):
+    id: int
+    name: str
+    sort_order: int
+    active: bool
+    use_telegram: bool
+    use_email: bool
+    email_to: str
+    email_copy: str
+    chat_ids: list
+    note: str
+
+
+class Chat(Protocol):
+    id: int
+    chat_id: int
+    title: str
+    username: str
+    kind: str
+    first_seen: dt.datetime
+    last_seen: dt.datetime
+
+
+class Template(Protocol):
+    domain: str
+    text: str
+
+
+class Parameter(Protocol):
+    key: str
+    value: str
+
+
+class Services(Protocol):
+    def services_by_id(self, ids: set[int]) -> Iterable[Service]: ...
+    def active_services(self) -> Iterable[Service]: ...
+
+
+class Chats(Protocol):
+    def services(self) -> Iterable[Service]: ...
+    def chats(self, *, ordered: bool) -> Iterable[Chat]: ...
+    def add_chat(self, chat_id: int, title: str, username: str, kind: str, seen: dt.datetime) -> None: ...
+    def flush(self) -> None: ...
+
+
+class Templates(Protocol):
+    def template(self, domain: str) -> Template | None: ...
+    def templates(self) -> Iterable[Template]: ...
+    def new_template(self, domain: str, text: str, *, persist: bool) -> Template: ...
+    def flush(self) -> None: ...
+
+
+class Parameters(Protocol):
+    def parameters(self, keys: Iterable[str]) -> Iterable[Parameter]: ...
+    def parameter(self, key: str) -> Parameter | None: ...
+    def add_parameter(self, key: str, value: str) -> None: ...
+    def flush(self) -> None: ...
+
+
+class NotifyStore(Services, Chats, Templates, Parameters, Protocol):
+    """Записи доступны для правки до завершения текущей операции."""
+
+
+class Journal[Entry](Protocol):
+    """Возвращает записи текущей сессии, включая обновления после захвата доставки."""
+
+    def delivery(self, dispatch_id: int) -> Entry | None: ...
+    def latest(self, limit: int) -> Sequence[Entry]: ...
+    def by_domain(self, domain: str, ref_id: int | None, limit: int) -> list[Entry]: ...
