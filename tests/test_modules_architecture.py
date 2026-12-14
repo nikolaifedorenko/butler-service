@@ -417,8 +417,8 @@ _STORAGE_IMPORTS = {
             "reservation_edit reservations"
         ),
         "timesheet": (
-            "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
-            "engine_settings punch_plan punches schedule_edit schedule_grid shift_dictionary "
+            "absence_statement base_schedule catalog doublepay_edit "
+            "engine_settings punches schedule_edit schedule_grid shift_dictionary "
             "shiftrev"
         ),
     },
@@ -434,8 +434,8 @@ _STORAGE_IMPORTS = {
             "mine ooo preview reservations"
         ),
         "timesheet": (
-            "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
-            "punch_plan punches schedule_edit schedule_grid schedule_helpers "
+            "absence_statement doublepay_edit employee_card engine_settings "
+            "punches schedule_edit schedule_grid schedule_helpers "
             "shift_dictionary shiftrev"
         ),
     },
@@ -453,8 +453,8 @@ _STORAGE_IMPORTS = {
             "visibility"
         ),
         "timesheet": (
-            "absence_statement bank_entries base_schedule doublepay doublepay_edit employee_card "
-            "engine_common engine_settings mgmt_screen punch_plan punches "
+            "absence_statement base_schedule doublepay_edit employee_card "
+            "engine_settings mgmt_screen punches "
             "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev"
         ),
     },
@@ -691,3 +691,15 @@ def test_tabel_writes_own_transaction_without_sql(scenario):
                  "app.modules.timesheet.application.catalog", "app.modules.timesheet.application.engine_common",
                  "app.modules.timesheet.adapters")
     assert not [name for name in imports if name.startswith(forbidden)]
+
+
+@pytest.mark.parametrize("scenario", ["bank_entries", "engine_common", "punch_plan", "doublepay"])
+def test_calculation_inputs_use_ports(scenario):
+    path = _mod_root("timesheet") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    forbidden = ("app.core.db", "app.core.audit", "app.modules.people.application",
+                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.application.employee_card",
+                 "app.modules.timesheet.adapters", "app.modules.timesheet.composition")
+    assert not [name for name in imports if name.startswith(forbidden)]
+    assert not _storage_imports(imports)
+    assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
