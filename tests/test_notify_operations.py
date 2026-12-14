@@ -86,3 +86,41 @@ def test_resend_takes_failed_row_only_once(db, admin, monkeypatch):
 def test_preview_renders_sample_data():
     assert settings.preview_template("night", "Служба {service}, {time}") == "Служба Техническая служба, 02:48"
     assert settings.unknown_placeholders("night", "{date} {datte} {items}") == ["datte"]
+
+
+def test_public_config_uses_callers_transaction(db):
+    """После flush настройки видны в текущей сессии, откат возвращает прежнее значение."""
+    from app.modules.notify import load_config, save_config
+
+    before = load_config(db).timeout
+    updated = 1 if before != 1 else 2
+    try:
+        assert save_config(db, {"notify_timeout": str(updated)}) == {"changed": ["notify_timeout"]}
+        assert load_config(db).timeout == updated
+    finally:
+        db.rollback()
+    assert load_config(db).timeout == before
+
+
+def test_overview_only_reports_active_services_without_channels(db):
+    from uuid import uuid4
+
+    from app.modules.notify.application.catalog import ResponsibilityService
+    from app.modules.notify.interface.notify_api import overview_checks
+
+    prefix = uuid4().hex
+    db.add_all([
+        ResponsibilityService(name=prefix + "-late", sort_order=2),
+        ResponsibilityService(name=prefix + "-early", sort_order=1),
+        ResponsibilityService(name=prefix + "-off", active=False),
+        ResponsibilityService(name=prefix + "-mail", use_email=True, email_to="demo@example.org"),
+        ResponsibilityService(name=prefix + "-chat", use_telegram=True, chat_ids=[-1]),
+    ])
+    try:
+        db.flush()
+        warnings = [item["text"] for item in overview_checks(db) if prefix in item["text"]]
+        assert len(warnings) == 2
+        assert prefix + "-early" in warnings[0]
+        assert prefix + "-late" in warnings[1]
+    finally:
+        db.rollback()

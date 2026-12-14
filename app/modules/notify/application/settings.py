@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.audit import audit
@@ -20,14 +19,14 @@ from app.core.request_trace import trace_event
 from app.core.time import local_now
 from app.modules.exchange.application.tables import raw, write_csv
 
-from ..adapters.orm import NotifyDispatch
 from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
 from ..ports.transports import TransportError
 from .chats import list_chats, refresh_chats
-from .config import load_config, public_config, save_config
-from .dispatch import claim, deliver_row, dispatch_dict, journal_of
-from .templates import DEFAULT_TEMPLATES, DOMAIN_TITLES, PLACEHOLDERS, render_template, save_template, template_of
+from .config import public_config
+from .dispatch import claim, deliver_row, dispatch_dict, journal, journal_of
+from .resources import load_config, notify_store, save_config, template_of
+from .templates import DEFAULT_TEMPLATES, DOMAIN_TITLES, PLACEHOLDERS, render_template, save_template
 
 SECURITY_MODES = ["none", "starttls", "ssl"]
 
@@ -52,7 +51,7 @@ CSV_HEADER = ["Время", "Раздел", "Кто отправил", "Полу
 
 def config_view(db: Session) -> dict:
     """Параметры доставки с маскированными секретами, готовность каналов и каталог чатов."""
-    return {"config": public_config(load_config(db)), "chats": list_chats(db),
+    return {"config": public_config(load_config(db)), "chats": list_chats(notify_store(db)),
             "domains": dict(DOMAIN_TITLES), "security_modes": list(SECURITY_MODES)}
 
 
@@ -64,7 +63,7 @@ def save(db: Session, principal: Principal, values: dict) -> dict:
     except ValueError as exc:
         raise Rejected(str(exc)) from exc
     audit(db, principal, "notify_config_update", "notify", {"changed": changed})
-    db.flush()
+    notify_store(db).flush()
     return {"changed": changed, "config": public_config(load_config(db))}
 
 
@@ -88,7 +87,7 @@ def refresh_chat_catalog(db: Session, principal: Principal) -> dict:
     """Обновить каталог чатов из обновлений бота. Чат появляется, когда бота добавили в
     группу и в ней написали хотя бы одно сообщение."""
     try:
-        result = refresh_chats(db, load_config(db))
+        result = refresh_chats(notify_store(db), load_config(db))
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
     audit(db, principal, "notify_chats_refresh", "notify", {"added": result["added"], "seen": result["seen"]})
@@ -156,7 +155,7 @@ def save_template_text(db: Session, principal: Principal, domain: str, text: str
         raise Rejected(f"Неизвестные плейсхолдеры: {', '.join('{' + u + '}' for u in unknown)}. "
                        f"Доступны: {', '.join(PLACEHOLDERS[domain])}")
     try:
-        save_template(db, domain, text)
+        save_template(notify_store(db), domain, text)
     except ValueError as exc:
         raise Rejected(str(exc)) from exc
     clean = text.strip()
@@ -180,8 +179,7 @@ def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
     if domain:
         rows = journal_of(db, domain, None, limit=limit)
     else:
-        rows = list(db.scalars(select(NotifyDispatch).order_by(NotifyDispatch.ts.desc(), NotifyDispatch.id.desc())
-                               .limit(max(1, min(limit, 20000)))))
+        rows = journal(db).latest(max(1, min(limit, 20000)))
     lines = []
     for row in rows:
         d = dispatch_dict(row)
@@ -198,7 +196,7 @@ def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
 def resend(db: Session, principal: Principal, dispatch_id: int) -> dict:
     """Повторить неудачную доставку тем же текстом и составом. Строка журнала берётся в
     отправку до обращения к сети, поэтому двойной повтор второй раз не отправит."""
-    row: NotifyDispatch | None = db.get(NotifyDispatch, dispatch_id)
+    row = journal(db).delivery(dispatch_id)
     if row is None:
         raise NotFound("Запись журнала не найдена")
     if row.status != "failed" or not claim(db, row.id, "failed"):

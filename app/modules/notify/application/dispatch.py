@@ -32,6 +32,7 @@ from app.core.time import local_iso, local_now
 from ..adapters.orm import NotifyDispatch
 from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
+from ..ports.store import Journal
 from ..ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
 from .config import NotifyConfig
 
@@ -206,14 +207,22 @@ def dispatch_dict(d: NotifyDispatch) -> dict:
     }
 
 
+_journal: Callable[[Session], Journal[NotifyDispatch]]
+
+
+def set_journal(factory: Callable[[Session], Journal[NotifyDispatch]]) -> None:
+    global _journal
+    _journal = factory
+
+
+def journal(db: Session) -> Journal[NotifyDispatch]:
+    return _journal(db)
+
+
 def journal_of(db: Session, domain: str, ref_id: int | None = None,
                limit: int = 200) -> list[NotifyDispatch]:
     """Строки общего журнала раздела (или всего приложения, если ref_id не задан)."""
-    q = select(NotifyDispatch).where(NotifyDispatch.domain == domain)
-    if ref_id is not None:
-        q = q.where(NotifyDispatch.ref_id == ref_id)
-    return list(db.scalars(q.order_by(NotifyDispatch.ts.desc(), NotifyDispatch.id.desc())
-                           .limit(max(1, min(limit, 500)))))
+    return journal(db).by_domain(domain, ref_id, max(1, min(limit, 500)))
 
 
 def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
@@ -336,7 +345,7 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: NotifyConfig | None = 
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
     Первая отправка и ручной повтор идут одним путём. Возвращает поля для лога после коммита,
     если результат относится к действующей попытке."""
-    from .config import load_config
+    from .resources import load_config
 
     conf = cfg or load_config(db)
     telegram = row.channel == "telegram"
@@ -393,7 +402,7 @@ def run_outbox(db: Session, *, ids: Sequence[int] | None = None,
     """Отправить очередь: строки ids — сразу из запроса, без ids — все queued (фоновая
     доотправка — задача очереди notify_outbox). Состояние sending фиксируем до сети,
     квитанции Telegram — по мере получения, итоговый статус — после доставки."""
-    from .config import load_config
+    from .resources import load_config
 
     q = select(NotifyDispatch).where(NotifyDispatch.status == QUEUED)
     if ids is not None:
