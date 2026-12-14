@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.people.application import Employee, normalize_group
 
+from ..ports.grid import PatternWorker
 from .orm import BlockAssignment
 
 
@@ -50,7 +51,7 @@ class BlockIndex:
         return best
 
 
-def assignment_for_date(db: Session, emp: Employee, date: dt.date,
+def assignment_for_date(db: Session, emp: PatternWorker, date: dt.date,
                         index: BlockIndex | None = None) -> BlockAssignment | None:
     if index is not None:
         return index.for_date(emp.id, date)

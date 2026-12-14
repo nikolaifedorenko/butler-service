@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 from app.core.audit import AuditLog
 from app.core.db import ORDER_KEY, Base, Json, OrderedJson, plain_json
 from app.core.time import now
+from app.modules.timesheet.composition import schedule_config
 
 
 def _probe(db, payload: dict) -> AuditLog:
@@ -126,20 +127,20 @@ def test_base_cycle_is_one_jsonb_row_with_group_order(db):
     from app.modules.timesheet.adapters.orm import BaseScheduleConfig
     from app.modules.timesheet.application.base_schedule import load_base_config, save_base_config
 
-    before = load_base_config(db)
+    before = load_base_config(schedule_config(db))
     try:
         groups = {"Смена 2": {"value": "Я 12"}, "Смена 1": {"value": "Я 12"}, "Пятидневка": {"off_weekdays": [5, 6]}}
-        save_base_config(db, {"cycle": "3/3", "anchor": "2025-02-03", "groups": groups})
+        save_base_config(schedule_config(db), {"cycle": "3/3", "anchor": "2025-02-03", "groups": groups})
         db.commit()
         db.expire_all()
-        loaded = load_base_config(db)
+        loaded = load_base_config(schedule_config(db))
         assert (loaded["cycle"], loaded["anchor"]) == ("3/3", "2025-02-03")
         assert list(loaded["groups"]) == ["Смена 2", "Смена 1", "Пятидневка"] and loaded["groups"] == groups
         assert db.scalar(text("SELECT count(*) FROM base_schedule_config")) == 1
         assert db.scalar(text("SELECT count(*) FROM settings WHERE key LIKE 'base\\_%' ESCAPE '\\'")) == 0
         assert isinstance(db.get(BaseScheduleConfig, 1).groups, dict)
     finally:
-        save_base_config(db, before)
+        save_base_config(schedule_config(db), before)
         db.commit()
 
 

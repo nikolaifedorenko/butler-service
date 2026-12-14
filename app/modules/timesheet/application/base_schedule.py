@@ -17,27 +17,19 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-from sqlalchemy.orm import Session
-
-from app.modules.people.application import GROUP_META, Employee, normalize_group
-
-from ..adapters.block_assignments import BlockIndex, assignment_for_date
-from ..adapters.orm import BaseScheduleConfig
-from ..adapters.sql_cycles import DEFAULT_BASE, load_base_config
-from ..ports.tabel import Assignment
+from ..ports.grid import DEFAULT_BASE, PatternWorker, ScheduleConfig
 from .schedule_patterns import PATTERN_KINDS, effective_pattern, parse_custom_cycle, parse_pattern, working_flag
 
 __all__ = ["DEFAULT_BASE", "PATTERN_KINDS", "clean_pattern", "load_base_config", "parse_pattern",
            "pattern_for_date", "save_base_config", "validate_pattern_label", "working_flag"]
 
-def save_base_config(db: Session, cfg: dict) -> None:
-    row = db.get(BaseScheduleConfig, 1)
-    if row is None:
-        row = BaseScheduleConfig(id=1)
-        db.add(row)
-    row.cycle = cfg.get("cycle", "2/2")
-    row.anchor = cfg.get("anchor", "2024-01-01")
-    row.groups = {normalize_group(k): v for k, v in (cfg.get("groups") or {}).items()}
+
+def load_base_config(store: ScheduleConfig) -> dict:
+    return store.base()
+
+
+def save_base_config(store: ScheduleConfig, cfg: dict) -> None:
+    store.save(cfg.get("cycle", "2/2"), cfg.get("anchor", "2024-01-01"), cfg.get("groups") or {})
 
 
 def clean_pattern(pattern: dict | None) -> dict:
@@ -76,11 +68,7 @@ def validate_pattern_label(pattern: dict) -> str:
     return "Базовый цикл объекта" + tail
 
 
-def pattern_for_date(db: Session, emp: Employee, date: dt.date,
-                     cfg: dict | None = None, index: BlockIndex | None = None) -> dict:
+def pattern_for_date(store: ScheduleConfig, emp: PatternWorker, date: dt.date,
+                     cfg: dict | None = None) -> dict:
     """Эффективный шаблон сотрудника в дату: индивидуальный важнее общих настроек блока."""
-    cfg = cfg or load_base_config(db)
-    a = assignment_for_date(db, emp, date, index=index)
-    group = normalize_group(a.group) if a else normalize_group(emp.schedule_group or "")
-    return effective_pattern(cfg, Assignment(group, GROUP_META.get(group, {}).get("kind") or "base",
-                                             a.pattern if a is not None else None))
+    return effective_pattern(cfg or store.base(), store.assignment(emp, date))
