@@ -234,6 +234,14 @@ def test_return_by_someone_else_requires_issue_perm(db, ivanov):
         _drop(db, car)
 
 
+def test_return_for_another_checks_permission_before_reporting_missing_car(db, ivanov):
+    missing = SimpleNamespace(id=10**9)
+    with pytest.raises(Forbidden, match="правом выдачи"):
+        _return(db, ivanov, missing, by_name="Другой Человек")
+    with pytest.raises(cars.CarOpError, match="Кар не найден"):
+        _return(db, ivanov, missing)
+
+
 def test_return_of_foreign_car_requires_override(db, ivanov):
     holder = _user(db)
     car = _car(db, status="busy", holder_user_id=holder.id, holder_name="Держатель")
