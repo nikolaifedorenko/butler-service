@@ -324,6 +324,7 @@ def test_queue_group_without_channels_creates_no_rows(db):
 
 def test_deliver_row_returns_none_when_claim_lost_at_final_update(db, monkeypatch):
     from app.modules.notify.adapters.orm import NotifyDispatch
+    from app.modules.notify.adapters.outbox import SqlOutbox
     from app.modules.notify.application import dispatch
 
     row = NotifyDispatch(domain="t", ref_id=1, channel="telegram", target="-1", message="m",
@@ -331,7 +332,7 @@ def test_deliver_row_returns_none_when_claim_lost_at_final_update(db, monkeypatc
     db.add(row)
     db.flush()
     monkeypatch.setattr(dispatch, "deliver", lambda **kw: "ext-1")
-    monkeypatch.setattr(dispatch, "_update_delivery_claim", lambda *a, **kw: False)
+    monkeypatch.setattr(SqlOutbox, "update_claim", lambda *a, **kw: False)
     try:
         assert dispatch.deliver_row(db, row, cfg=CFG) is None
     finally:

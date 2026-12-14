@@ -21,17 +21,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.core.db import affected_rows, transaction
-from app.core.media import ALLOWED_EXT, ALLOWED_VIDEO_EXT, BASE_DIR, Photo
+from app.core.db import transaction
+from app.core.media import ALLOWED_EXT, ALLOWED_VIDEO_EXT, BASE_DIR
 from app.core.request_trace import job_attempt, request_id, trace_event
 from app.core.time import local_iso, local_now
 
-from ..adapters.orm import NotifyDispatch
 from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
+from ..ports.outbox import QUEUED, SENDING, Delivery, NewDelivery, Outcome, Receipt
 from ..ports.store import NotifyStore
 from ..ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
 from .config import NotifyConfig, load_config
@@ -44,14 +43,12 @@ CHANNEL_TITLES = {"telegram": "чат Telegram", "email": "письмо"}
 
 # Outbox: строка журнала пишется ДО сети —
 # queued → sending → sent | failed. Падение процесса не теряет отправку и не дублирует её.
-QUEUED, SENDING = "queued", "sending"
 STATUS_TITLES = {QUEUED: "в очереди", SENDING: "отправляется", "sent": "отправлено", "failed": "ошибка"}
 # После каждой подтверждённой части Telegram обновляем время активной отправки.
 STALE_SENDING = dt.timedelta(minutes=30)
 UNKNOWN_PREFIX = "Статус доставки неизвестен"
 UNKNOWN_DELIVERY = (f"{UNKNOWN_PREFIX}: отправку прервал перезапуск сервера. "
                     "Проверьте у получателя, прежде чем повторять")
-_GROUP_LOCK_NAMESPACE = 0x4E4F5449
 
 
 @dataclass(frozen=True)
@@ -82,10 +79,11 @@ class Attachment:
 def attachments_of(db: Session, photo_ids: Sequence) -> list[Attachment]:
     """Файлы вложений из хранилища. Удалённые по сроку хранения пропускаем:
     сообщение уходит без них, а в журнале остаётся фактическое число вложений."""
+    store = notify_store(db)
     out: list[Attachment] = []
     for pid in photo_ids or []:
         try:
-            photo = db.get(Photo, int(pid))
+            photo = store.photo(int(pid))
         except (TypeError, ValueError):
             continue
         if photo is None or not photo.path:
@@ -174,17 +172,17 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
     raise TransportError(f"Неизвестный канал доставки: {channel}")
 
 
-def _delivery_unknown(d: NotifyDispatch) -> bool:
+def _delivery_unknown(d: Delivery) -> bool:
     return d.status == "failed" and (d.error or "").startswith(UNKNOWN_PREFIX)
 
 
-def is_definite_failure(d: NotifyDispatch) -> bool:
+def is_definite_failure(d: Delivery) -> bool:
     """Можно ли создать новую отправку, не рискуя повторить уже доставленные части."""
     return (d.status == "failed" and not _delivery_unknown(d)
             and not d.telegram_progress.get("receipts") and not d.smtp_pending)
 
 
-def dispatch_dict(d: NotifyDispatch) -> dict:
+def dispatch_dict(d: Delivery) -> dict:
     """Строка общего журнала для интерфейса."""
     items = d.items
     status_title = STATUS_TITLES.get(d.status, d.status)
@@ -207,26 +205,26 @@ def dispatch_dict(d: NotifyDispatch) -> dict:
     }
 
 
-_notify_store: Callable[[Session], NotifyStore[NotifyDispatch]]
+_notify_store: Callable[[Session], NotifyStore]
 
 
-def set_notify_store(factory: Callable[[Session], NotifyStore[NotifyDispatch]]) -> None:
+def set_notify_store(factory: Callable[[Session], NotifyStore]) -> None:
     global _notify_store
     _notify_store = factory
 
 
-def notify_store(db: Session) -> NotifyStore[NotifyDispatch]:
+def notify_store(db: Session) -> NotifyStore:
     return _notify_store(db)
 
 
 def journal_of(db: Session, domain: str, ref_id: int | None = None,
-               limit: int = 200) -> list[NotifyDispatch]:
+               limit: int = 200) -> list[Delivery]:
     """Строки общего журнала раздела (или всего приложения, если ref_id не задан)."""
-    return notify_store(db).by_domain(domain, ref_id, max(1, min(limit, 500)))
+    return list(notify_store(db).by_domain(domain, ref_id, max(1, min(limit, 500))))
 
 
 def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
-                actor_name: str, group: dict, message: str, subject: str = "") -> list[NotifyDispatch]:
+                actor_name: str, group: dict, message: str, subject: str = "") -> list[Delivery]:
     """Поставить сообщения группы недостатков в очередь (outbox): по строке журнала на
     доставку, status=queued, без сети. Отправляет run_outbox() после commit очереди.
 
@@ -239,7 +237,7 @@ def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
                 for d in group.get("defects", []) if d.get("sendable")]
     media_ids = [p["id"] for d in group.get("defects", []) if d.get("sendable")
                  for p in (d.get("media") or [])]
-    rows: list[NotifyDispatch] = []
+    rows: list[Delivery] = []
 
     targets: list[tuple[str, str, str, tuple]] = []      # (channel, target, subject, cc)
     if group.get("use_telegram") and group.get("chat_ids"):
@@ -248,41 +246,33 @@ def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
         targets.append(("email", ", ".join(group["email_to"]), subject,
                         tuple(group.get("email_copy") or ())))
 
+    store = notify_store(db)
     for channel, target, subj, cc in targets:
-        row = NotifyDispatch(
+        delivery = NewDelivery(
             domain=domain, ref_id=ref_id, ts=local_now(), request_id=request_id.get(),
             actor_user_id=actor_id, actor_name=actor_name,
             recipient_id=group.get("service_id"), recipient_name=group.get("service_name") or "",
             channel=channel, target=target, subject=subj, message=message,
             cc=list(cc), items=copy.deepcopy(snapshot), media=list(media_ids),
             media_count=len(media_ids), status=QUEUED, attempts=0)
-        db.add(row)
-        rows.append(row)
-    db.flush()
+        rows.append(store.enqueue(delivery))
+    store.flush()
     if rows:
         for row in rows:
             row.group_id = rows[0].id
     return rows
 
 
-def _lock_group(db: Session, group_id: int) -> None:
-    # Конечные результаты группы читаются в том же порядке, в котором коммитятся.
-    db.execute(select(func.pg_advisory_xact_lock(_GROUP_LOCK_NAMESPACE, group_id)))
-
-
 def claim(db: Session, row_id: int, from_status: str) -> bool:
     """Взять строку журнала в отправку: from_status → sending одним UPDATE и commit ДО сети.
     Второй отправитель (двойной повтор, фоновая доотправка, другой воркер) получит False."""
+    store = notify_store(db)
     with transaction(db):
         if from_status == "failed":
-            group_id = db.scalar(select(NotifyDispatch.group_id).where(NotifyDispatch.id == row_id))
+            group_id = store.group_id(row_id)
             if group_id is not None:
-                _lock_group(db, group_id)
-        stmt = (update(NotifyDispatch)
-                .where(NotifyDispatch.id == row_id, NotifyDispatch.status == from_status)
-                .values(status=SENDING, sending_at=local_now())
-                .returning(NotifyDispatch))
-        taken = db.scalars(stmt, execution_options={"populate_existing": True}).one_or_none()
+                store.lock_group(group_id)
+        taken = store.take(row_id, from_status, local_now())
         if taken is None:
             return False
         hooks = _group_hooks.get(taken.domain)
@@ -295,28 +285,15 @@ class _ClaimLost(Exception):
     """Попытка истекла, пока ожидали ответ Telegram."""
 
 
-def _update_delivery_claim(db: Session, row: NotifyDispatch, **values) -> bool:
-    updated = affected_rows(db.execute(
-        update(NotifyDispatch)
-        .where(NotifyDispatch.id == row.id, NotifyDispatch.status == SENDING,
-               NotifyDispatch.attempts == row.attempts, NotifyDispatch.sending_at == row.sending_at)
-        .values(**values)
-        .execution_options(synchronize_session=False)
-    ))
-    db.refresh(row)
-    return updated == 1
-
-
 def _telegram_media_count(progress: dict) -> int:
     return sum(key.startswith("media:") for key in progress.get("receipts", {}))
 
 
-def _release_failed_group(db: Session, row: NotifyDispatch) -> None:
+def _release_failed_group(db: Session, row: Delivery) -> None:
     hooks = _group_hooks.get(row.domain)
     if hooks is None or row.group_id is None or not is_definite_failure(row):
         return
-    group = db.scalars(select(NotifyDispatch).where(NotifyDispatch.group_id == row.group_id)
-                       .execution_options(populate_existing=True)).all()
+    group = notify_store(db).group(row.group_id)
     if group and all(is_definite_failure(delivery) for delivery in group):
         hooks.release(db, row.group_id)
 
@@ -328,7 +305,7 @@ def _delivery_context(origin: str | None) -> dict[str, str | int | None]:
     return fields
 
 
-def _delivery_trace(row: NotifyDispatch) -> dict[str, str | int | None]:
+def _delivery_trace(row: Delivery) -> dict[str, str | int | None]:
     outcome = row.status
     if _delivery_unknown(row):
         outcome = "unknown"
@@ -340,12 +317,13 @@ def _delivery_trace(row: NotifyDispatch) -> dict[str, str | int | None]:
     }
 
 
-def deliver_row(db: Session, row: NotifyDispatch, *, cfg: NotifyConfig | None = None,
+def deliver_row(db: Session, row: Delivery, *, cfg: NotifyConfig | None = None,
                 bot=None, mailer=None) -> dict[str, str | int | None] | None:
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
     Первая отправка и ручной повтор идут одним путём. Возвращает поля для лога после коммита,
     если результат относится к действующей попытке."""
-    conf = cfg or load_config(notify_store(db))
+    store = notify_store(db)
+    conf = cfg or load_config(store)
     telegram = row.channel == "telegram"
     attachments = attachments_of(db, row.telegram_progress.get("media_ids", row.media))
     external_id = None
@@ -354,9 +332,10 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: NotifyConfig | None = 
     def confirm(progress: dict) -> None:
         # До следующего запроса сохраняем квитанцию и продлеваем активную попытку.
         with transaction(db):
-            if not _update_delivery_claim(db, row, telegram_progress=progress, sending_at=local_now(),
-                                          external_id=str(progress["receipts"]["text:0"]),
-                                          media_count=_telegram_media_count(progress)):
+            receipt = Receipt(telegram_progress=progress, sending_at=local_now(),
+                              external_id=str(progress["receipts"]["text:0"]),
+                              media_count=_telegram_media_count(progress))
+            if not store.update_claim(row, receipt):
                 raise _ClaimLost
 
     try:
@@ -367,7 +346,7 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: NotifyConfig | None = 
         status, error = "sent", ""
         smtp_pending = []
     except _ClaimLost:
-        db.refresh(row)
+        store.refresh(row)
         return None
     except UnknownDelivery as e:
         status = "failed"
@@ -383,29 +362,28 @@ def deliver_row(db: Session, row: NotifyDispatch, *, cfg: NotifyConfig | None = 
     external_id = row.external_id or external_id or ""
     attempts = (row.attempts or 0) + 1
     if row.group_id is not None:
-        _lock_group(db, row.group_id)
-    applied = _update_delivery_claim(
-        db, row, external_id=external_id, attempts=attempts, status=status, error=error[:2000],
+        store.lock_group(row.group_id)
+    result = Outcome(
+        external_id=external_id, attempts=attempts, status=status, error=error[:2000],
         smtp_pending=smtp_pending,
         media_count=_telegram_media_count(row.telegram_progress) if telegram else len(attachments),
     )
+    applied = store.update_claim(row, result)
     if applied:
         _release_failed_group(db, row)
-    db.flush()
+    store.flush()
     return _delivery_trace(row) if applied else None
 
 
 def run_outbox(db: Session, *, ids: Sequence[int] | None = None,
-               cfg: NotifyConfig | None = None, bot=None, mailer=None) -> list[NotifyDispatch]:
+               cfg: NotifyConfig | None = None, bot=None, mailer=None) -> list[Delivery]:
     """Отправить очередь: строки ids — сразу из запроса, без ids — все queued (фоновая
     доотправка — задача очереди notify_outbox). Состояние sending фиксируем до сети,
     квитанции Telegram — по мере получения, итоговый статус — после доставки."""
-    q = select(NotifyDispatch).where(NotifyDispatch.status == QUEUED)
-    if ids is not None:
-        q = q.where(NotifyDispatch.id.in_(list(ids)))
-    rows = list(db.scalars(q.order_by(NotifyDispatch.id)))
-    conf = (cfg or load_config(notify_store(db))) if rows else None
-    done: list[NotifyDispatch] = []
+    store = notify_store(db)
+    rows = store.queued(ids)
+    conf = (cfg or load_config(store)) if rows else None
+    done: list[Delivery] = []
     for row in rows:
         if claim(db, row.id, QUEUED):
             outcome = deliver_row(db, row, cfg=conf, bot=bot, mailer=mailer)
@@ -420,13 +398,7 @@ def fail_stale_sending(db: Session) -> int:
     """Строки, застрявшие в sending (процесс упал посреди доставки): дошло ли сообщение —
     неизвестно. Автоматически не повторяем — дубль службе хуже; помечаем ошибкой, чтобы
     повторить вручную после проверки."""
-    stmt = (update(NotifyDispatch)
-            .where(NotifyDispatch.status == SENDING, NotifyDispatch.sending_at < local_now() - STALE_SENDING)
-            .values(status="failed", error=UNKNOWN_DELIVERY, attempts=NotifyDispatch.attempts + 1)
-            .returning(NotifyDispatch.id, NotifyDispatch.domain, NotifyDispatch.ref_id, NotifyDispatch.channel,
-                       NotifyDispatch.attempts, NotifyDispatch.request_id)
-            .execution_options(synchronize_session=False))
-    expired = db.execute(stmt).all()
+    expired = notify_store(db).expire(local_now() - STALE_SENDING, UNKNOWN_DELIVERY)
     db.commit()
     for dispatch_id, domain, ref_id, channel, attempt, origin in expired:
         trace_event("notification_lease_expired", dispatch_id=dispatch_id, domain=domain, ref_id=ref_id,
