@@ -1,18 +1,13 @@
 """Сверки ответственных служб для экрана «Настройки → Обзор»."""
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from ..adapters.orm import ResponsibilityService
+from ..ports.store import Services
 
 
-def overview_checks(db: Session) -> list[dict]:
+def overview_checks(store: Services) -> list[dict]:
     """Активные службы без настроенного канала доставки."""
     out: list[dict] = []
-    for s in db.scalars(select(ResponsibilityService)
-                        .where(ResponsibilityService.active.is_(True))
-                        .order_by(ResponsibilityService.sort_order, ResponsibilityService.id)):
+    for s in store.active_services():
         chats = s.chat_ids
         tg_ready = bool(s.use_telegram and chats)
         mail_ready = bool(s.use_email and "@" in (s.email_to or ""))

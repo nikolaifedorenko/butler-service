@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from typing import Protocol
 
 
@@ -73,5 +73,5 @@ class Journal[Entry](Protocol):
     """Возвращает записи текущей сессии, включая обновления после захвата доставки."""
 
     def delivery(self, dispatch_id: int) -> Entry | None: ...
-    def latest(self, limit: int) -> Sequence[Entry]: ...
+    def latest(self, limit: int) -> list[Entry]: ...
     def by_domain(self, domain: str, ref_id: int | None, limit: int) -> list[Entry]: ...

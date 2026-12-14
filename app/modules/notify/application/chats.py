@@ -11,13 +11,10 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.time import local_iso, local_now
 
-from ..adapters.orm import NotifyChat
 from ..adapters.transports.telegram import TelegramBot
+from ..ports.store import Chat, Chats
 from .config import NotifyConfig
 
 # из каких полей обновления Telegram достаём чат (личные сообщения, группы, каналы)
@@ -54,7 +51,7 @@ def chats_from_updates(updates: list[dict]) -> list[dict]:
     return list(out.values())
 
 
-def chat_dict(c: NotifyChat, *, used_by: list[str] | None = None) -> dict:
+def chat_dict(c: Chat, *, used_by: list[str] | None = None) -> dict:
     return {
         "id": c.id, "chat_id": c.chat_id, "title": c.title or f"чат {c.chat_id}",
         "username": c.username or "", "kind": c.kind or "group",
@@ -64,20 +61,17 @@ def chat_dict(c: NotifyChat, *, used_by: list[str] | None = None) -> dict:
     }
 
 
-def list_chats(db: Session) -> list[dict]:
+def list_chats(store: Chats) -> list[dict]:
     """Каталог чатов + какие службы их используют (видно, кому чат уже закреплён)."""
-
-    from ..adapters.orm import ResponsibilityService
-
     usage: dict[int, list[str]] = {}
-    for svc in db.scalars(select(ResponsibilityService)):
+    for svc in store.services():
         for cid in svc.chat_ids:
             usage.setdefault(int(cid), []).append(svc.name)
-    rows = db.scalars(select(NotifyChat).order_by(NotifyChat.title, NotifyChat.chat_id))
+    rows = store.chats(ordered=True)
     return [chat_dict(c, used_by=usage.get(c.chat_id, [])) for c in rows]
 
 
-def refresh_chats(db: Session, cfg: NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
+def refresh_chats(store: Chats, cfg: NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
     """Обновить каталог: getUpdates → новые чаты добавить, у известных обновить название.
 
     Обновления НЕ подтверждаются offset'ом: приложение не обрабатывает команды бота,
@@ -87,21 +81,19 @@ def refresh_chats(db: Session, cfg: NotifyConfig, *, bot: TelegramBot | None = N
     client = bot or TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
     updates = client.get_updates()
     found = chats_from_updates(updates)
-    known = {c.chat_id: c for c in db.scalars(select(NotifyChat))}
+    known = {c.chat_id: c for c in store.chats(ordered=False)}
     ts = local_now()
     added = 0
     for row in found:
         existing = known.get(row["chat_id"])
         if existing is None:
-            db.add(NotifyChat(chat_id=row["chat_id"], title=row["title"],
-                              username=row["username"], kind=row["kind"],
-                              first_seen=ts, last_seen=ts))
+            store.add_chat(row["chat_id"], row["title"], row["username"], row["kind"], ts)
             added += 1
         else:
             existing.title = row["title"] or existing.title
             existing.username = row["username"] or existing.username
             existing.kind = row["kind"] or existing.kind
             existing.last_seen = ts
-    db.flush()
+    store.flush()
     return {"added": added, "seen": len(found), "total": len(known) + added,
-            "chats": list_chats(db)}
+            "chats": list_chats(store)}
