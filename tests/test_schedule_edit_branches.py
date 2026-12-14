@@ -12,6 +12,7 @@ from sqlalchemy import delete, select
 from app.core.auth import Principal
 from app.core.errors import Validation
 from app.core.identity import User
+from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import Employee, EmploymentPeriod, open_period
 from app.modules.timesheet.application import schedule_edit as se
 from app.modules.timesheet.application.catalog import (
@@ -36,7 +37,7 @@ def _emp(db, hire: dt.date = HIRE) -> Employee:
     emp = Employee(full_name="График Ветки " + uuid.uuid4().hex[:6])
     db.add(emp)
     db.flush()
-    open_period(db, emp, hire, note="тест")
+    open_period(SqlEmploymentStore(db), emp, hire, note="тест")
     # без блока графика день не «редактируем» — ручные смены и генерация недоступны
     db.add(BlockAssignment(employee_id=emp.id, group="Смена 1", start_date=hire, end_date=None,
                            pattern={}))

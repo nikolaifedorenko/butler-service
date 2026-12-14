@@ -29,6 +29,7 @@ from .errors import ApplicationError, TimesheetLockedError
 from .months import month_period
 from .period_params import ensure_period
 from .schedule_grid import month_bounds, month_bounds_utc, period_settings, visible_employees
+from .schedule_helpers import employment_store
 from .schedule_view import rebuild_generated_for_days
 from .texts import error_text, fmt_hours_strict
 
@@ -237,8 +238,9 @@ def _range_absence_as_schedule(db: Session, principal: Principal, payload: Range
     ports = engine_ports(db, principal, now_utc())
     written, skipped, errors = 0, 0, []
     lock_employee_inputs(db, payload.employee_ids)
+    period_store = employment_store(db)
     for employee_id in payload.employee_ids:
-        periods = periods_of(db, employee_id)
+        periods = periods_of(period_store, employee_id)
         day = payload.first
         while day <= payload.last:
             if not employed_on(periods, day):
@@ -327,8 +329,9 @@ def _range_absence_as_code(db: Session, principal: Principal, payload: RangeAbse
     # затронутый месяц после цикла, а не на каждую ячейку (на пределе 500×366 по-ячеечная перегенерация давала сотни тысяч запросов)
     touched: dict[int, list[dt.date]] = {}
     lock_employee_inputs(db, payload.employee_ids)
+    period_store = employment_store(db)
     for employee_id in payload.employee_ids:
-        periods = periods_of(db, employee_id)
+        periods = periods_of(period_store, employee_id)
         day = payload.first
         while day <= payload.last:
             if not employed_on(periods, day):

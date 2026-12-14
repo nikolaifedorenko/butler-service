@@ -12,6 +12,7 @@ from app.core.errors import Conflict, NotFound, Validation
 from app.core.identity import User
 from app.core.security import hash_password
 from app.modules.employees.application import directory as dr
+from app.modules.employees.interface.employees import employee_store
 from app.modules.people.adapters.orm import Department, Subdivision
 from app.modules.people.application import (
     EmergencyContact,
@@ -53,13 +54,13 @@ def _payload(**kw) -> dr.EmployeeIn:
 
 
 def test_cars_by_employee_empty(db):
-    assert dr.cars_by_employee(db, []) == {}
+    assert dr.cars_by_employee(employee_store(db), []) == {}
 
 
 def test_sync_contacts_skips_blank_names(db):
     emp = _emp(db)
     try:
-        dr._sync_contacts(db, emp, [dr.ContactIn(name="   "),
+        dr._sync_contacts(employee_store(db), emp, [dr.ContactIn(name="   "),
                                     dr.ContactIn(name="Мама", phone="1", relation="мать")])
         db.flush()
         names = [c.name for c in emp.contacts]
@@ -74,11 +75,11 @@ def test_update_employee_card_branches(db, admin):
     db.commit()
     emp = _emp(db)                                     # без учётной записи и периодов
     try:
-        out = dr.update_employee(db, admin, emp.id, _payload(department_id=dep.id))
+        out = dr.update_employee(employee_store(db), admin, emp.id, _payload(department_id=dep.id))
         assert out["department_id"] == dep.id
         assert db.scalar(select(EmploymentPeriod).where(EmploymentPeriod.employee_id == emp.id))
         # несуществующий департамент очищает поле
-        out = dr.update_employee(db, admin, emp.id, _payload(department_id=10 ** 9))
+        out = dr.update_employee(employee_store(db), admin, emp.id, _payload(department_id=10 ** 9))
         assert out["department_id"] is None
     finally:
         _drop(db, emp)
@@ -91,9 +92,9 @@ def test_update_employee_username_branches(db, admin):
     taken = db.scalar(select(User).where(User.employee_id == second.id)).username
     try:
         with pytest.raises(Conflict, match="Такой логин уже занят"):
-            dr.update_employee(db, admin, first.id, _payload(username=taken))
+            dr.update_employee(employee_store(db), admin, first.id, _payload(username=taken))
         free = "t" + uuid.uuid4().hex[:10]
-        dr.update_employee(db, admin, first.id, _payload(username=free))
+        dr.update_employee(employee_store(db), admin, first.id, _payload(username=free))
         db.expire_all()
         assert db.scalar(select(User).where(User.employee_id == first.id)).username == free
     finally:
@@ -110,8 +111,8 @@ def test_delete_employee_branches(db, admin):
     plain = _emp(db)                                   # без учётной записи
     try:
         with pytest.raises(Conflict, match="уже удалён"):
-            dr.delete_employee(db, admin, already.id)
-        out = dr.delete_employee(db, admin, plain.id)
+            dr.delete_employee(employee_store(db), admin, already.id)
+        out = dr.delete_employee(employee_store(db), admin, plain.id)
         assert out["deleted_at"] is not None
     finally:
         _drop(db, already)
@@ -125,11 +126,11 @@ def test_department_rename_errors(db, admin):
     db.commit()
     try:
         with pytest.raises(NotFound, match="Департамент не найден"):
-            dr.rename_department(db, admin, 10 ** 9, dr.DepartmentIn(name="Х"))
+            dr.rename_department(employee_store(db), admin, 10 ** 9, dr.DepartmentIn(name="Х"))
         with pytest.raises(Validation, match="не может быть пустым"):
-            dr.rename_department(db, admin, dep.id, dr.DepartmentIn(name="  "))
+            dr.rename_department(employee_store(db), admin, dep.id, dr.DepartmentIn(name="  "))
         with pytest.raises(Conflict, match="уже есть"):
-            dr.rename_department(db, admin, dep.id, dr.DepartmentIn(name=other.name))
+            dr.rename_department(employee_store(db), admin, dep.id, dr.DepartmentIn(name=other.name))
     finally:
         db.rollback()
         db.execute(delete(Department).where(Department.id.in_([dep.id, other.id])))
@@ -143,15 +144,15 @@ def test_subdivision_errors(db, admin):
     db.commit()
     try:
         with pytest.raises(Validation, match="не может быть пустым"):
-            dr.create_subdivision(db, admin, dr.SubdivisionIn(name=" "))
+            dr.create_subdivision(employee_store(db), admin, dr.SubdivisionIn(name=" "))
         with pytest.raises(NotFound, match="Служба не найдена"):
-            dr.rename_subdivision(db, admin, 10 ** 9, dr.SubdivisionIn(name="Х"))
+            dr.rename_subdivision(employee_store(db), admin, 10 ** 9, dr.SubdivisionIn(name="Х"))
         with pytest.raises(Validation, match="не может быть пустым"):
-            dr.rename_subdivision(db, admin, sub.id, dr.SubdivisionIn(name=" "))
+            dr.rename_subdivision(employee_store(db), admin, sub.id, dr.SubdivisionIn(name=" "))
         with pytest.raises(Conflict, match="уже есть"):
-            dr.rename_subdivision(db, admin, sub.id, dr.SubdivisionIn(name=other.name))
+            dr.rename_subdivision(employee_store(db), admin, sub.id, dr.SubdivisionIn(name=other.name))
         with pytest.raises(NotFound, match="Служба не найдена"):
-            dr.delete_subdivision(db, admin, 10 ** 9)
+            dr.delete_subdivision(employee_store(db), admin, 10 ** 9)
     finally:
         db.rollback()
         db.execute(delete(Subdivision).where(Subdivision.id.in_([sub.id, other.id])))

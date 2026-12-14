@@ -40,6 +40,7 @@ from ..domain.settings.types import Settings
 from .base_schedule import load_base_config, pattern_for_date, working_flag
 from .engine_common import lock_employee_inputs
 from .months import month_period
+from .schedule_helpers import employment_store
 
 OFF_CODE = "В"
 
@@ -81,7 +82,8 @@ def fill_timesheet_from_cycles(db: Session, employees: list[Employee], first: dt
     st = st or SqlSettingsAdapter(db).load(month_period(first.year, first.month))
     cfg = load_base_config(db)
     index = BlockIndex.load(db, [e.id for e in employees])
-    periods = {e.id: periods_of(db, e.id) for e in employees}
+    store = employment_store(db)
+    periods = {e.id: periods_of(store, e.id) for e in employees}
     existing = {(r.employee_id, r.date): r for r in db.scalars(select(TabelDay).where(
         TabelDay.employee_id.in_([e.id for e in employees]), TabelDay.date >= first,
         TabelDay.date <= last))} if employees else {}

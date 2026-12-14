@@ -51,11 +51,13 @@ def wire() -> None:
     from app.modules.docs.application.catalog import statement_kind_exists
     from app.modules.docs.interface.docs_api import set_statement_resources
     from app.modules.docs.ports.statements import StatementResources
-    from app.modules.employees.application.lifecycle import set_car_assignments
+    from app.modules.employees.adapters.store import SqlEmployeeStore
+    from app.modules.employees.interface.employees import set_employee_store
     from app.modules.jobs.adapters.queue import SqlQueueStore
     from app.modules.night.application import night
     from app.modules.night.application.night import photo_delete_blocker
     from app.modules.night.application.night_notify import register_dispatch_hooks
+    from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
     from app.modules.stays.application import guest_merge
@@ -80,7 +82,8 @@ def wire() -> None:
     readers.guests = lambda db: SqlGuestReader(db, timesheet_duty(db))
     set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))
     cars_api.set_car_store(SqlCarStore)
-    set_car_assignments(SqlCarStore)
+    set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db)))
+    schedule_helpers.set_employment_store(SqlEmploymentStore)
     night.set_car_store(SqlCarStore)
     media.set_rules_provider(schedule_helpers.load_rules)
     media.set_delete_guard(photo_delete_blocker)

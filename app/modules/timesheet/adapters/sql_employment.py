@@ -13,6 +13,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.modules.people.application import Employee, EmploymentPeriod, legacy_period
+from app.modules.people.ports.employment import Period as WorkPeriod
 
 from ..domain.types.entities import Employment, Period
 from ._db import emp_pk
@@ -21,7 +22,7 @@ from ._db import emp_pk
 class SqlEmploymentAdapter:
     def __init__(self, db: Session):
         self.db = db
-        self._pre: dict[int, list[EmploymentPeriod]] = {}
+        self._pre: dict[int, list[WorkPeriod]] = {}
 
     def prefetch(self, employee_ids: Sequence[str]) -> None:
         """Периоды трудоустройства многих сотрудников одним запросом (PERF-02)."""
@@ -31,7 +32,7 @@ class SqlEmploymentAdapter:
                 EmploymentPeriod.employee_id.in_(pks)).order_by(EmploymentPeriod.start_date)):
             self._pre[r.employee_id].append(r)
 
-    def _rows(self, emp: int) -> list[EmploymentPeriod]:
+    def _rows(self, emp: int) -> list[WorkPeriod]:
         rows = self._pre.get(emp) or list(self.db.scalars(select(EmploymentPeriod).where(
             EmploymentPeriod.employee_id == emp).order_by(EmploymentPeriod.start_date)))
         if rows:
