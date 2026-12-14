@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..domain.reservation_placement import PinChanges
+from ..ports import reservations as records
 from .orm import Assignment, Move, Reservation
 
 
@@ -19,7 +20,7 @@ def other_group_bookings(db: Session, group_id: int | None, reservation_id: int 
     )))
 
 
-def sync_group_moves(db: Session, members: Sequence[Reservation], category_id: int,
+def sync_group_moves(db: Session, members: Sequence[records.Reservation], category_id: int,
                      moves: list[tuple[dt.date, int]]) -> set[int]:
     """Применить отсортированные переезды и вернуть ID броней с новой версией."""
     current: dict[int, list[tuple[dt.date, int]]] = {
@@ -48,7 +49,7 @@ def load_pin_rows(db: Session, reservation_ids: Sequence[int]) -> list[Assignmen
     return list(db.scalars(select(Assignment).where(Assignment.reservation_id.in_(reservation_ids))))
 
 
-def apply_pin_changes(db: Session, reservation_id: int, parts: Mapping[int, Assignment],
+def apply_pin_changes(db: Session, reservation_id: int, parts: Mapping[int, records.Assignment],
                       changes: PinChanges) -> None:
     for index in changes.clear_ids:
         parts[index].pinned = False
