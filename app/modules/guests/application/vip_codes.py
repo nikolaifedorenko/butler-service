@@ -1,19 +1,15 @@
 """Справочник VIP-кодов гостя (спецификация правил сопровождения §3): код — текст из цифр
 («03» ≠ «3»), правило сопровождения и коэффициент нагрузки. Не версионируется; использованный код
 не удаляется, а уходит в архив. Образец — справочник видов категорий (fund_drafts.save_kind).
-Ничего не коммитит — commit в роутере."""
+Транзакцией управляет вызывающий сценарий."""
 from __future__ import annotations
 
 import re
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.modules.fund.application.fund import FundConflict, FundError
-from app.modules.fund.application.locking import lock_module
 
-from ..adapters.orm import Guest, VipCode
+from ..ports.dictionaries import GuestDictionaries, Vip
 
 CODE_RE = re.compile(r"[0-9]{1,8}")
 FACTOR_MIN, FACTOR_MAX = Decimal("0.1"), Decimal("99")
@@ -28,22 +24,13 @@ def normalize_code(raw: str) -> str:
     return code
 
 
-def code_dict(c: VipCode) -> dict:
+def code_dict(c: Vip[Decimal]) -> dict:
     return {"id": c.id, "code": c.code, "title": c.title, "escorted": bool(c.escorted),
             "factor": float(c.factor), "sort_order": c.sort_order, "archived": bool(c.archived)}
 
 
-def code_texts(db: Session) -> dict[int, tuple[str, bool]]:
-    """id → (код, в архиве) для списков и подбора: одним запросом, с архивными."""
-    return {i: (code, bool(arch)) for i, code, arch in db.execute(select(VipCode.id, VipCode.code, VipCode.archived))}
-
-
-def all_codes(db: Session) -> list[VipCode]:
-    return list(db.scalars(select(VipCode).order_by(VipCode.sort_order, VipCode.code)))
-
-
-def _row(db: Session, code_id: int) -> VipCode:
-    row = db.get(VipCode, code_id)
+def _row(store: GuestDictionaries[Decimal], code_id: int) -> Vip[Decimal]:
+    row = store.code(code_id)
     if row is None:
         raise FundError("Кода нет в справочнике")
     return row
@@ -65,11 +52,11 @@ def _sort_order(v) -> int:
     return v
 
 
-def save_code(db: Session, data: dict, code_id: int | None) -> int:
+def save_code(store: GuestDictionaries[Decimal], data: dict, code_id: int | None) -> int:
     """Создаёт или правит код. Не заданное при правке остаётся прежним; у нового: пустое
     название, escorted = false, коэффициент 1, порядок 100. Занятый код — FundConflict."""
-    lock_module(db)
-    row = _row(db, code_id) if code_id is not None else None
+    store.lock()
+    row = _row(store, code_id) if code_id is not None else None
     code = normalize_code(data.get("code", row.code if row else ""))
     title = str(data.get("title", row.title if row else "") or "").strip()
     if len(title) > 80:
@@ -79,42 +66,41 @@ def save_code(db: Session, data: dict, code_id: int | None) -> int:
     escorted = data.get("escorted", row.escorted if row else False)
     if not isinstance(escorted, bool):
         raise FundError("«Сопровождается» — да или нет")
-    taken = db.scalar(select(VipCode.id).where(VipCode.code == code))
+    taken = store.code_id(code)
     if taken is not None and taken != code_id:
         raise FundConflict(f"Код «{code}» уже есть")
     if row is None:
-        row = VipCode(archived=False)
-        db.add(row)
+        row = store.new_code()
     row.code, row.title, row.escorted, row.factor, row.sort_order = code, title, escorted, factor, sort_order
-    db.flush()
+    store.flush()
     return row.id
 
 
-def archive_code(db: Session, code_id: int, archived: bool) -> None:
-    lock_module(db)
-    _row(db, code_id).archived = archived
-    db.flush()
+def archive_code(store: GuestDictionaries[Decimal], code_id: int, archived: bool) -> None:
+    store.lock()
+    _row(store, code_id).archived = archived
+    store.flush()
 
 
-def delete_code(db: Session, code_id: int, *, used_elsewhere: bool = False) -> None:
+def delete_code(store: GuestDictionaries[Decimal], code_id: int, *, used_elsewhere: bool = False) -> None:
     """Код, стоящий у гостя или в брони, не удаляется — FundConflict (отправьте в архив).
     ``used_elsewhere`` — код стоит там, куда ``guests`` не заглядывает (в брони): это знает
     вызывающий слой выше."""
-    lock_module(db)
-    row = _row(db, code_id)
-    used = used_elsewhere or db.scalar(select(Guest.id).where(Guest.vip_code_id == code_id).limit(1)) is not None
+    store.lock()
+    row = _row(store, code_id)
+    used = used_elsewhere or store.used_by_guest(code_id)
     if used:
         raise FundConflict("Код используется — отправьте его в архив")
-    db.delete(row)
-    db.flush()
+    store.delete_code(row)
+    store.flush()
 
 
-def check_selectable(db: Session, code_id: int | None, current: int | None) -> None:
+def check_selectable(store: GuestDictionaries[Decimal], code_id: int | None, current: int | None) -> None:
     """Код можно выбрать для гостя или брони: он есть и не в архиве. Архивный, уже стоящий
     (code_id == current), можно оставить; выбрать заново — нельзя."""
     if code_id is None:
         return
-    row = db.get(VipCode, code_id) if isinstance(code_id, int) and not isinstance(code_id, bool) else None
+    row = store.code(code_id) if isinstance(code_id, int) and not isinstance(code_id, bool) else None
     if row is None:
         raise FundError("Кода нет в справочнике")
     if row.archived and code_id != current:

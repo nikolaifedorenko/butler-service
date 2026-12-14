@@ -7,104 +7,95 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.modules.fund.application.fund import FundConflict, FundError, as_dict, upsert_row
-from app.modules.guests.application.catalog import CustomField
+from app.modules.fund.application.fund import FundConflict, FundError, as_dict
 from app.modules.guests.application.guest_fields import field_dict
-from app.modules.people.application.catalog import Employee
+from app.modules.guests.ports.dictionaries import GuestDictionaries
 
-from ..adapters.orm import Escort, Label, Reservation, StaysSettings
+from ..ports.dictionaries import EscortRecord, LabelRecord, Settings, StayCatalog
 
 LABEL_FIELDS = ("id", "title", "color")
 SETTINGS_FIELDS = ("special_factor", "daily_limit", "replacement_codes")
 
 
-def save_label(db: Session, data: dict, lid: int | None) -> tuple[Label, dict]:
+def save_label(store: StayCatalog[Decimal], data: dict, lid: int | None) -> tuple[LabelRecord, dict]:
     title = data["title"].strip()
-    taken = db.scalar(select(Label.id).where(Label.title == title))
+    taken = store.label_id(title)
     if taken is not None and taken != lid:
         raise FundConflict("Метка с таким названием уже есть")
-    return upsert_row(db, Label, lid, {**data, "title": title}, LABEL_FIELDS, "Метка не найдена")
+    return store.save_label(lid, {**data, "title": title}, LABEL_FIELDS)
 
 
-def delete_label(db: Session, lid: int) -> dict:
-    row = db.get(Label, lid)
+def delete_label(store: StayCatalog[Decimal], lid: int) -> dict:
+    row = store.label(lid)
     if row is None:
         raise FundError("Метка не найдена")
-    if db.scalar(select(Reservation.id).where(Reservation.label_id == lid).limit(1)) is not None:
+    if store.label_used(lid):
         raise FundConflict("Метка используется в бронях")
     before = as_dict(row, LABEL_FIELDS)
-    db.delete(row)
+    store.delete_label(row)
     return before
 
 
-def set_escort(db: Session, employee_id: int, active: bool) -> Escort:
-    if db.get(Employee, employee_id) is None:
+def set_escort(store: StayCatalog[Decimal], employee_id: int, active: bool) -> EscortRecord:
+    if not store.employee_exists(employee_id):
         raise FundError("Сотрудник не найден")
-    row = db.scalar(select(Escort).where(Escort.employee_id == employee_id))
+    row = store.escort(employee_id)
     if row is None:
-        row = Escort(employee_id=employee_id)
-        db.add(row)
-    row.active = active
-    db.flush()
+        row = store.add_escort(employee_id, active)
+    else:
+        row.active = active
+    store.flush()
     return row
 
 
-def seed_escorts_from_positions(db: Session, position: str = "батлер") -> int:
+def seed_escorts_from_positions(store: StayCatalog[Decimal], position: str = "батлер") -> int:
     """Первичное заполнение: активные сотрудники, в должности которых есть position (§3.4)."""
-    have = set(db.scalars(select(Escort.employee_id)))
-    # фильтр в Python: SQLite lower() кириллицу не понижает, а сотрудников — десятки
-    added = [e for e in db.scalars(select(Employee).where(Employee.active.is_(True)))
-             if position.lower() in e.position.lower() and e.id not in have]
-    db.add_all(Escort(employee_id=e.id, active=True) for e in added)
-    db.flush()
+    have = {e.employee_id for e in store.escorts()}
+    added = [eid for eid, title in store.active_positions() if position.lower() in title.lower() and eid not in have]
+    for eid in added:
+        store.add_escort(eid, True)
+    store.flush()
     return len(added)
 
 
-def get_settings(db: Session) -> StaysSettings:
-    row = db.get(StaysSettings, 1)
+def get_settings(store: StayCatalog[Decimal]) -> Settings[Decimal]:
+    row = store.settings()
     if row is None:                 # строку заводит ревизия 0008; страховка для пустых тестовых схем
-        row = StaysSettings(id=1)
-        db.add(row)
-        db.flush()
+        row = store.new_settings()
+        store.flush()
     return row
 
 
-def save_settings(db: Session, special_factor: float | None, daily_limit: float,
-                  replacement_codes: str) -> tuple[StaysSettings, dict]:
+def save_settings(store: StayCatalog[Decimal], special_factor: float | None, daily_limit: float,
+                  replacement_codes: str) -> tuple[Settings[Decimal], dict]:
     """special_factor не задан (None) — остаётся прежним."""
     if daily_limit <= 0:
         raise FundError("Лимит нагрузки должен быть больше нуля")
     if special_factor is not None and not 0.1 <= special_factor <= 99:
         raise FundError("Коэффициент особого гостя — число от 0,1 до 99")
-    row = get_settings(db)
+    row = get_settings(store)
     before = as_dict(row, SETTINGS_FIELDS)
     row.daily_limit = Decimal(str(daily_limit))
     if special_factor is not None:
         row.special_factor = Decimal(str(special_factor)).quantize(Decimal('0.01'))
     row.replacement_codes = ",".join(c.strip() for c in replacement_codes.split(",") if c.strip())
-    db.flush()
+    store.flush()
     return row, before
 
 
-def list_fund(db: Session, with_staff: bool = False) -> dict:
+def list_fund(store: StayCatalog[Decimal], guest_store: GuestDictionaries[Decimal], with_staff: bool = False) -> dict:
     """with_staff — список активных сотрудников для экрана «Сопровождение» (только stays.setup).
     Категории, объекты, флаги и виды — в GET /fund/snapshot (фонд на дату)."""
-    names = dict(db.execute(select(Employee.id, Employee.full_name)).all())
+    names = store.names()
     out = {
-        "labels": [as_dict(lb, LABEL_FIELDS) for lb in db.scalars(select(Label).order_by(Label.title))],
-        "fields": [field_dict(f) for f in
-                   db.scalars(select(CustomField).order_by(CustomField.target, CustomField.sort_order))],
+        "labels": [as_dict(lb, LABEL_FIELDS) for lb in store.labels()],
+        "fields": [field_dict(f) for f in guest_store.fields()],
         "escorts": [{"employee_id": e.employee_id, "name": names.get(e.employee_id, ""),
-                     "active": e.active} for e in db.scalars(select(Escort))],
-        "settings": as_dict(get_settings(db), SETTINGS_FIELDS),
+                     "active": e.active} for e in store.escorts()],
+        "settings": as_dict(get_settings(store), SETTINGS_FIELDS),
         # «Шахматка в эксплуатации» (§9.3): включён — начальной загрузки нет
-        "in_production": bool(get_settings(db).in_production),
+        "in_production": bool(get_settings(store).in_production),
     }
     if with_staff:
-        out["staff"] = [{"id": e.id, "name": e.full_name, "position": e.position} for e in
-                        db.scalars(select(Employee).where(Employee.active.is_(True))
-                                   .order_by(Employee.full_name))]
+        out["staff"] = [{"id": e.id, "name": e.full_name, "position": e.position} for e in store.active_staff()]
     return out

@@ -56,6 +56,8 @@ def wire() -> None:
     from app.modules.docs.ports.statements import StatementResources
     from app.modules.employees.adapters.store import SqlEmployeeStore
     from app.modules.employees.interface.employees import set_employee_store
+    from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
+    from app.modules.guests.application import guests
     from app.modules.guests.application.catalog import Guest
     from app.modules.jobs.adapters.queue import SqlQueueStore
     from app.modules.night.adapters.dictionaries import SqlDictionaryStore
@@ -66,12 +68,15 @@ def wire() -> None:
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
+    from app.modules.stays.adapters.dictionaries import SqlStayCatalog
     from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
     from app.modules.stays.adapters.guest_history import SqlGuestHistory
     from app.modules.stays.adapters.guest_profile import SqlGuestProfile, link_guests
-    from app.modules.stays.application import guest_edit, guest_merge, mine, reservations
+    from app.modules.stays.application import context, guest_edit, guest_merge, mine, reservations
     from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
+    from app.modules.stays.application.stays_directories import Directories
+    from app.modules.stays.interface import directories_api
     from app.modules.stays.ports.guest_reads import GuestAccess, GuestReaders
     from app.modules.task_push.adapters.store import SqlPushStore
     from app.modules.task_push.interface.api import set_push_store
@@ -86,6 +91,14 @@ def wire() -> None:
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)
+
+    guests.set_guest_dictionaries(SqlGuestDictionaries)
+    context.set_catalog_store(SqlStayCatalog)
+    directories_api.set_resources(lambda db: Directories(
+        SqlStayCatalog(db), SqlGuestDictionaries(db),
+        lambda: guests.reindex_search(db), lambda: reservations.reindex_search(db),
+        lambda code_id: reservations.vip_code_in_use(db, code_id),
+    ))
 
     def guest_readers(db: Session) -> GuestReaders[Guest]:
         access = GuestAccess(

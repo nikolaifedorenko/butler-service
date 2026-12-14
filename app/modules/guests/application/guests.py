@@ -5,8 +5,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from decimal import Decimal
 from hashlib import sha256
 
 from sqlalchemy import delete, or_, select, update
@@ -33,7 +35,22 @@ from ..domain.kinship import (
     partner_title,
     spouse_title,
 )
-from .vip_codes import check_selectable, code_texts
+from ..ports.dictionaries import GuestDictionaries
+from .vip_codes import check_selectable
+
+_guest_dictionaries: Callable[[Session], GuestDictionaries[Decimal]]
+
+
+def set_guest_dictionaries(factory: Callable[[Session], GuestDictionaries[Decimal]]) -> None:
+    global _guest_dictionaries
+    _guest_dictionaries = factory
+
+
+def guest_dictionaries(db: Session) -> GuestDictionaries[Decimal]:
+    """Запросы незавершённых сценариев профиля и брони в их собственной сессии."""
+    return _guest_dictionaries(db)
+
+
 
 GENDERS = ("m", "f", "")
 PREF_KINDS = ("group", "flag", "unit")      # вид пожелания: узел фонда, флаг, объект
@@ -162,7 +179,7 @@ def save_guest(db: Session, data: dict, gid: int | None) -> tuple[Guest, dict]:
         g = found
         before = guest_dict(g)
     if "vip_code_id" in data:
-        check_selectable(db, data["vip_code_id"], g.vip_code_id)       # архивный, уже стоящий, оставить можно
+        check_selectable(guest_dictionaries(db), data["vip_code_id"], g.vip_code_id)       # архивный, уже стоящий, оставить можно
     for k in ("last_name", "first_name", "middle_name", "email", "gender", "special", "vip_code_id", "note"):
         if k in data:
             setattr(g, k, data[k])
@@ -204,7 +221,7 @@ def links_of(db: Session, guest_id: int) -> list[dict]:
                       .order_by(GuestLink.id)).all()
     other_ids = {r.guest_b_id if r.guest_a_id == guest_id else r.guest_a_id for r in rows}
     names = {g.id: g for g in db.scalars(select(Guest).where(Guest.id.in_(other_ids)))} if other_ids else {}
-    texts = code_texts(db) if any(g.vip_code_id for g in names.values()) else {}
+    texts = guest_dictionaries(db).code_texts() if any(g.vip_code_id for g in names.values()) else {}
     out = []
     for r in rows:
         mine_is_a = r.guest_a_id == guest_id

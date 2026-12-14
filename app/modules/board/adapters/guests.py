@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
-from app.modules.guests.application import family, guests, vip_codes
+from app.modules.guests.application import family, guests
 from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.family_view import FamilyView
 from app.modules.stays.application import guest_access, guests_list, history, mine
@@ -57,7 +57,7 @@ class SqlGuestReader:
                          guests.short_name(g), g.phone, g.birth_date) for g in found]
 
     def codes(self) -> dict[int, tuple[str, bool]]:
-        return vip_codes.code_texts(self._db)
+        return guests.guest_dictionaries(self._db).code_texts()
 
     def tab(self, query: guests_list.GuestQuery) -> dict:
         return guests_list.list_guests(self._reader.directory, query)

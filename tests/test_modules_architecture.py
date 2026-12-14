@@ -407,14 +407,14 @@ def read():
 _STORAGE_IMPORTS = {
     "ORM": {
         "fund": "catalog fund_drafts fund_screen fund_versions fund_xlsx",
-        "guests": "catalog family guest_fields guests vip_codes",
+        "guests": "catalog family guests",
         "night": "catalog night night_export night_notify shift",
         "notify": "catalog chats checks dispatch recipients settings templates",
         "people": "catalog",
         "stays": (
             "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
             "fund_reset guest_merge mine ooo ooo_edit preview "
-            "reservation_edit reservations stays_catalog"
+            "reservation_edit reservations"
         ),
         "timesheet": (
             "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
@@ -425,13 +425,13 @@ _STORAGE_IMPORTS = {
     "SQLAlchemy": {
         "access": "auth rights",
         "fund": "fund_drafts fund_screen fund_versions locking",
-        "guests": "family guest_fields guests vip_codes",
+        "guests": "family guests",
         "night": "night night_notify shift",
         "notify": "chats checks config dispatch recipients secrets settings templates",
         "settings": "rules",
         "stays": (
             "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
-            "mine ooo preview reservations stays_catalog"
+            "mine ooo preview reservations"
         ),
         "timesheet": (
             "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
@@ -442,15 +442,15 @@ _STORAGE_IMPORTS = {
     "Session": {
         "access": "auth rights",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
-        "guests": "family guest_fields guests vip_codes",
+        "guests": "family guests",
         "night": "jobs night night_export night_notify shift",
         "notify": "chats checks config dispatch jobs recipients secrets settings templates",
         "settings": "rules",
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
-            "mine ooo ooo_edit preview previewed reservation_edit reservations stays_catalog "
-            "stays_directories visibility"
+            "mine ooo ooo_edit preview previewed reservation_edit reservations "
+            "visibility"
         ),
         "timesheet": (
             "absence_statement bank_entries base_schedule bulk doublepay doublepay_edit employee_card "
@@ -652,3 +652,20 @@ def test_timesheet_read_operations_use_ports(screen):
                  "app.modules.timesheet.application.engine_common")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
+
+
+@pytest.mark.parametrize(("module", "scenario"), [
+    ("guests", "guest_fields"),
+    ("guests", "vip_codes"),
+    ("stays", "stays_catalog"),
+    ("stays", "stays_directories"),
+])
+def test_guest_and_stay_dictionaries_use_ports(module, scenario):
+    """Не возвращать в справочники SQL, ORM, прямое управление сессией и аудитом."""
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name.startswith(("app.core.db", "app.core.audit", "app.modules.fund.application.locking"))
+                or name == "app.modules.fund.application.fund.upsert_row"]
+    assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
