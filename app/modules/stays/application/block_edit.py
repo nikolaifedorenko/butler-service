@@ -8,17 +8,15 @@ from __future__ import annotations
 import datetime as dt
 
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy.orm import Session
 
-from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.errors import NotFound
 from app.modules.fund.application.fund import changes
 
-from ..adapters.orm import Block
+from ..ports.availability import Block
 from ..ports.duty import DutyPort
 from . import blocks
-from .context import booking_resources
+from .availability import Availability
 from .preview import Window, change_window
 from .previewed import run_previewed
 
@@ -53,27 +51,27 @@ class NightsIn(BaseModel):
     _dates = field_validator("first", "last")(_sane)
 
 
-def _found(db: Session, bid: int) -> Block:
-    b = db.get(Block, bid, populate_existing=True)
+def _found(resources: Availability, bid: int) -> Block:
+    b = resources.store.block(bid, refresh=True)
     if b is None:
         raise NotFound("Блок не найден")
     return b
 
 
-def _audit(db: Session, principal: Principal, bid: int, before: dict, after: dict) -> None:
-    audit(db, principal, "stays_block", f"block:{bid}", {"diff": changes(before, after)})
+def _audit(resources: Availability, principal: Principal, bid: int, before: dict, after: dict) -> None:
+    resources.store.audit(principal, "stays_block", f"block:{bid}", {"diff": changes(before, after)})
 
 
 def _may_overbook(principal: Principal) -> bool:
     return "stays.overbook" in principal.gate_permissions
 
 
-def card(db: Session, bid: int) -> dict:
-    _found(db, bid)
-    return blocks.block_card(db, bid)
+def card(resources: Availability, bid: int) -> dict:
+    _found(resources, bid)
+    return blocks.block_card(resources, bid)
 
 
-def save(db: Session, principal: Principal, payload: BlockIn, bid: int | None, *, preview_only: bool,
+def save(resources: Availability, principal: Principal, payload: BlockIn, bid: int | None, *, preview_only: bool,
          duty: DutyPort | None = None) -> dict:
     """Создать блок (``bid`` пуст) или заменить; предпросмотр — тот же код с откатом."""
     new_range = (payload.start, max(payload.end - dt.timedelta(days=1), payload.start))
@@ -81,43 +79,43 @@ def save(db: Session, principal: Principal, payload: BlockIn, bid: int | None, *
     def window() -> Window:
         if bid is None:
             return change_window(new_range)
-        b = _found(db, bid)
+        b = _found(resources, bid)
         return change_window(new_range, (b.start, b.end - dt.timedelta(days=1)))
 
     def operation():
-        b, before, dropped = blocks.save_block(db, payload.model_dump(), bid, principal.user.id)
-        after = blocks.block_dict(db, b)
-        _audit(db, principal, b.id, before, after)
+        b, before, dropped = blocks.save_block(resources, payload.model_dump(), bid, principal.user.id)
+        after = blocks.block_dict(resources, b)
+        _audit(resources, principal, b.id, before, after)
         return {**after, "dropped": dropped}
-    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(resources.preview, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
 
 
-def set_nights(db: Session, principal: Principal, bid: int, payload: NightsIn, *, preview_only: bool,
+def set_nights(resources: Availability, principal: Principal, bid: int, payload: NightsIn, *, preview_only: bool,
                duty: DutyPort | None = None) -> dict:
     def window() -> Window:
-        _found(db, bid)
+        _found(resources, bid)
         return change_window((payload.first, max(payload.last, payload.first)))
 
     def operation():
-        b, before = blocks.set_nights(db, bid, payload.version, payload.category_id, payload.first,
+        b, before = blocks.set_nights(resources, bid, payload.version, payload.category_id, payload.first,
                                       payload.last, payload.quantity)
-        after = blocks.block_dict(db, b)
-        _audit(db, principal, bid, before, after)
+        after = blocks.block_dict(resources, b)
+        _audit(resources, principal, bid, before, after)
         return {**after, "dropped": None}
-    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(resources.preview, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)
 
 
-def remove(db: Session, principal: Principal, bid: int, version: int, *, preview_only: bool,
+def remove(resources: Availability, principal: Principal, bid: int, version: int, *, preview_only: bool,
            duty: DutyPort | None = None) -> dict:
     def window() -> Window:
-        b = _found(db, bid)
+        b = _found(resources, bid)
         return change_window((b.start, b.end - dt.timedelta(days=1)))
 
     def operation():
-        before = blocks.delete_block(db, bid, version)
-        _audit(db, principal, bid, before, {k: None for k in before})
+        before = blocks.delete_block(resources, bid, version)
+        _audit(resources, principal, bid, before, {k: None for k in before})
         return {"id": bid, "deleted": True}
-    return run_previewed(booking_resources(db), operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
+    return run_previewed(resources.preview, operation, preview_only=preview_only, may_overbook=_may_overbook(principal),
                          window=window, duty=duty)

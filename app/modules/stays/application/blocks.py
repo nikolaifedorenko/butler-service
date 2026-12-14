@@ -1,22 +1,18 @@
 """Блоки — резерв на категорию без привязки к объекту (часть 2 §3.2, §7): сетка «категория × ночь →
-остаток», помощник «заполнить» и быстрая правка, список с нехваткой. Ничего не коммитит — commit в
-роутере; пересчёт распределения и предпросмотр делает общий run_operation."""
+остаток», помощник «заполнить» и быстрая правка, список с нехваткой. Изменение сетки и перерасчёт
+распределения входят в транзакцию вызывающего сценария."""
 from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
-
 from app.core.time import local_iso
 from app.modules.fund.application.fund import FundConflict, FundError
-from app.modules.fund.application.fund_versions import fund_for
 
-from ..adapters.orm import Block, BlockNight
+from ..ports.availability import Block
 from . import allocation
-from .context import allocation_store
+from .availability import Availability
 from .view_filters import ViewError
 
 SORTS = ("title", "start", "end", "nights", "placed", "short", "created_at")
@@ -53,9 +49,9 @@ def _nights_of(a: dt.date, b: dt.date):
         d += dt.timedelta(days=1)
 
 
-def grid_of(db: Session, block_id: int) -> Grid:
+def grid_of(resources: Availability, block_id: int) -> Grid:
     out: Grid = {}
-    for n in db.scalars(select(BlockNight).where(BlockNight.block_id == block_id).order_by(BlockNight.night)):
+    for n in resources.store.nights(block_id):
         out.setdefault(n.category_id, {})[n.night] = n.quantity
     return out
 
@@ -64,9 +60,9 @@ def grid_json(grid: Grid) -> dict:
     return {str(c): {_d(n): q for n, q in sorted(by.items())} for c, by in sorted(grid.items()) if by}
 
 
-def block_dict(db: Session, b: Block, grid: Grid | None = None) -> dict:
+def block_dict(resources: Availability, b: Block, grid: Grid | None = None) -> dict:
     return {"id": b.id, "title": b.title, "start": _d(b.start), "end": _d(b.end), "version": b.version,
-            "grid": grid_json(grid if grid is not None else grid_of(db, b.id))}
+            "grid": grid_json(grid if grid is not None else grid_of(resources, b.id))}
 
 
 def _check_dates(title: str, start: dt.date, end: dt.date) -> None:
@@ -78,7 +74,7 @@ def _check_dates(title: str, start: dt.date, end: dt.date) -> None:
         raise BlockInvalid(f"Блок — не длиннее {MAX_NIGHTS} ночей")
 
 
-def _check_grid(db: Session, start: dt.date, end: dt.date, grid: Grid) -> None:
+def _check_grid(resources: Availability, start: dt.date, end: dt.date, grid: Grid) -> None:
     """Ночи — внутри [start, end); категория строки есть в фонде в эту ночь (версия дня)."""
     nights = {n for by in grid.values() for n in by}
     if not nights:
@@ -90,22 +86,21 @@ def _check_grid(db: Session, start: dt.date, end: dt.date, grid: Grid) -> None:
             if not start <= n < end:
                 raise BlockInvalid(f"Ночь {n.strftime('%d.%m.%Y')} вне блока {start.strftime('%d.%m')}–"
                                    f"{end.strftime('%d.%m')}")
-    fund = fund_for(db, min(nights), max(nights))
+    fund = resources.preview.fund(min(nights), max(nights))
     for cid, by in grid.items():
         for n, q in sorted(by.items()):
             if q and (not fund.parts or fund.parts[0][0] > n or cid not in fund.on(n).categories):
                 raise BlockInvalid(f"Категории №{cid} нет в фонде на ночь {n.strftime('%d.%m.%Y')}")
 
 
-def _write(db: Session, b: Block, grid: Grid) -> None:
-    db.execute(delete(BlockNight).where(BlockNight.block_id == b.id))
-    db.add_all(BlockNight(block_id=b.id, category_id=c, night=n, quantity=q)
-               for c, by in grid.items() for n, q in by.items() if q > 0)
-    db.flush()
+def _write(resources: Availability, b: Block, grid: Grid) -> None:
+    nights = ((c, n, q) for c, by in grid.items() for n, q in by.items() if q > 0)
+    resources.store.replace_nights(b.id, nights)
+    resources.store.flush()
 
 
-def _get(db: Session, bid: int, version: int | None) -> Block:
-    b = db.get(Block, bid)
+def _get(resources: Availability, bid: int, version: int | None) -> Block:
+    b = resources.store.block(bid)
     if b is None:
         raise BlockNotFound("Блок не найден")
     if version != b.version:
@@ -113,19 +108,18 @@ def _get(db: Session, bid: int, version: int | None) -> Block:
     return b
 
 
-def save_block(db: Session, data: dict, bid: int | None, author_id: int | None = None) -> tuple[Block, dict, list]:
+def save_block(resources: Availability, data: dict, bid: int | None, author_id: int | None = None) -> tuple[Block, dict, list]:
     """Создать блок (bid None) или изменить: сетка целиком. grid не передан при правке — прежняя
     сетка, из которой при сужении дат уходят ночи вне нового интервала (третье значение — они)."""
     start, end = data["start"], data["end"]
     _check_dates(data["title"], start, end)
     if bid is None:
-        b, before, old = Block(title=data["title"], start=start, end=end, author_id=author_id), {}, {}
-        db.add(b)
-        db.flush()
+        b, before, old = resources.store.new_block(data["title"], start, end, author_id), {}, {}
+        resources.store.flush()
     else:
-        b = _get(db, bid, data.get("version"))
-        old = grid_of(db, bid)
-        before = block_dict(db, b, old)
+        b = _get(resources, bid, data.get("version"))
+        old = grid_of(resources, bid)
+        before = block_dict(resources, b, old)
         b.version += 1
     grid: Grid = data["grid"] if data.get("grid") is not None else old
     dropped = []
@@ -138,29 +132,29 @@ def save_block(db: Session, data: dict, bid: int | None, author_id: int | None =
                 else:
                     dropped.append({"category_id": c, "night": _d(n), "quantity": q})
         grid = kept
-    _check_grid(db, start, end, grid)
+    _check_grid(resources, start, end, grid)
     b.title, b.start, b.end = data["title"], start, end
-    _write(db, b, grid)
-    allocation.run_allocation(allocation_store(db))
+    _write(resources, b, grid)
+    resources.allocate()
     return b, before, dropped
 
 
-def set_nights(db: Session, bid: int, version: int, category_id: int, first: dt.date, last: dt.date,
+def set_nights(resources: Availability, bid: int, version: int, category_id: int, first: dt.date, last: dt.date,
                quantity: int) -> tuple[Block, dict]:
     """Помощник «заполнить» и быстрая правка: ночи first..last (включительно) категории получают
     остаток quantity; 0 — убрать ночи."""
-    b = _get(db, bid, version)
+    b = _get(resources, bid, version)
     if last < first:
         raise BlockInvalid("Последняя ночь раньше первой")
     if quantity < 0 or quantity > MAX_QUANTITY:
         raise BlockInvalid(f"Остаток — от 0 до {MAX_QUANTITY}")
     if not (b.start <= first and last < b.end):          # до построения диапазона ночей
         raise BlockInvalid(f"Ночи вне блока {b.start.strftime('%d.%m')}–{b.end.strftime('%d.%m')}")
-    grid = grid_of(db, bid)
-    before = block_dict(db, b, grid)
+    grid = grid_of(resources, bid)
+    before = block_dict(resources, b, grid)
     new = {n: quantity for n in _nights_of(first, last + dt.timedelta(days=1))}
     if quantity:
-        _check_grid(db, b.start, b.end, {category_id: new})
+        _check_grid(resources, b.start, b.end, {category_id: new})
     by = grid.setdefault(category_id, {})
     for n, q in new.items():
         if q:
@@ -168,18 +162,17 @@ def set_nights(db: Session, bid: int, version: int, category_id: int, first: dt.
         else:
             by.pop(n, None)
     b.version += 1
-    _write(db, b, grid)
-    allocation.run_allocation(allocation_store(db))
+    _write(resources, b, grid)
+    resources.allocate()
     return b, before
 
 
-def delete_block(db: Session, bid: int, version: int) -> dict:
-    b = _get(db, bid, version)
-    before = block_dict(db, b)
-    db.execute(delete(BlockNight).where(BlockNight.block_id == bid))
-    db.delete(b)
-    db.flush()
-    allocation.run_allocation(allocation_store(db))
+def delete_block(resources: Availability, bid: int, version: int) -> dict:
+    b = _get(resources, bid, version)
+    before = block_dict(resources, b)
+    resources.store.delete_block(b)
+    resources.store.flush()
+    resources.allocate()
     return before
 
 
@@ -191,13 +184,13 @@ def shortage(state: allocation.AllocationState, bid: int) -> list[dict]:
             for w in state.warnings if w.kind == "block_short" and w.key == ("b", bid)]
 
 
-def block_card(db: Session, bid: int) -> dict:
-    b = db.get(Block, bid)
+def block_card(resources: Availability, bid: int) -> dict:
+    b = resources.store.block(bid)
     if b is None:
         raise LookupError("Блок не найден")
-    grid = grid_of(db, bid)
-    short = shortage(allocation.current_state(allocation_store(db)), bid)
-    return {**_row(b, grid, short, _codes(db, {b.id: grid}, [b])), **block_dict(db, b, grid), "short": short}
+    grid = grid_of(resources, bid)
+    short = shortage(resources.preview.state(), bid)
+    return {**_row(b, grid, short, _codes(resources, {b.id: grid}, [b])), **block_dict(resources, b, grid), "short": short}
 
 
 @dataclass(frozen=True)
@@ -235,11 +228,11 @@ def _row(b: Block, grid: Grid, short: list[dict], codes: dict[int, str]) -> dict
             "placed": total - missing, "missing": missing, "short": missing > 0}
 
 
-def _codes(db: Session, grids: dict[int, Grid], blocks: list[Block]) -> dict[int, str]:
+def _codes(resources: Availability, grids: dict[int, Grid], blocks: list[Block]) -> dict[int, str]:
     """Коды категорий по фонду первой ночи блока, где категория есть (иначе — ближайший снимок)."""
     if not grids:
         return {}
-    fund = fund_for(db, min(b.start for b in blocks), max(b.end for b in blocks))
+    fund = resources.preview.fund(min(b.start for b in blocks), max(b.end for b in blocks))
     codes: dict[int, str] = {}
     for b in blocks:
         for cid in grids[b.id]:
@@ -250,18 +243,15 @@ def _codes(db: Session, grids: dict[int, Grid], blocks: list[Block]) -> dict[int
     return codes
 
 
-def list_blocks(db: Session, q: BlockQuery) -> dict:
-    stmt = select(Block)
-    if q.first:
-        stmt = stmt.where(Block.start <= q.last, Block.end > q.first)
-    blocks = list(db.scalars(stmt))
+def list_blocks(resources: Availability, q: BlockQuery) -> dict:
+    blocks = list(resources.store.blocks(q.first, q.last))
     if not blocks:
         return {"total": 0, "rows": []}
     grids: dict[int, Grid] = {b.id: {} for b in blocks}
-    for n in db.scalars(select(BlockNight).where(BlockNight.block_id.in_([b.id for b in blocks]))):
+    for n in resources.store.nights_of([b.id for b in blocks]):
         grids[n.block_id].setdefault(n.category_id, {})[n.night] = n.quantity
-    state = allocation.current_state(allocation_store(db))
-    codes = _codes(db, grids, blocks)
+    state = resources.preview.state()
+    codes = _codes(resources, grids, blocks)
     rows = []
     for b in blocks:
         grid = grids[b.id]
