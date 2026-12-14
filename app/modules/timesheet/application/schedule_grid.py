@@ -9,21 +9,14 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
+from collections.abc import Mapping
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transactional
 from app.core.errors import NotSupported
-from app.core.permissions import principal_permissions
 from app.core.time import TZ, local_date, local_iso, month_name, to_local
 from app.modules.exchange.application.documents import docx_to_pdf, pdf_unavailable_detail, write_docx
 from app.modules.exchange.application.tables import write_xlsx
 from app.modules.people.application import (
-    Employee,
-    EmploymentPeriod,
     employed_on,
     group_index,
     normalize_group,
@@ -31,12 +24,19 @@ from app.modules.people.application import (
     suggest_genitive,
 )
 
-from ..adapters.orm import BlockAssignment, ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
-from ..adapters.sql_settings import SqlSettingsAdapter
-from ..composition import color_lookups
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Period
 from ..ports.calculations import CalendarReader
+from ..ports.grid import (
+    Employee,
+    Employment,
+    PeriodSettings,
+    ScheduleAbsence,
+    ScheduleShift,
+    ScheduleStore,
+    ShiftType,
+    TabelDay,
+)
 from . import exports
 from .doublepay import SCOPE_TITLES, calendar_map
 from .months import month_period
@@ -60,9 +60,9 @@ def month_bounds_utc(first: dt.date, last: dt.date) -> tuple[dt.datetime, dt.dat
             dt.datetime.combine(last + dt.timedelta(days=1), dt.time(0), TZ).astimezone(dt.UTC))
 
 
-def period_settings(db: Session, period: Period) -> Settings:
+def period_settings(store: PeriodSettings, period: Period) -> Settings:
     """Настройки расчёта периода; повреждённые настройки — ConfigError (ответ 409)."""
-    return SqlSettingsAdapter(db).load(period)
+    return store.settings(period)
 
 
 def _shift_brief(row: ScheduleShift) -> dict:
@@ -141,19 +141,13 @@ def _position_rank(position: str | None) -> int:
     return 0 if position and "старш" in position.lower() else 1
 
 
-def visible_employees(db: Session, first: dt.date, last: dt.date,
+def visible_employees(store: ScheduleStore, first: dt.date, last: dt.date,
                       ids: set[int] | None = None, *, for_update: bool = False
-                      ) -> tuple[list[Employee], dict[int, list]]:
+                      ) -> tuple[list[Employee], dict[int, list[Employment]]]:
     """Сотрудники месяца + их периоды работы (батч, без N+1)."""
-    q = select(Employee).where(Employee.deleted_at.is_(None))
-    if ids is not None:
-        q = q.where(Employee.id.in_(ids))
-    if for_update:
-        q = q.order_by(Employee.id).with_for_update().execution_options(populate_existing=True)
-    candidates = db.scalars(q).all()
-    all_periods = db.scalars(select(EmploymentPeriod).where(
-        EmploymentPeriod.employee_id.in_([e.id for e in candidates]))).all() if candidates else []
-    per_emp: dict[int, list] = {}
+    candidates = store.employees(ids, for_update)
+    all_periods = store.periods([e.id for e in candidates])
+    per_emp: dict[int, list[Employment]] = {}
     for p in all_periods:
         per_emp.setdefault(p.employee_id, []).append(p)
 
@@ -187,7 +181,7 @@ def _strip_to_plan(payload: dict) -> dict:
     return payload
 
 
-def grid(db: Session, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> dict:
+def grid(store: ScheduleStore, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> dict:
     """Сетка Графика: ФИО × дни месяца; ячейка — Табель-код, отрезки смен (generated/
     manual) и согласованные отсутствия (логический разрез).
 
@@ -197,34 +191,23 @@ def grid(db: Session, principal: Principal, year: int, month: int, calendar_read
     first, last = month_bounds(year, month)
     period = month_period(year, month)
     days = [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
-    st = period_settings(db, period)
+    st = period_settings(store, period)
 
-    employees, per_emp_periods = visible_employees(db, first, last)
+    employees, per_emp_periods = visible_employees(store, first, last)
     emp_ids = [e.id for e in employees]
     lo_utc, hi_utc = month_bounds_utc(first, last)
 
-    shift_rows = db.scalars(select(ScheduleShift).where(
-        ScheduleShift.employee_id.in_(emp_ids), ScheduleShift.start_utc < hi_utc,
-        ScheduleShift.end_utc > lo_utc).order_by(ScheduleShift.start_utc)).all() if emp_ids else []
-    absence_rows = db.scalars(select(ScheduleAbsence).where(
-        ScheduleAbsence.employee_id.in_(emp_ids), ScheduleAbsence.start_utc < hi_utc,
-        ScheduleAbsence.end_utc > lo_utc).order_by(ScheduleAbsence.start_utc)).all() \
-        if emp_ids else []
-    tabel_rows = {(r.employee_id, r.date): r for r in db.scalars(select(TabelDay).where(
-        TabelDay.employee_id.in_(emp_ids), TabelDay.date >= first,
-        TabelDay.date <= last))} if emp_ids else {}
-    block_rows = db.scalars(select(BlockAssignment).where(
-        BlockAssignment.employee_id.in_(emp_ids),
-        BlockAssignment.start_date <= last)).all() if emp_ids else []
+    shift_rows = store.shifts(emp_ids, lo_utc, hi_utc)
+    absence_rows = store.absences(emp_ids, lo_utc, hi_utc)
+    tabel_rows = store.cells(emp_ids, first, last)
+    block_rows = store.blocks(emp_ids, last)
     blocks_by_emp: dict[int, list] = {}
     for b in block_rows:
         blocks_by_emp.setdefault(b.employee_id, []).append(b)
-    kinds = {k.id: k for k in db.scalars(select(ShiftType).where(
-        ShiftType.id.in_({a.kind_id for a in absence_rows if a.kind_id})))} \
-        if absence_rows else {}
+    kinds = store.kinds({a.kind_id for a in absence_rows if a.kind_id}) if absence_rows else {}
     # цвета ячеек — из словаря «Смены и отсутствия» (общий сервис: те же цвета
     # у Графика, Факта-Ганта и печатных форм)
-    work_types, code_colors = color_lookups(db)
+    work_types, code_colors = store.colors()
     shifts_by_emp_day: dict[tuple[int, str], list] = {}
     for row in shift_rows:
         start_local = row.start_utc.astimezone(TZ)
@@ -246,7 +229,7 @@ def grid(db: Session, principal: Principal, year: int, month: int, calendar_read
 
     today = local_date()
     dbl_cal = calendar_map(calendar_reader, first, last)
-    perms = principal_permissions(db, principal)
+    perms = store.permissions(principal)
     rows = []
     for emp in employees:
         periods = per_emp_periods.get(emp.id) or []
@@ -344,7 +327,7 @@ def _block_ranges(blocks, emp: Employee, first: dt.date, last: dt.date) -> list[
         [{"group": normalize_group(emp.schedule_group), "ranges": [], "pattern_label": ""}]
 
 
-def absence_covers_day(st, tabel_rows: dict, employee_id: int,
+def absence_covers_day(st, tabel_rows: Mapping[tuple[int, dt.date], TabelDay], employee_id: int,
                         row: ScheduleAbsence) -> bool:
     """whole_shift для строки сетки: окно берём у дня-якоря отсутствия (у смены
     через полночь якорь — день начала)."""
@@ -354,20 +337,20 @@ def absence_covers_day(st, tabel_rows: dict, employee_id: int,
     return covers_window(st, tabel_rows.get((employee_id, day)), day, start_local, end_local)
 
 
-def export_xlsx(db: Session, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> tuple[bytes, str]:
+def export_xlsx(store: ScheduleStore, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> tuple[bytes, str]:
     """График в Excel — форма ``exports.schedule_sheet``. Возвращает (файл, имя файла)."""
-    data = grid(db, principal, year, month, calendar_reader)
+    data = grid(store, principal, year, month, calendar_reader)
     return write_xlsx([exports.schedule_sheet(data, year, month)]), f"schedule_{year}_{month:02d}.xlsx"
 
 
-@transactional
-def export_pdf(db: Session, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> tuple[bytes, str]:
+def export_pdf(store: ScheduleStore, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> tuple[bytes, str]:
     """График на месяц в PDF: та же таблица, что в «Печать» и Excel. Собирается через
     DOCX → PDF; если собрать не удалось — отказ 501 с подсказкой. Возвращает (файл, имя файла)."""
-    data = grid(db, principal, year, month, calendar_reader)
-    filename = f"grafik_{year}-{month:02d}.pdf"
-    pdf, how = docx_to_pdf(write_docx(exports.schedule_document(data)), filename)
-    if pdf is None:
-        raise NotSupported(pdf_unavailable_detail(how))
-    audit(db, principal, "schedule_pdf", f"{year}-{month:02d}", {"rows": len(data["rows"])})
-    return pdf, filename
+    with store.transaction():
+        data = grid(store, principal, year, month, calendar_reader)
+        filename = f"grafik_{year}-{month:02d}.pdf"
+        pdf, how = docx_to_pdf(write_docx(exports.schedule_document(data)), filename)
+        if pdf is None:
+            raise NotSupported(pdf_unavailable_detail(how))
+        store.audit(principal, "schedule_pdf", f"{year}-{month:02d}", {"rows": len(data["rows"])})
+        return pdf, filename
