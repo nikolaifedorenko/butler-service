@@ -112,7 +112,11 @@ function fgHmX(di, hms) {
   const [h, m] = hms.split(':').map(Number);
   return di * FG_DAY_W + (h + m / 60) / 24 * FG_DAY_W;
 }
-const fgT2x = iso => fgHmX(+iso.slice(8, 10) - 1, iso.slice(11, 16));
+// Сравниваем календарные даты объекта без перевода времени сессии в пояс браузера.
+function fgT2x(iso, firstDay) {
+  const di = (Date.parse(iso.slice(0, 10)) - firstDay) / 86400000;
+  return fgHmX(di, iso.slice(11, 16));
+}
 function fgBar(x1, x2, y, fill, open, title) {
   const w = Math.max(2, x2 - x1);
   const color = cssColor(fill);
@@ -180,6 +184,8 @@ function gantt(d) {
   S.push(svg`<line x1=${W - 1} y1="0" x2=${W - 1} y2=${H} style="stroke: var(--line-soft)"/>`);
   S.push(svg`<line x1="0" y1=${FG_HEAD_H} x2=${W} y2=${FG_HEAD_H} style="stroke: var(--line)"/>`);
   const todayIso = todayISO();
+  const firstDay = Date.parse(d.days[0].date);
+  const pastMonth = d.days.at(-1).date < todayIso;
   if (d.days.some(x => x.date === todayIso)) {
     const nowHm = new Date(Date.now() + serverShiftMs).toISOString().slice(11, 16);
     const nx = fgHmX(+todayIso.slice(8, 10) - 1, nowHm);
@@ -211,10 +217,16 @@ function gantt(d) {
       });
     });
     r.sessions.forEach(s => {
-      const x1 = fgT2x(s.start), x2 = s.end ? fgT2x(s.end) : W - 2;
+      // API берёт приход и из предыдущего месяца, но не видит уход за правой границей.
+      const x1 = Math.max(0, fgT2x(s.start, firstDay));
+      const open = !s.end && !pastMonth;
+      const x2 = s.end ? Math.min(W, fgT2x(s.end, firstDay)) : (open ? W - 2 : W);
+      const startHm = s.start.slice(11, 16);
+      const interval = s.end ? `${startHm}–${s.end.slice(11, 16)}`
+        : (open ? `${startHm}–… (идёт сейчас)` : `с ${startHm} до конца месяца`);
       const dayInfo = r.days[s.start.slice(0, 10)] || {};
       const col = dayInfo.color || '#8a94a6';
-      const title = `${r.employee.short_name} · ${dateRu(s.start.slice(0, 10))} · ${s.start.slice(11, 16)}–${s.end ? s.end.slice(11, 16) : '… (идёт сейчас)'}${dayInfo.tabel ? ` · Табель «${dayInfo.tabel}»` : ''}${dayInfo.window ? ` · окно ${dayInfo.window[0]}–${dayInfo.window[1]}` : ''}`;
+      const title = `${r.employee.short_name} · ${dateRu(s.start.slice(0, 10))} · ${interval}${dayInfo.tabel ? ` · Табель «${dayInfo.tabel}»` : ''}${dayInfo.window ? ` · окно ${dayInfo.window[0]}–${dayInfo.window[1]}` : ''}`;
       const dark = [];
       for (let di = Math.floor(x1 / FG_DAY_W); di <= Math.floor((x2 - .01) / FG_DAY_W); di++) {
         bands.forEach(c => c.spans.forEach(([h1, h2]) => {
@@ -230,7 +242,7 @@ function gantt(d) {
         S.push(fgBar(a, b, y, fgDarken(col, .42 * c.tone), false, `${title} · ${c.label}`));
         cur = b;
       });
-      if (cur < x2) S.push(fgBar(cur, x2, y, col, !s.end, title));
+      if (cur < x2) S.push(fgBar(cur, x2, y, col, open, title));
     });
   });
   return html`<div class="fg-wrap">
