@@ -25,7 +25,7 @@ from app.modules.guests.application.guest_forms import FormerIn, GuestIn, GuestU
 from ..ports.duty import DutyPort
 from ..ports.guest_reads import GuestReaders
 from . import allocation, guest_merge, mine, reservations
-from .context import booking_resources
+from .context import allocation_store, booking_resources
 from .guest_access import butler_id, own_guest, own_link, require_full
 from .guest_card import card
 from .guest_profile_policy import require_current_revision, should_update_reservations
@@ -127,7 +127,7 @@ def set_prefs(db: Session, principal: Principal, gid: int, payload: PrefsIn, *, 
     def operation() -> list[dict]:
         before = guests.prefs_of(db, gid)               # под замком модуля (run_operation)
         after = guests.save_prefs(db, gid, [p.model_dump() for p in payload.prefs])
-        allocation.run_allocation(db)
+        allocation.run_allocation(allocation_store(db))
         audit(db, principal, "stays_guest_prefs", f"guest:{gid}", {"diff": {"prefs": [before, after]}})
         return after
 

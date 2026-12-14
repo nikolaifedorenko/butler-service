@@ -41,7 +41,17 @@ if TYPE_CHECKING:
     from .reservations import Resources
 
 # Для сценариев, которые пока сами получают сессию. Реализации подключает bootstrap.
+_allocation_store: Callable[[Session], allocation.Store]
 _booking_resources: Callable[[Session], Resources]
+
+
+def set_allocation_store(factory: Callable[[Session], allocation.Store]) -> None:
+    global _allocation_store
+    _allocation_store = factory
+
+
+def allocation_store(db: Session) -> allocation.Store:
+    return _allocation_store(db)
 
 
 def set_booking_resources(factory: Callable[[Session], Resources]) -> None:

@@ -12,6 +12,7 @@ from app.modules.guests.application.catalog import Guest, VipCode
 from app.modules.guests.application.guests import TextSearch, short_name
 from app.modules.stays.application import allocation
 from app.modules.stays.application.catalog import Occupant, Reservation
+from app.modules.stays.application.context import allocation_store
 from app.modules.stays.application.visibility import Level, level_for
 
 from ..ports import placement as port
@@ -43,7 +44,7 @@ class SqlPlacement:
         return fund_for_stays(self._db, first, last)
 
     def state(self) -> allocation.AllocationState:
-        return allocation.current_state(self._db)
+        return allocation.current_state(allocation_store(self._db))
 
     def codes(self, ids: set[int]) -> dict[int, str]:
         return dict(self._db.execute(select(VipCode.id, VipCode.code).where(VipCode.id.in_(ids))).all())

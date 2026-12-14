@@ -43,7 +43,7 @@ from ..adapters.orm import (
     StayGroup,
 )
 from . import allocation, fund_publish
-from .context import catalog_store
+from .context import allocation_store, catalog_store
 from .stays_catalog import seed_escorts_from_positions
 
 CATEGORIES = [  # код, название, вид, сопровождение, вес, объектов
@@ -313,7 +313,7 @@ def seed_stays_demo(db: Session) -> None:
     live(ns, guests[5])
     _demo_ooo_blocks(db, today, units, cats)
     db.flush()
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
 
     seed_escorts_from_positions(catalog_store(db))
     _demo_coverage(db, today, made, units)

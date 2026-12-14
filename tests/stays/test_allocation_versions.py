@@ -7,6 +7,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from app.modules.stays.adapters.orm import Assignment
+from app.modules.stays.application.context import allocation_store
 
 from .helpers import API, create_res, make_category, units_of
 
@@ -182,7 +183,7 @@ def test_in_house_piece_after_withdrawal_relocated(manager_role_client, manager_
     """Заселённая бронь без закрепления: версия с D выводит её объект — часть после D переезжает
     с предупреждением, текущая часть остаётся; повторная публикация на ту же дату (строка части
     уже есть) проверяет её снова."""
-    from app.modules.stays.application import allocation, fund_publish
+    from app.modules.stays.application import fund_publish
 
     today("2035-10-01")
     cat = make_category(manager_role_client, n_units=2)
@@ -204,7 +205,8 @@ def test_in_house_piece_after_withdrawal_relocated(manager_role_client, manager_
             rev = resp.json()["rev"]
         db.expire_all()
         fund_publish.publish(db, None, draft_id, rev)
-        state = db.info[allocation.CACHE_KEY]
+        state = allocation_store(db).cached()
+        assert state is not None
         db.commit()
         return [w.text for w in state.warnings if w.kind == "unit_invalid" and r["id"] in state.members[w.key]]
 
