@@ -22,6 +22,7 @@ from app.modules.timesheet.application.catalog import (
     ShiftType,
     TabelDay,
 )
+from app.modules.timesheet.interface import readers
 
 
 @pytest.fixture()
@@ -101,7 +102,7 @@ def test_punch_permissions_absence_and_code_hints(db):
 
 def test_backfill_session_requires_both_marks(db, admin):
     with pytest.raises(Validation, match="время прихода и ухода"):
-        punches.backfill_session(db, admin, punches.BackfillSessionIn(employee_id=1, ts="",
+        punches.backfill_session(db, readers.punches(db), admin, punches.BackfillSessionIn(employee_id=1, ts="",
                                                                       end_ts=""))
 
 
@@ -122,7 +123,7 @@ def test_backfill_closing_before_opening(db, admin):
     day = (local_now() - dt.timedelta(days=1)).replace(tzinfo=None)
     try:
         with pytest.raises(Validation, match="ухода должно быть позже"):
-            punches.punch(db, admin, punches.PunchIn(kind="in", employee_id=emp.id,
+            punches.punch(db, readers.punches(db), admin, punches.PunchIn(kind="in", employee_id=emp.id,
                                                      ts=day.replace(hour=10).isoformat()),
                           end_ts=day.replace(hour=9).isoformat())
     finally:
@@ -135,7 +136,7 @@ def test_punch_out_without_open_session(db):
     principal = Principal(user, emp)
     try:
         with pytest.raises(punches.Conflict, match="Нет открытой смены"):
-            punches.punch(db, principal, punches.PunchIn(kind="out"))
+            punches.punch(db, readers.punches(db), principal, punches.PunchIn(kind="out"))
     finally:
         _drop(db, emp)
 
@@ -178,8 +179,8 @@ def test_auto_double_tap_is_rejected(db, admin):
     """«auto» дважды подряд: вторая отметка в окне дубля — отказ «уже принята»."""
     emp = _emp(db)
     try:
-        punches.punch(db, admin, punches.PunchIn(kind="auto", employee_id=emp.id))
+        punches.punch(db, readers.punches(db), admin, punches.PunchIn(kind="auto", employee_id=emp.id))
         with pytest.raises(punches.Conflict, match="уже принята"):
-            punches.punch(db, admin, punches.PunchIn(kind="auto", employee_id=emp.id))
+            punches.punch(db, readers.punches(db), admin, punches.PunchIn(kind="auto", employee_id=emp.id))
     finally:
         _drop(db, emp)

@@ -30,7 +30,8 @@ from app.modules.people.application import Employee, employed_on, ensure_periods
 
 from ..adapters.orm import Punch, ScheduleAbsence, TabelDay
 from ..adapters.sql_settings import SqlSettingsAdapter
-from ..composition import SqlBankEntries, SqlScreenReader, day_code_rows, engine_ports
+from ..composition import day_code_rows, engine_ports
+from ..ports.calculations import PlanReader, PunchReaders
 from . import timesheet_edit
 from .engine_common import last_closed_bank
 from .months import month_period
@@ -204,10 +205,10 @@ def _today_punched_hours(db: Session, emp_id: int, day: dt.date) -> float:
     return round(total, 1)
 
 
-def _status_payload(db: Session, emp: Employee) -> dict:
+def _status_payload(db: Session, emp: Employee, readers: PunchReaders) -> dict:
     rules = load_rules(db)
     today = local_date()
-    shift, p_start, p_end, plan_date, subs = _plan_for_date(SqlScreenReader(db), emp.id, today)
+    shift, p_start, p_end, plan_date, subs = _plan_for_date(readers.plan, emp.id, today)
     open_in = _open_session(db, emp.id)
     now = local_now()
     last_punch = db.scalar(select(Punch).where(Punch.employee_id == emp.id)
@@ -217,7 +218,7 @@ def _status_payload(db: Session, emp: Employee) -> dict:
     is_late = bool(first_expected and not open_in
                    and now > first_expected + dt.timedelta(minutes=rules["grace_minutes"]))
     in_ok, out_ok, hint = _punch_permissions(db, emp.id, now)
-    bank_hours, bank_period = last_closed_bank(SqlBankEntries(db), emp.id)
+    bank_hours, bank_period = last_closed_bank(readers.closing, emp.id)
 
     return {
         "now": local_iso(now),
@@ -246,10 +247,10 @@ def _status_payload(db: Session, emp: Employee) -> dict:
     }
 
 
-def my_status(db: Session, principal: Principal) -> dict:
+def my_status(db: Session, readers: PunchReaders, principal: Principal) -> dict:
     """Состояние для личного кабинета: план на сегодня, на смене ли я, сколько отработал."""
     emp = _resolve_employee(principal, None, db)
-    return _status_payload(db, emp)
+    return _status_payload(db, emp, readers)
 
 
 def _need(principal: Principal, db: Session, key: str) -> None:
@@ -257,7 +258,7 @@ def _need(principal: Principal, db: Session, key: str) -> None:
         raise Forbidden(f"Недостаточно прав: {key}")
 
 
-def punch(db: Session, principal: Principal, payload: PunchIn, *, end_ts: str | None = None) -> dict:
+def punch(db: Session, readers: PunchReaders, principal: Principal, payload: PunchIn, *, end_ts: str | None = None) -> dict:
     """Кнопки «Пришёл на работу» / «Ушёл с работы».
 
     Права: отметка за себя — me.punch; чужая отметка или отметка задним числом — punches.manage.
@@ -269,14 +270,14 @@ def punch(db: Session, principal: Principal, payload: PunchIn, *, end_ts: str | 
         _need(principal, db, "me.punch")
     emp = _resolve_employee(principal, payload.employee_id, db)
     with _lock_for(emp.id):
-        return _punch_locked(db, principal, payload, emp, end_ts=end_ts)
+        return _punch_locked(db, readers, principal, payload, emp, end_ts=end_ts)
 
 
-def backfill_session(db: Session, principal: Principal, payload: BackfillSessionIn) -> dict:
+def backfill_session(db: Session, readers: PunchReaders, principal: Principal, payload: BackfillSessionIn) -> dict:
     """Сохранить обе забытые отметки одним действием."""
     if not payload.ts or not payload.end_ts:
         raise Validation("Укажите время прихода и ухода")
-    return punch(db, principal, PunchIn(kind="in", employee_id=payload.employee_id, ts=payload.ts,
+    return punch(db, readers, principal, PunchIn(kind="in", employee_id=payload.employee_id, ts=payload.ts,
                                        note=payload.note), end_ts=payload.end_ts)
 
 
@@ -295,10 +296,10 @@ def _backfill_timestamp(value: str, now: dt.datetime) -> dt.datetime:
     return ts
 
 
-def _entry_plan(db: Session, principal: Principal, emp: Employee, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
+def _entry_plan(db: Session, plan: PlanReader, principal: Principal, emp: Employee, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
     date = ts.date()
     needs_recalculate = timesheet_edit.ensure_unlocked(str(emp.id), date, engine_ports(db, principal))
-    shift, _p_start, _p_end, plan_date, _subs = _plan_for_date(SqlScreenReader(db), emp.id, date, at_ts=ts)
+    shift, _p_start, _p_end, plan_date, _subs = _plan_for_date(plan, emp.id, date, at_ts=ts)
     if not _employed_on(db, emp, plan_date):
         raise Conflict("Отметку поставить нельзя: в эту дату сотрудник не работал в компании "
                        "(до приёма или после увольнения)")
@@ -310,7 +311,7 @@ def _punch_summary(p: Punch) -> dict:
 
 
 @transactional
-def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Employee,
+def _punch_locked(db: Session, readers: PunchReaders, principal: Principal, payload: PunchIn, emp: Employee,
                   *, end_ts: str | None = None) -> dict:
     # Межпроцессное взаимное исключение: threading.Lock в punch() защищает только внутри
     # процесса. При нескольких воркерах гонку «прочитал состояние — вставил отметку»
@@ -333,9 +334,9 @@ def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Empl
             if closing_at <= ts:
                 raise Validation("Время ухода должно быть позже времени прихода")
 
-    plan_date, off_schedule, needs_recalculate = _entry_plan(db, principal, emp, ts)
+    plan_date, off_schedule, needs_recalculate = _entry_plan(db, readers.plan, principal, emp, ts)
     if closing_at is not None:
-        _, end_off_schedule, end_needs_recalculate = _entry_plan(db, principal, emp, closing_at)
+        _, end_off_schedule, end_needs_recalculate = _entry_plan(db, readers.plan, principal, emp, closing_at)
         off_schedule = off_schedule or end_off_schedule
         needs_recalculate = needs_recalculate or end_needs_recalculate
 
@@ -404,7 +405,7 @@ def _punch_locked(db: Session, principal: Principal, payload: PunchIn, emp: Empl
         warnings.append("По Графику в этот день смены нет — отметка сохранена; работа без плана "
                         "учитывается как переработка (коды ДЯ/ДН), руководитель увидит флаг "
                         "«Работа вне Графика»")
-    status = _status_payload(db, emp)
+    status = _status_payload(db, emp, readers)
     day_prefix = "" if ts.date() == now.date() else f"{ts:%d.%m} "
     message = (f"Отмечен приход {day_prefix}в {ts:%H:%M}" if kind == "IN"
                else f"Отмечен уход {day_prefix}в {ts:%H:%M}")
