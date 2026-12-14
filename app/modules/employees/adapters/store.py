@@ -20,15 +20,18 @@ from app.modules.people.application import Department, EmergencyContact, Employe
 from app.modules.people.ports.employment import EmploymentStore
 from app.modules.timesheet.application import employee_card
 from app.modules.timesheet.application.catalog import BlockAssignment
+from app.modules.timesheet.ports.calculations import ClosingReader
 
 from ..ports import store
 
 
 class SqlEmployeeStore:
-    def __init__(self, db: Session, periods: EmploymentStore, cars: CarAssignments) -> None:
+    def __init__(self, db: Session, periods: EmploymentStore, cars: CarAssignments,
+                 closing: ClosingReader) -> None:
         self.db = db
         self.periods = periods
         self.cars = cars
+        self.closing = closing
 
     def transaction(self) -> AbstractContextManager[None]:
         return transaction(self.db)
@@ -83,7 +86,7 @@ class SqlEmployeeStore:
             emp.contacts.append(obj)
 
     def timesheet_history(self, employee: store.Employee) -> dict:
-        return employee_card.history(self.db, employee)
+        return employee_card.history(self.db, employee, self.closing)
 
     def positions(self, employee_id: int) -> Sequence[PositionHistory]:
         return self.db.scalars(select(PositionHistory).where(PositionHistory.employee_id == employee_id)

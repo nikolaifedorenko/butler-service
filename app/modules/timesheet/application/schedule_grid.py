@@ -33,9 +33,10 @@ from app.modules.people.application import (
 
 from ..adapters.orm import BlockAssignment, ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
 from ..adapters.sql_settings import SqlSettingsAdapter
-from ..composition import SqlScreenReader, color_lookups
+from ..composition import color_lookups
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Period
+from ..ports.calculations import CalendarReader
 from . import exports
 from .doublepay import SCOPE_TITLES, calendar_map
 from .months import month_period
@@ -186,7 +187,7 @@ def _strip_to_plan(payload: dict) -> dict:
     return payload
 
 
-def grid(db: Session, principal: Principal, year: int, month: int) -> dict:
+def grid(db: Session, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> dict:
     """Сетка Графика: ФИО × дни месяца; ячейка — Табель-код, отрезки смен (generated/
     manual) и согласованные отсутствия (логический разрез).
 
@@ -244,7 +245,7 @@ def grid(db: Session, principal: Principal, year: int, month: int) -> dict:
             day += dt.timedelta(days=1)
 
     today = local_date()
-    dbl_cal = calendar_map(SqlScreenReader(db), first, last)
+    dbl_cal = calendar_map(calendar_reader, first, last)
     perms = principal_permissions(db, principal)
     rows = []
     for emp in employees:
@@ -353,17 +354,17 @@ def absence_covers_day(st, tabel_rows: dict, employee_id: int,
     return covers_window(st, tabel_rows.get((employee_id, day)), day, start_local, end_local)
 
 
-def export_xlsx(db: Session, principal: Principal, year: int, month: int) -> tuple[bytes, str]:
+def export_xlsx(db: Session, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> tuple[bytes, str]:
     """График в Excel — форма ``exports.schedule_sheet``. Возвращает (файл, имя файла)."""
-    data = grid(db, principal, year, month)
+    data = grid(db, principal, year, month, calendar_reader)
     return write_xlsx([exports.schedule_sheet(data, year, month)]), f"schedule_{year}_{month:02d}.xlsx"
 
 
 @transactional
-def export_pdf(db: Session, principal: Principal, year: int, month: int) -> tuple[bytes, str]:
+def export_pdf(db: Session, principal: Principal, year: int, month: int, calendar_reader: CalendarReader) -> tuple[bytes, str]:
     """График на месяц в PDF: та же таблица, что в «Печать» и Excel. Собирается через
     DOCX → PDF; если собрать не удалось — отказ 501 с подсказкой. Возвращает (файл, имя файла)."""
-    data = grid(db, principal, year, month)
+    data = grid(db, principal, year, month, calendar_reader)
     filename = f"grafik_{year}-{month:02d}.pdf"
     pdf, how = docx_to_pdf(write_docx(exports.schedule_document(data)), filename)
     if pdf is None:

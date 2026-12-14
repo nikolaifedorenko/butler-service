@@ -27,6 +27,14 @@ class ClosingReader(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class PunchReaders:
+    """План и закрытый остаток в одной сессии запроса отметки."""
+
+    plan: PlanReader
+    closing: ClosingReader
+
+
+@dataclass(frozen=True, slots=True)
 class NewAdjustment:
     employee_id: int
     hours: float

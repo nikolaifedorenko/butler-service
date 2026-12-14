@@ -724,3 +724,21 @@ def test_reservation_operations_use_ports(scenario):
                  "app.core.external.find_external", "app.core.external.set_external")
     assert not [i for i in imports if i.startswith(forbidden) or ".catalog." in i or ".adapters." in i]
     assert any(i.startswith("app.modules.stays.ports.") for i in imports)
+
+
+@pytest.mark.parametrize(("module", "scenario", "port"), [
+    ("access", "auth", "PlanReader"),
+    ("timesheet", "employee_card", "ClosingReader"),
+    ("timesheet", "schedule_grid", "CalendarReader"),
+    ("timesheet", "punches", "PunchReaders"),
+])
+def test_plan_consumers_receive_ports(module, scenario, port):
+    """Сценарии получают порты чтения, включая вызовы из личного кабинета."""
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    source = path.read_text(encoding="utf-8")
+    imports = _import_paths(source, _module_of(path))
+    concrete = {"SqlScreenReader", "SqlBankEntries"}
+    assert not [name for name in imports if name.split(".")[-1] in concrete]
+    assert not [node.attr for node in ast.walk(ast.parse(source))
+                if isinstance(node, ast.Attribute) and node.attr in concrete]
+    assert f"app.modules.timesheet.ports.calculations.{port}" in imports

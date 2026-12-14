@@ -16,6 +16,7 @@ from app.core.schemas import ErrorOut, Ok
 from app.core.sessions import session_context
 
 from ..application import auth
+from . import readers
 from .schemas import AuthContextOut, ChangePasswordIn, ImpersonateIn, LoginIn, MeOut, PasswordChangedOut, SessionOut
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -85,7 +86,7 @@ def logout(response: Response, principal: Principal = Depends(current_principal)
 @router.get("/me", response_model=MeOut)
 def me(principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     """Текущий пользователь, его права, меню и план на сегодня."""
-    return auth.me(db, principal)
+    return auth.me(db, principal, readers.plan(db))
 
 
 @router.get("/context", response_model=AuthContextOut)

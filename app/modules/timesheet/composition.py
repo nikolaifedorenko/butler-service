@@ -11,7 +11,6 @@ from .adapters.factory import build_ports
 from .adapters.sql_cycles import lock_employee_inputs
 from .adapters.sql_entries import SqlBankEntries
 from .adapters.sql_screens import (
-    SqlScreenReader,
     color_lookups,
     day_code_colors,
     day_code_rows,
@@ -22,7 +21,7 @@ from .application.engine_common import now_utc
 from .ports.engine import EnginePorts
 
 __all__ = [
-    "SqlBankEntries", "SqlScreenReader", "color_lookups", "day_code_colors", "day_code_rows",
+    "SqlBankEntries", "color_lookups", "day_code_colors", "day_code_rows",
     "emp_brief", "engine_ports", "lock_employee_inputs", "period_employees",
 ]
 

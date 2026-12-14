@@ -19,6 +19,7 @@ from app.modules.exchange.application.tables import XLSX_MEDIA_TYPE, attachment
 
 from ..application import absence_statement, schedule_edit, schedule_grid
 from ..application.schedule_edit import AbsenceIn, ClearMonthIn, ManualShiftIn, RangeAbsenceIn
+from . import readers
 from .schemas import (
     AbsenceAddedOut,
     AbsencePeriodOut,
@@ -35,7 +36,7 @@ router = APIRouter(prefix="/api/schedule", tags=["schedule"])
 def get_grid(year: int, month: int, principal: Principal = Depends(require_perm("schedule.view")),
              db: Session = Depends(get_db)):
     """Сетка Графика: ФИО × дни месяца."""
-    return schedule_grid.grid(db, principal, year, month)
+    return schedule_grid.grid(db, principal, year, month, readers.calendar(db))
 
 
 @router.put("/shift", response_model=Ok)
@@ -101,7 +102,7 @@ def reset_month(payload: ClearMonthIn, principal: Principal = Depends(require_pe
 def export_xlsx(year: int, month: int, principal: Principal = Depends(require_perm("schedule.edit")),
                 db: Session = Depends(get_db)):
     """График в Excel."""
-    content, filename = schedule_grid.export_xlsx(db, principal, year, month)
+    content, filename = schedule_grid.export_xlsx(db, principal, year, month, readers.calendar(db))
     return Response(content=content, media_type=XLSX_MEDIA_TYPE, headers=attachment(filename))
 
 
@@ -109,6 +110,6 @@ def export_xlsx(year: int, month: int, principal: Principal = Depends(require_pe
 def export_pdf(year: int, month: int, principal: Principal = Depends(require_perm("schedule.view")),
                db: Session = Depends(get_db)):
     """График на месяц в PDF: та же таблица, что в «Печать» и Excel."""
-    content, filename = schedule_grid.export_pdf(db, principal, year, month)
+    content, filename = schedule_grid.export_pdf(db, principal, year, month, readers.calendar(db))
     return Response(content=content, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
