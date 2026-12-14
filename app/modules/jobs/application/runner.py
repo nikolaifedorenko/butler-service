@@ -11,15 +11,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy.orm import Session
-
-from app.core.db import transaction
 from app.core.request_trace import trace_job
 
-from ..adapters.orm import DONE, FAILED, QUEUED
+from ..domain.status import DONE, FAILED, QUEUED
+from ..ports.queue import WorkerSessions
 from . import queue
 
-Handler = Callable[[Session, dict], Any]
+type Handler[Context] = Callable[[Context, dict], Any]
 
 
 class _LeaseLost(Exception):
@@ -37,10 +35,10 @@ class Report:
         return self.done + self.retried + self.failed
 
 
-def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, Handler], *,
-                now: Callable[[], dt.datetime] | None = None, limit: int = 100,
-                lease_seconds: int = queue.DEFAULT_LEASE_SECONDS,
-                stop_requested: Callable[[], bool] | None = None) -> Report:
+def run_pending[Context](sessions: WorkerSessions[Context], handlers: Mapping[str, Handler[Context]], *,
+                         now: Callable[[], dt.datetime] | None = None, limit: int = 100,
+                         lease_seconds: int = queue.DEFAULT_LEASE_SECONDS,
+                         stop_requested: Callable[[], bool] | None = None) -> Report:
     """Выполнить готовые задачи, не больше ``limit`` за раз. Задача с неизвестным именем — отказ
     без повторов. Запрос остановки проверяется перед взятием каждой задачи."""
     report = Report()
@@ -48,7 +46,7 @@ def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, H
     for _ in range(limit):
         if stop_requested is not None and stop_requested():
             break
-        with session_factory() as control:
+        with sessions.control() as control:
             job = queue.claim_next(control, now=clock(), lease_seconds=lease_seconds, stop_requested=stop_requested)
             if job is None:
                 break
@@ -57,10 +55,10 @@ def run_pending(session_factory: Callable[[], Session], handlers: Mapping[str, H
                 error = f"нет обработчика задачи «{job.name}»"
             else:
                 try:
-                    with trace_job(job.id, job.attempts, job.request_id), session_factory() as db, transaction(db):
-                        handler(db, job.payload)
-                        db.flush()
-                        if not queue.finish_in_transaction(db, job, now=clock()):
+                    with trace_job(job.id, job.attempts, job.request_id), sessions.attempt() as (store, context):
+                        handler(context, job.payload)
+                        store.flush()
+                        if not queue.finish_in_transaction(store, job, now=clock()):
                             raise _LeaseLost
                 except _LeaseLost:
                     queue.trace_result(job, None)

@@ -8,6 +8,7 @@ from sqlalchemy import delete
 
 from app.bootstrap import jobs_worker
 from app.bootstrap.metrics import StateCollector
+from app.modules.jobs.adapters.monitoring import SqlQueueMonitor
 from app.modules.jobs.adapters.orm import DONE, FAILED, QUEUED, RUNNING, Job, Schedule
 from app.modules.jobs.application import stats
 
@@ -39,7 +40,7 @@ def test_lag_is_zero_until_due_and_grows_after(db):
     _schedule(db, "night_sync", 60, at(30))
     _schedule(db, "media_cleanup", 86400, at(-500))
     _schedule(db, "off", 60, at(-9999), enabled=False)
-    lags = stats.schedule_lags(db, now=T0)
+    lags = stats.schedule_lags(SqlQueueMonitor(db), now=T0)
     assert lags == {"night_sync": 0.0, "media_cleanup": 500.0}, "отключённые расписания не считаются"
 
 
@@ -48,7 +49,7 @@ def test_overdue_needs_more_than_three_periods(db, sql_counter):
     _schedule(db, "stuck", 60, at(-200))       # просрочено больше предела
     _schedule(db, "daily", 86400, at(-86400))  # сутки просрочки при пределе трое суток — не авария
     with sql_counter() as queries:
-        assert stats.overdue(db, now=T0) == ["stuck"]
+        assert stats.overdue(SqlQueueMonitor(db), now=T0) == ["stuck"]
     assert queries["total"] == 1
 
 
@@ -64,8 +65,8 @@ def test_overdue_checks_one_snapshot_when_schedule_is_enabled_concurrently(db, a
         return result
 
     monkeypatch.setattr(db, "execute", execute_and_add_schedule)
-    assert stats.overdue(db, now=T0) == ["original"]
-    assert stats.overdue(db, now=T0) == ["new", "original"]
+    assert stats.overdue(SqlQueueMonitor(db), now=T0) == ["original"]
+    assert stats.overdue(SqlQueueMonitor(db), now=T0) == ["new", "original"]
 
 
 def test_recent_failures(db):
@@ -73,7 +74,7 @@ def test_recent_failures(db):
                 Job(name="b", status=FAILED, run_at=T0, finished_at=at(-3600)),
                 Job(name="c", status=FAILED, run_at=T0, finished_at=at(-3 * 86400))])
     db.commit()
-    assert stats.failed_since(db, 24, now=T0) == 1
+    assert stats.failed_since(SqlQueueMonitor(db), 24, now=T0) == 1
 
 
 def test_active_queue_counts_and_oldest_ready_wait_use_one_query(db, sql_counter):
@@ -87,17 +88,17 @@ def test_active_queue_counts_and_oldest_ready_wait_use_one_query(db, sql_counter
     ])
     db.commit()
     with sql_counter() as queries:
-        health = stats.active_queue(db, now=T0)
+        health = stats.active_queue(SqlQueueMonitor(db), now=T0)
     assert (health.queued, health.running, health.oldest_ready_wait_seconds) == (3, 1, 35.5)
     assert queries["total"] == 1
 
 
 def test_active_queue_wait_is_zero_until_a_task_is_ready(db):
-    empty = stats.active_queue(db, now=T0)
+    empty = stats.active_queue(SqlQueueMonitor(db), now=T0)
     assert (empty.queued, empty.running, empty.oldest_ready_wait_seconds) == (0, 0, 0.0)
     db.add(Job(name="scheduled", status=QUEUED, run_at=at(20)))
     db.commit()
-    future = stats.active_queue(db, now=T0)
+    future = stats.active_queue(SqlQueueMonitor(db), now=T0)
     assert (future.queued, future.running, future.oldest_ready_wait_seconds) == (1, 0, 0.0)
 
 
