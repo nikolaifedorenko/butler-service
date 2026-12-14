@@ -409,7 +409,7 @@ _STORAGE_IMPORTS = {
         "fund": "catalog fund_drafts",
         "guests": "catalog family guests",
         "night": "catalog night night_export night_notify shift",
-        "notify": "catalog dispatch",
+        "notify": "catalog",
         "people": "catalog",
         "stays": (
             "block_edit blocks catalog context coverage coverage_edit demo fund_publish "
@@ -426,7 +426,6 @@ _STORAGE_IMPORTS = {
         "fund": "fund_drafts locking",
         "guests": "family guests",
         "night": "night night_notify shift",
-        "notify": "dispatch",
         "settings": "rules",
         "stays": (
             "blocks context coverage demo fund_publish fund_reset guest_merge "
@@ -742,6 +741,19 @@ def test_plan_consumers_receive_ports(module, scenario, port):
     assert not [node.attr for node in ast.walk(ast.parse(source))
                 if isinstance(node, ast.Attribute) and node.attr in concrete]
     assert f"app.modules.timesheet.ports.calculations.{port}" in imports
+
+
+def test_notification_dispatch_uses_outbox_port():
+    """Фасад с Session распоряжается транзакциями, запросы и модели остаются в адаптере."""
+    path = _mod_root("notify") / "application" / "dispatch.py"
+    source = path.read_text(encoding="utf-8")
+    imports = _import_paths(source, _module_of(path))
+    assert _storage_imports(imports) <= {"Session"}
+    assert not [name for name in imports if ".catalog." in name or ".adapters.store" in name
+                or ".adapters.outbox" in name or name == "app.core.media.Photo"]
+    assert any(name.startswith("app.modules.notify.ports.outbox.") for name in imports)
+    assert not [node.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name) and node.value.id == "db" and node.attr != "commit"]
 
 
 @pytest.mark.parametrize("scenario", ["base_schedule", "schedule_edit", "schedule_helpers", "schedule_grid"])

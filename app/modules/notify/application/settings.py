@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,7 @@ from app.modules.exchange.application.tables import raw, write_csv
 
 from ..adapters.transports.email import send_mail, split_addresses
 from ..adapters.transports.telegram import TelegramBot, text_chunks
+from ..ports.outbox import Delivery
 from ..ports.store import Template
 from ..ports.transports import TransportError
 from . import chats, config, recipients, templates
@@ -209,6 +211,7 @@ def preview_template(domain: str, text: str) -> str:
 def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
     """Общий журнал отправок в CSV — всех разделов или одного. Состав отправки хранится
     снимком, поэтому выгрузка прошлой смены со временем не меняется."""
+    rows: Sequence[Delivery]
     if domain:
         rows = journal_of(db, domain, None, limit=limit)
     else:

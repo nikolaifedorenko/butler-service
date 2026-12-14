@@ -32,7 +32,6 @@ ALLOWED = {
     # очередь рассылки: строка фиксируется до обращения к сети
     ("modules/night/application/night_notify.py", "dispatch_defects"),
     ("modules/night/application/night_notify.py", "_queue_defects"),
-    ("modules/notify/application/dispatch.py", "claim"),
     ("modules/notify/application/dispatch.py", "run_outbox"),
     ("modules/notify/application/dispatch.py", "fail_stale_sending"),
     # закрытие периода — своя транзакция на сотрудника

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Protocol
+
+from .outbox import Delivery, Outbox
 
 
 class Service(Protocol):
@@ -65,13 +67,13 @@ class Parameters(Protocol):
     def flush(self) -> None: ...
 
 
-class Journal[Entry](Protocol):
+class Journal(Protocol):
     """Возвращает записи текущей сессии, включая обновления после захвата доставки."""
 
-    def delivery(self, dispatch_id: int) -> Entry | None: ...
-    def latest(self, limit: int) -> list[Entry]: ...
-    def by_domain(self, domain: str, ref_id: int | None, limit: int) -> list[Entry]: ...
+    def delivery(self, dispatch_id: int) -> Delivery | None: ...
+    def latest(self, limit: int) -> Sequence[Delivery]: ...
+    def by_domain(self, domain: str, ref_id: int | None, limit: int) -> Sequence[Delivery]: ...
 
 
-class NotifyStore[Entry](Services, Chats, Templates, Parameters, Journal[Entry], Protocol):
+class NotifyStore(Services, Chats, Templates, Parameters, Journal, Outbox, Protocol):
     """Все операции используют одну сессию вызывающего сценария."""
