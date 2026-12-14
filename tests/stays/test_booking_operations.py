@@ -7,9 +7,9 @@ from sqlalchemy import func, select
 
 from app.core.errors import Validation
 from app.modules.board.application import views
+from app.modules.stays.adapters import availability as availability_store
 from app.modules.stays.adapters import reservations as reservation_store
 from app.modules.stays.adapters.orm import Block, Ooo, Reservation, StayGroup
-from app.modules.stays.application import block_edit, ooo_edit
 from app.modules.stays.application.previewed import OverbookRefusedError
 
 from .helpers import API, create_res, make_category, make_guest, res_body, uniq
@@ -82,7 +82,7 @@ def test_block_is_not_saved_when_audit_fails_and_preview_saves_nothing(manager_c
     assert manager_client.post(f"{API}/blocks", params={"preview": 1}, json=body).status_code == 200
     db.rollback()
     assert db.scalar(select(func.count()).select_from(Block).where(Block.title == title)) == 0
-    _broken_audit(block_edit, monkeypatch)
+    _broken_audit(availability_store, monkeypatch)
     with pytest.raises(RuntimeError):
         manager_client.post(f"{API}/blocks", json=body)
     db.rollback()
@@ -92,8 +92,42 @@ def test_block_is_not_saved_when_audit_fails_and_preview_saves_nothing(manager_c
 def test_ooo_is_not_saved_when_audit_fails(manager_client, manager_role_client, db, monkeypatch):
     cat = make_category(manager_role_client, n_units=1)
     unit = cat["units"][0]["id"]
-    _broken_audit(ooo_edit, monkeypatch)
+    _broken_audit(availability_store, monkeypatch)
     with pytest.raises(RuntimeError):
         manager_client.post(f"{API}/ooo", json={"unit_id": unit, "start": "2046-09-01", "end": "2046-09-03"})
     db.rollback()
     assert db.scalar(select(func.count()).select_from(Ooo).where(Ooo.unit_id == unit)) == 0
+
+
+@pytest.mark.parametrize("entry", ["blocks", "ooo"])
+def test_availability_end_day_and_delete_preview(entry, manager_role_client, manager_client, db):
+    """Дата выезда не занимает ночь блока, а утро окончания OOO входит в период."""
+    from .test_preview import dump
+
+    category = make_category(manager_role_client, n_units=2)
+    marker = uniq()
+    start, end = "2048-02-29", "2048-03-01"
+    body = {"start": start, "end": end}
+    if entry == "blocks":
+        body.update(title=marker, grid={str(category["id"]): {start: 1}})
+    else:
+        body.update(reason=marker, unit_id=category["units"][0]["id"])
+    path = f"{API}/{entry}"
+    created = manager_client.post(path, json=body)
+    assert created.status_code == 200, created.text
+    row = created.json()["result"]
+
+    def visible(day):
+        response = manager_client.get(path, params={"first": day, "last": day, "q": marker})
+        assert response.status_code == 200, response.text
+        return row["id"] in {item["id"] for item in response.json()["rows"]}
+
+    assert visible(start)
+    assert visible(end) == (entry == "ooo")
+    assert not visible("2048-03-02")
+    before = dump(db)
+    preview = manager_client.delete(f"{path}/{row['id']}", params={"version": row["version"], "preview": 1})
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["result"] == {"id": row["id"], "deleted": True}
+    assert dump(db) == before
+    assert visible(start)
