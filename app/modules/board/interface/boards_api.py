@@ -104,5 +104,5 @@ def events_calendar(month: dt.date | None = None, kind: guest_events.EventKind |
                     principal: Principal = Depends(require_perm("stays.guests", "stays.mine")),
                     db: Session = Depends(get_db)):
     """Месяц событий доступных гостей и их проживание на дату события."""
-    return guest_events.calendar(db, principal, month, kind=kind, confirmed_only=confirmed_only,
+    return guest_events.calendar(readers.calendar(db), principal, month, kind=kind, confirmed_only=confirmed_only,
                                  vip_code_ids=vip_code_ids, special=special)

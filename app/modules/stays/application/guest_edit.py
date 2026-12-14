@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
@@ -22,11 +23,20 @@ from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.guest_forms import FormerIn, GuestIn, GuestUpdateIn, LinkIn, MergeIn, PrefsIn
 
 from ..ports.duty import DutyPort
+from ..ports.guest_reads import GuestReaders
 from . import allocation, guest_merge, mine, reservations
 from .guest_access import butler_id, own_guest, own_link, require_full
 from .guest_card import card
 from .guest_profile_policy import require_current_revision, should_update_reservations
 from .previewed import run_previewed
+
+guest_readers: Callable[[Session], GuestReaders[Guest]]
+
+
+def set_guest_readers(factory: Callable[[Session], GuestReaders[Guest]]) -> None:
+    """Подключить чтение в сессии записи, включая предпросмотр без фиксации."""
+    global guest_readers
+    guest_readers = factory
 
 
 def _data(data: dict) -> dict:
@@ -52,7 +62,7 @@ def create(db: Session, principal: Principal, payload: GuestIn) -> dict:
     else:
         g, before = guests.save_guest(db, data, None)
     audit(db, principal, "stays_guest", f"guest:{g.id}", {"diff": guests.guest_changes(before, g)})
-    return card(db, g)
+    return card(guest_readers(db).profile(g))
 
 
 def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, *, preview_only: bool,
@@ -65,7 +75,7 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
     g = db.get(Guest, gid, populate_existing=True)
     if g is None:
         raise guests.GuestError("Гость не найден")
-    mine_mode = own_guest(db, principal, gid, "stays.edit")
+    mine_mode = own_guest(guest_readers(db).access, principal, gid, "stays.edit")
     current = guests.guest_dict(g, with_revision=True)
     revision = current["revision"]
     require_current_revision(payload.revision, revision)
@@ -91,7 +101,7 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
                 audit(db, principal, "stays_reservation", f"reservation:{r.id}",
                       {"diff": {"vip_code_id": [was, r.vip_code_id]}})
                 done += 1
-        profile = card(db, saved)
+        profile = card(guest_readers(db).profile(saved))
         if preview_only:
             profile["revision"] = revision
         return {"guest": profile, "updated_reservations": done}
@@ -109,8 +119,8 @@ def set_prefs(db: Session, principal: Principal, gid: int, payload: PrefsIn, *, 
     ``stays.overbook`` — 409. ``stays.edit`` — с полным уровнем; батлер — своему гостю."""
     if db.get(Guest, gid) is None:
         raise NotFound("Гость не найден")
-    if not own_guest(db, principal, gid, "stays.edit"):
-        require_full(db, principal)
+    if not own_guest(guest_readers(db).access, principal, gid, "stays.edit"):
+        require_full(principal)
 
     def operation() -> list[dict]:
         before = guests.prefs_of(db, gid)               # под замком модуля (run_operation)
@@ -125,7 +135,7 @@ def set_prefs(db: Session, principal: Principal, gid: int, payload: PrefsIn, *, 
 
 def merge(db: Session, principal: Principal, payload: MergeIn, *, preview_only: bool) -> dict:
     """Объединение дублей: предпросмотр — что перенесётся, тем же кодом с откатом."""
-    require_full(db, principal)
+    require_full(principal)
 
     def operation() -> dict:
         out = guest_merge.merge_guests(db, payload.keep_id, payload.drop_id)
@@ -144,7 +154,7 @@ def add_link(db: Session, principal: Principal, gid: int, payload: LinkIn) -> di
     """Связь, при необходимости — с новым гостем и вторым родителем: всё одной записью под
     замком модуля; отказ любой проверки — 422, не создаётся ничего. Батлер — только своему гостю;
     заведённый им новый человек становится его «своим» (часть 4 §3)."""
-    butler = own_guest(db, principal, gid, "stays.edit")
+    butler = own_guest(guest_readers(db).access, principal, gid, "stays.edit")
     if butler:
         # существующая вторая сторона и второй родитель — тоже свои: иначе связью «прямая связь»
         # батлер открыл бы себе чужой профиль (через состав брони); новый человек — свободно
@@ -175,7 +185,7 @@ def _link_audit_state(state: dict) -> dict:
 def set_link_former(db: Session, principal: Principal, link_id: int, payload: FormerIn) -> dict:
     """«Бывшие» на линии супругов в редакторе дерева: снять — только если у обоих нет другого
     действующего супруга (422). Батлер — если хотя бы одна сторона своя."""
-    own_link(db, principal, link_id)
+    own_link(guest_readers(db).access, principal, link_id)
     row, before = guests.update_link(db, link_id, payload.model_dump(exclude_unset=True))
     after = guests.link_state(row)
     old, new = _link_audit_state(before), _link_audit_state(after)
@@ -188,7 +198,7 @@ def set_link_former(db: Session, principal: Principal, link_id: int, payload: Fo
 @transactional
 def remove_link(db: Session, principal: Principal, link_id: int) -> dict:
     """Батлер — если хотя бы одна сторона связи своя."""
-    own_link(db, principal, link_id)
+    own_link(guest_readers(db).access, principal, link_id)
     row = guests.delete_link(db, link_id)
     audit(db, principal, "stays_guest_link", f"guest:{row.guest_a_id}",
           {"removed": {"guest_id": row.guest_b_id, "kind": row.kind, "link_id": link_id}})

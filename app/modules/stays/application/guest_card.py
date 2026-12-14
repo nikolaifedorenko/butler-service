@@ -1,14 +1,14 @@
-"""Карточка гостя в ответах: профиль, его VIP-код, число броней, куда дойдёт смена кода, связи."""
+"""Чтение профиля с редакцией, VIP-кодом, числом броней и связями."""
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
-
-from app.modules.guests.application import guests
-from app.modules.guests.application.catalog import Guest
-
-from . import reservations
+from ..ports.guest_reads import GuestHistory, GuestProfile
+from .history import guest_led_history
 
 
-def card(db: Session, g: Guest) -> dict:
-    return {**guests.guest_dict(g, with_revision=True), **reservations.guest_profile_extra(db, g),
-            "links": guests.links_of(db, g.id)}
+def card(profile: GuestProfile) -> dict:
+    return {**profile.profile(), **profile.extra(), "links": profile.links()}
+
+
+def mine_guest_card(profile: GuestProfile, history: GuestHistory, employee_id: int) -> dict:
+    """У батлера история проживаний содержит отрезки сопровождения и признак «вёл я»."""
+    return {**card(profile), "history": guest_led_history(history, profile.id, employee_id)}

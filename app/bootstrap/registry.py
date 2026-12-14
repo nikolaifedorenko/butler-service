@@ -33,6 +33,8 @@ def wire() -> None:
     manifest.register(found)
     permissions.load_catalog(p for m in found for p in m.permissions)
     manifest.set_overview_checks(modules.overview_checks(found))
+    from sqlalchemy.orm import Session
+
     from app.core import media
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
@@ -40,6 +42,7 @@ def wire() -> None:
     from app.modules.board.adapters.butlers import SqlButlerReader
     from app.modules.board.adapters.day import SqlDayReader
     from app.modules.board.adapters.export import SqlExportOperation, SqlExportReader
+    from app.modules.board.adapters.guest_calendar import SqlCalendarReader
     from app.modules.board.adapters.guests import SqlGuestReader
     from app.modules.board.adapters.views import SqlViewReader
     from app.modules.board.interface import readers
@@ -53,6 +56,7 @@ def wire() -> None:
     from app.modules.docs.ports.statements import StatementResources
     from app.modules.employees.adapters.store import SqlEmployeeStore
     from app.modules.employees.interface.employees import set_employee_store
+    from app.modules.guests.application.catalog import Guest
     from app.modules.jobs.adapters.queue import SqlQueueStore
     from app.modules.night.application import night
     from app.modules.night.application.night import photo_delete_blocker
@@ -60,9 +64,13 @@ def wire() -> None:
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
-    from app.modules.stays.application import guest_merge
+    from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
+    from app.modules.stays.adapters.guest_history import SqlGuestHistory
+    from app.modules.stays.adapters.guest_profile import SqlGuestProfile, link_guests
+    from app.modules.stays.application import guest_edit, guest_merge, mine, reservations
     from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
+    from app.modules.stays.ports.guest_reads import GuestAccess, GuestReaders
     from app.modules.task_push.adapters.store import SqlPushStore
     from app.modules.task_push.interface.api import set_push_store
     from app.modules.tasks.adapters.store import SqlTaskStore
@@ -76,13 +84,30 @@ def wire() -> None:
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)
-    readers.views = lambda db: SqlViewReader(db, timesheet_duty(db))
+
+    def guest_readers(db: Session) -> GuestReaders[Guest]:
+        access = GuestAccess(
+            lambda employee, gid: mine.owns_guest(db, employee, gid),
+            lambda link_id: link_guests(db, link_id),
+            lambda employee: mine.my_reservation_ids(db, employee),
+        )
+        return GuestReaders(
+            SqlGuestDirectory(db), SqlGuestHistory(db), access,
+            lambda g: SqlGuestProfile(db, g, reservations.guest_profile_extra),
+        )
+
+    def view_reader(db: Session) -> SqlViewReader:
+        return SqlViewReader(db, timesheet_duty(db), guest_readers(db))
+
+    guest_edit.set_guest_readers(guest_readers)
+    readers.calendar = SqlCalendarReader
+    readers.views = view_reader
     readers.butlers = lambda db: SqlButlerReader(db, timesheet_duty(db))
     readers.bookings = SqlBookingReader
     readers.booking_export = lambda db: SqlExportOperation(db, readers.bookings(db))
     readers.view_export = lambda db: SqlExportOperation(db, readers.views(db))
-    readers.export = lambda db: SqlExportOperation(db, SqlExportReader(db, SqlViewReader(db, timesheet_duty(db))))
-    readers.guests = lambda db: SqlGuestReader(db, timesheet_duty(db))
+    readers.export = lambda db: SqlExportOperation(db, SqlExportReader(db, view_reader(db)))
+    readers.guests = lambda db: SqlGuestReader(db, timesheet_duty(db), guest_readers(db))
     set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))
     cars_api.set_car_store(SqlCarStore)
     set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db)))
