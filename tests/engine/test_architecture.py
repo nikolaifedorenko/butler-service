@@ -28,11 +28,10 @@ DIRTY_CALLS = {"now", "today"}          # datetime.now() / date.today()
 # (ADR-0013, раздел 5).
 # Операции экранов (ADR-0013, раздел 4): прикладной слой отдаёт интерфейсу готовый ответ,
 # поэтому читает таблицы модуля и справочник сотрудников (people).
-SCREEN_OPERATION_FILES = {"schedule_grid.py", "schedule_edit.py", "absence_statement.py", "punches.py",
+SCREEN_OPERATION_FILES = {"absence_statement.py", "punches.py",
                           "mgmt_screen.py",
                           "doublepay_edit.py", "shift_dictionary.py", "engine_settings.py"}
-TRANSIT_APPLICATION_FILES = {"base_schedule.py", "schedule_helpers.py",
-                             "shiftrev.py", "catalog.py", "exports.py"} | SCREEN_OPERATION_FILES
+TRANSIT_APPLICATION_FILES = {"shiftrev.py", "catalog.py", "exports.py"} | SCREEN_OPERATION_FILES
 TRANSIT_APP_PREFIXES = ("app.modules.people", "app.modules.exchange")
 
 
@@ -88,6 +87,10 @@ def test_application_does_not_import_adapters_or_interface():
         transit = path.name in TRANSIT_APPLICATION_FILES
         for imp in _imports(path):
             parts = imp.split(".")
+            if path.name == "schedule_grid.py" and imp in {"app.modules.people.application",
+                                                            "app.modules.exchange.application.documents",
+                                                            "app.modules.exchange.application.tables"}:
+                continue
             if "interface" in parts or "adapters" in parts and not transit or imp.startswith("app.") and "timesheet" not in parts \
                     and not imp.startswith("app.core.") \
                     and not (transit and imp.startswith(TRANSIT_APP_PREFIXES)):

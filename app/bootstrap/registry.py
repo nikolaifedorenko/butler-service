@@ -75,6 +75,7 @@ def wire() -> None:
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
+    from app.modules.stays.adapters.allocation import SqlAllocationStore
     from app.modules.stays.adapters.dictionaries import SqlStayCatalog
     from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
     from app.modules.stays.adapters.guest_history import SqlGuestHistory
@@ -100,7 +101,9 @@ def wire() -> None:
     from app.modules.tasks.application.notifications import TaskResources
     from app.modules.tasks.application.sources import repoint_guest_sources, stay_links
     from app.modules.tasks.interface import providers as task_providers
+    from app.modules.timesheet import composition as time_composition
     from app.modules.timesheet.adapters.sql_entries import SqlBankEntries
+    from app.modules.timesheet.adapters.sql_grid import SqlGridStore
     from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     from app.modules.timesheet.interface import readers as time_readers
@@ -110,6 +113,7 @@ def wire() -> None:
     access_readers.plan = SqlScreenReader
     time_readers.screens = SqlScreenReader
     time_readers.calendar = SqlScreenReader
+    time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
     set_notify_store(SqlNotifyStore)
     set_push_store(SqlPushStore)
@@ -118,11 +122,13 @@ def wire() -> None:
 
     guests.set_guest_dictionaries(SqlGuestDictionaries)
     context.set_catalog_store(SqlStayCatalog)
+    context.set_allocation_store(SqlAllocationStore[allocation.AllocationState])
 
     def booking_resources(db: Session) -> reservations.Resources:
+        store = context.allocation_store(db)
         return reservations.Resources(
-            store=SqlReservationStore(db, allocation.CACHE_KEY),
-            state=lambda: allocation.current_state(db),
+            store=SqlReservationStore(db, store.invalidate),
+            state=lambda: allocation.current_state(store),
             context=lambda first, last, duty: context.load_context(db, first, last, duty),
             fund=lambda first, last: fund_versions.fund_for(db, first, last),
             dictionaries=SqlGuestDictionaries(db),
@@ -133,7 +139,7 @@ def wire() -> None:
             version_cuts=lambda: fund_versions.version_cuts(db),
             validate_fields=lambda fields: guests.validate_fields(db, "reservation", fields),
             searchable_codes=lambda: guests.searchable_codes(db, "reservation"),
-            allocate=lambda: allocation.run_allocation(db),
+            allocate=lambda: allocation.run_allocation(store),
             escort=lambda row: context.reservation_escort(db, row),
             cleanup=lambda rid, group: coverage.cleanup_lines(db, rid, group),
             owns_reservation=lambda eid, rid: mine.owns_reservation(db, eid, rid),
@@ -177,11 +183,11 @@ def wire() -> None:
     set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))
     cars_api.set_car_store(SqlCarStore)
     set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db), SqlBankEntries(db)))
-    schedule_helpers.set_employment_store(SqlEmploymentStore)
+    time_composition.set_employment_store(SqlEmploymentStore)
     night.set_car_store(SqlCarStore)
     night.set_dictionary_store(SqlDictionaryStore)
     night_dicts_api.set_dictionary_store(SqlDictionaryStore)
-    media.set_rules_provider(schedule_helpers.load_rules)
+    media.set_rules_provider(lambda db: schedule_helpers.load_rules(time_composition.schedule_config(db)))
     media.set_delete_guard(photo_delete_blocker)
     register_dispatch_hooks()
     core_auth.set_employee_loader(lambda db, pk: db.get(Employee, pk))

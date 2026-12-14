@@ -23,15 +23,9 @@ import datetime as dt
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
 from app.core.time import local_date
-from app.modules.fund.application.catalog import UnitLineage
-from app.modules.fund.application.fund_versions import FundTimeline, boundary_pos, fund_for
-from app.modules.guests.application.catalog import GuestPref
+from app.modules.fund.application.fund_versions import FundTimeline, boundary_pos
 
-from ..adapters.orm import Assignment, Block, BlockNight, Move, Occupant, Ooo, Reservation
 from ..domain.allocate import AllocItem, AllocWarning, Key, OooRef, SlotKey, UnitSpan, allocate
 from ..domain.blocks import slots
 from ..domain.halfday import AM, PIECE_BASE, PM, Piece, Segment, ooo_span, overlaps, pieces, pos, segments
@@ -39,9 +33,10 @@ from ..domain.prefs import Pref, scorer, successors
 from ..domain.reservation_placement import effective_pin as effective_pin
 from ..domain.reservation_placement import pin_target as placement_pin_target
 from ..domain.reservation_status import OCCUPYING as OCCUPYING
+from ..ports.allocation import AllocationStore
+from ..ports.reservations import Assignment, Reservation
 
 FROZEN_STATUSES = ("in_house", "checked_out")
-CACHE_KEY = "stays_allocation"
 
 
 @dataclass(frozen=True)
@@ -59,43 +54,36 @@ class AllocationState:
     pin_units: dict[tuple[int, int], int] = field(default_factory=dict)
 
 
-def _moves(db: Session, rids: list[int]) -> dict[int, list[tuple]]:
+type Store = AllocationStore[AllocationState, FundTimeline]
+
+
+def _moves(store: Store, rids: list[int]) -> dict[int, list[tuple]]:
     out: dict[int, list[tuple]] = {rid: [] for rid in rids}
     if rids:
-        for m in db.scalars(select(Move).where(Move.reservation_id.in_(rids))):
-            out[m.reservation_id].append((m.move_date, m.category_id))
+        for rid, day, category in store.moves(rids):
+            out[rid].append((day, category))
     return out
 
 
-def load_prefs(db: Session, rids: list[int]) -> tuple[dict[int, list[Pref]], Mapping[int, frozenset[int]]]:
+def load_prefs(store: Store, rids: list[int]) -> tuple[dict[int, list[Pref]], Mapping[int, frozenset[int]]]:
     """Пожелания главного гостя по броням (часть 2 §5): бронь → пожелания и наследники объектов.
     Главный — первый по дате проживания, при равенстве — по id. Пожелания читаются одним запросом,
     lineage — отдельно, только при пожеланиях конкретных объектов."""
     if not rids:
         return {}, {}
-    main = select(
-        Occupant.reservation_id,
-        Occupant.guest_id,
-        func.row_number().over(
-            partition_by=Occupant.reservation_id,
-            order_by=(Occupant.date_from, Occupant.id),
-        ).label("rank"),
-    ).where(Occupant.reservation_id.in_(rids), Occupant.role == "main").subquery()
     prefs: dict[int, list[Pref]] = {}
-    rows = db.execute(select(main.c.reservation_id, GuestPref)
-                      .join(GuestPref, GuestPref.guest_id == main.c.guest_id).where(main.c.rank == 1))
-    for rid, p in rows:
-        prefs.setdefault(rid, []).append(Pref(p.kind, p.ref_id, p.priority))
+    for rid, pref in store.main_preferences(rids):
+        prefs.setdefault(rid, []).append(pref)
     heirs: Mapping[int, frozenset[int]] = {}
     if any(p.kind == "unit" for ps in prefs.values() for p in ps):
-        heirs = successors([(p, u) for p, u in db.execute(select(UnitLineage.predecessor_id, UnitLineage.unit_id))])
+        heirs = successors(store.lineage())
     return prefs, heirs
 
 
-def pref_scorers(db: Session, rids: list[int]) -> dict[int, Callable[[UnitSpan], int]]:
+def pref_scorers(store: Store, rids: list[int]) -> dict[int, Callable[[UnitSpan], int]]:
     """Бронь → счёт пожеланий по интервалу объекта: узел и флаг читаются из интервала (он лежит в
     одной версии фонда), объект — по постоянному id и наследникам."""
-    prefs, heirs = load_prefs(db, rids)
+    prefs, heirs = load_prefs(store, rids)
     out: dict[int, Callable[[UnitSpan], int]] = {}
     for rid, ps in prefs.items():
         out[rid] = _span_scorer(scorer(ps, heirs))
@@ -202,7 +190,7 @@ class _Info:
     settled: bool
 
 
-def compute(db: Session) -> AllocationState:
+def compute(store: Store) -> AllocationState:
     """Распределение без записи: им пользуются и сохранение, и снимок предпросмотра.
 
     Части распределения — части фонда, дополнительно разрезанные у заселённых броней по
@@ -212,19 +200,15 @@ def compute(db: Session) -> AllocationState:
     склеиваются; оставшиеся видны читателям по Assignment.start_pos."""
     today = local_date()
     morning, evening = pos(today, AM), pos(today, PM)
-    res = list(db.scalars(select(Reservation).where(Reservation.status.in_(OCCUPYING),
-                                                    Reservation.check_out >= today)
-                         .order_by(Reservation.id)))
+    res = list(store.reservations(OCCUPYING, today))
     # фонд — с дня до самого раннего заезда: AM этого заезда принадлежит предыдущей версии
     first = min([today, *(r.check_in for r in res)]) - dt.timedelta(days=1)
     # OOO — и прошлые, пока в окне живут брони: наложение на прошлые части видно предупреждением
-    ooo_rows = list(db.scalars(select(Ooo).where(Ooo.end >= first)))
-    night_rows = db.execute(select(BlockNight.block_id, BlockNight.category_id, BlockNight.night,
-                                   BlockNight.quantity, Block.title)
-                            .join(Block, Block.id == BlockNight.block_id).where(BlockNight.night >= today)).all()
+    ooo_rows = store.holds(first)
+    night_rows = store.demand(today)
     last = max([today, *(r.check_out for r in res), *(h.end for h in ooo_rows),
                 *(n.night + dt.timedelta(days=1) for n in night_rows)])
-    timeline = fund_for(db, first, last)
+    timeline = store.fund(first, last)
     cuts = [boundary_pos(d) for d in timeline.boundaries()]
     spans = unit_spans(timeline, pos(first, AM), pos(last, PM))
     codes = {c.id: c.code for snap in timeline.snapshots() for c in snap.categories.values()}
@@ -248,7 +232,7 @@ def compute(db: Session) -> AllocationState:
                                          f"{title}: объекта {label} нет в фонде {day_label(a)}–{day_label(z)}"))
             members[("h", h.id)] = []
 
-    moves = _moves(db, [r.id for r in res])
+    moves = _moves(store, [r.id for r in res])
     groups: dict[int, list[Reservation]] = {}
     for r in res:
         if r.group_id is not None:
@@ -259,7 +243,7 @@ def compute(db: Session) -> AllocationState:
     rows_of: dict[int, dict[int, Assignment]] = {r.id: {} for r in res}
     starts: dict[int, list[int]] = {}
     if res:
-        for asg in db.scalars(select(Assignment).where(Assignment.reservation_id.in_([r.id for r in res]))):
+        for asg in store.assignments([r.id for r in res]):
             rows_of[asg.reservation_id][asg.seg_index] = asg
             if asg.start_pos is not None:
                 starts.setdefault(asg.reservation_id, []).append(asg.start_pos)
@@ -285,7 +269,7 @@ def compute(db: Session) -> AllocationState:
 
     items: list[AllocItem] = []
     info: dict[Key, _Info] = {}
-    scorers = pref_scorers(db, [r.id for r in res])
+    scorers = pref_scorers(store, [r.id for r in res])
 
     def add_item(key: Key, number: str, rs: list[Reservation], segs: list[Segment]) -> None:
         settled = any(r.status in FROZEN_STATUSES for r in rs)
@@ -451,34 +435,31 @@ def _place_warnings(it: AllocItem, inf: _Info, got, timeline: FundTimeline, unit
                 f"{day_label(max(blocker.start_pos, p.start_pos))} — {where} с {p.start.strftime('%d.%m')} до выезда"))
 
 
-def run_allocation(db: Session) -> AllocationState:
+def run_allocation(store: Store) -> AllocationState:
     """Пересчитать и записать назначения броней окна: строки неактуальных частей и
     незанимающих броней удаляются, закрепление снимается только у неподходящего объекта.
     Состояние кладётся в сессию — снимок «после» и ответ не считают его заново."""
-    state = compute(db)
-    in_window = select(Reservation.id).where(Reservation.check_out >= local_date())
-    rows = {(a.reservation_id, a.seg_index): a
-            for a in db.scalars(select(Assignment).where(Assignment.reservation_id.in_(in_window)))}
+    state = compute(store)
+    rows = {(a.reservation_id, a.seg_index): a for a in store.window_assignments(local_date())}
     for k, stale in rows.items():
         if k not in state.units:
-            db.delete(stale)
+            store.delete(stale)
     for (rid, piece), uid in state.units.items():
         a = rows.get((rid, piece))
         if a is None:
-            a = Assignment(reservation_id=rid, seg_index=piece)
-            db.add(a)
+            a = store.add(rid, piece)
         a.unit_id = uid
         a.pinned = state.pinned[(rid, piece)]
         a.start_pos = state.spans[(rid, piece)][0]
         a.pin_unit_id = state.pin_units.get((rid, piece))
-    db.flush()
-    db.info[CACHE_KEY] = state
+    store.flush()
+    store.remember(state)
     return state
 
 
-def current_state(db: Session) -> AllocationState:
+def current_state(store: Store) -> AllocationState:
     """Состояние после последней записи в этой сессии, иначе — свежий расчёт."""
-    return db.info.get(CACHE_KEY) or compute(db)
+    return store.cached() or compute(store)
 
 
 def warnings_for(state: AllocationState, rid: int) -> list[str]:

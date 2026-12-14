@@ -82,7 +82,7 @@ from ..adapters.orm import (
     StaysSettings,
 )
 from . import allocation
-from .context import catalog_store
+from .context import allocation_store, catalog_store
 from .stays_catalog import get_settings
 
 CONFIRM_WORD = "ЗАМЕНИТЬ"
@@ -492,7 +492,7 @@ def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dic
     db.flush()
     fund_drafts.seed_initial(db, **plan)
     _release_ids(db, held)
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     loaded = _will_load(plan)
     result = {"deleted": counts, "loaded": loaded, "backup": path.name, "detached_tasks": state["detached_tasks"]}
     audit(db, principal, "stays_reset", "stays", {**result, "filename": filename})

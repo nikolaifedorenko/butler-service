@@ -22,6 +22,7 @@ from app.core.format import normalize_hex_color
 from app.core.manifest import audit_titles, overview_checks
 from app.core.time import local_date, local_iso, local_midnight, utc_iso
 from app.modules.people.application import Employee, normalize_group
+from app.modules.timesheet.composition import schedule_config
 
 from ..adapters.block_assignments import BlockIndex
 from ..adapters.orm import (
@@ -456,11 +457,11 @@ def _app_checks(db: Session, payload: dict, day: dt.date) -> list[dict]:
 
     emps = list(db.scalars(select(Employee).where(Employee.deleted_at.is_(None))))
     if emps:
-        cfg = load_base_config(db)
+        cfg = load_base_config(schedule_config(db))
         index = BlockIndex.load(db, [e.id for e in emps])
         today = local_date()
         for e in emps:
-            pat = pattern_for_date(db, e, today, cfg, index=index)
+            pat = pattern_for_date(schedule_config(db, index), e, today, cfg)
             if pat.get("kind") == "manual" or (pat.get("value") or "").strip():
                 continue
             out.append({"code": "APP-EMP-NO-VALUE", "level": "warn", "screen": "employees",
@@ -471,7 +472,7 @@ def _app_checks(db: Session, payload: dict, day: dt.date) -> list[dict]:
     cfg_groups = set(payload.get("groups") or [])
     used = {normalize_group(e.schedule_group) for e in db.scalars(
         select(Employee).where(Employee.deleted_at.is_(None)))}
-    blocks = set((load_base_config(db).get("groups") or {}).keys())
+    blocks = set((load_base_config(schedule_config(db)).get("groups") or {}).keys())
     for g in sorted(cfg_groups - used - blocks):
         out.append({"code": "APP-GROUP-UNUSED", "level": "warn", "screen": "groups",
                     "text": (f"Группа «{g}» есть в справочнике, но не используется ни одним "

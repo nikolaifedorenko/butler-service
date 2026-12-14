@@ -37,6 +37,7 @@ from app.modules.timesheet.application.catalog import (
     ScheduleAbsence,
     ShiftType,
 )
+from app.modules.timesheet.composition import schedule_config
 
 from ..core.security import MIN_PASSWORD_LEN, hash_password
 from ..core.time import from_local, local_date, local_midnight, local_now
@@ -161,7 +162,7 @@ def _seed_demo_punches(db: Session, employees: list[Employee], acc_start: dt.dat
         d = acc_start
         while d <= today:
             row = absence_rows.get((emp.id, d))
-            pat = pattern_for_date(db, emp, d, base_cfg, index=block_index)
+            pat = pattern_for_date(schedule_config(db, block_index), emp, d, base_cfg)
             works = pat.get("kind") != "manual"
             window = defaults.windows.get((pat.get("value") or "").strip()) if works else None
             if works:
@@ -338,7 +339,7 @@ def _fill_empty(db: Session) -> None:
     db.flush()
 
     # ───────────────────── базовый цикл объекта: 2/2 дневные ─────────────────────
-    save_base_config(db, {
+    save_base_config(schedule_config(db), {
         "cycle": "2/2",
         "anchor": acc_start.isoformat(),
         "groups": {
@@ -412,7 +413,7 @@ def _fill_empty(db: Session) -> None:
     # ───────────────────── отметки прихода/ухода (от acc_start до сегодня) ─────────────────────
     from ..modules.timesheet.adapters.block_assignments import BlockIndex
     from ..modules.timesheet.application.base_schedule import load_base_config
-    base_cfg = load_base_config(db)
+    base_cfg = load_base_config(schedule_config(db))
     block_index = BlockIndex.load(db, [e.id for e, _, _ in employees])
     now = local_now()
     absence_rows = {(r.employee_id, r.date): r for r in db.scalars(select(TabelDay).where(

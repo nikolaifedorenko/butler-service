@@ -24,6 +24,7 @@ from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.application.close_period import close_period
 from app.modules.timesheet.application.recalculate import recalculate
 from app.modules.timesheet.composition import SqlBankEntries
+from app.modules.timesheet.interface import readers
 from tests.engine.helpers import EMP, at
 from tests.engine.test_application import OCT, _stand
 
@@ -151,12 +152,12 @@ def closing_race_employee(db):
         assert result["ok"], result
         cell = tabel_screen.CellIn(employee_id=emp_id, date=DAY, code="Я", hours=12, note="Исходная ячейка")
         tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, cell)
-        schedule_edit.put_manual_shift(db, admin, schedule_edit.ManualShiftIn(
+        schedule_edit.put_manual_shift(readers.schedule(db), admin, schedule_edit.ManualShiftIn(
             employee_id=emp_id, date=DAY, shifts=[schedule_edit.ShiftIntervalIn(start="09:00", end="18:00")]))
         close_period(str(emp_id), first, now, engine_ports(db, admin, now))
         # Последний закрытый период всё ещё допускает правки с предупреждением.
         assert tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, cell)
-        absence_id = schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(
+        absence_id = schedule_edit.add_absence(readers.schedule(db), admin, schedule_edit.AbsenceIn(
             employee_id=emp_id, date=DAY, from_time="12:00", until_time="13:00"))
         yield emp_id, admin.user.id, first, later, now, absence_id
     finally:
@@ -211,18 +212,18 @@ def test_waiting_edit_respects_later_close(app_stack, closing_race_employee, edi
                     case "tabel_reset":
                         return tabel_screen.reset(time_bootstrap.tabel_store(db), admin, tabel_screen.ResetIn(**month))
                     case "schedule_reset":
-                        return schedule_edit.reset_month(db, admin, schedule_edit.ClearMonthIn(**month))
+                        return schedule_edit.reset_month(readers.schedule(db), admin, schedule_edit.ClearMonthIn(**month))
                     case "manual_shift":
-                        return schedule_edit.put_manual_shift(db, admin, schedule_edit.ManualShiftIn(
+                        return schedule_edit.put_manual_shift(readers.schedule(db), admin, schedule_edit.ManualShiftIn(
                             employee_id=emp_id, date=DAY,
                             shifts=[schedule_edit.ShiftIntervalIn(start="10:00", end="18:00")]))
                     case "drop_shift":
-                        return schedule_edit.delete_manual_shift(db, admin, emp_id, DAY)
+                        return schedule_edit.delete_manual_shift(readers.schedule(db), admin, emp_id, DAY)
                     case "add_absence":
-                        return schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(
+                        return schedule_edit.add_absence(readers.schedule(db), admin, schedule_edit.AbsenceIn(
                             employee_id=emp_id, date=DAY, from_time="14:00", until_time="15:00"))
                     case "drop_absence":
-                        return schedule_edit.remove_absence(db, admin, absence_id)
+                        return schedule_edit.remove_absence(readers.schedule(db), admin, absence_id)
             except TimesheetLockedError:
                 return "locked"
 

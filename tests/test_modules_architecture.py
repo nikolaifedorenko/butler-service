@@ -412,12 +412,12 @@ _STORAGE_IMPORTS = {
         "notify": "catalog",
         "people": "catalog",
         "stays": (
-            "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
+            "block_edit blocks catalog context coverage coverage_edit demo fund_publish "
             "fund_reset guest_merge mine ooo ooo_edit"
         ),
         "timesheet": (
-            "absence_statement base_schedule catalog doublepay_edit "
-            "engine_settings punches schedule_edit schedule_grid shift_dictionary "
+            "absence_statement catalog doublepay_edit "
+            "engine_settings punches shift_dictionary "
             "shiftrev"
         ),
     },
@@ -428,12 +428,12 @@ _STORAGE_IMPORTS = {
         "night": "night night_notify shift",
         "settings": "rules",
         "stays": (
-            "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
+            "blocks context coverage demo fund_publish fund_reset guest_merge "
             "mine ooo"
         ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card engine_settings "
-            "punches schedule_edit schedule_grid schedule_helpers "
+            "punches "
             "shift_dictionary shiftrev"
         ),
     },
@@ -445,15 +445,15 @@ _STORAGE_IMPORTS = {
         "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
-            "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
+            "block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
             "mine ooo ooo_edit "
             "visibility"
         ),
         "timesheet": (
-            "absence_statement base_schedule doublepay_edit employee_card "
+            "absence_statement doublepay_edit employee_card "
             "engine_settings mgmt_screen punches "
-            "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev"
+            "shift_dictionary shiftrev"
         ),
     },
 }
@@ -713,7 +713,7 @@ def test_calculation_inputs_use_ports(scenario):
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
 
 
-@pytest.mark.parametrize("scenario", ["reservations", "reservation_edit", "preview", "previewed"])
+@pytest.mark.parametrize("scenario", ["reservations", "reservation_edit", "preview", "previewed", "allocation"])
 def test_reservation_operations_use_ports(scenario):
     """Сессия, запросы, запись журнала и блокировка остаются в адаптерах."""
     path = _mod_root("stays") / "application" / f"{scenario}.py"
@@ -754,3 +754,16 @@ def test_notification_dispatch_uses_outbox_port():
     assert any(name.startswith("app.modules.notify.ports.outbox.") for name in imports)
     assert not [node.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Attribute)
                 and isinstance(node.value, ast.Name) and node.value.id == "db" and node.attr != "commit"]
+
+
+@pytest.mark.parametrize("scenario", ["base_schedule", "schedule_edit", "schedule_helpers", "schedule_grid"])
+def test_schedule_uses_storage_ports(scenario):
+    path = _mod_root("timesheet") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.audit", "app.core.settings_store", "app.core.permissions",
+                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.adapters",
+                 "app.modules.timesheet.composition", "app.modules.timesheet.bootstrap",
+                 "app.modules.people.application.Employee", "app.modules.people.application.EmploymentPeriod")
+    assert not [name for name in imports if name.startswith(forbidden)]
+    assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)

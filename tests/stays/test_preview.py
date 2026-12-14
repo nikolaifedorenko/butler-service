@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app.core.audit import AuditLog
+from app.modules.stays.application.context import allocation_store
 
 from .helpers import API, create_res, make_category, res_body
 
@@ -116,7 +117,6 @@ def test_preview_locks_before_window_and_invalidates_allocation(db, monkeypatch)
     """Даже окно предпросмотра читается под блокировкой, после сброса старого распределения."""
     import datetime as dt
 
-    from app.modules.stays.application import allocation
     from app.modules.stays.application.context import booking_resources
     from app.modules.stays.application.previewed import run_previewed
 
@@ -130,7 +130,7 @@ def test_preview_locks_before_window_and_invalidates_allocation(db, monkeypatch)
         events.append("locked")
 
     def window():
-        assert allocation.CACHE_KEY not in db.info
+        assert allocation_store(db).cached() is None
         events.append("window")
         day = dt.date(2029, 4, 1)
         return day, day
@@ -141,9 +141,46 @@ def test_preview_locks_before_window_and_invalidates_allocation(db, monkeypatch)
 
     monkeypatch.setattr(resources.store, "lock", locked)
     monkeypatch.setattr(resources.store, "flush", flushed)
-    db.info[allocation.CACHE_KEY] = allocation.current_state(db)
+    allocation_store(db).remember(resources.state())
     result = run_previewed(resources, lambda: events.append("operation"), window=window,
                            preview_only=True, may_overbook=False)
     assert events == ["locked", "window", "snapshot", "operation", "snapshot"]
     assert result["preview"]
     assert not db.in_transaction()
+
+
+@pytest.mark.parametrize("preview_only", [True, False], ids=["preview", "refused"])
+def test_same_session_reads_committed_allocation_after_rollback(
+        manager_role_client, manager_client, db, preview_only):
+    """Откат отменяет и распределение, которое уже попало в ответ предпросмотра."""
+    from app.core.db import SessionLocal
+    from app.modules.stays.application.context import booking_resources
+    from app.modules.stays.application.previewed import OverbookRefusedError, run_previewed
+    from app.modules.stays.application.reservation_forms import ReservationIn
+    from app.modules.stays.application.reservations import save_reservation
+
+    cat = make_category(manager_role_client, n_units=1)
+    dates = ("2035-03-10", "2035-03-14")
+    if not preview_only:
+        create_res(manager_client, cat, *dates)
+    doc = ReservationIn(**res_body(cat, *dates)).to_document()
+    resources = booking_resources(db)
+    created = []
+
+    def create():
+        booking, _before = save_reservation(resources, doc, None, None)
+        created.append(booking.id)
+        assert (booking.id, 0) in resources.state().units
+        return {"id": booking.id}
+
+    if preview_only:
+        result = run_previewed(resources, create, preview_only=True, may_overbook=True)
+        assert result["result"]["id"] == created[0]
+    else:
+        with pytest.raises(OverbookRefusedError):
+            run_previewed(resources, create, preview_only=False, may_overbook=False)
+
+    with SessionLocal() as fresh:
+        committed = booking_resources(fresh).state()
+    assert (created[0], 0) not in committed.units
+    assert resources.state().units == committed.units

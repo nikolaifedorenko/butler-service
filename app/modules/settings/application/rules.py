@@ -34,6 +34,7 @@ from app.modules.timesheet.application.catalog import (
     base_version,
 )
 from app.modules.timesheet.application.schedule_helpers import DEFAULT_RULES, load_rules, rule_options
+from app.modules.timesheet.composition import schedule_config
 
 
 class DocIn(BaseModel):
@@ -98,7 +99,7 @@ def view(db: Session, templates: TemplateSettings) -> dict:
     """Экран «Настройки»: правила, базовый цикл, реквизиты, счётчики данных и глобальные
     значения движка. Движок показан по версии, действующей сегодня; версии, которые вступят
     позже, перечислены отдельно — иначе завтрашние значения принимали бы за текущие."""
-    rules = load_rules(db)
+    rules = load_rules(schedule_config(db))
     meta = {o["key"]: o for o in rule_options()}
     items = [{"key": k, "value": rules[k], "default": DEFAULT_RULES[k],
               "description": meta[k]["description"], "type": meta[k]["type"]} for k in DEFAULT_RULES]
@@ -116,7 +117,7 @@ def view(db: Session, templates: TemplateSettings) -> dict:
         "tabel_days": db.scalar(select(func.count(TabelDay.id))) or 0,
         "period_closings": db.scalar(select(func.count(PeriodClosing.id))) or 0,
     }
-    return {"rules": rules, "items": items, "counts": counts, "base": load_base_config(db),
+    return {"rules": rules, "items": items, "counts": counts, "base": load_base_config(schedule_config(db)),
             "doc": load_doc_templates(templates), "engine_defaults": defaults}
 
 
@@ -143,10 +144,10 @@ def update_base(db: Session, principal: Principal, data: BaseIn) -> dict:
             working_flag(cfg, group, probe)
         except ValueError as exc:
             raise Validation(f"Блок «{name}»: {exc}") from exc
-    save_base_config(db, cfg)
+    save_base_config(schedule_config(db), cfg)
     audit(db, principal, "base_cycle_update", "settings", cfg)
     db.flush()
-    return load_base_config(db)
+    return load_base_config(schedule_config(db))
 
 
 @transactional
@@ -165,4 +166,4 @@ def update_rules(db: Session, principal: Principal, items: list[RuleIn]) -> dict
         changed[item.key] = item.value
     audit(db, principal, "settings_update", "rules", changed)
     db.flush()
-    return load_rules(db)
+    return load_rules(schedule_config(db))

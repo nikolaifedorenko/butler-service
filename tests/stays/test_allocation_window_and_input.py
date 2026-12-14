@@ -1,7 +1,7 @@
 """Ревью этапа 2: окно распределения, замок модуля, группы, ошибки ввода."""
 from __future__ import annotations
 
-from app.modules.stays.application.context import booking_resources
+from app.modules.stays.application.context import allocation_store, booking_resources
 
 from .helpers import API, FundDraft, create_res, make_category, make_guest, res_body, units_of
 
@@ -47,7 +47,7 @@ def test_compute_scope_ignores_past(manager_role_client, manager_client, today, 
     cat = make_category(manager_role_client, n_units=1)
     old = create_res(manager_client, cat, "2031-03-01", "2031-03-03")
     today("2031-03-10")
-    allocation_state = allocation.compute(db)
+    allocation_state = allocation.compute(allocation_store(db))
     assert (old["id"], 0) not in allocation_state.units
 
 

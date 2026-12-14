@@ -18,6 +18,7 @@ from app.modules.people.application.catalog import Employee
 from ..adapters.orm import Ooo
 from ..domain.halfday import ooo_span, overlaps
 from . import allocation
+from .context import allocation_store
 from .view_filters import BoardFilters, ViewError, fund_match
 
 SORTS = ("unit", "category", "start", "end", "reason", "author", "created_at")
@@ -97,7 +98,7 @@ def save_ooo(db: Session, data: dict, oid: int | None, author_id: int | None = N
     o.unit_id, o.start, o.end = data["unit_id"], data["start"], data["end"]
     o.start_half, o.end_half, o.reason = data["start_half"], data["end_half"], data["reason"]
     db.flush()
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     return o, before
 
 
@@ -110,7 +111,7 @@ def delete_ooo(db: Session, oid: int, version: int) -> dict:
     before = ooo_dict(o)
     db.delete(o)
     db.flush()
-    allocation.run_allocation(db)
+    allocation.run_allocation(allocation_store(db))
     return before
 
 
