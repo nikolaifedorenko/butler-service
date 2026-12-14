@@ -407,55 +407,55 @@ def read():
 _STORAGE_IMPORTS = {
     "ORM": {
         "fund": "catalog fund_drafts",
-        "guests": "catalog family guest_fields guests vip_codes",
+        "guests": "catalog family guests",
         "night": "catalog night night_export night_notify shift",
         "notify": "catalog chats checks dispatch recipients settings templates",
         "people": "catalog",
         "stays": (
             "allocation block_edit blocks catalog context coverage coverage_edit demo fund_publish "
             "fund_reset guest_merge mine ooo ooo_edit preview "
-            "reservation_edit reservations stays_catalog"
+            "reservation_edit reservations"
         ),
         "timesheet": (
             "absence_statement bank_entries base_schedule catalog doublepay doublepay_edit engine_common "
             "engine_settings punch_plan punches schedule_edit schedule_grid shift_dictionary "
-            "shiftrev tabel_fill tabel_screen"
+            "shiftrev"
         ),
     },
     "SQLAlchemy": {
         "access": "auth rights",
         "fund": "fund_drafts locking",
-        "guests": "family guest_fields guests vip_codes",
+        "guests": "family guests",
         "night": "night night_notify shift",
         "notify": "chats checks config dispatch recipients secrets settings templates",
         "settings": "rules",
         "stays": (
             "allocation blocks context coverage demo fund_publish fund_reset guest_merge "
-            "mine ooo preview reservations stays_catalog"
+            "mine ooo preview reservations"
         ),
         "timesheet": (
             "absence_statement doublepay doublepay_edit employee_card engine_common engine_settings "
             "punch_plan punches schedule_edit schedule_grid schedule_helpers "
-            "shift_dictionary shiftrev tabel_fill tabel_screen"
+            "shift_dictionary shiftrev"
         ),
     },
     "Session": {
         "access": "auth rights",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_versions locking",
-        "guests": "family guest_fields guests vip_codes",
+        "guests": "family guests",
         "night": "jobs night night_export night_notify shift",
         "notify": "chats checks config dispatch jobs recipients secrets settings templates",
         "settings": "rules",
         "stays": (
             "allocation block_edit blocks context coverage coverage_edit demo duty fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
-            "mine ooo ooo_edit preview previewed reservation_edit reservations stays_catalog "
-            "stays_directories visibility"
+            "mine ooo ooo_edit preview previewed reservation_edit reservations "
+            "visibility"
         ),
         "timesheet": (
-            "absence_statement bank_entries base_schedule bulk doublepay doublepay_edit employee_card "
+            "absence_statement bank_entries base_schedule doublepay doublepay_edit employee_card "
             "engine_common engine_settings mgmt_screen punch_plan punches "
-            "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev tabel_fill tabel_screen"
+            "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev"
         ),
     },
 }
@@ -663,3 +663,31 @@ def test_fund_readers_use_ports(module):
     forbidden = ("app.core.db", "app.core.identity", "app.modules.fund.application.fund_drafts")
     assert not [name for name in imports if name.startswith(forbidden) or ".adapters." in name or ".catalog." in name]
     assert any(name.startswith("app.modules.fund.ports.") for name in imports)
+
+
+@pytest.mark.parametrize(("module", "scenario"), [
+    ("guests", "guest_fields"),
+    ("guests", "vip_codes"),
+    ("stays", "stays_catalog"),
+    ("stays", "stays_directories"),
+])
+def test_guest_and_stay_dictionaries_use_ports(module, scenario):
+    """Не возвращать в справочники SQL, ORM, прямое управление сессией и аудитом."""
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if ".catalog." in name or ".adapters." in name
+                or name.startswith(("app.core.db", "app.core.audit", "app.modules.fund.application.locking"))
+                or name == "app.modules.fund.application.fund.upsert_row"]
+    assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("scenario", ["tabel_screen", "tabel_fill", "bulk"])
+def test_tabel_writes_own_transaction_without_sql(scenario):
+    path = _mod_root("timesheet") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.audit", "app.modules.people.application",
+                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.application.engine_common",
+                 "app.modules.timesheet.adapters")
+    assert not [name for name in imports if name.startswith(forbidden)]

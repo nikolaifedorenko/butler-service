@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 
 from app.modules.fund.application.fund import FundConflict, FundError
+from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
 from app.modules.guests.application import vip_codes as vc
 
 
@@ -29,19 +30,19 @@ def test_sort_order_rejects_non_int_and_out_of_range():
 
 def test_save_code_rejects_long_title(db):
     with pytest.raises(FundError, match="80"):
-        vc.save_code(db, {"code": "70000101", "title": "x" * 81}, None)
+        vc.save_code(SqlGuestDictionaries(db), {"code": "70000101", "title": "x" * 81}, None)
 
 
 def test_save_code_rejects_non_bool_escorted(db):
     with pytest.raises(FundError, match="Сопровождается"):
-        vc.save_code(db, {"code": "70000102", "title": "тест", "escorted": "да"}, None)
+        vc.save_code(SqlGuestDictionaries(db), {"code": "70000102", "title": "тест", "escorted": "да"}, None)
 
 
 def test_save_code_conflict_on_taken_code(db):
-    existing = vc.save_code(db, {"code": "70000103", "title": "первый"}, None)
+    existing = vc.save_code(SqlGuestDictionaries(db), {"code": "70000103", "title": "первый"}, None)
     try:
         with pytest.raises(FundConflict, match="уже есть"):
-            vc.save_code(db, {"code": "70000103", "title": "другой"}, None)
+            vc.save_code(SqlGuestDictionaries(db), {"code": "70000103", "title": "другой"}, None)
     finally:
         from sqlalchemy import delete
 

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Integer, any_, literal, or_, select
@@ -29,9 +31,22 @@ from ..domain.halfday import PM, Piece, pieces, pos, segments
 from ..domain.load import day_loads
 from ..domain.types import DayCover, Line, StayDay, Warning
 from ..domain.warnings import day_warnings
+from ..ports.dictionaries import StayCatalog
 from ..ports.duty import DutyDay, DutyPort
 from . import allocation
 from .stays_catalog import get_settings
+
+_catalog_store: Callable[[Session], StayCatalog[Decimal]]
+
+
+def set_catalog_store(factory: Callable[[Session], StayCatalog[Decimal]]) -> None:
+    global _catalog_store
+    _catalog_store = factory
+
+
+def catalog_store(db: Session) -> StayCatalog[Decimal]:
+    return _catalog_store(db)
+
 
 NO_GUESTS = 0          # бронь без состава — один «неизвестный» гость, чтобы дыра была видна
 
@@ -215,7 +230,7 @@ def load_context(db: Session, first: dt.date, last: dt.date, duty: DutyPort | No
     scope_guest_ids сужает брони для чтения объекта и назначений календаря. В выбранных
     бронях состав целиком, строки покрытия — прямые и групповые для всех их групп.
     """
-    st = get_settings(db)
+    st = get_settings(catalog_store(db))
     query = select(Reservation).where(
         Reservation.status.in_(allocation.OCCUPYING), Reservation.check_in <= last, Reservation.check_out > first,
     ).order_by(Reservation.id)

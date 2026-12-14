@@ -24,13 +24,13 @@ from app.modules.guests.application.catalog import Guest, GuestLink
 from app.modules.guests.application.family import full_name
 from app.modules.guests.application.guests import (
     format_phone,
+    guest_dictionaries,
     guest_search_column,
     ordered_preferences,
     search_guests,
     short_name,
     text_search,
 )
-from app.modules.guests.application.vip_codes import code_texts
 
 from ..adapters.orm import CoverageGuest, CoverageLine, Logistics, Occupant, Reservation
 from ..domain.allocate import natural_key
@@ -361,7 +361,7 @@ def mine_guests(db: Session, employee_id: int, q: str = "", offset: int = 0, lim
                 last[gid] = max(last.get(gid, a), a)
             else:
                 nxt[gid] = min(nxt.get(gid, a), a)
-    codes = code_texts(db) if any(g.vip_code_id for g in page) else {}
+    codes = guest_dictionaries(db).code_texts() if any(g.vip_code_id for g in page) else {}
     rows = [{"guest_id": g.id, "name": full_name(g), "special": bool(g.special),
              "vip_code": codes.get(g.vip_code_id or 0, ("", False))[0],
              "last_stay": _iso(last.get(g.id)), "next_stay": _iso(nxt.get(g.id)),

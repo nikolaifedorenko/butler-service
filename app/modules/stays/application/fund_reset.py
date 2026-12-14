@@ -61,7 +61,7 @@ from app.modules.fund.application.fund_xlsx import (
 )
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application.catalog import CustomField, Guest, GuestLink, GuestPref, VipCode
-from app.modules.guests.application.vip_codes import code_texts
+from app.modules.guests.application.guests import guest_dictionaries
 
 from ..adapters.orm import (
     Assignment,
@@ -82,6 +82,7 @@ from ..adapters.orm import (
     StaysSettings,
 )
 from . import allocation
+from .context import catalog_store
 from .stays_catalog import get_settings
 
 CONFIRM_WORD = "ЗАМЕНИТЬ"
@@ -272,7 +273,7 @@ def _warnings(parsed: ParsedFund) -> list[str]:
 
 
 def _not_in_production(db: Session) -> None:
-    if get_settings(db).in_production:
+    if get_settings(catalog_store(db)).in_production:
         raise FundConflict("Шахматка в эксплуатации — начальная загрузка недоступна")
 
 
@@ -332,7 +333,7 @@ def backup_bytes(db: Session) -> bytes:
         name = _guest_name(guests[gid]) if gid in guests else f"#{gid}"
         occ.setdefault(rid, []).append(f"{name} (главный)" if role == "main" else name)
     yn = {True: "да", False: ""}
-    vip = code_texts(db)
+    vip = guest_dictionaries(db).code_texts()
     sheets.append(_sheet(SHEET_RESERVATIONS,
            ["ID", "номер", "статус", "заезд", "выезд", "РЗ", "ПВ", "категория (код)", "объекты", "гости",
             "метка", "заказчик", "оплата за (код)", "примечание", "код", "сопровождение", "система", "экземпляр", "внешний ID",
@@ -500,7 +501,7 @@ def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dic
 
 def set_in_production(db: Session, principal, value: bool) -> bool:
     lock_module(db)
-    row = get_settings(db)
+    row = get_settings(catalog_store(db))
     before = bool(row.in_production)
     row.in_production = value
     db.flush()

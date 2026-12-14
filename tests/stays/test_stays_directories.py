@@ -6,8 +6,9 @@ from sqlalchemy import select
 
 from app.core.audit import AuditLog
 from app.modules.guests.application.catalog import CustomField, VipCode
+from app.modules.stays.adapters import dictionaries
 from app.modules.stays.adapters.orm import Label
-from app.modules.stays.application import stays_directories
+from app.modules.stays.interface import directories_api
 
 from .helpers import API, make_guest, uniq
 
@@ -15,7 +16,7 @@ from .helpers import API, make_guest, uniq
 def _break_audit(monkeypatch) -> None:
     def broken(*_a, **_k):
         raise RuntimeError("журнал недоступен")
-    monkeypatch.setattr(stays_directories, "audit", broken)
+    monkeypatch.setattr(dictionaries, "audit", broken)
 
 
 def test_label_is_not_saved_when_audit_fails(admin_client, db, monkeypatch):
@@ -49,7 +50,7 @@ def test_field_create_update_delete_and_audit(admin_client, db):
     assert actions == [f"field:{fid}", f"field:{fid}"]
 
 
-def test_field_delete_rebuilds_guest_search_text(admin_client, manager_client, db):
+def test_field_delete_rebuilds_guest_search_text(admin_client, manager_client, db, monkeypatch):
     """L4 (аудит 25.10.2026): удаление настраиваемого поля пересобирает search_text —
     иначе поиск находит гостя по значению уже удалённого поля."""
     from app.modules.guests.application.catalog import Guest
@@ -64,6 +65,14 @@ def test_field_delete_rebuilds_guest_search_text(admin_client, manager_client, d
                                                             "fields": {code: value}})
     assert r.status_code == 200, r.text
     assert [x.id for x in db.scalars(select(Guest).where(Guest.search_text.contains(value)))] == [g["id"]]
+    # После пересборки индекса ошибка аудита должна откатить и поле, и изменение search_text.
+    with monkeypatch.context() as failure:
+        _break_audit(failure)
+        with pytest.raises(RuntimeError, match="журнал недоступен"):
+            admin_client.delete(f"{API}/fields/{fid}")
+    db.rollback()
+    assert db.get(CustomField, fid).code == code
+    assert value in db.get(Guest, g["id"]).search_text
     assert admin_client.delete(f"{API}/fields/{fid}").json() == {"ok": True}
     db.rollback()
     assert db.scalars(select(Guest).where(Guest.search_text.contains(value))).all() == []
@@ -94,12 +103,12 @@ def test_delete_reservation_field_reindexes_reservations(db):
     from app.modules.stays.application import stays_directories
 
     user = db.scalar(sel(User).where(User.username == "admin"))
-    field = stays_directories.save_field(db, Principal(user, None),
+    field = stays_directories.save_field(directories_api._resources(db), Principal(user, None),
                                          FieldIn(target="reservation", code="rtest", kind="text",
                                                  title="Тестовое"), None)
     db.flush()
     try:
-        out = stays_directories.delete_field(db, Principal(user, None), field["id"])
+        out = stays_directories.delete_field(directories_api._resources(db), Principal(user, None), field["id"])
         assert out["ok"] is True
     finally:
         db.rollback()

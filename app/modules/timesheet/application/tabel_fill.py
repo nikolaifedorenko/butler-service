@@ -27,28 +27,18 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.time import now
-from app.modules.people.application import Employee, employed_on, periods_of
 
-from ..adapters.block_assignments import BlockIndex
-from ..adapters.orm import TabelDay
-from ..adapters.sql_settings import SqlSettingsAdapter
 from ..domain.settings.types import Settings
-from .base_schedule import load_base_config, pattern_for_date, working_flag
-from .engine_common import lock_employee_inputs
+from ..ports.tabel import TabelStore, Worker
 from .months import month_period
-from .schedule_helpers import employment_store
+from .schedule_patterns import effective_pattern, working_flag
 
 OFF_CODE = "В"
 
 
-def _value_for_day(db: Session, emp: Employee, day: dt.date, st: Settings,
-                   cfg: dict, index: BlockIndex) -> tuple[str | None, int, str]:
+def _value_for_day(pat: dict, day: dt.date, st: Settings, cfg: dict) -> tuple[str | None, int, str]:
     """Код, плановые минуты и предупреждение после проверки трудоустройства."""
-    pat = pattern_for_date(db, emp, day, cfg, index=index)
     if pat.get("kind") == "manual":
         return None, 0, ""
     try:
@@ -74,41 +64,33 @@ def _value_for_day(db: Session, emp: Employee, day: dt.date, st: Settings,
     return code, int(round(float(hours.replace(",", ".")) * 60)), ""
 
 
-def fill_timesheet_from_cycles(db: Session, employees: list[Employee], first: dt.date,
+def fill_timesheet_from_cycles(store: TabelStore, employees: list[Worker], first: dt.date,
                                last: dt.date, st: Settings | None = None,
                                overwrite: bool = False,
                                actor_id: int | None = None) -> dict:
-    lock_employee_inputs(db, (e.id for e in employees))
-    st = st or SqlSettingsAdapter(db).load(month_period(first.year, first.month))
-    cfg = load_base_config(db)
-    index = BlockIndex.load(db, [e.id for e in employees])
-    store = employment_store(db)
-    periods = {e.id: periods_of(store, e.id) for e in employees}
-    existing = {(r.employee_id, r.date): r for r in db.scalars(select(TabelDay).where(
-        TabelDay.employee_id.in_([e.id for e in employees]), TabelDay.date >= first,
-        TabelDay.date <= last))} if employees else {}
+    ids = [e.id for e in employees]
+    store.lock_inputs(ids)
+    st = st or store.settings(month_period(first.year, first.month))
+    cfg = store.base_config()
+    batch = store.cycles(ids, first, last)
+    employed = {eid: store.employment(eid) for eid in ids}
     written, skipped, warnings = 0, 0, []
 
     for emp in sorted(employees, key=lambda e: e.id):
         day = first
         while day <= last:
-            if not employed_on(periods.get(emp.id, []), day):
+            if not employed[emp.id](day):
                 day += dt.timedelta(days=1)
                 continue
-            code, minutes, warn = _value_for_day(db, emp, day, st, cfg, index)
+            pat = effective_pattern(cfg, batch.assignment(emp, day))
+            code, minutes, warn = _value_for_day(pat, day, st, cfg)
             if warn:
                 warnings.append(f"{emp.display_name} {warn}")
-            row = existing.get((emp.id, day))
-            if code is not None and (row is None or overwrite or row.source != "manual"):
-                if row is None:
-                    row = TabelDay(employee_id=emp.id, date=day)
-                    db.add(row)
-                    existing[(emp.id, day)] = row
-                row.code, row.plan_minutes, row.source = code, minutes, "cycle"
-                row.updated_by, row.updated_at = actor_id, now()
+            if code is not None and (overwrite or not batch.manual(emp.id, day)):
+                batch.write(emp.id, day, code, minutes, actor_id, now())
                 written += 1
             elif code is not None:
                 skipped += 1
             day += dt.timedelta(days=1)
-    db.flush()
+    store.flush()
     return {"written": written, "skipped": skipped, "warnings": warnings}

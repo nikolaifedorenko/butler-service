@@ -23,7 +23,7 @@ from app.modules.fund.application.catalog import CategoryKind, CategoryState
 from app.modules.fund.application.fund_versions import INITIAL_DATE
 from app.modules.guests.application import vip_codes
 from app.modules.guests.application.catalog import Guest, GuestLink, VipCode
-from app.modules.guests.application.guests import guest_search_text
+from app.modules.guests.application.guests import guest_dictionaries, guest_search_text
 from app.modules.people.application.catalog import Employee
 from app.modules.timesheet.application.catalog import TabelDay
 from app.modules.timesheet.application.engine_common import engine_ports
@@ -43,6 +43,7 @@ from ..adapters.orm import (
     StayGroup,
 )
 from . import allocation, fund_publish
+from .context import catalog_store
 from .stays_catalog import seed_escorts_from_positions
 
 CATEGORIES = [  # код, название, вид, сопровождение, вес, объектов
@@ -196,7 +197,7 @@ def _seed_vip_codes(db: Session) -> None:
     have = set(db.scalars(select(VipCode.code)))
     for i, (code, title, escorted, factor) in enumerate(VIP_CODES):
         if code not in have:
-            vip_codes.save_code(db, {"code": code, "title": title, "escorted": escorted, "factor": factor,
+            vip_codes.save_code(guest_dictionaries(db), {"code": code, "title": title, "escorted": escorted, "factor": factor,
                                      "sort_order": i * 10}, None)
 
 
@@ -314,7 +315,7 @@ def seed_stays_demo(db: Session) -> None:
     db.flush()
     allocation.run_allocation(db)
 
-    seed_escorts_from_positions(db)
+    seed_escorts_from_positions(catalog_store(db))
     _demo_coverage(db, today, made, units)
     _demo_users(db)
 

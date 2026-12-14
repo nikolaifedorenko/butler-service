@@ -6,10 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-
-from sqlalchemy.orm import Session
-
-from app.core.db import transaction
+from contextlib import AbstractContextManager
 
 
 class NothingWritten(Exception):
@@ -20,10 +17,10 @@ class NothingWritten(Exception):
         super().__init__("массовая правка отменена")
 
 
-def all_or_nothing(db: Session, work: Callable[[], dict]) -> dict:
+def all_or_nothing(operation: AbstractContextManager[None], work: Callable[[], dict]) -> dict:
     """Выполнить ``work`` одной транзакцией; ``NothingWritten`` внутри — откат и её ответ."""
     try:
-        with transaction(db):
+        with operation:
             return work()
     except NothingWritten as refused:
         return refused.result

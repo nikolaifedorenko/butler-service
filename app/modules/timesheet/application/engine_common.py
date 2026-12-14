@@ -6,15 +6,13 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.people.application import Employee
-
 from ..adapters.factory import build_ports
 from ..adapters.orm import PeriodClosing
+from ..adapters.sql_cycles import lock_employee_inputs
 from ..adapters.sql_screens import color_lookups, day_code_colors, day_code_rows, emp_brief, period_employees
 from ..domain.types.entities import Period
 from .screen_values import covers_window, no_employee, pick_cell_color
@@ -35,14 +33,6 @@ def engine_ports(db: Session, principal=None, now: dt.datetime | None = None):
     """Порты движка для одного запроса; actor — имя пользователя для аудита закрытий."""
     return build_ports(db, now or now_utc(),
                        getattr(principal, "name", "") if principal else "")
-
-
-def lock_employee_inputs(db: Session, employee_ids: Iterable[int]) -> None:
-    """Массовые правки блокируют сотрудников в одном порядке, до чтения входа."""
-    ids = set(employee_ids)
-    if ids:
-        db.execute(select(Employee.id).where(Employee.id.in_(ids))
-                   .order_by(Employee.id).with_for_update()).all()
 
 
 def last_closed_bank(db: Session, emp_id: int) -> tuple[float | None, Period | None]:
