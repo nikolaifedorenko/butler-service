@@ -19,7 +19,6 @@ Use-case'ы экрана «Недостатки смены»: собрать п�
 """
 from __future__ import annotations
 
-from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.audit import audit
@@ -42,23 +41,20 @@ from app.modules.notify.application.recipients import message_context
 from app.modules.notify.application.settings import group_by_service, load_config, template_of
 from app.modules.notify.application.templates import PLACEHOLDERS, render_template
 
-from ..adapters.orm import NightCheckItem, NightReport
-from .night import defects_of, duty_of
+from ..ports.reports import CheckItem, Report
+from .night import defects_of, duty_of, report_store
 from .shift import get_report
 
 DOMAIN = "night"
 
 
-def _lock_items(db: Session, ids: list[int]) -> dict[int, NightCheckItem]:
-    items = db.scalars(select(NightCheckItem).where(NightCheckItem.id.in_(ids))
-                       .order_by(NightCheckItem.id).with_for_update()
-                       .execution_options(populate_existing=True))
+def _lock_items(db: Session, ids: list[int]) -> dict[int, CheckItem]:
+    items = report_store(db).lock_items(ids)
     return {item.id: item for item in items}
 
 
 def _release_group(db: Session, group_id: int) -> None:
-    db.execute(update(NightCheckItem).where(NightCheckItem.dispatch_id == group_id)
-               .values(dispatch_id=None, dispatched_at=None))
+    report_store(db).release_group(group_id)
 
 
 def _retry_group(db: Session, group_id: int, ids: list[int]) -> None:
@@ -77,7 +73,7 @@ def register_dispatch_hooks() -> None:
     register_group_hooks(DOMAIN, GroupHooks(_release_group, _retry_group))
 
 
-def _report_brief(rep: NightReport) -> dict:
+def _report_brief(rep: Report) -> dict:
     return {"id": rep.id, "date": rep.date.isoformat(), "shift_label": rep.shift_label,
             "status": rep.status, "readonly": rep.status == "closed"}
 
@@ -99,7 +95,7 @@ def defects_payload(db: Session, report_id: int) -> dict:
     }
 
 
-def preview_message(db: Session, rep: NightReport, group: dict,
+def preview_message(db: Session, rep: Report, group: dict,
                     author: str = "") -> str:
     """Текст сообщения службе — тот же рендер, что при отправке (предпросмотр)."""
     ctx = message_context(_report_brief(rep) | {"sent_time": f"{local_now():%H:%M}"},
@@ -153,12 +149,12 @@ def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
     with try_lock("night-dispatch") as got:
         if not got:
             raise Conflict("Отправка недостатков уже идёт — дождитесь её и обновите экран")
-        db.expire_all()     # пометки «отправлено» читаем после замка, не из загруженного до него
+        report_store(db).expire_all()     # пометки «отправлено» читаем после замка, не из загруженного до него
         cfg, plan, skipped = _queue_defects(db, rep, principal, mode=mode, item_ids=item_ids,
                                             service_ids=service_ids)
     # сеть — вне замка: очередь закоммичена, позиции помечены
     run_outbox(db, ids=[r.id for _, rows in plan for r in rows], cfg=cfg, bot=bot, mailer=mailer)
-    db.expire_all()
+    report_store(db).expire_all()
     sent = failed = queued = marked = 0
     dispatches: list[dict] = []
     for ids, rows in plan:
@@ -172,7 +168,7 @@ def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
             "dispatches": dispatches, "skipped": skipped}
 
 
-def _queue_defects(db: Session, rep: NightReport, principal: Principal, *, mode: str,
+def _queue_defects(db: Session, rep: Report, principal: Principal, *, mode: str,
                    item_ids: list[int] | None, service_ids: list[int] | None):
     """Очередь отправки и пометки позиций одним commit; сети здесь нет.
     Возвращает (cfg, [(id позиций, строки журнала группы)], skipped)."""
