@@ -19,31 +19,36 @@
 """
 from __future__ import annotations
 
-import copy
 import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import Exists, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.db import transaction, transactional
-from app.core.media import Photo, photos_of
+from app.core.media import photos_of
 from app.core.time import TZ, local_iso, local_now, to_local
 from app.modules.cars.ports.store import CarStore
-from app.modules.notify.application.catalog import ResponsibilityService
 
 from ..adapters.orm import (
-    ChecklistItem,
-    ChecklistOverride,
     NightArea,
     NightAreaSection,
     NightCheckItem,
     NightInterception,
     NightReport,
     NightZone,
-    ZoneChecklistItem,
 )
+from ..ports.dictionaries import DictionaryStore
+from .dictionaries import effective_items
+
+_dictionary_store: Callable[[Session], DictionaryStore]
+
+
+def set_dictionary_store(factory: Callable[[Session], DictionaryStore]) -> None:
+    global _dictionary_store
+    _dictionary_store = factory
+
 
 _car_store: Callable[[Session], CarStore]
 
@@ -87,76 +92,6 @@ def close_deadline(shift_d: dt.date) -> dt.datetime:
     return dt.datetime.combine(shift_d + dt.timedelta(days=1), SHIFT_END, TZ)
 
 
-def services_map(db: Session) -> dict[int, str]:
-    """Названия ответственных служб одним запросом: {id: name}."""
-    return {s.id: s.name for s in db.scalars(select(ResponsibilityService))}
-
-
-def service_dict(svc: ResponsibilityService, *, items_total: int = 0) -> dict:
-    """Служба справочника: каналы доставки, ящик, закреплённые чаты, число пунктов.
-
-    ready_* — можно ли отправлять этим каналом (канал включён и заполнен получатель):
-    интерфейс показывает предупреждение, пока служба не готова, а этап 5 не шлёт
-    в пустоту. Чаты закрепляются из общего каталога Telegram («Настройки → Чаты и
-    Почта»), поэтому здесь только их id.
-    """
-    chats = list(svc.chat_ids)
-    return {
-        "id": svc.id, "name": svc.name, "sort_order": svc.sort_order,
-        "active": bool(svc.active),
-        "use_telegram": bool(svc.use_telegram), "use_email": bool(svc.use_email),
-        "email_to": svc.email_to or "", "email_copy": svc.email_copy or "",
-        "chat_ids": chats, "note": svc.note or "", "items_total": items_total,
-        "ready_telegram": bool(svc.use_telegram and chats),
-        "ready_email": bool(svc.use_email and (svc.email_to or "").strip()),
-        "ready": bool((svc.use_telegram and chats) or (svc.use_email and (svc.email_to or "").strip())),
-        "created_at": local_iso(svc.created_at, "seconds"),
-    }
-
-
-def effective_items(db: Session, area: NightArea) -> list[dict]:
-    """Эффективный чек-лист объекта (v2): шаблон зоны + свои пункты − отключённые.
-
-    Порядок: сначала пункты шаблона зоны (ZoneChecklistItem), затем свои пункты
-    объекта (ChecklistItem.area_id) — внутри групп по sort_order. Для пункта шаблона
-    учитываются индивидуальные правки объекта (ChecklistOverride): disabled — пункт
-    не проверяется у этого объекта, text — своя формулировка.
-
-    Возвращает снимок для отчёта: [{"id", "src": "zone"|"area", "text", "overridden",
-    "service_id", "service_name", "service_own"}], где id — id пункта шаблона зоны
-    или своего пункта (различаются по src), а служба — ответственный получатель
-    недостатка по этому пункту (service_own=True — у объекта своя служба, а не
-    как в шаблоне зоны).
-    """
-    out: list[dict] = []
-    svc_names = services_map(db)
-    if area.zone_id:
-        zone_items = list(db.scalars(
-            select(ZoneChecklistItem)
-            .where(ZoneChecklistItem.zone_id == area.zone_id, ZoneChecklistItem.active.is_(True))
-            .order_by(ZoneChecklistItem.sort_order, ZoneChecklistItem.id)))
-        ovs = ({o.zone_item_id: o for o in db.scalars(
-            select(ChecklistOverride).where(ChecklistOverride.area_id == area.id))}
-            if zone_items else {})
-        for it in zone_items:
-            ov = ovs.get(it.id)
-            if ov is not None and ov.disabled:
-                continue                       # у этого объекта пункт не проверяется
-            sid = ov.service_id if (ov is not None and ov.service_id) else it.service_id
-            out.append({"id": it.id, "src": "zone", "text": (ov.text if ov is not None and ov.text
-                                                             else it.text),
-                        "overridden": bool(ov is not None and ov.text),
-                        "service_id": sid, "service_name": svc_names.get(sid or 0, ""),
-                        "service_own": bool(ov is not None and ov.service_id)})
-    for own in db.scalars(select(ChecklistItem)
-                          .where(ChecklistItem.area_id == area.id, ChecklistItem.active.is_(True))
-                          .order_by(ChecklistItem.sort_order, ChecklistItem.id)):
-        out.append({"id": own.id, "src": "area", "text": own.text, "overridden": False,
-                    "service_id": own.service_id, "service_name": svc_names.get(own.service_id or 0, ""),
-                    "service_own": False})
-    return out
-
-
 @transactional
 def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> NightReport | None:
     """Создать отчёт за смену, если его ещё нет (идемпотентно).
@@ -183,9 +118,10 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> N
     areas = list(db.scalars(select(NightArea).where(NightArea.active.is_(True))
                             .order_by(NightArea.sort_order, NightArea.id)))
     zones = {z.id: z.name for z in db.scalars(select(NightZone))}
+    dictionaries = _dictionary_store(db)
     for area in areas:
         # чек-лист объекта = шаблон зоны + свои пункты − отключённые (снимком в отчёт)
-        snap = effective_items(db, area)
+        snap = effective_items(dictionaries, area)
         section = NightAreaSection(
             report_id=report.id, area_id=area.id, name=area.name, category=area.category,
             zone_id=area.zone_id, zone_name=zones.get(area.zone_id or 0, area.category or ""),
@@ -213,16 +149,6 @@ def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> Nig
     # FOR NO KEY UPDATE сериализует правки, оставляя доступными проверки внешних ключей.
     return db.get(NightReport, report_id, options=options, populate_existing=True,
                   with_for_update={"key_share": True})
-
-
-def lock_open_reports(db: Session) -> list[int]:
-    """Закрытие смены и загрузка файлов используют те же замки отчётов."""
-    return list(db.scalars(select(NightReport.id).where(NightReport.status == "open")
-                           .order_by(NightReport.id).with_for_update(key_share=True)))
-
-
-def item_has_attachment() -> Exists:
-    return select(Photo.id).where(Photo.kind == "night_item", Photo.ref_id == NightCheckItem.id).exists()
 
 
 # sync_reports() — обслуживание раздела: раньше он выполнялся прямо в GET /today и
@@ -339,39 +265,6 @@ def section_dict(sec: NightAreaSection, *, with_items: bool = True) -> dict:
     return data
 
 
-def refresh_free_section(db: Session, area: NightArea) -> int:
-    """Пересобрать чек-лист объекта в ОТКРЫТЫХ сменах, где объект ещё не взят в работу.
-
-    Применяется после правок шаблона зоны и индивидуальных правок объекта: там, где
-    батлер ещё не начал проверку (status="free"), снимок безопасно пересобрать целиком;
-    вложение тоже означает, что работа началась. Начатые и закрытые области
-    сохраняют прежние пункты. Возвращает число пересобранных областей.
-    """
-    reports = lock_open_reports(db)
-    snap = effective_items(db, area)
-    has_attachments = (select(NightCheckItem.id)
-                       .where(NightCheckItem.section_id == NightAreaSection.id, item_has_attachment()).exists())
-    touched = 0
-    for sec in db.scalars(select(NightAreaSection)
-                          .where(NightAreaSection.area_id == area.id,
-                                 NightAreaSection.report_id.in_(reports),
-                                 NightAreaSection.status == "free",
-                                 ~has_attachments).execution_options(populate_existing=True)):
-        sec.snapshot = copy.deepcopy(snap)
-        for ni in list(sec.items):
-            db.delete(ni)
-        db.flush()
-        for i, item in enumerate(snap):
-            db.add(NightCheckItem(section_id=sec.id,
-                                  item_id=item["id"] if item["src"] == "area" else None,
-                                  zone_item_id=item["id"] if item["src"] == "zone" else None,
-                                  text=item["text"], sort_order=(i + 1) * 10,
-                                  service_id=item.get("service_id"),
-                                  service_name=item.get("service_name") or ""))
-        touched += 1
-    return touched
-
-
 def zones_progress(section_dicts: list[dict]) -> list[dict]:
     """Прогресс по зонам — считается из уже сериализованных областей отчёта (без SQL).
 
@@ -400,14 +293,6 @@ def zones_progress(section_dicts: list[dict]) -> list[dict]:
         z["items_bad"] += s.get("items_bad", 0)
         z["items_unanswered"] += s.get("items_unanswered", 0)
     return [by[k] for k in order]
-
-
-def zone_dict(zone: NightZone, *, areas_total: int = 0, items_total: int = 0) -> dict:
-    """Зона справочника (для экрана настроек и списка зон)."""
-    return {"id": zone.id, "name": zone.name, "sort_order": zone.sort_order,
-            "active": bool(zone.active), "areas_total": areas_total,
-            "items_total": items_total,
-            "created_at": local_iso(zone.created_at, "seconds")}
 
 
 def duty_of(rep: NightReport) -> str:

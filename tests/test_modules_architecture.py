@@ -408,7 +408,7 @@ _STORAGE_IMPORTS = {
     "ORM": {
         "fund": "catalog fund_drafts fund_screen fund_versions fund_xlsx",
         "guests": "catalog family guest_fields guests vip_codes",
-        "night": "catalog checks dictionaries night night_export night_notify shift",
+        "night": "catalog night night_export night_notify shift",
         "notify": "catalog chats checks dispatch recipients settings templates",
         "people": "catalog",
         "stays": (
@@ -426,7 +426,7 @@ _STORAGE_IMPORTS = {
         "access": "auth rights",
         "fund": "fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
-        "night": "checks dictionaries night night_notify shift",
+        "night": "night night_notify shift",
         "notify": "chats checks config dispatch recipients secrets settings templates",
         "settings": "rules",
         "stays": (
@@ -443,7 +443,7 @@ _STORAGE_IMPORTS = {
         "access": "auth rights",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_screen fund_versions locking",
         "guests": "family guest_fields guests vip_codes",
-        "night": "checks dictionaries jobs night night_export night_notify shift",
+        "night": "jobs night night_export night_notify shift",
         "notify": "chats checks config dispatch jobs recipients secrets settings templates",
         "settings": "rules",
         "stays": (
@@ -616,6 +616,18 @@ def test_task_operations_use_storage_ports(module):
         assert not _storage_imports(imports), path
         assert not [name for name in imports if name.startswith(forbidden)], path
         assert not [name for name in imports if name.startswith(f"app.modules.{module}.adapters.store")], path
+
+
+@pytest.mark.parametrize("scenario", ["checks", "dictionaries"])
+def test_night_dictionary_operations_use_ports(scenario):
+    """Справочник и сверка шаблонов не получают сессию, модели и файлы даже через каталог."""
+    path = _mod_root("night") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.audit", "app.core.media", "app.core.permissions",
+                 "app.modules.night.application.night")
+    assert not [i for i in imports if i.startswith(forbidden) or ".catalog." in i or ".adapters." in i]
+    assert any(i.startswith("app.modules.night.ports.") for i in imports)
 
 
 @pytest.mark.parametrize("scenario", ["guests_list", "history", "guest_card", "guest_access", "guest_events"])

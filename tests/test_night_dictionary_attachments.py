@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import delete
 
 from app.core import media
+from app.modules.night.adapters.dictionaries import SqlDictionaryStore
 from app.modules.night.application import dictionaries, shift
 from app.modules.night.application.catalog import (
     ChecklistItem,
@@ -138,7 +139,7 @@ def test_deactivation_waits_for_concurrent_photo_upload(app_stack, manager_clien
     photo, deactivation = _race(
         app_stack["SessionLocal"],
         lambda db: shift.add_item_photo(db, _principal(db, "volkov"), checklist.checks[0], ref),
-        lambda db: dictionaries.delete_item(db, _principal(db, "admin"), checklist.sources[0]),
+        lambda db: dictionaries.delete_item(SqlDictionaryStore(db), _principal(db, "admin"), checklist.sources[0]),
     )
     assert deactivation.result() == 0
     _, refreshed = _read_section(manager_client, checklist)

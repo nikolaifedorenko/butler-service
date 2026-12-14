@@ -58,9 +58,11 @@ def wire() -> None:
     from app.modules.employees.interface.employees import set_employee_store
     from app.modules.guests.application.catalog import Guest
     from app.modules.jobs.adapters.queue import SqlQueueStore
+    from app.modules.night.adapters.dictionaries import SqlDictionaryStore
     from app.modules.night.application import night
     from app.modules.night.application.night import photo_delete_blocker
     from app.modules.night.application.night_notify import register_dispatch_hooks
+    from app.modules.night.interface import night_dicts_api
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
@@ -113,6 +115,8 @@ def wire() -> None:
     set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db)))
     schedule_helpers.set_employment_store(SqlEmploymentStore)
     night.set_car_store(SqlCarStore)
+    night.set_dictionary_store(SqlDictionaryStore)
+    night_dicts_api.set_dictionary_store(SqlDictionaryStore)
     media.set_rules_provider(schedule_helpers.load_rules)
     media.set_delete_guard(photo_delete_blocker)
     register_dispatch_hooks()

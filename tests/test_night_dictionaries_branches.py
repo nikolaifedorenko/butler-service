@@ -13,6 +13,7 @@ from sqlalchemy import delete, select
 from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound, Rejected
 from app.core.identity import User
+from app.modules.night.adapters.dictionaries import SqlDictionaryStore
 from app.modules.night.application import dictionaries as nd
 from app.modules.night.application.catalog import (
     ChecklistItem,
@@ -84,11 +85,11 @@ def _drop(db, *rows) -> None:
 
 def test_areas_bulk_validation_and_skip_existing(db, admin):
     with pytest.raises(Rejected, match="от 1 до 200"):
-        nd.create_areas_bulk(db, admin, nd.AreaBulkIn(prefix="Х", start=1, count=0))
+        nd.create_areas_bulk(SqlDictionaryStore(db), admin, nd.AreaBulkIn(prefix="Х", start=1, count=0))
     prefix = _name("Булк")
     first = _area(db, name=f"{prefix}1")
     try:
-        created = nd.create_areas_bulk(db, admin, nd.AreaBulkIn(prefix=prefix, start=1, count=2))
+        created = nd.create_areas_bulk(SqlDictionaryStore(db), admin, nd.AreaBulkIn(prefix=prefix, start=1, count=2))
         assert created == 1                                   # занятое название пропущено
         names = set(db.scalars(select(NightArea.name).where(NightArea.name.like(f"{prefix}%"))))
         assert names == {f"{prefix}1", f"{prefix}2"}
@@ -98,11 +99,11 @@ def test_areas_bulk_validation_and_skip_existing(db, admin):
 
 def test_create_area_validation(db, admin):
     with pytest.raises(Rejected, match="Введите название области"):
-        nd.create_area(db, admin, nd.AreaIn(name="  "))
+        nd.create_area(SqlDictionaryStore(db), admin, nd.AreaIn(name="  "))
     area = _area(db)
     try:
         with pytest.raises(Conflict, match="уже есть"):
-            nd.create_area(db, admin, nd.AreaIn(name=area.name))
+            nd.create_area(SqlDictionaryStore(db), admin, nd.AreaIn(name=area.name))
     finally:
         _drop(db, area)
 
@@ -113,8 +114,8 @@ def test_update_area_rename_and_zone_refresh(db, admin, freeze):
     other = _area(db)
     with _smena(db, freeze):
         with pytest.raises(Conflict, match="уже есть"):
-            nd.update_area(db, admin, other.id, nd.AreaIn(name=area.name))
-        touched = nd.update_area(db, admin, area.id,
+            nd.update_area(SqlDictionaryStore(db), admin, other.id, nd.AreaIn(name=area.name))
+        touched = nd.update_area(SqlDictionaryStore(db), admin, area.id,
                                  nd.AreaIn(name=area.name, zone_id=zone.id, sort_order=901))
         assert touched == 1                                   # свободный объект пересобран
         db.expire_all()
@@ -126,7 +127,7 @@ def test_update_area_rename_and_zone_refresh(db, admin, freeze):
 def test_delete_area_without_section_in_open_report(db, admin, freeze):
     with _smena(db, freeze):
         late = _area(db)                                      # создан ПОСЛЕ отчёта — секции нет
-        assert nd.delete_area(db, admin, late.id) == 0
+        assert nd.delete_area(SqlDictionaryStore(db), admin, late.id) == 0
         _drop(db, late)
 
 
@@ -138,8 +139,8 @@ def test_add_item_validation_and_open_section(db, admin, freeze):
     item_id = None
     with _smena(db, freeze):
         with pytest.raises(Rejected, match="Введите текст пункта"):
-            nd.add_item(db, admin, area.id, nd.ItemIn(text="   "))
-        out = nd.add_item(db, admin, area.id, nd.ItemIn(text="Проверить окна"))
+            nd.add_item(SqlDictionaryStore(db), admin, area.id, nd.ItemIn(text="   "))
+        out = nd.add_item(SqlDictionaryStore(db), admin, area.id, nd.ItemIn(text="Проверить окна"))
         item_id = out["id"]
         assert out["added_to_open_sections"] == 1
         db.expire_all()
@@ -155,9 +156,9 @@ def test_add_item_validation_and_open_section(db, admin, freeze):
 
 def test_item_not_found(db, admin):
     with pytest.raises(NotFound, match="Пункт не найден"):
-        nd.update_item(db, admin, 10 ** 9, nd.ItemIn(text="Х"))
+        nd.update_item(SqlDictionaryStore(db), admin, 10 ** 9, nd.ItemIn(text="Х"))
     with pytest.raises(NotFound, match="Пункт не найден"):
-        nd.delete_item(db, admin, 10 ** 9)
+        nd.delete_item(SqlDictionaryStore(db), admin, 10 ** 9)
 
 
 def test_update_item_deactivation_removes_from_free_section(db, admin, freeze):
@@ -172,13 +173,13 @@ def test_update_item_deactivation_removes_from_free_section(db, admin, freeze):
         assert db.scalar(select(NightCheckItem).where(NightCheckItem.section_id == sec.id,
                                                       NightCheckItem.item_id == item.id)) is not None
         # правка активного пункта: текст уходит в открытую секцию, пункт остаётся
-        nd.update_item(db, admin, item.id, nd.ItemIn(text="Новый текст"))
+        nd.update_item(SqlDictionaryStore(db), admin, item.id, nd.ItemIn(text="Новый текст"))
         db.expire_all()
         ni = db.scalar(select(NightCheckItem).where(NightCheckItem.section_id == sec.id,
                                                     NightCheckItem.item_id == item.id))
         assert ni is not None and ni.text == "Новый текст"
         # выключение убирает пункт без отметок из свободной секции
-        nd.update_item(db, admin, item.id, nd.ItemIn(text="Новый текст", active=False))
+        nd.update_item(SqlDictionaryStore(db), admin, item.id, nd.ItemIn(text="Новый текст", active=False))
         db.expire_all()
         assert db.scalar(select(NightCheckItem).where(NightCheckItem.section_id == sec.id,
                                                       NightCheckItem.item_id == item.id)) is None
@@ -193,11 +194,11 @@ def test_update_zone_validation_and_rename(db, admin, freeze):
     area = _area(db, zone)
     with _smena(db, freeze):
         with pytest.raises(Rejected, match="Введите название зоны"):
-            nd.update_zone(db, admin, zone.id, nd.ZoneIn(name="  "))
+            nd.update_zone(SqlDictionaryStore(db), admin, zone.id, nd.ZoneIn(name="  "))
         with pytest.raises(Conflict, match="уже есть"):
-            nd.update_zone(db, admin, zone.id, nd.ZoneIn(name=other.name))
+            nd.update_zone(SqlDictionaryStore(db), admin, zone.id, nd.ZoneIn(name=other.name))
         new_name = _name("Зона новая")
-        nd.update_zone(db, admin, zone.id, nd.ZoneIn(name=new_name))
+        nd.update_zone(SqlDictionaryStore(db), admin, zone.id, nd.ZoneIn(name=new_name))
         db.expire_all()
         sec = db.scalar(select(NightAreaSection).where(NightAreaSection.area_id == area.id))
         assert sec.zone_name == new_name                      # открытая смена видит новое название
@@ -208,11 +209,11 @@ def test_zone_item_validation_and_not_found(db, admin):
     zone = _zone(db)
     try:
         with pytest.raises(Rejected, match="Введите текст пункта"):
-            nd.add_zone_item(db, admin, zone.id, nd.ItemIn(text=" "))
+            nd.add_zone_item(SqlDictionaryStore(db), admin, zone.id, nd.ItemIn(text=" "))
         with pytest.raises(NotFound, match="Пункт не найден"):
-            nd.update_zone_item(db, admin, 10 ** 9, nd.ItemIn(text="Х"))
+            nd.update_zone_item(SqlDictionaryStore(db), admin, 10 ** 9, nd.ItemIn(text="Х"))
         with pytest.raises(NotFound, match="Пункт не найден"):
-            nd.delete_zone_item(db, admin, 10 ** 9)
+            nd.delete_zone_item(SqlDictionaryStore(db), admin, 10 ** 9)
     finally:
         _drop(db, zone)
 
@@ -220,7 +221,7 @@ def test_zone_item_validation_and_not_found(db, admin):
 def test_area_checklist_without_zone(db, admin):
     area = _area(db)
     try:
-        out = nd.area_checklist(db, area.id)
+        out = nd.area_checklist(SqlDictionaryStore(db), area.id)
         assert out["zone_items"] == [] and out["area"]["zone_id"] is None
     finally:
         _drop(db, area)
@@ -234,17 +235,17 @@ def test_override_clear_and_reset_paths(db, admin):
     db.commit()
     try:
         with pytest.raises(NotFound, match="Пункт шаблона зоны не найден"):
-            nd.set_override(db, admin, area.id, 10 ** 9, nd.OverrideIn(text="Х"))
-        nd.set_override(db, admin, area.id, item.id, nd.OverrideIn(text="Своя формулировка"))
+            nd.set_override(SqlDictionaryStore(db), admin, area.id, 10 ** 9, nd.OverrideIn(text="Х"))
+        nd.set_override(SqlDictionaryStore(db), admin, area.id, item.id, nd.OverrideIn(text="Своя формулировка"))
         assert db.scalar(select(ChecklistOverride).where(
             ChecklistOverride.area_id == area.id)) is not None
         # пустая формулировка без отключения и службы — «как в шаблоне»: запись удаляется
-        nd.set_override(db, admin, area.id, item.id, nd.OverrideIn(text="  "))
+        nd.set_override(SqlDictionaryStore(db), admin, area.id, item.id, nd.OverrideIn(text="  "))
         assert db.scalar(select(ChecklistOverride).where(
             ChecklistOverride.area_id == area.id)) is None
         # очистка несуществующей особенности — no-op
-        nd.set_override(db, admin, area.id, item.id, nd.OverrideIn(text=""))
-        assert nd.reset_override(db, admin, area.id, item.id) == 0
+        nd.set_override(SqlDictionaryStore(db), admin, area.id, item.id, nd.OverrideIn(text=""))
+        assert nd.reset_override(SqlDictionaryStore(db), admin, area.id, item.id) == 0
     finally:
         _drop(db, item, area, zone)
 
@@ -264,11 +265,11 @@ def _service_in(svc: ResponsibilityService, **kw) -> nd.ServiceIn:
 
 def test_service_validation_and_not_found(db, admin):
     with pytest.raises(Rejected, match="Введите название службы"):
-        nd.create_service(db, admin, nd.ServiceIn(name=" ", use_telegram=True))
+        nd.create_service(SqlDictionaryStore(db), admin, nd.ServiceIn(name=" ", use_telegram=True))
     with pytest.raises(NotFound, match="Служба не найдена"):
-        nd.update_service(db, admin, 10 ** 9, nd.ServiceIn(name="Х", use_telegram=True))
+        nd.update_service(SqlDictionaryStore(db), admin, 10 ** 9, nd.ServiceIn(name="Х", use_telegram=True))
     with pytest.raises(NotFound, match="Служба не найдена"):
-        nd.delete_service(db, admin, 10 ** 9)
+        nd.delete_service(SqlDictionaryStore(db), admin, 10 ** 9)
 
 
 def test_update_service_renames_open_items(db, admin, freeze):
@@ -280,7 +281,7 @@ def test_update_service_renames_open_items(db, admin, freeze):
     db.commit()
     with _smena(db, freeze):
         new_name = _name("Служба новая")
-        out = nd.update_service(db, admin, svc.id, _service_in(svc, name=new_name))
+        out = nd.update_service(SqlDictionaryStore(db), admin, svc.id, _service_in(svc, name=new_name))
         assert out["open_items_updated"] >= 1
         db.expire_all()
         names = set(db.scalars(select(NightCheckItem.service_name)
