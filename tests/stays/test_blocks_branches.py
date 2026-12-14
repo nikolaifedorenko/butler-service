@@ -12,6 +12,7 @@ from app.modules.stays.adapters.orm import Block, BlockNight
 from app.modules.stays.application import blocks
 from app.modules.stays.application.blocks import BlockInvalid, BlockNotFound, BlockQuery
 from app.modules.stays.application.view_filters import ViewError
+from app.modules.stays.interface._ops import availability
 
 DAY = dt.date(2029, 3, 10)
 BAD_ID = 10**9 + 7
@@ -25,12 +26,12 @@ def _data(**kw) -> dict:
 
 def test_save_rejects_too_long_block(db):
     with pytest.raises(BlockInvalid, match="не длиннее"):
-        blocks.save_block(db, _data(end=DAY + dt.timedelta(days=400)), None)
+        blocks.save_block(availability(db), _data(end=DAY + dt.timedelta(days=400)), None)
 
 
 def test_save_unknown_block(db):
     with pytest.raises(BlockNotFound, match="Блок не найден"):
-        blocks.save_block(db, _data(grid=None, version=1), BAD_ID)
+        blocks.save_block(availability(db), _data(grid=None, version=1), BAD_ID)
 
 
 def _block(db) -> Block:
@@ -51,7 +52,7 @@ def test_set_nights_rejects_inverted_range(db):
     b = _block(db)
     try:
         with pytest.raises(BlockInvalid, match="раньше первой"):
-            blocks.set_nights(db, b.id, b.version, 1, DAY + dt.timedelta(days=2), DAY, 1)
+            blocks.set_nights(availability(db), b.id, b.version, 1, DAY + dt.timedelta(days=2), DAY, 1)
     finally:
         _drop(db, b)
 
@@ -60,14 +61,14 @@ def test_set_nights_rejects_bad_quantity(db):
     b = _block(db)
     try:
         with pytest.raises(BlockInvalid, match="от 0 до"):
-            blocks.set_nights(db, b.id, b.version, 1, DAY, DAY, 600)
+            blocks.set_nights(availability(db), b.id, b.version, 1, DAY, DAY, 600)
     finally:
         _drop(db, b)
 
 
 def test_block_card_missing(db):
     with pytest.raises(LookupError, match="Блок не найден"):
-        blocks.block_card(db, BAD_ID)
+        blocks.block_card(availability(db), BAD_ID)
 
 
 def test_query_rejects_bad_params():
@@ -84,4 +85,4 @@ def test_query_rejects_bad_params():
 
 
 def test_codes_empty_grids(db):
-    assert blocks._codes(db, {}, []) == {}
+    assert blocks._codes(availability(db), {}, []) == {}

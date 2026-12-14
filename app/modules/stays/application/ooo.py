@@ -1,24 +1,18 @@
-"""OOO — объект не в продаже (часть 2 §3.1, §7): создание, правка, удаление и список. Ничего не
-коммитит — commit в роутере; пересчёт распределения и предпросмотр делает общий run_operation."""
+"""OOO — объект не в продаже (часть 2 §3.1, §7): создание, правка, удаление и список. Запись и
+перерасчёт распределения входят в транзакцию вызывающего сценария."""
 from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
 from typing import Literal
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.core.identity import User
 from app.core.time import local_iso
 from app.modules.fund.application.fund import FundConflict, FundError
-from app.modules.fund.application.fund_versions import fund_for, unit_exists
-from app.modules.people.application.catalog import Employee
 
-from ..adapters.orm import Ooo
 from ..domain.halfday import ooo_span, overlaps
+from ..ports.availability import Ooo
 from . import allocation
-from .context import allocation_store
+from .availability import Availability
 from .view_filters import BoardFilters, ViewError, fund_match
 
 SORTS = ("unit", "category", "start", "end", "reason", "author", "created_at")
@@ -49,10 +43,10 @@ def ooo_dict(o: Ooo) -> dict:
             "start_half": o.start_half, "end_half": o.end_half, "reason": o.reason, "version": o.version}
 
 
-def validate(db: Session, data: dict, own_id: int | None) -> None:
+def validate(resources: Availability, data: dict, own_id: int | None) -> None:
     """Объект есть и состоит в фонде на все дни OOO; интервал корректен; с другим OOO того же объекта
     не пересекается (выезд утром и OOO с вечера в тот же день — не пересечение)."""
-    if not unit_exists(db, data["unit_id"]):
+    if not resources.unit_exists(data["unit_id"]):
         raise OooInvalid("Объект не найден")
     start, end = data["start"], data["end"]
     if end < start:
@@ -64,7 +58,7 @@ def validate(db: Session, data: dict, own_id: int | None) -> None:
         raise OooInvalid("Конец OOO раньше начала")
     if (end - start).days > MAX_DAYS:
         raise OooInvalid("OOO длиннее десяти лет")
-    fund = fund_for(db, start - dt.timedelta(days=1), end)
+    fund = resources.preview.fund(start - dt.timedelta(days=1), end)
     spans = allocation.unit_spans(fund, a, z)
     gaps = allocation.absent_parts(spans, data["unit_id"], a, z)
     if gaps:
@@ -72,46 +66,45 @@ def validate(db: Session, data: dict, own_id: int | None) -> None:
         u = fund.unit(data["unit_id"], start)
         raise OooInvalid(f"объекта {u.label if u is not None else '№' + str(data['unit_id'])} нет в фонде "
                          f"{allocation.day_label(ga)}–{allocation.day_label(gz)}")
-    for o in db.scalars(select(Ooo).where(Ooo.unit_id == data["unit_id"], Ooo.start <= end, Ooo.end >= start)):
+    for o in resources.store.holds_for_unit(data["unit_id"], start, end):
         if o.id != own_id and overlaps(a, z, *ooo_span(o.start, o.start_half, o.end, o.end_half)):
             raise OooConflict(f"Пересекается с другим OOO этого объекта: {o.start.strftime('%d.%m')}–"
                               f"{o.end.strftime('%d.%m')}")
 
 
-def save_ooo(db: Session, data: dict, oid: int | None, author_id: int | None = None) -> tuple[Ooo, dict]:
+def save_ooo(resources: Availability, data: dict, oid: int | None, author_id: int | None = None) -> tuple[Ooo, dict]:
     """Создать (oid None) или изменить OOO; для правки data["version"] — версия, открытая в форме."""
     if oid is None:
-        validate(db, data, None)
-        o = Ooo(author_id=author_id)
-        db.add(o)
+        validate(resources, data, None)
+        o = resources.store.new_hold(author_id)
         before: dict = {}
     else:
-        found = db.get(Ooo, oid)
+        found = resources.store.hold(oid)
         if found is None:
             raise OooNotFound("OOO не найден")
         o = found
         if data.get("version") != o.version:
             raise OooConflict("OOO изменили — обновите")
-        validate(db, data, oid)
+        validate(resources, data, oid)
         before = ooo_dict(o)
         o.version += 1
     o.unit_id, o.start, o.end = data["unit_id"], data["start"], data["end"]
     o.start_half, o.end_half, o.reason = data["start_half"], data["end_half"], data["reason"]
-    db.flush()
-    allocation.run_allocation(allocation_store(db))
+    resources.store.flush()
+    resources.allocate()
     return o, before
 
 
-def delete_ooo(db: Session, oid: int, version: int) -> dict:
-    o = db.get(Ooo, oid)
+def delete_ooo(resources: Availability, oid: int, version: int) -> dict:
+    o = resources.store.hold(oid)
     if o is None:
         raise OooNotFound("OOO не найден")
     if version != o.version:
         raise OooConflict("OOO изменили — обновите")
     before = ooo_dict(o)
-    db.delete(o)
-    db.flush()
-    allocation.run_allocation(allocation_store(db))
+    resources.store.delete_hold(o)
+    resources.store.flush()
+    resources.allocate()
     return before
 
 
@@ -145,16 +138,13 @@ def _check_days(fund, o: Ooo, q: OooQuery) -> list[dt.date]:
     return [a, *(d for d in fund.boundaries() if a < d <= z)]
 
 
-def list_ooo(db: Session, q: OooQuery) -> dict:
-    stmt = select(Ooo)
-    if q.first:
-        stmt = stmt.where(Ooo.start <= q.last, Ooo.end >= q.first)
-    rows = list(db.scalars(stmt))
+def list_ooo(resources: Availability, q: OooQuery) -> dict:
+    rows = list(resources.store.holds(q.first, q.last))
     if not rows:
         return {"total": 0, "rows": []}
-    fund = fund_for(db, min(o.start for o in rows) - dt.timedelta(days=1), max(o.end for o in rows))
+    fund = resources.preview.fund(min(o.start for o in rows) - dt.timedelta(days=1), max(o.end for o in rows))
     f = q.filters
-    authors = _authors(db, {o.author_id for o in rows if o.author_id})
+    authors = resources.store.authors({o.author_id for o in rows if o.author_id})
     items = []
     for o in rows:
         days = _check_days(fund, o, q)
@@ -181,13 +171,3 @@ def list_ooo(db: Session, q: OooQuery) -> dict:
            "created_at": lambda r: r["created_at"]}[q.sort]
     items.sort(key=key, reverse=q.dir == "desc")
     return {"total": len(items), "rows": items[q.offset:q.offset + q.limit]}
-
-
-def _authors(db: Session, ids: set[int]) -> dict[int, str]:
-    if not ids:
-        return {}
-    return {uid: short or full or name for uid, name, short, full in db.execute(
-        select(User.id, User.username, Employee.short_name, Employee.full_name)
-        .outerjoin(Employee, Employee.id == User.employee_id).where(User.id.in_(ids)))}
-
-
