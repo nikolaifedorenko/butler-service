@@ -408,7 +408,7 @@ _STORAGE_IMPORTS = {
     "ORM": {
         "fund": "catalog fund_drafts",
         "guests": "catalog family guests",
-        "night": "catalog night night_export night_notify shift",
+        "night": "catalog",
         "notify": "catalog",
         "people": "catalog",
         "stays": (
@@ -425,7 +425,6 @@ _STORAGE_IMPORTS = {
         "access": "auth rights",
         "fund": "fund_drafts locking",
         "guests": "family guests",
-        "night": "night night_notify shift",
         "settings": "rules",
         "stays": (
             "blocks context coverage demo fund_publish fund_reset guest_merge "
@@ -441,7 +440,7 @@ _STORAGE_IMPORTS = {
         "access": "auth rights",
         "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_versions locking",
         "guests": "family guests",
-        "night": "jobs night night_export night_notify shift",
+        "night": "jobs night night_notify shift",
         "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
@@ -767,3 +766,17 @@ def test_schedule_uses_storage_ports(scenario):
                  "app.modules.people.application.Employee", "app.modules.people.application.EmploymentPeriod")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("scenario", ["night", "shift", "night_export", "night_notify"])
+def test_night_reports_use_ports(scenario):
+    path = _mod_root("night") / "application" / f"{scenario}.py"
+    source = path.read_text(encoding="utf-8")
+    imports = _import_paths(source, _module_of(path))
+    assert _storage_imports(imports) <= (set() if scenario == "night_export" else {"Session"})
+    assert not [name for name in imports if ".adapters." in name or ".catalog." in name
+                or name.startswith(("app.core.settings_store", "app.core.media.Photo", "app.core.media.photos_of"))]
+    assert any(name.startswith("app.modules.night.ports.reports.") for name in imports)
+    allowed = {"commit"} if scenario == "night_notify" else set()
+    assert not [node.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name) and node.value.id == "db" and node.attr not in allowed]

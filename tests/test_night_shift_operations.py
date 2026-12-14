@@ -145,3 +145,24 @@ def test_confirmation_error_carries_data_for_interface():
     exc = errors.ConfirmationRequired("Продолжить?", interception=True, count=2)
     assert isinstance(exc, errors.Conflict) and exc.status_code == 409
     assert exc.detail == {"interception": True, "count": 2, "message": "Продолжить?"}
+
+
+def test_failed_audit_rolls_back_manual_closing(app_stack, db, freeze, monkeypatch):
+    """Сбой аудита не оставляет смену закрытой даже после отправки изменений в базу."""
+    with _open_shift(db, freeze) as rep:
+        admin = _principal(db, "admin")
+        report_id = rep.id
+
+        def fail(session, principal, action, target, data):
+            assert action == "night_report_close"
+            session.flush()
+            assert session.get(NightReport, report_id).status == "closed"
+            raise RuntimeError("журнал недоступен")
+
+        monkeypatch.setattr(shift, "audit", fail)
+        with pytest.raises(RuntimeError, match="журнал недоступен"):
+            shift.close_report(db, admin, report_id, force=True)
+        with app_stack["SessionLocal"]() as other:
+            saved = other.get(NightReport, report_id)
+            assert saved.status == "open" and saved.closed_at is None
+            assert saved.result == saved.close_reason == ""
