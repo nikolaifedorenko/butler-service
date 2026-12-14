@@ -150,12 +150,6 @@ def day_label(p: int) -> str:
     return dt.date.fromordinal(p // 2).strftime("%d.%m")
 
 
-def pin_target(a: Assignment) -> int | None:
-    """Объект закрепления строки: её объект, а у закреплённой части без объекта (овербукинг под
-    OOO, §4.4) — сохранённый pin_unit_id; не закреплена — None."""
-    return placement_pin_target(a.unit_id, a.pinned, a.pin_unit_id)
-
-
 def _envelope(rs: list[Reservation], moves: dict[int, list[tuple]]) -> list[Segment]:
     """Сегменты группы — по датам-оболочке её членов; переезды и категория у членов совпадают."""
     rs.sort(key=lambda r: r.id)
