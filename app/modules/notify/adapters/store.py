@@ -5,20 +5,14 @@ import datetime as dt
 from collections.abc import Iterable
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.core.settings_store import Setting
 
-from .orm import NotifyChat, NotifyDispatch, NotifyTemplate, ResponsibilityService
+from .orm import NotifyChat, NotifyTemplate, ResponsibilityService
+from .outbox import SqlOutbox
 
 
-class SqlNotifyStore:
-    def __init__(self, db: Session) -> None:
-        self.db = db
-
-    def flush(self) -> None:
-        self.db.flush()
-
+class SqlNotifyStore(SqlOutbox):
     def services_by_id(self, ids: set[int]) -> Iterable[ResponsibilityService]:
         return self.db.scalars(select(ResponsibilityService).where(ResponsibilityService.id.in_(ids)))
 
@@ -60,16 +54,3 @@ class SqlNotifyStore:
 
     def add_parameter(self, key: str, value: str) -> None:
         self.db.add(Setting(key=key, value=value))
-
-    def delivery(self, dispatch_id: int) -> NotifyDispatch | None:
-        return self.db.get(NotifyDispatch, dispatch_id)
-
-    def latest(self, limit: int) -> list[NotifyDispatch]:
-        return list(self.db.scalars(select(NotifyDispatch)
-                                    .order_by(NotifyDispatch.ts.desc(), NotifyDispatch.id.desc()).limit(limit)))
-
-    def by_domain(self, domain: str, ref_id: int | None, limit: int) -> list[NotifyDispatch]:
-        query = select(NotifyDispatch).where(NotifyDispatch.domain == domain)
-        if ref_id is not None:
-            query = query.where(NotifyDispatch.ref_id == ref_id)
-        return list(self.db.scalars(query.order_by(NotifyDispatch.ts.desc(), NotifyDispatch.id.desc()).limit(limit)))

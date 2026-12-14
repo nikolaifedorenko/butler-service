@@ -5,6 +5,8 @@ import datetime as dt
 from collections.abc import Sequence
 from typing import NamedTuple, Protocol, TypedDict
 
+QUEUED, SENDING = "queued", "sending"
+
 
 class NewDelivery(TypedDict):
     """Снимок одной доставки, включая копии письма и порядок вложений."""
