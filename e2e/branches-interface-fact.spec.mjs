@@ -39,6 +39,60 @@ test('месячная диаграмма с ночным окном, откры
   await expect(page.locator('#fm-meta')).toContainText('День 08:00–20:00');
 });
 
+// Уход в следующем месяце недоступен при чтении предыдущего. Первый день
+// следующего месяца получает время прихода из предшествующей отметки.
+for (const [start, next] of [['2026-11-30', '2026-12-01'], ['2025-12-31', '2026-01-01']]) {
+  test('граница месяца ' + start + ' разбивает ночь на два и шесть часов', async ({ page }) => {
+    await page.route(month, async route => {
+      const data = await (await route.fetch()).json();
+      const previous = data.days.at(-1).date === start;
+      const days = Object.fromEntries(data.days.map(day => [day.date, {
+        tabel: '', window: null, absences: [], out_of_staff: false, color: '#607080',
+      }]));
+      const arrival = start + 'T22:00+03:00';
+      data.rows = [
+        { employee: { short_name: 'Орлова' }, days, sessions: [
+          { start: arrival, end: previous ? null : next + 'T06:00+03:00', open: previous },
+        ] },
+        // Уход ровно в полночь не создаёт сессию в следующем месяце.
+        { employee: { short_name: 'Зотов' }, days, sessions: previous
+          ? [{ start: arrival, end: null, open: true }] : [] },
+      ];
+      data.categories = [{ code: 'ДЯ', start: '06:00', end: '22:00' }, { code: 'ДН', start: '22:00', end: '06:00' }];
+      await route.fulfill({ json: data });
+    });
+    await page.evaluate(iso => {
+      const [year, month] = iso.split('-').map(Number);
+      Object.assign(window.state, { year, month });
+    }, start);
+    await open(page, 'fact');
+    const bars = page.locator('#fm-body svg rect:has(title)');
+    await expect(page.locator('#fm-names')).toContainText('Орлова');
+    await expect(bars).toHaveCount(2);
+    const lastDay = Number(start.slice(-2));
+    const geometry = el => {
+      const { x, width } = el.getBBox();
+      const total = el.ownerSVGElement.viewBox.baseVal.width;
+      return { left: x / total, right: (x + width) / total, ratio: width / total };
+    };
+    for (const rect of await bars.all()) {
+      await expect(rect.locator('title')).toContainText('до конца месяца');
+      await expect(rect.locator('title')).not.toContainText('идёт сейчас');
+      const { right, ratio } = await rect.evaluate(geometry);
+      expect(right).toBeCloseTo(1, 4);
+      expect(ratio * lastDay * 24).toBeCloseTo(2, 1);
+    }
+    await click(page, '#fm-next');
+    await expect(page.locator('#fm-names')).toContainText('Орлова');
+    await expect(bars).toHaveCount(1);
+    await expect(bars.locator('title')).toContainText('Орлова');
+    await expect(bars.locator('title')).toContainText('06:00');
+    const { left, ratio } = await bars.evaluate(geometry);
+    expect(left).toBe(0);
+    expect(ratio * 31 * 24).toBeCloseTo(6, 1); // декабрь и январь
+  });
+}
+
 test('ночная сессия из прошлого месяца не мешает показать выход без плановой смены', async ({ page }) => {
   await page.route(month, async route => {
     const data = await (await route.fetch()).json();
