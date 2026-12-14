@@ -11,6 +11,7 @@ from sqlalchemy import delete
 from app.modules.people.application import Employee
 from app.modules.timesheet.application import base_schedule as bs
 from app.modules.timesheet.application.catalog import BlockAssignment
+from app.modules.timesheet.composition import schedule_config
 
 
 def test_load_base_config_defaults_and_overrides(db):
@@ -19,15 +20,15 @@ def test_load_base_config_defaults_and_overrides(db):
     saved = db.get(BaseScheduleConfig, 1)
     db.execute(delete(BaseScheduleConfig).where(BaseScheduleConfig.id == 1))
     db.flush()
-    assert bs.load_base_config(db)["cycle"] == "2/2"                    # строки ещё нет — умолчания
+    assert bs.load_base_config(schedule_config(db))["cycle"] == "2/2"                    # строки ещё нет — умолчания
     db.rollback()
     assert db.get(BaseScheduleConfig, 1) is not None or saved is None
-    bs.save_base_config(db, {"cycle": "", "anchor": "", "groups": {"Администрация": {"value": "Я 8"}}})
-    cfg = bs.load_base_config(db)
+    bs.save_base_config(schedule_config(db), {"cycle": "", "anchor": "", "groups": {"Администрация": {"value": "Я 8"}}})
+    cfg = bs.load_base_config(schedule_config(db))
     assert cfg["cycle"] == "2/2" and cfg["anchor"] == "2024-01-01"      # пустое — умолчания
     assert list(cfg["groups"]) == ["Пятидневка"]                        # старые названия нормализуются
-    bs.save_base_config(db, {"cycle": "3/3", "anchor": "2024-05-05", "groups": {}})
-    cfg = bs.load_base_config(db)
+    bs.save_base_config(schedule_config(db), {"cycle": "3/3", "anchor": "2024-05-05", "groups": {}})
+    cfg = bs.load_base_config(schedule_config(db))
     assert cfg["cycle"] == "3/3" and cfg["anchor"] == "2024-05-05"
     db.rollback()                                                       # прежняя строка вернётся
 
@@ -60,7 +61,7 @@ def test_pattern_for_date_week5_default_days(db):
                            end_date=None, pattern={"kind": "week5"}))
     db.commit()
     try:
-        pat = bs.pattern_for_date(db, emp, dt.date(2093, 2, 10), cfg={"groups": {}})
+        pat = bs.pattern_for_date(schedule_config(db), emp, dt.date(2093, 2, 10), cfg={"groups": {}})
         assert pat["kind"] == "week5" and pat["off_weekdays"] == [5, 6]
     finally:
         db.rollback()

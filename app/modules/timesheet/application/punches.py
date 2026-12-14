@@ -30,13 +30,12 @@ from app.modules.people.application import Employee, employed_on, ensure_periods
 
 from ..adapters.orm import Punch, ScheduleAbsence, TabelDay
 from ..adapters.sql_settings import SqlSettingsAdapter
-from ..composition import day_code_rows, engine_ports
+from ..composition import day_code_rows, employment_store, engine_ports
 from ..ports.calculations import PlanReader, PunchReaders
 from . import timesheet_edit
 from .engine_common import last_closed_bank
 from .months import month_period
 from .punch_plan import plan_for_date as _plan_for_date
-from .schedule_helpers import employment_store
 
 # Grace-период опоздания. Окно поиска открытой сессии больше не нужно:
 # открытая сессия ищется по всей истории — как на доске

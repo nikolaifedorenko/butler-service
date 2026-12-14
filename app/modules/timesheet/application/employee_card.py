@@ -8,10 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.time import local_date
+from app.modules.timesheet.composition import schedule_config
 
 from ..ports.calculations import ClosingReader
 from .bank_entries import adjustment_dict, bank_as_of
-from .base_schedule import load_base_config, parse_pattern, pattern_for_date, validate_pattern_label
+from .base_schedule import parse_pattern, pattern_for_date, validate_pattern_label
 from .catalog import BankAdjustment, BlockAssignment
 
 
@@ -29,7 +30,7 @@ def current_value(db: Session, emp) -> str:
     """Значение рабочего дня сотрудника на сегодня: своё из истории переводов либо значение
     блока из настроек объекта."""
     try:
-        pat = pattern_for_date(db, emp, local_date(), cfg=load_base_config(db))
+        pat = pattern_for_date(schedule_config(db), emp, local_date())
         return (pat.get("value") or "").strip()
     except Exception:
         return ""

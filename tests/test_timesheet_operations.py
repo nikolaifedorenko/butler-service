@@ -16,6 +16,7 @@ from app.core.time import local_now
 from app.modules.people.application import Employee
 from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.adapters.orm import Punch, ScheduleAbsence, ScheduleShift, TabelDay
+from app.modules.timesheet.adapters.sql_grid import SqlGridStore
 from app.modules.timesheet.application import (
     absence_statement,
     punches,
@@ -58,8 +59,8 @@ def work_day(db, admin, staff):
     db.rollback()
     for row in db.scalars(select(ScheduleAbsence).where(ScheduleAbsence.employee_id == staff[0],
                                                         ScheduleAbsence.note == "проверка операций")):
-        schedule_edit.remove_absence(db, admin, row.id)
-    schedule_edit.delete_manual_shift(db, admin, staff[0], FAR)
+        schedule_edit.remove_absence(readers.schedule(db), admin, row.id)
+    schedule_edit.delete_manual_shift(readers.schedule(db), admin, staff[0], FAR)
     tabel_screen.put_cell(time_bootstrap.tabel_store(db), admin, cell.model_copy(update={"code": "", "hours": 0}))
 
 
@@ -90,19 +91,44 @@ def test_manual_shift_is_all_or_nothing(app_stack, db, admin, work_day, monkeypa
         raise RuntimeError("журнал недоступен")
 
     payload = schedule_edit.ManualShiftIn(employee_id=emp, date=day, shifts=[_shift("09:00", "18:00", "ручная")])
-    monkeypatch.setattr(schedule_edit, "audit", broken_audit)
+    monkeypatch.setattr(SqlGridStore, "audit", broken_audit)
     with pytest.raises(RuntimeError):
-        schedule_edit.put_manual_shift(db, admin, payload)
+        schedule_edit.put_manual_shift(readers.schedule(db), admin, payload)
     monkeypatch.undo()
     assert _count(app_stack, ScheduleShift, *manual) == 0
     assert _count(app_stack, ScheduleShift, *generated) == 1
 
-    schedule_edit.put_manual_shift(db, admin, payload)
+    schedule_edit.put_manual_shift(readers.schedule(db), admin, payload)
     assert _count(app_stack, ScheduleShift, *manual) == 1
     assert _count(app_stack, ScheduleShift, *generated) == 0
-    schedule_edit.delete_manual_shift(db, admin, emp, day)
+    schedule_edit.delete_manual_shift(readers.schedule(db), admin, emp, day)
     assert _count(app_stack, ScheduleShift, *manual) == 0
     assert _count(app_stack, ScheduleShift, *generated) == 1
+
+
+def test_reset_month_rolls_back_shifts_and_absences_on_audit_failure(app_stack, db, admin, work_day, monkeypatch):
+    """Сбой после перегенерации сохраняет ручную смену, отсутствие и исходную ячейку."""
+    emp, day = work_day
+    store = readers.schedule(db)
+    schedule_edit.put_manual_shift(store, admin, schedule_edit.ManualShiftIn(
+        employee_id=emp, date=day, shifts=[_shift("09:00", "18:00", "проверка операций")]))
+    absence_id = schedule_edit.add_absence(store, admin, schedule_edit.AbsenceIn(
+        employee_id=emp, date=day, from_time="12:00", until_time="13:00", note="проверка операций"))
+
+    def broken_audit(principal, action, target, payload):
+        assert action == "schedule_reset_month"
+        assert payload["manual_shifts_cleared"] >= 1 and payload["absences_cleared"] >= 1
+        raise RuntimeError("журнал недоступен")
+
+    monkeypatch.setattr(store, "audit", broken_audit)
+    with pytest.raises(RuntimeError, match="журнал недоступен"):
+        schedule_edit.reset_month(store, admin, schedule_edit.ClearMonthIn(
+            year=day.year, month=day.month, employee_ids=[emp]))
+    shifts = (ScheduleShift.employee_id == emp, ScheduleShift.date == day)
+    assert _count(app_stack, ScheduleShift, *shifts, ScheduleShift.source == "manual") == 1
+    assert _count(app_stack, ScheduleShift, *shifts, ScheduleShift.source == "generated") == 0
+    assert _count(app_stack, ScheduleAbsence, ScheduleAbsence.id == absence_id) == 1
+    assert _code(app_stack, emp, day) == "Я"
 
 
 def test_manual_shift_refusals_are_input_errors(db, admin, work_day, staff):
@@ -110,7 +136,7 @@ def test_manual_shift_refusals_are_input_errors(db, admin, work_day, staff):
 
     def refuse(**fields):
         with pytest.raises(errors.Validation) as refusal:
-            schedule_edit.put_manual_shift(db, admin, schedule_edit.ManualShiftIn(
+            schedule_edit.put_manual_shift(readers.schedule(db), admin, schedule_edit.ManualShiftIn(
                 **{"employee_id": emp, "date": day, "shifts": [], **fields}))
         return str(refusal.value)
 
@@ -125,7 +151,7 @@ def test_manual_shift_refusals_are_input_errors(db, admin, work_day, staff):
 def test_absence_for_unknown_employee_is_not_found(app_stack, db, admin, admin_client):
     payload = {"employee_id": 10 ** 9, "date": FAR.isoformat(), "from_time": "14:00", "until_time": "16:00"}
     with pytest.raises(errors.NotFound):
-        schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(**payload))
+        schedule_edit.add_absence(readers.schedule(db), admin, schedule_edit.AbsenceIn(**payload))
     r = admin_client.post("/api/schedule/absence", json=payload)
     assert (r.status_code, r.json()["detail"]) == (404, "Сотрудник не найден")
     assert _count(app_stack, ScheduleAbsence, ScheduleAbsence.employee_id == 10 ** 9) == 0
@@ -133,14 +159,14 @@ def test_absence_for_unknown_employee_is_not_found(app_stack, db, admin, admin_c
 
 def test_absence_is_saved_with_kind_and_note(app_stack, db, admin, work_day):
     emp, day = work_day
-    absence_id = schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(
+    absence_id = schedule_edit.add_absence(readers.schedule(db), admin, schedule_edit.AbsenceIn(
         employee_id=emp, date=day, from_time="14:00", until_time="16:00", note="проверка операций"))
     assert _count(app_stack, ScheduleAbsence, ScheduleAbsence.id == absence_id,
                   ScheduleAbsence.note == "проверка операций") == 1
     with pytest.raises(errors.Validation):
-        schedule_edit.add_absence(db, admin, schedule_edit.AbsenceIn(
+        schedule_edit.add_absence(readers.schedule(db), admin, schedule_edit.AbsenceIn(
             employee_id=emp, date=day, from_time="16:00", until_time="14:00"))
-    schedule_edit.remove_absence(db, admin, absence_id)
+    schedule_edit.remove_absence(readers.schedule(db), admin, absence_id)
     assert _count(app_stack, ScheduleAbsence, ScheduleAbsence.id == absence_id) == 0
 
 
@@ -157,7 +183,7 @@ def test_range_absence_writes_every_day_or_none(app_stack, db, admin, work_day, 
     audit_rows = (AuditLog.action == "schedule_range_absence", AuditLog.target == f"{day}..{day + dt.timedelta(days=1)}")
     payload = schedule_edit.RangeAbsenceIn(employee_ids=[emp], first=day, last=day + dt.timedelta(days=1), code="ОТ")
     monkeypatch.setattr(timesheet_edit, "save_timesheet_day", locked_second_day)
-    result = schedule_edit.range_absence(db, admin, payload)
+    result = schedule_edit.range_absence(readers.schedule(db), admin, payload)
     monkeypatch.undo()
     assert (result["ok"], result["written"]) == (False, 0)
     assert [(e["employee_id"], e["date"]) for e in result["errors"]] == [(emp, (day + dt.timedelta(days=1)).isoformat())]
@@ -169,7 +195,7 @@ def test_range_absence_writes_every_day_or_none(app_stack, db, admin, work_day, 
 def test_range_absence_checks_request_before_writing(db, admin, staff):
     def refuse(**fields):
         with pytest.raises(errors.Validation) as refusal:
-            schedule_edit.range_absence(db, admin, schedule_edit.RangeAbsenceIn(
+            schedule_edit.range_absence(readers.schedule(db), admin, schedule_edit.RangeAbsenceIn(
                 **{"employee_ids": staff, "first": FAR, "last": FAR, "code": "ОТ", **fields}))
         return str(refusal.value)
 
@@ -185,7 +211,7 @@ def test_period_is_checked_once_for_every_screen(db, admin):
     with pytest.raises(errors.Validation):
         ensure_period(2026, 13)
     with pytest.raises(errors.Validation):
-        schedule_edit.reset_month(db, admin, schedule_edit.ClearMonthIn(year=2026, month=0))
+        schedule_edit.reset_month(readers.schedule(db), admin, schedule_edit.ClearMonthIn(year=2026, month=0))
     with pytest.raises(errors.Validation):
         tabel_screen.reset(time_bootstrap.tabel_store(db), admin, tabel_screen.ResetIn(year=2026, month=13))
 

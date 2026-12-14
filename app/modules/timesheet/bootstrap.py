@@ -39,7 +39,7 @@ from app.modules.people.application import Employee
 from .adapters.orm import EngineSettingsVersion, TabelDay
 from .adapters.settings_codec import to_payload
 from .adapters.sql_tabel import SqlTabelStore
-from .application.schedule_helpers import employment_store
+from .composition import employment_store
 from .domain.settings.defaults import default_settings
 from .ports.tabel import TabelStore
 

@@ -18,6 +18,7 @@ from app.modules.timesheet.application.catalog import (
     Punch,
     TabelDay,
 )
+from app.modules.timesheet.composition import schedule_config
 from app.modules.timesheet.domain.settings.defaults import default_settings
 
 
@@ -99,7 +100,7 @@ def test_seed_demo_punches_during_shift(db):
 def test_seed_demo_punches_all_branches(db):
     today = dt.date(2093, 4, 6)
     acc_start = today - dt.timedelta(days=4)
-    save_base_config(db, {"cycle": "2/2", "anchor": acc_start.isoformat(),
+    save_base_config(schedule_config(db), {"cycle": "2/2", "anchor": acc_start.isoformat(),
                           "groups": {"Смена 1": {"value": "Я 12"}}})
     works_pat = {"kind": "week5", "value": "Я 12", "off_weekdays": [7]}   # 7 — нет такого дня: работаем всегда
     worker = _emp(db, "Работник", works_pat, acc_start)

@@ -33,7 +33,7 @@ def test_grid_skips_shift_and_absence_started_before_window(db):
     db.flush()
     try:
         admin = Principal(db.scalar(select(User).where(User.username == "admin")), None)
-        grid = schedule_grid.grid(db, admin, 2029, 4, readers.calendar(db))
+        grid = schedule_grid.grid(readers.schedule(db), admin, 2029, 4, readers.calendar(db))
         assert grid is not None
     finally:
         db.rollback()

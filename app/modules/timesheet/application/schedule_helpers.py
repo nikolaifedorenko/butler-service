@@ -6,26 +6,8 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.core.settings_store import Setting
-from app.modules.people.ports.employment import EmploymentStore
-
-_periods: Callable[[Session], EmploymentStore]
-
-
-def set_employment_store(factory: Callable[[Session], EmploymentStore]) -> None:
-    global _periods
-    _periods = factory
-
-
-def employment_store(db: Session) -> EmploymentStore:
-    """Периоды кадрового модуля в текущей операции табеля."""
-    return _periods(db)
-
+from ..ports.grid import ScheduleConfig
 
 # прочие правила объекта, не относящиеся к расчёту часов
 DEFAULT_RULES = {
@@ -58,8 +40,8 @@ def coerce_rules(raw: dict) -> dict:
     return out
 
 
-def load_rules(db: Session) -> dict:
-    return coerce_rules({s.key: s.value for s in db.scalars(select(Setting))})
+def load_rules(store: ScheduleConfig) -> dict:
+    return coerce_rules(store.rules())
 
 
 def rule_options() -> list[dict]:
