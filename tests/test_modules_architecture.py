@@ -416,8 +416,8 @@ _STORAGE_IMPORTS = {
             "fund_reset guest_merge mine ooo ooo_edit"
         ),
         "timesheet": (
-            "absence_statement base_schedule catalog doublepay_edit "
-            "engine_settings punches schedule_edit schedule_grid shift_dictionary "
+            "absence_statement catalog doublepay_edit "
+            "engine_settings punches shift_dictionary "
             "shiftrev"
         ),
     },
@@ -434,7 +434,7 @@ _STORAGE_IMPORTS = {
         ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card engine_settings "
-            "punches schedule_edit schedule_grid schedule_helpers "
+            "punches "
             "shift_dictionary shiftrev"
         ),
     },
@@ -452,9 +452,9 @@ _STORAGE_IMPORTS = {
             "visibility"
         ),
         "timesheet": (
-            "absence_statement base_schedule doublepay_edit employee_card "
+            "absence_statement doublepay_edit employee_card "
             "engine_settings mgmt_screen punches "
-            "schedule_edit schedule_grid schedule_helpers shift_dictionary shiftrev"
+            "shift_dictionary shiftrev"
         ),
     },
 }
@@ -742,3 +742,16 @@ def test_plan_consumers_receive_ports(module, scenario, port):
     assert not [node.attr for node in ast.walk(ast.parse(source))
                 if isinstance(node, ast.Attribute) and node.attr in concrete]
     assert f"app.modules.timesheet.ports.calculations.{port}" in imports
+
+
+@pytest.mark.parametrize("scenario", ["base_schedule", "schedule_edit", "schedule_helpers", "schedule_grid"])
+def test_schedule_uses_storage_ports(scenario):
+    path = _mod_root("timesheet") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.audit", "app.core.settings_store", "app.core.permissions",
+                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.adapters",
+                 "app.modules.timesheet.composition", "app.modules.timesheet.bootstrap",
+                 "app.modules.people.application.Employee", "app.modules.people.application.EmploymentPeriod")
+    assert not [name for name in imports if name.startswith(forbidden)]
+    assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
