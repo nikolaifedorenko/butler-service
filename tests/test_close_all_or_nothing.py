@@ -60,7 +60,7 @@ def _fill(admin, eid: int) -> None:
 def staff(admin_client, db, monkeypatch):
     """Штат периода: Аккуратов и Порядков с Табелем, Пропусков — без Табеля."""
     from app.modules.people.models import Employee
-    from app.modules.timesheet.application import mgmt_screen
+    from app.modules.timesheet import composition
 
     ids = {"ok1": _hire(admin_client, "Аккуратов Тест Закрытия", True),
            "ok2": _hire(admin_client, "Порядков Тест Закрытия", True),
@@ -70,7 +70,7 @@ def staff(admin_client, db, monkeypatch):
         return list(session.scalars(select(Employee).where(Employee.id.in_(ids.values()))
                                     .order_by(Employee.id)))
 
-    monkeypatch.setattr(mgmt_screen, "period_employees", period_employees)
+    monkeypatch.setattr(composition, "period_employees", period_employees)
     yield ids
     for eid in ids.values():          # удалённые не попадают в штат следующих тестов
         admin_client.post(f"/api/employees/{eid}/delete")
@@ -396,12 +396,11 @@ def test_employee_ids_are_rejected(admin_client):
         assert r.status_code == 422, r.text
 
 
-def test_settings_show_who_is_not_closed(admin_client, staff, monkeypatch, db):
+def test_settings_show_who_is_not_closed(admin_client, staff, db):
     """Индикатор настроек — по сотрудникам: «закрыт у N из M» и кто не закрыт."""
-    from app.modules.timesheet.application import engine_settings, mgmt_screen
+    from app.modules.timesheet.application import engine_settings
     from tests.period_ops import period_action
 
-    monkeypatch.setattr(engine_settings, "period_employees", mgmt_screen.period_employees)
     assert period_action("close", staff["ok1"], PREV.year, PREV.month)["errors"] == []
     state = engine_settings.period_state_of(db, PREV)
     assert state["closed"] is True and state["complete"] is False

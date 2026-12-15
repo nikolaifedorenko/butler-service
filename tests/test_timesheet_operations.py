@@ -27,7 +27,13 @@ from app.modules.timesheet.application import (
 )
 from app.modules.timesheet.application.errors import TimesheetLockedError
 from app.modules.timesheet.application.period_params import ensure_period
-from app.modules.timesheet.composition import SqlBankEntries, absence_ports, calendar_ports, punch_ports
+from app.modules.timesheet.composition import (
+    SqlBankEntries,
+    absence_ports,
+    calendar_ports,
+    management_ports,
+    punch_ports,
+)
 from app.modules.timesheet.interface import readers
 
 from .conftest import isolated_employee
@@ -600,7 +606,7 @@ def test_period_refusal_is_journaled_once(app_stack, db, admin):
     target = f"{far.year}-{far.month:02d}"
     rows = (AuditLog.action == "period_close", AuditLog.target == target)
     before = _count(app_stack, AuditLog, *rows)
-    out = mgmt_screen.close(db, admin, mgmt_screen.PeriodAction(year=far.year, month=far.month))
+    out = mgmt_screen.close(management_ports(db), admin, mgmt_screen.PeriodAction(year=far.year, month=far.month))
     assert out["ok"] is False and out["stage"] == "check" and out["done"] == [] and out["errors"]
     assert _count(app_stack, AuditLog, *rows) == before + 1
 
@@ -611,6 +617,6 @@ def test_period_actions_reject_extra_fields_and_bad_period(db, admin):
     with pytest.raises(Exception, match="employee_ids"):
         mgmt_screen.PeriodAction(year=2026, month=11, employee_ids=[1])
     with pytest.raises(errors.Validation):
-        mgmt_screen.close(db, admin, mgmt_screen.PeriodAction(year=2026, month=13))
+        mgmt_screen.close(management_ports(db), admin, mgmt_screen.PeriodAction(year=2026, month=13))
     with pytest.raises(errors.NotFound):
-        mgmt_screen.table(db, admin, 2026, 11, employee_id=10 ** 9)
+        mgmt_screen.table(management_ports(db), admin, 2026, 11, employee_id=10 ** 9)

@@ -37,6 +37,7 @@ from .application.absence_statement import AbsencePorts
 from .application.doublepay_edit import CalendarPorts
 from .application.employee_card import CardPorts
 from .application.engine_common import now_utc
+from .application.mgmt_screen import ManagementPorts
 from .application.punches import PunchPorts
 from .application.statement_kinds import statement_kind_exists
 from .ports.engine import EnginePorts
@@ -102,4 +103,13 @@ def punch_ports(db: Session) -> PunchPorts:
         engine=lambda principal: engine_ports(db, principal), code_rows=lambda day: day_code_rows(db, day),
         has_perm=lambda principal, key: has_perm(db, principal, key),
         permissions=lambda principal: principal_permissions(db, principal), operation=batch_transaction(db),
+    )
+
+
+def management_ports(db: Session) -> ManagementPorts:
+    return ManagementPorts(
+        operation=batch_transaction(db), engine=lambda principal, at: engine_ports(db, principal, at),
+        employees=lambda start, end, ids: period_employees(db, start, end, ids), brief=emp_brief,
+        permissions=lambda principal: principal_permissions(db, principal),
+        lock_inputs=lambda ids: lock_employee_inputs(db, ids),
     )

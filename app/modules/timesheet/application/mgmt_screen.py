@@ -13,24 +13,24 @@ close_period; «Пересчитать» → recalculate (только посл�
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict
 
-from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound
-from app.core.permissions import principal_permissions
 from app.modules.exchange.application.tables import write_xlsx
 
-from ..composition import batch_transaction, emp_brief, engine_ports, lock_employee_inputs, period_employees
 from ..domain.settings.types import GRANULARITY_HALF_MONTH
 from ..domain.time.local_midnight import next_midnight
 from ..domain.types.entities import Employment, Period
 from ..domain.types.errors import DomainError
+from ..ports.batch_transaction import BatchTransaction
 from ..ports.engine import EnginePorts
+from ..ports.records import Employee
+from ..ports.screens import EmployeeBrief
 from . import exports
 from .calendar_periods import period_granularity
 from .close_period import check_close, close_period
@@ -43,6 +43,16 @@ from .recalculate import check_recalculate, recalculate
 from .texts import error_text
 from .view_period import view_period
 from .views import period_view_dict
+
+
+@dataclass(frozen=True)
+class ManagementPorts:
+    operation: BatchTransaction
+    engine: Callable[[Principal | None, dt.datetime], EnginePorts]
+    employees: Callable[[dt.date, dt.date, list[int] | None], list[Employee]]
+    brief: Callable[[Employee], EmployeeBrief]
+    permissions: Callable[[Principal], set[str]]
+    lock_inputs: Callable[[Iterable[int]], None]
 
 
 def _period(payload_year: int, payload_month: int, half: int | None, granularity: str) -> Period:
@@ -58,9 +68,9 @@ _ROW_KEYS = ("revision", "closed_by", "closed_at", "versions", "effective_period
 _NOT_SAVED = {"revision": None, "closed_by": None, "closed_at": None, "versions": None}
 
 
-def _row(db, ports, emp, period: Period, now: dt.datetime, detail: bool, settings_match: bool) -> dict:
+def _row(deps: ManagementPorts, ports, emp, period: Period, now: dt.datetime, detail: bool, settings_match: bool) -> dict:
     eid = str(emp.id)
-    base = {**dict.fromkeys(_ROW_KEYS), "employee": emp_brief(emp), "error": None, "error_code": None}
+    base = {**dict.fromkeys(_ROW_KEYS), "employee": deps.brief(emp), "error": None, "error_code": None}
     try:
         state = ports.store.period_state(eid, period)
         if not state.closed and not settings_match:
@@ -127,7 +137,7 @@ def _saved_granularity(ports: EnginePorts, month: Period) -> str | None:
     return next(iter(modes), None)
 
 
-def _context(db, principal: Principal | None, year: int, month: int,
+def _context(deps: ManagementPorts, principal: Principal | None, year: int, month: int,
              half: int | None, ids: list[int] | None, *, write: bool = False):
     """Контекст вкладки: порты, гранулярность, период, сотрудники.
 
@@ -136,7 +146,7 @@ def _context(db, principal: Principal | None, year: int, month: int,
     """
     ensure_period(year, month)
     now = now_utc()
-    ports = engine_ports(db, principal, now)
+    ports = deps.engine(principal, now)
     calendar_month = month_period(year, month)
     try:
         configured = ports.settings.load(calendar_month).period_granularity
@@ -147,25 +157,25 @@ def _context(db, principal: Principal | None, year: int, month: int,
         raise Conflict(str(exc)) from exc
     if write and not settings_match:
         raise Conflict(str(PeriodConfigurationMismatchError()))
-    emps = period_employees(db, period.start, period.end, ids)
+    emps = deps.employees(period.start, period.end, ids)
     return now, ports, granularity, period, emps, settings_match
 
 
-def table(db, principal: Principal, year: int, month: int, half: int | None = None,
+def table(deps: ManagementPorts, principal: Principal, year: int, month: int, half: int | None = None,
           employee_id: int | None = None, detail: bool = False) -> dict:
     """Управленческий табель периода: по строке на сотрудника."""
     now, ports, granularity, period, emps, settings_match = _context(
-        db, principal, year, month, half, [employee_id] if employee_id else None)
+        deps, principal, year, month, half, [employee_id] if employee_id else None)
     if employee_id and not emps:
         raise NotFound("Сотрудник не трудоустроен в этом периоде")
     try:
         st = ports.settings.load(period)
     except ValueError as exc:
         raise Conflict(str(exc)) from exc
-    rows = [_row(db, ports, e, period, now, detail or bool(employee_id), settings_match) for e in emps]
+    rows = [_row(deps, ports, e, period, now, detail or bool(employee_id), settings_match) for e in emps]
     result_tariffs = {tariff for row in rows for tariff in (row["totals"] or {})}
     tariffs = [*st.placement_order, *sorted(result_tariffs.difference(st.placement_order))]
-    perms = principal_permissions(db, principal)
+    perms = deps.permissions(principal)
     previous_needed = any(r["error_code"] == PreviousPeriodNotClosedError.code for r in rows)
     blocking = {
         "previous_period": _blocking_predecessor(period, ports) if previous_needed else None,
@@ -232,17 +242,17 @@ def _error_row(emp: _PeriodEmployee, exc: Exception) -> _PeriodError:
     return {"employee_id": emp.id, "name": emp.name, "error": error_text(exc)}
 
 
-def _audit_batch(db, principal: Principal, action: str, target: str, out: PeriodActionResult) -> None:
-    audit(db, principal, action, target, {"employees": [d["employee_id"] for d in out["done"]],
+def _audit_batch(deps: ManagementPorts, principal: Principal, action: str, target: str, out: PeriodActionResult) -> None:
+    deps.operation.audit(principal, action, target, {"employees": [d["employee_id"] for d in out["done"]],
                                           "stage": out["stage"], "errors": out["errors"]})
 
 
-def _run_all(db, principal: Principal, payload: PeriodAction, check: _PeriodOperation,
+def _run_all(deps: ManagementPorts, principal: Principal, payload: PeriodAction, check: _PeriodOperation,
              action: _PeriodOperation, audit_action: str, *, skip_closed: bool) -> PeriodActionResult:
     """Предпроверка всех, затем атомарное сохранение результатов всего штата."""
-    store = batch_transaction(db)
+    store = deps.operation
     now, ports, _granularity, period, emps, _match = _context(
-        db, principal, payload.year, payload.month, payload.half, None, write=True)
+        deps, principal, payload.year, payload.month, payload.half, None, write=True)
     out: PeriodActionResult = {"period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
                                "total": len(emps), "skipped_closed": 0, "stage": "check",
                                "done": [], "errors": [], "ok": False}
@@ -266,26 +276,26 @@ def _run_all(db, principal: Principal, payload: PeriodAction, check: _PeriodOper
     if not out["errors"]:
         try:
             with store.transaction():
-                _save_all(db, principal, period, now, engine_ports(db, principal, now), todo, action, audit_action, out,
+                _save_all(deps, principal, period, now, deps.engine(principal, now), todo, action, audit_action, out,
                           skip_closed=skip_closed)
-                _audit_batch(db, principal, audit_action, target, out)
+                _audit_batch(deps, principal, audit_action, target, out)
         except _BatchRejected:
             pass  # ошибка сотрудника уже сохранена в ответе, записи штата откачены
         else:
             out["ok"] = True
             return out
     with store.transaction():
-        _audit_batch(db, principal, audit_action, target, out)
+        _audit_batch(deps, principal, audit_action, target, out)
     return out
 
 
-def _save_all(db, principal: Principal, period: Period, now: dt.datetime, ports: EnginePorts,
+def _save_all(deps: ManagementPorts, principal: Principal, period: Period, now: dt.datetime, ports: EnginePorts,
               todo: list[_PeriodEmployee], action: _PeriodOperation, audit_action: str,
               out: PeriodActionResult, *, skip_closed: bool) -> None:
     """Порядок блокировок совпадает с массовыми правками входных данных."""
     out["stage"] = "save"
     ports.store.lock_period_settings()
-    lock_employee_inputs(db, (emp.id for emp in todo))
+    deps.lock_inputs((emp.id for emp in todo))
     done: list[_PeriodDone] = []
     for emp in todo:
         eid = str(emp.id)
@@ -297,7 +307,7 @@ def _save_all(db, principal: Principal, period: Period, now: dt.datetime, ports:
             else:
                 out["errors"].append(_error_row(emp, exc))
             continue
-        audit(db, principal, audit_action, f"employee:{emp.id}",
+        deps.operation.audit(principal, audit_action, f"employee:{emp.id}",
               {"period": f"{period.start.isoformat()}..{period.end.isoformat()}"})
         done.append({"employee_id": emp.id, "bank_closed": round(view.settle.bank_closed_minutes / 60, 2),
                      "deferred": len(view.settle.deferred_blocks)})
@@ -306,21 +316,21 @@ def _save_all(db, principal: Principal, period: Period, now: dt.datetime, ports:
     out["done"] = done
 
 
-def close(db, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
+def close(deps: ManagementPorts, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
     """Закрыть период у всего штата; у кого он уже закрыт — пропустить."""
-    return _run_all(db, principal, payload, check_close, close_period, "period_close", skip_closed=True)
+    return _run_all(deps, principal, payload, check_close, close_period, "period_close", skip_closed=True)
 
 
-def recalc(db, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
+def recalc(deps: ManagementPorts, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
     """Пересчитать последний закрытый период у всего штата."""
-    return _run_all(db, principal, payload, check_recalculate, recalculate, "period_recalculate",
+    return _run_all(deps, principal, payload, check_recalculate, recalculate, "period_recalculate",
                     skip_closed=False)
 
 
-def export_xlsx(db, principal: Principal, year: int, month: int,
+def export_xlsx(deps: ManagementPorts, principal: Principal, year: int, month: int,
                 half: int | None = None) -> tuple[bytes, str]:
     """УТ в Excel — форма ``exports.mgmt_sheet``. Возвращает (файл, имя файла)."""
-    data = table(db, principal, year, month, half)
+    data = table(deps, principal, year, month, half)
     half = data["half"]
     name = f"upr_tabel_{year}_{month:02d}{'_h' + str(half) if half else ''}.xlsx"
     return write_xlsx([exports.mgmt_sheet(data, year, month)]), name
