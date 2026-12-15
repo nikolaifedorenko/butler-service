@@ -208,7 +208,43 @@ def _request_choices(name: str, args: list[list[str]]) -> Request:
     return result
 
 
+def _literal_arguments(tokens: list[str]) -> dict[int, str]:
+    """Адреса вида const name = '/api/...'; с однозначной областью видимости.
+
+    Подставляем только целый первый аргумент запроса. Упоминание имени в любой
+    другой роли (включая параметр функции) запрещает подстановку в этой области.
+    """
+    blocks: list[dict[str, str]] = [{}]
+    seen: dict[int, tuple[str, str]] = {}
+    ambiguous = set()
+    declarations = set()
+    for i, token in enumerate(tokens):
+        if token == "{":
+            blocks.append({})
+        elif token == "}" and len(blocks) > 1:
+            blocks.pop()
+        elif (i >= 1 and tokens[i - 1] == "const" and i + 3 < len(tokens)
+              and tokens[i + 1] == "=" and tokens[i + 3] == ";"
+              and _url([tokens[i + 2]]) is not None):
+            if token in declarations:
+                ambiguous.add(token)
+            declarations.add(token)
+            blocks[-1][token] = tokens[i + 2]
+        elif re.fullmatch(r"[\w$]+", token):
+            if (i >= 2 and tokens[i - 2] in CALL_METHOD and tokens[i - 1] == "("
+                    and tokens[i + 1:i + 2] in ([","], [")"])
+                    and (i == 2 or tokens[i - 3] != "function")):
+                for block in reversed(blocks):
+                    if token in block:
+                        seen[i] = token, block[token]
+                        break
+            else:
+                ambiguous.add(token)
+    return {i: literal for i, (name, literal) in seen.items() if name not in ambiguous}
+
+
 def _calls_in(tokens: list[str]) -> Iterator[tuple[int, Request]]:
+    constants = _literal_arguments(tokens) if "const" in tokens else {}
     for index, name in enumerate(tokens[:-1]):
         if (name not in CALL_METHOD and name not in CUSTOM_CALLS) or tokens[index + 1] != "(":
             continue
@@ -218,6 +254,8 @@ def _calls_in(tokens: list[str]) -> Iterator[tuple[int, Request]]:
             continue
         args = list(_split(tokens[index + 2:], ",", closing=")"))
         if args:
+            if index + 2 in constants:
+                args[0] = [constants[index + 2]]
             yield index, _request_choices(name, args)
 
 
