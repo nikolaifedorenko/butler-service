@@ -12,6 +12,7 @@ from app.core.errors import Validation
 from app.core.identity import User
 from app.modules.timesheet.adapters.orm import DoublePayDay
 from app.modules.timesheet.application import doublepay_edit as dpe
+from app.modules.timesheet.composition import calendar_ports
 
 
 def test_author_name_with_and_without_employee():
@@ -34,7 +35,7 @@ def test_add_days_period_with_weekday_filter(db):
     from app.core.auth import Principal
 
     principal = Principal(db.scalar(select(User).where(User.username == "admin")), None)
-    out = dpe.add_days(db, principal, dpe.DaysIn(dates="2029-03-10", start="2029-03-05",
+    out = dpe.add_days(calendar_ports(db), principal, dpe.DaysIn(dates="2029-03-10", start="2029-03-05",
                                                  end="2029-03-11", weekdays=[5]))
     try:
         assert out["added"] == 1            # одна суббота в окне
@@ -42,3 +43,31 @@ def test_add_days_period_with_weekday_filter(db):
         db.execute(delete(DoublePayDay).where(DoublePayDay.date.between(dt.date(2029, 3, 5),
                                                                         dt.date(2029, 3, 11))))
         db.commit()
+
+
+def test_delete_day_audits_removed_date_inside_operation() -> None:
+    from contextlib import contextmanager
+
+    events = []
+    day = SimpleNamespace(id=4, date=dt.date(2029, 3, 5), scope="all", note="")
+
+    class Calendar:
+        def day(self, key):
+            return day if key == 4 else None
+
+        def delete_day(self, row):
+            events.append(("remove", row.id))
+
+    class Operation:
+        @contextmanager
+        def transaction(self):
+            events.append("begin")
+            yield
+            events.append("commit")
+
+        def audit(self, principal, action, target, payload):
+            events.append((action, target, payload["id"]))
+
+    result = dpe.delete_day(dpe.CalendarPorts(Calendar(), Operation()), SimpleNamespace(), 4)
+    assert result["date"] == "2029-03-05"
+    assert events == ["begin", ("remove", 4), ("doublepay_day_delete", "2029-03-05", 4), "commit"]

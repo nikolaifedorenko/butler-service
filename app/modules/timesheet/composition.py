@@ -32,6 +32,7 @@ from .adapters.sql_screens import (
 from .adapters.sql_settings import SCOPE_GROUPS as SCOPE_GROUPS
 from .adapters.sql_settings import SqlSettingsAdapter
 from .adapters.sql_settings import base_version as base_version
+from .application.doublepay_edit import CalendarPorts
 from .application.engine_common import now_utc
 from .ports.engine import EnginePorts
 from .ports.grid import ScheduleConfig
@@ -72,3 +73,7 @@ def settings_reader(db: Session) -> SettingsPort:
 
 def staff_config(db: Session, employee_ids: list[int]) -> ScheduleConfig:
     return schedule_config(db, BlockIndex.load(db, employee_ids))
+
+
+def calendar_ports(db: Session) -> CalendarPorts:
+    return CalendarPorts(calendar_store(db), batch_transaction(db))

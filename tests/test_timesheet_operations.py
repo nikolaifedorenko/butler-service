@@ -16,6 +16,7 @@ from app.core.time import local_now
 from app.modules.people.models import Employee
 from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.adapters.orm import Punch, ScheduleAbsence, ScheduleShift, TabelDay
+from app.modules.timesheet.adapters.sql_batch_transaction import SqlBatchTransaction
 from app.modules.timesheet.adapters.sql_grid import SqlGridStore
 from app.modules.timesheet.application import (
     absence_statement,
@@ -26,7 +27,7 @@ from app.modules.timesheet.application import (
 )
 from app.modules.timesheet.application.errors import TimesheetLockedError
 from app.modules.timesheet.application.period_params import ensure_period
-from app.modules.timesheet.composition import SqlBankEntries
+from app.modules.timesheet.composition import SqlBankEntries, calendar_ports
 from app.modules.timesheet.interface import readers
 
 from .conftest import isolated_employee
@@ -379,16 +380,16 @@ def test_double_pay_days_are_all_or_nothing(app_stack, db, admin, monkeypatch):
     def broken_audit(*args, **kwargs):
         raise RuntimeError("журнал недоступен")
 
-    monkeypatch.setattr(doublepay_edit, "audit", broken_audit)
+    monkeypatch.setattr(SqlBatchTransaction, "audit", broken_audit)
     with pytest.raises(RuntimeError):
-        doublepay_edit.add_days(db, admin, payload)
+        doublepay_edit.add_days(calendar_ports(db), admin, payload)
     monkeypatch.undo()
     assert _count(app_stack, DoublePayDay, mine) == 0
 
-    added = doublepay_edit.add_days(db, admin, payload)
+    added = doublepay_edit.add_days(calendar_ports(db), admin, payload)
     assert (added["added"], added["updated"]) == (1, 0) and _count(app_stack, DoublePayDay, mine) == 1
-    assert doublepay_edit.add_days(db, admin, payload)["updated"] == 1
-    removed = doublepay_edit.delete_day(db, admin, added["days"][0]["id"])
+    assert doublepay_edit.add_days(calendar_ports(db), admin, payload)["updated"] == 1
+    removed = doublepay_edit.delete_day(calendar_ports(db), admin, added["days"][0]["id"])
     assert removed["date"] == day and _count(app_stack, DoublePayDay, mine) == 0
 
 
@@ -397,7 +398,7 @@ def test_double_pay_refusals(db, admin, staff):
 
     def refuse(cls, call, **fields):
         with pytest.raises(cls) as refusal:
-            call(db, admin, **fields)
+            call(calendar_ports(db), admin, **fields)
         return str(refusal.value)
 
     days = doublepay_edit.add_days
