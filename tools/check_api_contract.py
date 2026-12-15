@@ -15,6 +15,7 @@ import re
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
@@ -272,8 +273,33 @@ class Call:
         return cls(verb, path.rstrip("/"), tuple(sorted(key for key in keys if re.fullmatch(r"[\w-]+", key))))
 
 
+class NativeForms(HTMLParser):
+    """Основное действие HTML-формы без выполнения клиентского кода."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: set[Call] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "form":
+            return
+        # При дублировании атрибута браузер берёт первое значение.
+        fields = dict(reversed(attrs))
+        action = (fields.get("action") or "").strip()
+        method = (fields.get("method") or "GET").upper()
+        if action.startswith("/api/") and method in {"GET", "POST"}:
+            # При GET параметры action замещаются полями формы.
+            url = action.partition("?")[0] if method == "GET" else action
+            self.calls.add(Call.parse(method, url))
+
+
 def frontend_calls() -> tuple[set[Call], set[str], list[str]]:
-    calls = set()
+    forms = NativeForms()
+    index_html = JS_DIR.parent / "index.html"
+    if index_html.is_file():
+        forms.feed(index_html.read_text(encoding="utf-8"))
+        forms.close()
+    calls = forms.calls
     referenced = set()
     unresolved = []
     for js in sorted(JS_DIR.rglob("*.js")):
