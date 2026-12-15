@@ -4,16 +4,16 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.time import local_date
 from app.modules.timesheet.composition import schedule_config
 
+from ..composition import card_history
 from ..ports.calculations import ClosingReader
+from ..ports.records import (
+    BlockAssignment,
+)
 from .bank_entries import adjustment_dict, bank_as_of
 from .base_schedule import parse_pattern, pattern_for_date, validate_pattern_label
-from .catalog import BankAdjustment, BlockAssignment
 
 
 def _block_label(b: BlockAssignment) -> str:
@@ -26,7 +26,7 @@ def _block_label(b: BlockAssignment) -> str:
         return ""
 
 
-def current_value(db: Session, emp) -> str:
+def current_value(db, emp) -> str:
     """Значение рабочего дня сотрудника на сегодня: своё из истории переводов либо значение
     блока из настроек объекта."""
     try:
@@ -36,13 +36,11 @@ def current_value(db: Session, emp) -> str:
         return ""
 
 
-def history(db: Session, emp, closing: ClosingReader) -> dict:
+def history(db, emp, closing: ClosingReader) -> dict:
     """Блоки графика с датами, значение рабочего дня, корректировки банка и банк на сегодня."""
-    blocks = db.scalars(select(BlockAssignment).where(BlockAssignment.employee_id == emp.id)
-                        .order_by(BlockAssignment.start_date)).all()
-    adjustments = db.scalars(select(BankAdjustment).where(
-        BankAdjustment.employee_id == emp.id).order_by(
-        BankAdjustment.effective_date.desc(), BankAdjustment.id.desc())).all()
+    store = card_history(db)
+    blocks = store.blocks(emp.id)
+    adjustments = store.adjustments(emp.id)
     return {
         "blocks": [{"group": b.group, "start": b.start_date.isoformat(),
                     "end": b.end_date.isoformat() if b.end_date else None,
