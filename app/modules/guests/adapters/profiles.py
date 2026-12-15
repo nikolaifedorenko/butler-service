@@ -69,6 +69,14 @@ class SqlProfiles:
     def external(self, ref: ExternalRef) -> records.Guest | None:
         return find_external(self.db, Guest, ref)
 
+    def active_links(self, ids: set[int]) -> Sequence[records.GuestLink]:
+        return self.db.scalars(
+            select(GuestLink)
+            .where(GuestLink.former.is_(False),
+                   or_(GuestLink.guest_a_id.in_(ids), GuestLink.guest_b_id.in_(ids)))
+            .order_by(GuestLink.id)
+        ).all()
+
     def links(self, guest_id: int) -> Sequence[records.GuestLink]:
         return self.db.scalars(
             select(GuestLink)

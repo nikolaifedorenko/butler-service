@@ -73,6 +73,41 @@ def tree_people(gid: int, touching: Callable[[set[int]], Iterable[FamilyRelation
     return generations
 
 
+def related_guests(reader: FamilyReadPort, sources: list[int], *, full: bool) -> list[tuple[int, str, str]]:
+    """Деревья карточек с общим чтением каждого уровня, без смешивания семей.
+
+    Лимит людей и поколения считаются отдельно от каждого корня, как в tree_people.
+    Бывшие связи участвуют в построении карточки, но не дают активного родства.
+    """
+    trees = {gid: {gid: 0} for gid in sources}
+    frontiers = {gid: {gid} for gid in sources}
+    for _ in range(MAX_HOPS):
+        if not frontiers:
+            break
+        edges = reader.touching(set().union(*frontiers.values()))
+        following = {}
+        for gid, frontier in frontiers.items():
+            found = expand_tree(trees[gid], frontier, (edge.relation for edge in edges), exclude_former=False)
+            trees[gid].update(found)
+            if found and len(trees[gid]) < MAX_PEOPLE:
+                following[gid] = set(found)
+        frontiers = following
+
+    ids = {person for tree in trees.values() for person in tree}
+    links = reader.within(ids)
+    people = {p.id: p for p in reader.profiles(ids)}
+    if people.keys() != ids:
+        raise NotFound("Состав семьи изменился во время чтения")
+    result: list[tuple[int, str, str]] = []
+    for gid, tree in trees.items():
+        graph = build_graph(edge.relation for edge in links if edge.a in tree and edge.b in tree)
+        kin = kin_of(gid, {pid: Person(pid, people[pid].gender) for pid in tree},
+                     graph.parents, graph.spouses, partners=graph.partners)
+        result.extend((k.person_id, _person(people[k.person_id], full=full)["name"], k.title)
+                      for k in kin if not k.via_former)
+    return result
+
+
 def read_family(reader: FamilyReadPort, gid: int, *, full: bool, focus_id: int | None = None) -> FamilyView:
     """Люди и первичные связи в пределах карточки, вычисленное родство от выбранного человека."""
     ids = set(tree_people(gid, lambda ids: (edge.relation for edge in reader.touching(ids))))
