@@ -14,12 +14,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.time import local_date
 
-from ..adapters.orm import ShiftRevision, ShiftType
+from ..ports.shift_dictionary import RevisionRow, RevisionStore, ShiftRow
 
 REV_FIELDS = ("code", "name", "kind", "start_time",
               "end_time", "overnight", "color", "is_working", "counts_as_worked",
@@ -28,29 +25,24 @@ REV_FIELDS = ("code", "name", "kind", "start_time",
 EPOCH = dt.date(2000, 1, 1)      # «значения действовали с начала времён»
 
 
-def freeze_before_update(db: Session, shift: ShiftType, effective_from: dt.date) -> None:
+def freeze_before_update(store: RevisionStore, shift: ShiftRow, effective_from: dt.date) -> None:
     """Зафиксировать текущие значения смены как действующие в прошлом,
     чтобы предстоящее изменение не переписало историю."""
-    existing = db.scalar(select(ShiftRevision).where(
-        ShiftRevision.shift_type_id == shift.id).limit(1))
-    if existing is None:
-        db.add(ShiftRevision(shift_type_id=shift.id, valid_from=EPOCH,
-                             **{f: getattr(shift, f) for f in REV_FIELDS}))
-    db.flush()
+    if not store.has_revisions(shift.id):
+        store.add_revision(shift.id, EPOCH, {f: getattr(shift, f) for f in REV_FIELDS})
+    store.flush()
 
 
-def add_revision(db: Session, shift: ShiftType, effective_from: dt.date) -> ShiftRevision:
+def add_revision(store: RevisionStore, shift: ShiftRow, effective_from: dt.date) -> RevisionRow:
     """Записать новые значения смены, действующие с `effective_from`."""
-    rev = ShiftRevision(shift_type_id=shift.id, valid_from=effective_from,
-                        **{f: getattr(shift, f) for f in REV_FIELDS})
-    db.add(rev)
-    db.flush()
+    rev = store.add_revision(shift.id, effective_from, {f: getattr(shift, f) for f in REV_FIELDS})
+    store.flush()
     return rev
 
 
-def archive_shift(db: Session, shift: ShiftType) -> None:
+def archive_shift(store: RevisionStore, shift: ShiftRow) -> None:
     """«Удаление» смены из словаря = архивация: строка и история остаются."""
-    freeze_before_update(db, shift, local_date())
+    freeze_before_update(store, shift, local_date())
     shift.active = False
     shift.archived_at = local_date()
-    db.flush()
+    store.flush()

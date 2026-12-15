@@ -108,6 +108,7 @@ def wire() -> None:
     from app.modules.timesheet.adapters.sql_entries import SqlBankEntries
     from app.modules.timesheet.adapters.sql_grid import SqlGridStore
     from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
+    from app.modules.timesheet.adapters.sql_shift_dictionary import SqlShiftDictionary
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     from app.modules.timesheet.interface import readers as time_readers
     from app.modules.timesheet.ports.calculations import PunchReaders
@@ -116,6 +117,7 @@ def wire() -> None:
     access_readers.plan = SqlScreenReader
     time_readers.screens = SqlScreenReader
     time_readers.calendar = SqlScreenReader
+    time_readers.shift_dictionary = SqlShiftDictionary
     time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
     set_notify_store(SqlNotifyStore)

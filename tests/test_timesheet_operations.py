@@ -419,10 +419,13 @@ def test_double_pay_refusals(db, admin, staff):
 
 def test_shift_type_update_keeps_history_all_or_nothing(app_stack, db, admin, monkeypatch):
     from app.modules.timesheet.adapters.orm import ShiftRevision, ShiftType
+    from app.modules.timesheet.adapters.sql_shift_dictionary import SqlShiftDictionary
     from app.modules.timesheet.application import shift_dictionary as dictionary
 
+    store = SqlShiftDictionary(db)
+
     base = {"code": "ПРОВОП", "name": "Проверочная смена", "start_time": "10:00", "end_time": "19:00"}
-    created = dictionary.create_shift_type(db, admin, dictionary.ShiftTypeIn(**base))
+    created = dictionary.create_shift_type(store, admin, dictionary.ShiftTypeIn(**base))
     mine = ShiftType.id == created["id"]
     revisions = ShiftRevision.shift_type_id == created["id"]
     try:
@@ -430,22 +433,22 @@ def test_shift_type_update_keeps_history_all_or_nothing(app_stack, db, admin, mo
             raise RuntimeError("журнал недоступен")
 
         change = dictionary.ShiftTypeIn(**{**base, "start_time": "11:00", "end_time": "20:00"})
-        monkeypatch.setattr(dictionary, "audit", broken_audit)
+        monkeypatch.setattr(store, "audit", broken_audit)
         with pytest.raises(RuntimeError):
-            dictionary.update_shift_type(db, admin, created["id"], change)
+            dictionary.update_shift_type(store, admin, created["id"], change)
         monkeypatch.undo()
         with app_stack["SessionLocal"]() as other:
             assert other.scalar(select(ShiftType.start_time).where(mine)) == "10:00"
         assert _count(app_stack, ShiftRevision, revisions) == 0
 
-        updated = dictionary.update_shift_type(db, admin, created["id"], change)
+        updated = dictionary.update_shift_type(store, admin, created["id"], change)
         assert updated["start_time"] == "11:00" and updated["revisions"] >= 1
         with pytest.raises(errors.Conflict):
-            dictionary.create_shift_type(db, admin, dictionary.ShiftTypeIn(**base))
-        assert dictionary.archive_shift_type(db, admin, created["id"])["archived"] is True
+            dictionary.create_shift_type(store, admin, dictionary.ShiftTypeIn(**base))
+        assert dictionary.archive_shift_type(store, admin, created["id"])["archived"] is True
         with pytest.raises(errors.Conflict):
-            dictionary.archive_shift_type(db, admin, created["id"])
-        assert dictionary.restore_shift_type(db, admin, created["id"])["active"] is True
+            dictionary.archive_shift_type(store, admin, created["id"])
+        assert dictionary.restore_shift_type(store, admin, created["id"])["active"] is True
     finally:
         db.rollback()
         from sqlalchemy import delete
@@ -456,16 +459,19 @@ def test_shift_type_update_keeps_history_all_or_nothing(app_stack, db, admin, mo
 
 
 def test_shift_dictionary_refusals(db, admin):
+    from app.modules.timesheet.adapters.sql_shift_dictionary import SqlShiftDictionary
     from app.modules.timesheet.application import shift_dictionary as dictionary
 
+    store = SqlShiftDictionary(db)
+
     with pytest.raises(errors.NotFound):
-        dictionary.update_shift_type(db, admin, 10 ** 9, dictionary.ShiftTypeIn(code="X", name="X"))
+        dictionary.update_shift_type(store, admin, 10 ** 9, dictionary.ShiftTypeIn(code="X", name="X"))
     with pytest.raises(errors.NotFound):
-        dictionary.archive_shift_type(db, admin, 10 ** 9)
+        dictionary.archive_shift_type(store, admin, 10 ** 9)
     with pytest.raises(errors.NotFound):
-        dictionary.restore_shift_type(db, admin, 10 ** 9)
+        dictionary.restore_shift_type(store, admin, 10 ** 9)
     with pytest.raises(errors.NotFound):
-        dictionary.revisions(db, 10 ** 9)
+        dictionary.revisions(store, 10 ** 9)
 
 
 # ── настройки расчёта ────────────────────────────────────────────────────────

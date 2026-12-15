@@ -15,6 +15,8 @@ from app.core.auth import Principal
 from app.core.errors import Conflict
 from app.core.identity import User
 from app.modules.people.application import Employee
+from app.modules.timesheet.adapters.sql_settings import SqlSettingsAdapter
+from app.modules.timesheet.adapters.sql_shift_dictionary import SqlShiftDictionary
 from app.modules.timesheet.application import shift_dictionary as sd
 from app.modules.timesheet.application.catalog import ShiftRevision, ShiftType
 from app.modules.timesheet.domain.settings.defaults import default_settings
@@ -42,8 +44,8 @@ def test_tabel_values_skips_window_without_hours_code(db, monkeypatch):
     """Окно вида, чей код не несёт часы (например служебный), в выборке не появляется."""
     st = dataclasses.replace(default_settings(), windows={
         "ZZZ 8": Window(8 * 60, 20 * 60), "Я 12": Window(8 * 60, 20 * 60)})
-    monkeypatch.setattr(sd.SqlSettingsAdapter, "load", lambda self, period: st)
-    values = sd.tabel_values(db)
+    monkeypatch.setattr(SqlSettingsAdapter, "load", lambda self, period: st)
+    values = sd.tabel_values(SqlShiftDictionary(db))
     assert [v["value"] for v in values] == ["Я 12"]
 
 
@@ -54,7 +56,7 @@ def test_update_shift_type_code_conflict(db):
     db.flush()
     try:
         with pytest.raises(Conflict, match="уже существует"):
-            sd.update_shift_type(db, _principal(db), a.id, _payload(a, code=b.code))
+            sd.update_shift_type(SqlShiftDictionary(db), _principal(db), a.id, _payload(a, code=b.code))
     finally:
         db.rollback()
         db.execute(delete(ShiftRevision).where(ShiftRevision.shift_type_id.in_([a.id, b.id])))
@@ -71,9 +73,9 @@ def test_default_off_is_protected(db):
     db.commit()
     try:
         with pytest.raises(Conflict, match="единственная"):
-            sd.update_shift_type(db, _principal(db), st.id, _payload(st, is_default_off=False))
+            sd.update_shift_type(SqlShiftDictionary(db), _principal(db), st.id, _payload(st, is_default_off=False))
         with pytest.raises(Conflict, match="Нельзя архивировать"):
-            sd.archive_shift_type(db, _principal(db), st.id)
+            sd.archive_shift_type(SqlShiftDictionary(db), _principal(db), st.id)
     finally:
         db.rollback()
         db.execute(delete(ShiftType).where(ShiftType.id == st.id))
@@ -89,7 +91,7 @@ def test_default_off_can_move_to_another(db):
     db.add_all([st, other])
     db.commit()
     try:
-        out = sd.update_shift_type(db, _principal(db), st.id, _payload(st, is_default_off=False))
+        out = sd.update_shift_type(SqlShiftDictionary(db), _principal(db), st.id, _payload(st, is_default_off=False))
         assert out["is_default_off"] is False
     finally:
         db.rollback()
@@ -101,5 +103,5 @@ def test_default_off_can_move_to_another(db):
 def test_update_shift_type_without_changes(db):
     st = db.scalar(select(ShiftType).where(ShiftType.is_default_off.is_(False)).limit(1))
     assert st is not None
-    out = sd.update_shift_type(db, _principal(db), st.id, _payload(st))
+    out = sd.update_shift_type(SqlShiftDictionary(db), _principal(db), st.id, _payload(st))
     assert out["id"] == st.id
