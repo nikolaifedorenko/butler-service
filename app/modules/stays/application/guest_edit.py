@@ -8,33 +8,31 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
+from typing import Any
 
-from sqlalchemy.orm import Session
-
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transactional
 from app.core.errors import Forbidden, NotFound
-from app.core.permissions import has_perm
 from app.core.time import local_date
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application import guests
 from app.modules.guests.application.guest_forms import FormerIn, GuestIn, GuestUpdateIn, LinkIn, MergeIn, PrefsIn
-from app.modules.guests.models import Guest
+from app.modules.guests.application.profiles_access import profiles
+from app.modules.guests.ports.profiles import Guest
 
 from ..ports.duty import DutyPort
 from ..ports.guest_reads import GuestReaders
 from . import allocation, guest_merge, mine, reservations
-from .context import allocation_store, booking_resources
+from .context import allocation_store, booking_resources, transactional
 from .guest_access import butler_id, own_guest, own_link, require_full
 from .guest_card import card
 from .guest_profile_policy import require_current_revision, should_update_reservations
+from .ownership_access import ownership
 from .previewed import run_previewed
 
-guest_readers: Callable[[Session], GuestReaders[Guest]]
+guest_readers: Callable[[Any], GuestReaders[Guest]]
 
 
-def set_guest_readers(factory: Callable[[Session], GuestReaders[Guest]]) -> None:
+def set_guest_readers(factory: Callable[[Any], GuestReaders[Guest]]) -> None:
     """Подключить чтение в сессии записи, включая предпросмотр без фиксации."""
     global guest_readers
     guest_readers = factory
@@ -49,9 +47,9 @@ def _data(data: dict) -> dict:
 
 
 @transactional
-def create(db: Session, principal: Principal, payload: GuestIn) -> dict:
+def create(db: object, principal: Principal, payload: GuestIn) -> dict:
     data = _data(payload.model_dump())
-    if not has_perm(db, principal, "stays.edit"):
+    if not ownership(db).can_edit(principal):
         # батлер заводит гостя (раздел «Гости», ревью UI 22.11.2026): VIP-код и «особый» —
         # только менеджеры; новый гость сразу «свой» (ведёт тот, кто завёл)
         if data.get("special") or data.get("vip_code_id"):
@@ -62,18 +60,18 @@ def create(db: Session, principal: Principal, payload: GuestIn) -> dict:
         g.created_by_employee_id = butler_id(principal)
     else:
         g, before = guests.save_guest(db, data, None)
-    audit(db, principal, "stays_guest", f"guest:{g.id}", {"diff": guests.guest_changes(before, g)})
+    booking_resources(db).store.audit(principal, "stays_guest", f"guest:{g.id}", {"diff": guests.guest_changes(before, g)})
     return card(guest_readers(db).profile(g))
 
 
-def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, *, preview_only: bool,
+def update(db: object, principal: Principal, gid: int, payload: GuestUpdateIn, *, preview_only: bool,
            duty: DutyPort | None = None) -> dict:
     """Правка профиля. Код сменился и ``update_reservations`` — той же операцией код переходит в
     текущие и будущие брони, где гость главный; предпросмотр показывает, что изменится (окно — от
     сегодня до самого позднего выезда этих броней). ``diff`` — только если код менялся."""
     data = payload.patch()
     lock_module(db)
-    g = db.get(Guest, gid, populate_existing=True)
+    g = profiles(db).get(gid, refresh=True)
     if g is None:
         raise guests.GuestError("Гость не найден")
     mine_mode = own_guest(guest_readers(db).access, principal, gid, "stays.edit")
@@ -94,13 +92,13 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
 
     def operation() -> dict:
         saved, before = guests.save_guest(db, dict(data), gid)
-        audit(db, principal, "stays_guest", f"guest:{saved.id}", {"diff": guests.guest_changes(before, saved)})
+        booking_resources(db).store.audit(principal, "stays_guest", f"guest:{saved.id}", {"diff": guests.guest_changes(before, saved)})
         done = 0
         if update_reservations:
             # под замком модуля: состав броней перечитан после записи профиля
             affected = reservations.main_reservations(resources, gid, local_date())
             for r, was in reservations.set_main_code(resources, affected, saved.vip_code_id):
-                audit(db, principal, "stays_reservation", f"reservation:{r.id}",
+                booking_resources(db).store.audit(principal, "stays_reservation", f"reservation:{r.id}",
                       {"diff": {"vip_code_id": [was, r.vip_code_id]}})
                 done += 1
         profile = card(guest_readers(db).profile(saved))
@@ -115,11 +113,11 @@ def update(db: Session, principal: Principal, gid: int, payload: GuestUpdateIn, 
             "overbook_refused": out["overbook_refused"]}
 
 
-def set_prefs(db: Session, principal: Principal, gid: int, payload: PrefsIn, *, preview_only: bool) -> dict:
+def set_prefs(db: object, principal: Principal, gid: int, payload: PrefsIn, *, preview_only: bool) -> dict:
     """Заменить пожелания гостя целиком. Распределение пересчитывается тут же (брони гостя могут
     переехать): предпросмотр показывает, кто переедет; новый овербукинг без права
     ``stays.overbook`` — 409. ``stays.edit`` — с полным уровнем; батлер — своему гостю."""
-    if db.get(Guest, gid) is None:
+    if profiles(db).get(gid) is None:
         raise NotFound("Гость не найден")
     if not own_guest(guest_readers(db).access, principal, gid, "stays.edit"):
         require_full(principal)
@@ -128,20 +126,20 @@ def set_prefs(db: Session, principal: Principal, gid: int, payload: PrefsIn, *, 
         before = guests.prefs_of(db, gid)               # под замком модуля (run_operation)
         after = guests.save_prefs(db, gid, [p.model_dump() for p in payload.prefs])
         allocation.run_allocation(allocation_store(db))
-        audit(db, principal, "stays_guest_prefs", f"guest:{gid}", {"diff": {"prefs": [before, after]}})
+        booking_resources(db).store.audit(principal, "stays_guest_prefs", f"guest:{gid}", {"diff": {"prefs": [before, after]}})
         return after
 
     return run_previewed(booking_resources(db), operation, preview_only=preview_only,
                          may_overbook="stays.overbook" in principal.gate_permissions)
 
 
-def merge(db: Session, principal: Principal, payload: MergeIn, *, preview_only: bool) -> dict:
+def merge(db: object, principal: Principal, payload: MergeIn, *, preview_only: bool) -> dict:
     """Объединение дублей: предпросмотр — что перенесётся, тем же кодом с откатом."""
     require_full(principal)
 
     def operation() -> dict:
         out = guest_merge.merge_guests(db, payload.keep_id, payload.drop_id)
-        audit(db, principal, "stays_guest_merge", f"guest:{payload.keep_id}",
+        booking_resources(db).store.audit(principal, "stays_guest_merge", f"guest:{payload.keep_id}",
               {"drop_id": payload.drop_id, "not_carried": out.pop("not_carried"), "moves": out["moves"]})
         return out
 
@@ -152,7 +150,7 @@ def merge(db: Session, principal: Principal, payload: MergeIn, *, preview_only: 
 
 
 @transactional
-def add_link(db: Session, principal: Principal, gid: int, payload: LinkIn) -> dict:
+def add_link(db: object, principal: Principal, gid: int, payload: LinkIn) -> dict:
     """Связь, при необходимости — с новым гостем и вторым родителем: всё одной записью под
     замком модуля; отказ любой проверки — 422, не создаётся ничего. Батлер — только своему гостю;
     заведённый им новый человек становится его «своим» (часть 4 §3)."""
@@ -171,9 +169,9 @@ def add_link(db: Session, principal: Principal, gid: int, payload: LinkIn) -> di
         marriage_start=payload.marriage_start, marriage_end=payload.marriage_end,
         created_by=butler_id(principal) if butler else None)    # заведённый батлером — его «свой»
     if payload.new_guest:
-        audit(db, principal, "stays_guest", f"guest:{other}", {"created": payload.new_guest.model_dump()})
+        booking_resources(db).store.audit(principal, "stays_guest", f"guest:{other}", {"created": payload.new_guest.model_dump()})
     for row in rows:
-        audit(db, principal, "stays_guest_link", f"guest:{row.guest_a_id}",
+        booking_resources(db).store.audit(principal, "stays_guest_link", f"guest:{row.guest_a_id}",
               {"added": {"guest_id": row.guest_b_id, "kind": row.kind, "link_id": row.id,
                          **_link_audit_state(guests.link_state(row))}})
     return {"id": rows[0].id, "guest_id": other, "ids": [r.id for r in rows]}
@@ -184,24 +182,24 @@ def _link_audit_state(state: dict) -> dict:
 
 
 @transactional
-def set_link_former(db: Session, principal: Principal, link_id: int, payload: FormerIn) -> dict:
+def set_link_former(db: object, principal: Principal, link_id: int, payload: FormerIn) -> dict:
     """«Бывшие» на линии супругов в редакторе дерева: снять — только если у обоих нет другого
     действующего супруга (422). Батлер — если хотя бы одна сторона своя."""
     own_link(guest_readers(db).access, principal, link_id)
     row, before = guests.update_link(db, link_id, payload.model_dump(exclude_unset=True))
     after = guests.link_state(row)
     old, new = _link_audit_state(before), _link_audit_state(after)
-    audit(db, principal, "stays_guest_link", f"guest:{row.guest_a_id}",
+    booking_resources(db).store.audit(principal, "stays_guest_link", f"guest:{row.guest_a_id}",
           {**{key: [old[key], new[key]] for key in old if old[key] != new[key]},
            "guest_id": row.guest_b_id, "link_id": link_id})
     return {"id": row.id, **after}
 
 
 @transactional
-def remove_link(db: Session, principal: Principal, link_id: int) -> dict:
+def remove_link(db: object, principal: Principal, link_id: int) -> dict:
     """Батлер — если хотя бы одна сторона связи своя."""
     own_link(guest_readers(db).access, principal, link_id)
     row = guests.delete_link(db, link_id)
-    audit(db, principal, "stays_guest_link", f"guest:{row.guest_a_id}",
+    booking_resources(db).store.audit(principal, "stays_guest_link", f"guest:{row.guest_a_id}",
           {"removed": {"guest_id": row.guest_b_id, "kind": row.kind, "link_id": link_id}})
     return {"ok": True}

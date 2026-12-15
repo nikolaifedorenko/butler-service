@@ -65,7 +65,7 @@ def wire() -> None:
     from app.modules.fund.interface.fund_api import set_fund_reader
     from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
     from app.modules.guests.application import guests
-    from app.modules.guests.models import Guest
+    from app.modules.guests.ports.profiles import Guest
     from app.modules.jobs.adapters.queue import SqlQueueStore
     from app.modules.night.adapters.dictionaries import SqlDictionaryStore
     from app.modules.night.adapters.reports import SqlReportStore
@@ -120,6 +120,18 @@ def wire() -> None:
     from app.modules.guests.application.profiles_access import configure as configure_profiles
 
     configure_profiles(SqlProfiles)
+    from app.modules.stays.adapters.occupancy import SqlOccupancy
+    from app.modules.stays.application.occupancy_access import configure as configure_occupancy
+
+    configure_occupancy(SqlOccupancy)
+    from app.modules.stays.adapters.ownership import SqlOwnership
+    from app.modules.stays.application.ownership_access import configure as configure_ownership
+
+    configure_ownership(SqlOwnership)
+    from app.modules.stays.adapters.merges import SqlMergeStore
+    from app.modules.stays.application.merges_access import configure as configure_merges
+
+    configure_merges(SqlMergeStore)
     set_fund_reader(SqlFundReader)
     set_draft_store(SqlDraftStore)
     access_readers.plan = SqlScreenReader

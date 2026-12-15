@@ -14,9 +14,6 @@ import datetime as dt
 from collections.abc import Callable, Mapping
 from itertools import groupby
 
-from sqlalchemy import and_, exists, extract, func, or_, select, union
-from sqlalchemy.orm import Session, aliased
-
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundError
 from app.modules.guests.application import family
@@ -24,22 +21,21 @@ from app.modules.guests.application.family import full_name
 from app.modules.guests.application.guests import (
     format_phone,
     guest_dictionaries,
-    guest_search_column,
     ordered_preferences,
     search_guests,
     short_name,
     text_search,
 )
-from app.modules.guests.models import Guest, GuestLink
+from app.modules.guests.ports.profiles import Guest
 
-from ..adapters.orm import CoverageGuest, CoverageLine, Logistics, Occupant, Reservation
 from ..domain.allocate import natural_key
 from ..domain.halfday import AM, PM, Piece, pos
 from ..domain.reservation_document import ReservationDocument
 from ..ports.duty import DutyPort
-from . import allocation
+from ..ports.reservations import Occupant
 from .context import load_context
 from .guests_list import days_to_birthday
+from .ownership_access import ownership
 
 LOCKED = ("number", "check_in", "check_out", "early", "late", "category_id", "label_id", "customer",
           "paid_category_id", "escort_mode", "vip_code_id", "group_id")
@@ -53,79 +49,41 @@ class MineForbidden(FundError):
     status_code = 403
 
 
-def _targets(line, res):
-    """Строка покрытия относится к брони: прямо или через группу, где у брони в этот день ночь."""
-    return or_(res.id == line.reservation_id,
-               and_(line.group_id.is_not(None), res.group_id == line.group_id,
-                    res.check_in <= line.day, line.day < res.check_out))
+def my_reservation_ids(db: object, employee_id: int) -> set[int]:
+    return ownership(db).reservation_ids(employee_id)
 
 
-def _my_line_res(employee_id: int):
-    """(строка батлера, бронь, к которой она относится) — за всё время."""
-    ln, r = aliased(CoverageLine), aliased(Reservation)
-    q = (select(ln, r).join(r, _targets(ln, r))
-         .where(ln.employee_id == employee_id, r.status.in_(allocation.OCCUPYING)))
-    return q, ln, r
+def my_guest_ids(db: object, employee_id: int) -> set[int]:
+    return ownership(db).guest_ids(employee_id)
 
 
-def my_reservation_ids(db: Session, employee_id: int) -> set[int]:
-    q, _ln, r = _my_line_res(employee_id)
-    return set(db.scalars(q.with_only_columns(r.id).distinct()))
-
-
-def guest_ids_query(employee_id: int):
-    """Гости явных списков батлера (строка на живую бронь или ночь группы — как у «вся бронь»);
-    проживающие ночи, которую батлер ведёт строкой «вся бронь / группа», если в ту ночь их явно
-    не ведёт другая строка (по брони или её группе); профили, которые батлер завёл сам."""
-    eq, eln, _er = _my_line_res(employee_id)
-    explicit = (eq.with_only_columns(CoverageGuest.guest_id)
-                .join(CoverageGuest, CoverageGuest.coverage_id == eln.id))
-    q, ln, r = _my_line_res(employee_id)
-    o, x = aliased(Occupant), aliased(CoverageLine)
-    whole = (q.with_only_columns(o.guest_id)
-             .join(o, and_(o.reservation_id == r.id, o.date_from <= ln.day, ln.day < o.date_to))
-             .where(~exists().where(CoverageGuest.coverage_id == ln.id),
-                    ~select(x.id).join(CoverageGuest, CoverageGuest.coverage_id == x.id).where(
-                        x.day == ln.day, CoverageGuest.guest_id == o.guest_id,
-                        or_(x.reservation_id == r.id, and_(x.group_id.is_not(None), x.group_id == r.group_id)))
-                    .exists()))
-    created = select(Guest.id).where(Guest.created_by_employee_id == employee_id)
-    return union(explicit, whole, created)
-
-
-def my_guest_ids(db: Session, employee_id: int) -> set[int]:
-    return set(db.scalars(guest_ids_query(employee_id)))
-
-
-def search_my_guests(db: Session, employee_id: int, q: str, full: bool) -> list[Guest]:
+def search_my_guests(db: object, employee_id: int, q: str, full: bool) -> list[Guest]:
     """Подбор гостя среди своих (редактор связей батлера): связать можно только своих (§3);
     ниже полного уровня — только по ФИО (решение 8)."""
-    return search_guests(db, q, within=guest_ids_query(employee_id), full=full)
+    return search_guests(db, q, within=ownership(db).guest_scope(employee_id), full=full)
 
 
-def owns_reservation(db: Session, employee_id: int, reservation_id: int) -> bool:
-    q, _ln, r = _my_line_res(employee_id)
-    return db.scalar(select(exists(q.where(r.id == reservation_id)))) or False
+def owns_reservation(db: object, employee_id: int, reservation_id: int) -> bool:
+    return ownership(db).owns_reservation(employee_id,reservation_id)
 
 
-def owns_guest(db: Session, employee_id: int, guest_id: int) -> bool:
-    return db.scalar(select(Guest.id).where(Guest.id == guest_id,
-                                            Guest.id.in_(guest_ids_query(employee_id)))) is not None
+def owns_guest(db: object, employee_id: int, guest_id: int) -> bool:
+    return ownership(db).owns_guest(employee_id,guest_id)
 
 
-def owned_among(db: Session, employee_id: int, ids: set[int]) -> set[int]:
+def owned_among(db: object, employee_id: int, ids: set[int]) -> set[int]:
     """Кто из ids — свой гость батлера (тот же запрос, что owns_guest)."""
     if not ids:
         return set()
-    return set(db.scalars(select(Guest.id).where(Guest.id.in_(ids), Guest.id.in_(guest_ids_query(employee_id)))))
+    return ownership(db).owned_among(employee_id,ids)
 
 
-def check_no_gained_guests(db: Session, employee_id: int, had: set[int], owned_before: set[int]) -> None:
+def check_no_gained_guests(db: object, employee_id: int, had: set[int], owned_before: set[int]) -> None:
     """После правки брони батлером (внутри операции — предпросмотр совпадает с сохранением): ни
     один прежний проживающий, который не был своим, не стал своим (решение 9). Иначе, сдвинув даты
     чужого гостя на ночь своей строки «вся бронь / группа» или добавив ему вторую запись, батлер
     открыл бы себе его профиль. Новые родственники (правило состава) своими стать могут."""
-    db.flush()
+    ownership(db).flush()
     if owned_among(db, employee_id, had) - owned_before:
         raise MineForbidden("Так чужой гость стал бы вашим: менять даты и записи гостей, которых "
                             "вы не ведёте, нельзя")
@@ -135,7 +93,7 @@ def _iso(v):
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
-def check_reservation_change(db: Session, before: dict, doc: ReservationDocument) -> None:
+def check_reservation_change(db: object, before: dict, doc: ReservationDocument) -> None:
     """Сравнить документ батлера с текущим: запертые поля, переезды, закрепления, главный гость;
     новый проживающий — родственник кого-то из прежних проживающих по активному семейному дереву
     (в том числе вычисленный, domain/kinship) или его прямая действующая связь (§3) — иначе так
@@ -160,9 +118,9 @@ def check_reservation_change(db: Session, before: dict, doc: ReservationDocument
     if not new:
         return
     linked = set()
-    for a, b, former in db.execute(select(GuestLink.guest_a_id, GuestLink.guest_b_id, GuestLink.former).where(
-            (GuestLink.guest_a_id.in_(had) & GuestLink.guest_b_id.in_(new))
-            | (GuestLink.guest_b_id.in_(had) & GuestLink.guest_a_id.in_(new)))):
+    for a,b,former in ownership(db).links(had,new):
+
+
         if not former:
             linked |= {a, b}
     rest = new - linked
@@ -216,24 +174,20 @@ def _led(ctx, employee_id: int, day: dt.date) -> dict[int, list[int]]:
     return out
 
 
-def _marriage_anniversaries(db: Session, today: dt.date, reservations: list[dict]) -> list[dict]:
+def _marriage_anniversaries(db: object, today: dt.date, reservations: list[dict]) -> list[dict]:
     """Одна годовщина на действующий брак; в ответе только гости покрытия этой ночи."""
     names = {guest["guest_id"]: guest["name"] for res in reservations for guest in res["guests"]
              if not guest["departing"]}
     if not names:
         return []
-    start = GuestLink.marriage_start
-    pairs = db.execute(select(GuestLink.guest_a_id, GuestLink.guest_b_id).where(
-        GuestLink.kind == "spouse", GuestLink.former.is_(False),
-        start < today.replace(month=1, day=1),
-        extract("month", start) == today.month, extract("day", start) == today.day,
-        or_(GuestLink.guest_a_id.in_(names), GuestLink.guest_b_id.in_(names)),
-    ).order_by(GuestLink.id))
+    pairs = ownership(db).anniversaries(today,names)
+
+
     return [{"guests": [{"guest_id": gid, "name": names[gid]} for gid in pair if gid in names]}
             for pair in pairs]
 
 
-def mine_today(db: Session, employee_id: int) -> dict:
+def mine_today(db: object, employee_id: int) -> dict:
     """«Сегодня»: брони, где батлер ведёт кого-то в эту ночь, и гости, которых он вёл прошлой ночью
     и которые выезжают сегодня (departing — виден трансфер выезда). Объект — по фонду ночи, гости —
     те, кого ведёт он, логистика на сегодня и завтра (и без даты)."""
@@ -255,10 +209,9 @@ def mine_today(db: Session, employee_id: int) -> dict:
             led.setdefault(rid, {})            # бронь без состава («гость брони») — тоже выезд
     logistics: dict[int, list] = {}
     if led:
-        for lg in db.scalars(select(Logistics).where(
-                Logistics.reservation_id.in_(list(led)),
-                or_(Logistics.date.is_(None), Logistics.date.in_([today, today + dt.timedelta(days=1)])))
-                .order_by(Logistics.date, Logistics.time)):
+        for lg in ownership(db).logistics(led,today):
+
+
             logistics.setdefault(lg.reservation_id, []).append({"kind": lg.kind, "date": _iso(lg.date), "time": lg.time,
                                                                 "description": lg.description})
     out = []
@@ -289,16 +242,16 @@ def _seg_unit(asg: dict[tuple[int, int], int | None], rid: int) -> Callable[[Pie
     return lambda p: (p.seg_index, asg.get((rid, p.index)))
 
 
-def mine_month(db: Session, employee_id: int, first: dt.date, last: dt.date, duty: DutyPort) -> dict:
+def mine_month(db: object, employee_id: int, first: dt.date, last: dt.date, duty: DutyPort) -> dict:
     """«Мой месяц»: свои брони периода полосами по половинкам суток (как на шахматке) — строки по
     объектам (обозначение по фонду дня), «без объекта» внизу; нагрузка батлера по дням из одного
     контекста покрытия на период; дни отсутствия по Графику."""
     if last < first or (last - first).days + 1 > MAX_MONTH_DAYS:
         raise FundError(f"Период — не больше {MAX_MONTH_DAYS} дней")
     ctx = load_context(db, first, last, None)
-    q, _ln, r = _my_line_res(employee_id)
-    owned = set(db.scalars(q.with_only_columns(r.id).distinct()
-                           .where(r.check_in <= last, r.check_out > first))) & set(ctx.res)
+    owned = ownership(db).month(employee_id,first,last) & set(ctx.res)
+
+
     lo, hi = pos(first, AM), pos(last, PM)
     rows: dict[int | None, dict] = {}
     for rid in sorted(owned, key=lambda x: (ctx.res[x].check_in, x)):
@@ -336,26 +289,23 @@ def mine_month(db: Session, employee_id: int, first: dt.date, last: dt.date, dut
             "absences": absences}
 
 
-def mine_guests(db: Session, employee_id: int, q: str = "", offset: int = 0, limit: int = GUESTS_PAGE,
+def mine_guests(db: object, employee_id: int, q: str = "", offset: int = 0, limit: int = GUESTS_PAGE,
                 full: bool = False) -> dict:
     """«Все мои гости»: свои за всё время, поиск как подбор гостя (ниже полного уровня — по ФИО),
     по GUESTS_PAGE. Последний заезд и число проживаний — только начавшиеся (заезд не позже
     сегодня), следующий заезд — ближайший будущий; без отменённых и «не заехал»; одним запросом."""
-    stmt = select(Guest).where(Guest.id.in_(guest_ids_query(employee_id)))
     ts = text_search(q, full)
-    if ts is not None:
-        stmt = stmt.where(guest_search_column(full).contains(ts.needle, autoescape=True))
-    total = db.scalar(stmt.with_only_columns(func.count(Guest.id)).order_by(None)) or 0
-    page = list(db.scalars(stmt.order_by(Guest.last_name, Guest.first_name, Guest.id).offset(offset).limit(limit)))
+    total,page = ownership(db).guests(employee_id, full, ts.needle if ts is not None else None, offset, limit)
+
+
     today = local_date()
     past: dict[int, set[int]] = {}
     last: dict[int, dt.date] = {}
     nxt: dict[int, dt.date] = {}
     if page:
-        for gid, rid, a in db.execute(
-                select(Occupant.guest_id, Occupant.reservation_id, Occupant.date_from)
-                .join(Reservation, Reservation.id == Occupant.reservation_id)
-                .where(Occupant.guest_id.in_([g.id for g in page]), Reservation.status.in_(allocation.OCCUPYING))):
+        for gid,rid,a in ownership(db).visits([g.id for g in page]):
+
+
             if a <= today:
                 past.setdefault(gid, set()).add(rid)
                 last[gid] = max(last.get(gid, a), a)
