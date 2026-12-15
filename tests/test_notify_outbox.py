@@ -402,3 +402,43 @@ def test_email_journal_counts_only_readable_parts(db, rows, tmp_path, monkeypatc
     saved = _row(db, rid)
     assert saved.status == ("failed" if partial else "sent")
     assert dispatch.dispatch_dict(saved)["media_count"] == len(sent[0])
+
+
+@pytest.mark.parametrize("channel", ["email", "telegram"])
+def test_retry_after_unknown_waits_for_success(db, rows, admin_client, monkeypatch, channel):
+    """Явный отказ повтора не доказывает, что первая отправка не дошла."""
+    from app.modules.notify.application.dispatch import UNKNOWN_PREFIX, is_definite_failure, run_outbox
+    from app.modules.notify.ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
+
+    rid = rows("queued")
+    row = _row(db, rid)
+    row.channel = channel
+    db.commit()
+    errors = [UnknownDelivery("Тайм-аут"), TransportError("Первый отказ"), TransportError("Второй отказ")]
+    if channel == "email":
+        errors.append(PartialMailDelivery("accepted", ["other@example.invalid"]))
+    pending = []
+
+    def transport(**kwargs):
+        pending.append(list(kwargs["smtp_pending"]))
+        if errors:
+            raise errors.pop(0)
+        return "ok"
+
+    monkeypatch.setattr("app.modules.notify.application.dispatch.deliver", transport)
+    run_outbox(db, ids=[rid], cfg=object())
+    url = f"/api/notify/dispatches/{rid}/resend"
+    while errors:
+        cause = str(errors[0])
+        reply = admin_client.post(url)
+        assert reply.status_code == 200, reply.text
+        result = reply.json()["dispatch"]
+        assert result["status_title"] == "итог неизвестен"
+        assert result["error"].count(UNKNOWN_PREFIX) == 1
+        assert cause in result["error"] and "Проверьте у получателя" in result["error"]
+        assert "Тайм-аут" not in result["error"]
+        assert not is_definite_failure(_row(db, rid))
+        assert run_outbox(db, ids=[rid], cfg=object()) == []
+    final = admin_client.post(url).json()["dispatch"]
+    assert final["status"] == "sent" and not final["error"] and not final["can_retry"]
+    assert pending[-1] == (["other@example.invalid"] if channel == "email" else [])
