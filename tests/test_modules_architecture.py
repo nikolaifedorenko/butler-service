@@ -411,15 +411,6 @@ def read():
     assert _storage_imports(paths) == {"ORM", "Session", "SQLAlchemy"}
 
 
-# Действующие прямые зависимости application. При переносе за порт удаляем файл из
-# соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
-_STORAGE_IMPORTS = {
-    "ORM": {"access": "auth rights"},
-    "SQLAlchemy": {"access": "auth rights"},
-    "Session": {"access": "auth rights"},
-}
-
-
 @pytest.mark.parametrize("mod", MODULES)
 def test_application_storage_dependencies(mod):
     root = _mod_root(mod) / "application"
@@ -428,9 +419,7 @@ def test_application_storage_dependencies(mod):
         _storage_imports(_import_paths(path.read_text(encoding="utf-8"), _module_of(path)))
         for path in _py_files(root)
     }
-    for kind, legacy in _STORAGE_IMPORTS.items():
-        actual = {path for path, kinds in dependencies.items() if kind in kinds}
-        assert actual == set(legacy.get(mod, "").split()), f"{mod}/application: {kind}"
+    assert not {path: kinds for path, kinds in dependencies.items() if kinds}, mod
 
 
 # ── слои и циклы между модулями (ADR-0013, раздел 5) ───────────────────────────

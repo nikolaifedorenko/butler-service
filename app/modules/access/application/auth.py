@@ -8,30 +8,36 @@
 from __future__ import annotations
 
 import datetime as dt
-
-from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session
+from collections.abc import Callable
 
 from app.core import manifest
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.auth_guards import assignable_roles, can_manage_user, roles_catalog
 from app.core.config import settings
-from app.core.db import transactional
 from app.core.errors import Forbidden, NotFound, Rejected, TooManyRequests, Unauthorized
-from app.core.identity import LoginAttempt, User
-from app.core.permissions import principal_permissions
+from app.core.operation import Commit, atomic
 from app.core.security import (
     MIN_PASSWORD_LEN,
     hash_password,
     needs_rehash,
     verify_password,
 )
-from app.core.sessions import open_session, revoke_session, revoke_user_sessions
 from app.core.time import local_iso, local_now, now, to_local
-from app.modules.people.models import Employee
 from app.modules.timesheet.application.punch_plan import plan_for_date
 from app.modules.timesheet.ports.calculations import PlanReader
+
+from ..ports.auth import AuthStore
+
+_factory: Callable[[Commit], AuthStore]
+
+
+def set_auth_store(factory: Callable[[Commit], AuthStore]) -> None:
+    global _factory
+    _factory = factory
+
+
+def _store(db: Commit) -> AuthStore:
+    return _factory(db)
+
 
 # лимит входа: неудачи за окно — на пару «адрес + логин» и на адрес целиком (перебор логинов).
 # Счётчик — таблица login_attempts: он общий для всех процессов сервера.
@@ -54,58 +60,61 @@ def attempt_key(ip: str, username: str) -> str:
     return f"ip:{ip}|user:{username.strip().lower()[:26]}"
 
 
-def _too_many_attempts(db: Session, ip: str, username: str) -> bool:
-    recent = select(func.count()).select_from(LoginAttempt).where(LoginAttempt.ts >= _window_start())
-    if (db.scalar(recent.where(LoginAttempt.key == attempt_key(ip, username))) or 0) >= LOGIN_MAX_ATTEMPTS:
+def _too_many_attempts(db: Commit, ip: str, username: str) -> bool:
+    since = _window_start()
+    store = _store(db)
+    if store.attempts(since, attempt_key(ip, username)) >= LOGIN_MAX_ATTEMPTS:
         return True
-    return (db.scalar(recent.where(LoginAttempt.key.like(f"ip:{ip}|%"))) or 0) >= LOGIN_MAX_PER_IP
+    return store.ip_attempts(since, ip) >= LOGIN_MAX_PER_IP
 
 
-def _record_failure(db: Session, ip: str, username: str) -> None:
+def _record_failure(db: Commit, ip: str, username: str) -> None:
     """Записать неудачную попытку — своей фиксацией: вход отказом откатил бы и её.
     Заодно удаляются записи старше окна, таблица не растёт."""
-    db.execute(delete(LoginAttempt).where(LoginAttempt.ts < _window_start()))
-    db.add(LoginAttempt(key=attempt_key(ip, username)))
+    _store(db).record_failure(_window_start(), attempt_key(ip, username))
     db.commit()
 
 
 # ─────────────────────────── вход и выход ───────────────────────────
 
-def _authenticate(db: Session, ip: str, username: str, password: str) -> Principal:
+def _authenticate(db: Commit, ip: str, username: str, password: str) -> Principal:
     if _too_many_attempts(db, ip, username):
         raise TooManyRequests("Слишком много неудачных попыток входа. Подождите несколько минут.")
-    user = db.scalar(select(User).where(User.username == username.strip().lower()))
+    store = _store(db)
+    candidate = store.candidate(username.strip().lower())
     # хеш считается и для несуществующего логина: по времени ответа логин не угадать
-    stored = user.password_hash if user else _DUMMY_HASH
-    if not verify_password(password, stored) or not user:
+    stored = candidate.user.password_hash if candidate else _DUMMY_HASH
+    if not verify_password(password, stored) or not candidate:
         _record_failure(db, ip, username)
         raise Unauthorized("Неверный логин или пароль")
+    user = candidate.user
     if not user.is_active:
         raise Forbidden("Учётная запись отключена")
-    db.execute(delete(LoginAttempt).where(LoginAttempt.key == attempt_key(ip, username)))
+    store.clear_failures(attempt_key(ip, username))
     if needs_rehash(stored):
         user.password_hash = hash_password(password)     # хеш со старыми параметрами обновляется при входе
-    return Principal(user, db.get(Employee, user.employee_id) if user.employee_id else None)
+    candidate.employee = store.employee(user.employee_id) if user.employee_id else None
+    return candidate
 
 
-@transactional
-def login(db: Session, ip: str, username: str, password: str, *, via_form: bool = False) -> tuple[Principal, str]:
+@atomic(_store)
+def login(db: Commit, ip: str, username: str, password: str, *, via_form: bool = False) -> tuple[Principal, str]:
     """Вход по логину и паролю. Возвращает пользователя и токен сессии."""
     principal = _authenticate(db, ip, username, password)
-    audit(db, principal, "login", f"user:{principal.user.username}" + (" (form)" if via_form else ""))
-    return principal, open_session(db, principal.user, principal.employee.id if principal.employee else None)
+    _store(db).audit(principal, "login", f"user:{principal.user.username}" + (" (form)" if via_form else ""))
+    return principal, _store(db).issue(principal)
 
 
-@transactional
-def logout(db: Session, principal: Principal) -> None:
+@atomic(_store)
+def logout(db: Commit, principal: Principal) -> None:
     """Выход: все сессии пользователя удаляются — украденная cookie перестаёт работать."""
     user = principal.user
-    revoke_user_sessions(db, user.id)
-    audit(db, principal, "logout", f"user:{user.username}")
+    _store(db).revoke_all(user.id)
+    _store(db).audit(principal, "logout", f"user:{user.username}")
 
 
-@transactional
-def change_password(db: Session, principal: Principal, old_password: str, new_password: str) -> str:
+@atomic(_store)
+def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> str:
     """Сменить свой пароль. Прежние сессии отзываются; возвращается новый токен этой сессии."""
     user = principal.user
     if not verify_password(old_password, user.password_hash):
@@ -113,51 +122,53 @@ def change_password(db: Session, principal: Principal, old_password: str, new_pa
     if len(new_password) < MIN_PASSWORD_LEN:
         raise Rejected(f"Новый пароль слишком короткий (минимум {MIN_PASSWORD_LEN} символов)")
     user.password_hash = hash_password(new_password)
-    revoke_user_sessions(db, user.id)
-    audit(db, principal, "password_change", f"user:{user.username}")
-    return open_session(db, user, principal.employee.id if principal.employee else None, principal.impersonated)
+    _store(db).revoke_all(user.id)
+    _store(db).audit(principal, "password_change", f"user:{user.username}")
+    return _store(db).issue(principal)
 
 
 # ─────────────────────────── вход «как сотрудник» ───────────────────────────
 
-@transactional
-def impersonate(db: Session, principal: Principal, employee_id: int) -> tuple[Principal, str]:
+@atomic(_store)
+def impersonate(db: Commit, principal: Principal, employee_id: int) -> tuple[Principal, str]:
     """Смотреть интерфейс глазами сотрудника, без его пароля. Войти можно только «как» того,
     чьей учётной записью действующий управляет по иерархии ролей."""
     if not settings.allow_impersonation:
         raise Forbidden("Вход от имени сотрудника отключён")
-    employee = db.get(Employee, employee_id)
+    employee = _store(db).employee(employee_id)
     if not employee or not employee.active:
         raise NotFound("Сотрудник не найден")
-    can_manage_user(db, principal, db.scalar(select(User).where(User.employee_id == employee.id)))
-    audit(db, principal, "impersonate", f"employee:{employee.id}", {"employee": employee.full_name})
+    _store(db).check_target(principal, employee.id)
+    _store(db).audit(principal, "impersonate", f"employee:{employee.id}", {"employee": employee.full_name})
     if principal.session_id is not None:
-        revoke_session(db, principal.session_id)
-    return Principal(principal.user, employee, True), open_session(db, principal.user, employee.id, True)
+        _store(db).revoke(principal.session_id)
+    target = Principal(principal.user, employee, True)
+    return target, _store(db).issue(target)
 
 
-@transactional
-def stop_impersonation(db: Session, principal: Principal) -> tuple[Principal, str]:
+@atomic(_store)
+def stop_impersonation(db: Commit, principal: Principal) -> tuple[Principal, str]:
     if not principal.impersonated:
         raise Rejected("Вы не в режиме просмотра от имени сотрудника")
-    employee = db.get(Employee, principal.user.employee_id) if principal.user.employee_id else None
-    audit(db, principal, "impersonate_stop", "")
+    employee = _store(db).employee(principal.user.employee_id) if principal.user.employee_id else None
+    _store(db).audit(principal, "impersonate_stop", "")
     if principal.session_id is not None:
-        revoke_session(db, principal.session_id)
-    return Principal(principal.user, employee), open_session(db, principal.user, employee.id if employee else None)
+        _store(db).revoke(principal.session_id)
+    target = Principal(principal.user, employee)
+    return target, _store(db).issue(target)
 
 
 # ─────────────────────────── текущий пользователь ───────────────────────────
 
-def me(db: Session, principal: Principal, plan: PlanReader) -> dict:
+def me(db: Commit, principal: Principal, plan: PlanReader) -> dict:
     """Текущий пользователь: права, роли, меню и экраны по правам, план на сегодня."""
     clock = local_now()
-    perms = set(principal_permissions(db, principal))
+    perms = set(_store(db).permissions(principal))
     data = {"user": principal.to_dict(), "auth_context": principal.auth_context,
             "server_time_local": local_iso(clock),
             "today": None, "permissions": sorted(perms),
-            "roles": [{"code": r.code, "title": r.title} for r in roles_catalog(db)],
-            "assignable_roles": assignable_roles(db, principal),
+            "roles": [{"code": code, "title": title} for code, title in _store(db).roles()],
+            "assignable_roles": _store(db).assignable(principal),
             **manifest.ui_for(perms, has_employee=principal.employee is not None)}
     if principal.employee:
         today = clock.date()

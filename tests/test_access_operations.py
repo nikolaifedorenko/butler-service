@@ -129,3 +129,49 @@ def test_group_with_bad_members_is_not_changed(app_stack, db, admin):
         rights.delete_group(db, admin, gid)
     with app_stack["SessionLocal"]() as other:
         assert other.scalar(select(func.count()).select_from(AccessGroup).where(AccessGroup.name == name)) == 0
+
+
+def test_group_and_audit_rollback_together(app_stack, db, admin, monkeypatch):
+    """После flush группы сбой журнала не должен оставить группу в базе."""
+    from uuid import uuid4
+
+    from app.modules.access.adapters.rights import SqlRightsStore
+
+    name = f"rollback-{uuid4()}"
+
+    def reject_audit(self, principal, action, target, payload):
+        assert action == "access_group_create"
+        assert self.db.scalar(select(AccessGroup.id).where(AccessGroup.name == name)) is not None
+        raise RuntimeError("журнал недоступен")
+
+    monkeypatch.setattr(SqlRightsStore, "audit", reject_audit)
+    with pytest.raises(RuntimeError, match="журнал недоступен"):
+        rights.create_group(db, admin, rights.GroupIn(name=name))
+    with app_stack["SessionLocal"]() as other:
+        assert other.scalar(select(AccessGroup.id).where(AccessGroup.name == name)) is None
+
+
+def test_logout_rollback_keeps_session(app_stack, db, admin, monkeypatch):
+    """Если журнал недоступен, отзыв сеансов откатывается вместе с выходом."""
+    from app.core.sessions import find_session, open_session, revoke_session
+    from app.modules.access.adapters.auth import SqlAuthStore
+
+    token = open_session(db, admin.user, None)
+    db.commit()
+
+    def reject_audit(self, principal, action, target, payload=None):
+        assert action == "logout"
+        assert find_session(self.db, token) is None
+        raise RuntimeError("журнал недоступен")
+
+    monkeypatch.setattr(SqlAuthStore, "audit", reject_audit)
+    try:
+        with pytest.raises(RuntimeError, match="журнал недоступен"):
+            auth.logout(db, admin)
+        with app_stack["SessionLocal"]() as other:
+            assert find_session(other, token) is not None
+    finally:
+        row = find_session(db, token)
+        if row:
+            revoke_session(db, row.id)
+            db.commit()
