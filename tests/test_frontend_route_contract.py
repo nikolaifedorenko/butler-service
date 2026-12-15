@@ -8,8 +8,10 @@ from tools import check_api_contract
 
 
 def _check(monkeypatch, tmp_path, capsys, source, paths, *, verbose=False):
-    (tmp_path / "app.js").write_text(source, encoding="utf-8")
-    monkeypatch.setattr(check_api_contract, "JS_DIR", tmp_path)
+    js = tmp_path / "js"
+    js.mkdir()
+    (js / "app.js").write_text(source, encoding="utf-8")
+    monkeypatch.setattr(check_api_contract, "JS_DIR", js)
     monkeypatch.setattr(sys, "argv", ["check_api_contract.py", *(["--verbose"] if verbose else [])])
     schema = {"paths": paths}
     monkeypatch.setitem(sys.modules, "app.main", SimpleNamespace(app=SimpleNamespace(openapi=lambda: schema)))
@@ -163,3 +165,93 @@ def test_unknown_options_and_different_conditions_do_not_invent_operations(monke
     assert status == 0
     assert "Проверяемых вызовов: 0" in output
     assert "Вызовов без определённого пути или метода: 5" in output
+
+
+def test_mixed_path_keeps_error_and_reports_dynamic_alternative(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        /* api(path); */
+        html`<p>${api(ok ? '/api/known' : dynamic(), {method: 'POST'})}</p>`;
+    """, {"/api/known": {"get": {}}}, verbose=True)
+    assert status == 1
+    assert "POST   /api/known" in output
+    assert "Вызовов без определённого пути или метода: 1" in output
+    assert "app.js:3" in output and "ветвь 2" in output and "путь" in output
+
+
+def test_method_alternatives_report_each_branch_once_per_call(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        api('/api/x', {method: ok ? before : after});
+        api('/api/x', {method: ok ? 'POST' : after});
+    """, {"/api/x": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Вызовов без определённого пути или метода: 2" in output
+    assert "app.js:2" in output and "app.js:3" in output
+    assert output.count("ветвь 1") == 1
+    assert output.count("ветвь 2") == 2
+    assert "Проверяемых вызовов: 1" in output
+
+
+def test_literal_constant_checks_method_and_query(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const CONFIG = '/api/task-push/config?bad=1';
+        function load() { return api(CONFIG); }
+        function update() {
+            const sub = '/api/task-push/subscription';
+            return api(sub, {method: 'DELETE'});
+        }
+    """, {"/api/task-push/config": {"get": {}}, "/api/task-push/subscription": {"put": {}}})
+    assert status == 1
+    assert "неизвестные параметры: bad" in output
+    assert "DELETE /api/task-push/subscription" in output
+
+
+def test_shadowed_and_out_of_scope_names_are_not_resolved(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const CONFIG = '/api/items';
+        function load(CONFIG) { return api(CONFIG); }
+        { const LOCAL = '/api/items'; }
+        api(LOCAL);
+        const endpoint = '/api/items' + suffix;
+        api(endpoint);
+    """, {"/api/items": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Вызовов без определённого пути или метода: 3" in output
+
+
+def test_native_forms_check_action_and_default_get(monkeypatch, tmp_path, capsys):
+    (tmp_path / "index.html").write_text("""
+        <!-- <form action="/api/comment"> -->
+        <FORM ACTION='/api/auth/login-form' METHOD="post"></FORM>
+        <form action="/api/search"></form>
+        <form action="/api/ignored" method="dialog"></form>
+        <form action="/public"></form>
+    """, encoding="utf-8")
+    status, output = _check(monkeypatch, tmp_path, capsys, "", {
+        "/api/auth/login-form": {"get": {}}, "/api/search": {"post": {}},
+    })
+    assert status == 1
+    assert "POST   /api/auth/login-form" in output
+    assert "GET    /api/search" in output
+    assert "Проверяемых вызовов: 2" in output
+
+
+def test_for_initializer_does_not_escape_loop(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        for (const target = '/api/loop'; running; ) { break; }
+        api(target);
+    """, {"/api/loop": {"post": {}}})
+    assert status == 0
+    assert "Вызовов без определённого пути или метода: 1" in output
+
+
+def test_native_form_preserves_query_only_on_post(monkeypatch, tmp_path, capsys):
+    (tmp_path / "index.html").write_text("""
+        <form action="/api/search?replaced=1"></form>
+        <form action="/api/save?kept=1" method="post"></form>
+    """, encoding="utf-8")
+    status, output = _check(monkeypatch, tmp_path, capsys, "", {
+        "/api/search": {"get": {}}, "/api/save": {"post": {}},
+    })
+    assert status == 1
+    assert "replaced" not in output
+    assert "неизвестные параметры: kept" in output
