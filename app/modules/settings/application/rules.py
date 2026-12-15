@@ -6,35 +6,24 @@ import datetime as dt
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transactional
 from app.core.errors import Validation
-from app.core.identity import User
-from app.core.settings_store import Setting
 from app.core.time import local_date
 from app.modules.docs.application.doc_templates import load_doc_templates, save_doc_templates
 from app.modules.docs.ports.statements import TemplateSettings
-from app.modules.people.application import Employee
 from app.modules.timesheet.application.base_schedule import (
     DEFAULT_BASE,
     load_base_config,
     save_base_config,
     working_flag,
 )
-from app.modules.timesheet.application.catalog import (
-    EngineSettingsVersion,
-    PeriodClosing,
-    Punch,
-    ScheduleShift,
-    TabelDay,
-    base_version,
-)
 from app.modules.timesheet.application.schedule_helpers import DEFAULT_RULES, load_rules, rule_options
 from app.modules.timesheet.composition import schedule_config
+
+from ..composition import rule_store
 
 
 class DocIn(BaseModel):
@@ -78,9 +67,9 @@ DEFAULT_HINTS = {
 }
 
 
-def defaults_of(db: Session, on: dt.date) -> dict:
+def defaults_of(db, on: dt.date) -> dict:
     """Глобальные значения модификаторов и лимиты из версии, действующей на дату `on`."""
-    ver = base_version(db, on)
+    ver = rule_store(db).current(on)
     payload = ver.payload if ver else {}
     gd = payload.get("global_defaults") or {}
     return {
@@ -95,7 +84,7 @@ def defaults_of(db: Session, on: dt.date) -> dict:
     }
 
 
-def view(db: Session, templates: TemplateSettings) -> dict:
+def view(db, templates: TemplateSettings) -> dict:
     """Экран «Настройки»: правила, базовый цикл, реквизиты, счётчики данных и глобальные
     значения движка. Движок показан по версии, действующей сегодня; версии, которые вступят
     позже, перечислены отдельно — иначе завтрашние значения принимали бы за текущие."""
@@ -107,22 +96,14 @@ def view(db: Session, templates: TemplateSettings) -> dict:
     defaults = defaults_of(db, today)
     defaults["upcoming_versions"] = [
         {"id": v.id, "valid_from": v.valid_from.isoformat(), "note": v.note or ""}
-        for v in db.scalars(select(EngineSettingsVersion).where(EngineSettingsVersion.valid_from > today)
-                            .order_by(EngineSettingsVersion.valid_from, EngineSettingsVersion.id))]
-    counts = {
-        "employees": db.scalar(select(func.count(Employee.id)).where(Employee.active.is_(True))) or 0,
-        "users": db.scalar(select(func.count(User.id))) or 0,
-        "schedule_shifts": db.scalar(select(func.count(ScheduleShift.id))) or 0,
-        "punches": db.scalar(select(func.count(Punch.id))) or 0,
-        "tabel_days": db.scalar(select(func.count(TabelDay.id))) or 0,
-        "period_closings": db.scalar(select(func.count(PeriodClosing.id))) or 0,
-    }
+        for v in rule_store(db).upcoming(today)]
+    counts=rule_store(db).counts()
     return {"rules": rules, "items": items, "counts": counts, "base": load_base_config(schedule_config(db)),
             "doc": load_doc_templates(templates), "engine_defaults": defaults}
 
 
 @transactional
-def update_doc(db: Session, principal: Principal, data: DocIn, templates: TemplateSettings) -> dict:
+def update_doc(db, principal: Principal, data: DocIn, templates: TemplateSettings) -> dict:
     """Сохранить реквизиты организации и тексты заявлений для печати документов."""
     doc = save_doc_templates(templates, data.model_dump())
     audit(db, principal, "doc_templates_update", "settings", {})
@@ -130,7 +111,7 @@ def update_doc(db: Session, principal: Principal, data: DocIn, templates: Templa
 
 
 @transactional
-def update_base(db: Session, principal: Principal, data: BaseIn) -> dict:
+def update_base(db, principal: Principal, data: BaseIn) -> dict:
     """Сохранить базовый цикл объекта — он действует на все месяцы."""
     try:
         dt.date.fromisoformat(data.anchor)
@@ -146,24 +127,19 @@ def update_base(db: Session, principal: Principal, data: BaseIn) -> dict:
             raise Validation(f"Блок «{name}»: {exc}") from exc
     save_base_config(schedule_config(db), cfg)
     audit(db, principal, "base_cycle_update", "settings", cfg)
-    db.flush()
+    rule_store(db).flush()
     return load_base_config(schedule_config(db))
 
 
 @transactional
-def update_rules(db: Session, principal: Principal, items: list[RuleIn]) -> dict:
+def update_rules(db, principal: Principal, items: list[RuleIn]) -> dict:
     """Сохранить правила; неизвестный параметр отклоняет всё сохранение."""
     changed = {}
     for item in items:
         if item.key not in DEFAULT_RULES:
             raise Validation(f"Неизвестный параметр: {item.key}")
-        setting = db.get(Setting, item.key)
-        if setting is None:
-            db.add(Setting(key=item.key, value=item.value,
-                           description=next((o["description"] for o in rule_options() if o["key"] == item.key), "")))
-        else:
-            setting.value = item.value
+        rule_store(db).put(item.key,item.value,next((o["description"] for o in rule_options() if o["key"]==item.key),""))
         changed[item.key] = item.value
     audit(db, principal, "settings_update", "rules", changed)
-    db.flush()
+    rule_store(db).flush()
     return load_rules(schedule_config(db))
