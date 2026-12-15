@@ -510,3 +510,30 @@ def test_local_function_hides_outer_builder_throughout_block(monkeypatch, tmp_pa
     assert "Проверяемых вызовов: 1" in output
     for line in (4, 6):
         assert f"app.js:{line} api — не удалось определить путь" in output
+
+
+def test_function_declaration_after_line_break_hides_outer_builder(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const url = () => '/api/a';
+        function f() {
+            api(url())
+            function url() { return dynamic(); }
+            api(url());
+        }
+    """, {"/api/a": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 0" in output
+    for line in (4, 6):
+        assert f"app.js:{line} api — не удалось определить путь" in output
+
+
+def test_named_function_expression_hides_builder_only_inside_body(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const url = () => '/api/a';
+        const other = function url() { api(url()); };
+        api(url(), {method:'POST'});
+    """, {"/api/a": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 1" in output
+    assert "app.js:3 api — не удалось определить путь" in output
+    assert "app.js:4" not in output
