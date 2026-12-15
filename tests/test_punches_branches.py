@@ -17,6 +17,7 @@ from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import open_period
 from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet.application import punches
+from app.modules.timesheet.composition import punch_ports
 from app.modules.timesheet.interface import readers
 from app.modules.timesheet.models import (
     Punch,
@@ -62,14 +63,14 @@ def test_today_hours_skip_previous_night_checkout(db):
         db.add(Punch(employee_id=emp.id, ts=midnight + dt.timedelta(hours=hour), kind=kind))
     db.flush()
     # Справочный счётчик показывает только пары внутри выбранного дня.
-    assert punches._today_punched_hours(db, emp.id, day) == 4.0
+    assert punches._today_punched_hours(punch_ports(db), emp.id, day) == 4.0
 
 
 def test_load_rules_falls_back_on_broken_settings(db, monkeypatch):
     from app.modules.timesheet.adapters.sql_settings import SqlSettingsAdapter
     monkeypatch.setattr(SqlSettingsAdapter, "load",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("настройки повреждены")))
-    assert punches.load_rules(db) == {"grace_minutes": punches.GRACE_MINUTES}
+    assert punches.load_rules(punch_ports(db)) == {"grace_minutes": punches.GRACE_MINUTES}
 
 
 def test_punch_permissions_absence_and_code_hints(db):
@@ -84,17 +85,17 @@ def test_punch_permissions_absence_and_code_hints(db):
     db.add(absence)
     db.commit()
     try:
-        in_ok, out_ok, hint = punches._punch_permissions(db, emp.id, now)
+        in_ok, out_ok, hint = punches._punch_permissions(punch_ports(db), emp.id, now)
         assert (in_ok, out_ok) == (False, True) and hint == "сейчас статус: ОтпросилсяВ"
         # код Табеля тоже ограничивает, но подсказка остаётся от вида отсутствия
         db.add(TabelDay(employee_id=emp.id, date=now.date(), code="ОТ"))
         db.commit()
-        in_ok, out_ok, hint = punches._punch_permissions(db, emp.id, now)
+        in_ok, out_ok, hint = punches._punch_permissions(punch_ports(db), emp.id, now)
         assert in_ok is False and hint == "сейчас статус: ОтпросилсяВ"
         # вид с разрешёнными отметками подсказки не даёт
         kind.punch_in_allowed = True
         db.commit()
-        in_ok, out_ok, hint = punches._punch_permissions(db, emp.id, now)
+        in_ok, out_ok, hint = punches._punch_permissions(punch_ports(db), emp.id, now)
         assert in_ok is False and hint == "сейчас статус: Ежегодный отпуск"   # уже от кода дня
     finally:
         _drop(db, emp)
@@ -104,7 +105,7 @@ def test_punch_permissions_absence_and_code_hints(db):
 
 def test_backfill_session_requires_both_marks(db, admin):
     with pytest.raises(Validation, match="время прихода и ухода"):
-        punches.backfill_session(db, readers.punches(db), admin, punches.BackfillSessionIn(employee_id=1, ts="",
+        punches.backfill_session(punch_ports(db), readers.punches(db), admin, punches.BackfillSessionIn(employee_id=1, ts="",
                                                                       end_ts=""))
 
 
@@ -125,7 +126,7 @@ def test_backfill_closing_before_opening(db, admin):
     day = (local_now() - dt.timedelta(days=1)).replace(tzinfo=None)
     try:
         with pytest.raises(Validation, match="ухода должно быть позже"):
-            punches.punch(db, readers.punches(db), admin, punches.PunchIn(kind="in", employee_id=emp.id,
+            punches.punch(punch_ports(db), readers.punches(db), admin, punches.PunchIn(kind="in", employee_id=emp.id,
                                                      ts=day.replace(hour=10).isoformat()),
                           end_ts=day.replace(hour=9).isoformat())
     finally:
@@ -138,7 +139,7 @@ def test_punch_out_without_open_session(db):
     principal = Principal(user, emp)
     try:
         with pytest.raises(punches.Conflict, match="Нет открытой смены"):
-            punches.punch(db, readers.punches(db), principal, punches.PunchIn(kind="out"))
+            punches.punch(punch_ports(db), readers.punches(db), principal, punches.PunchIn(kind="out"))
     finally:
         _drop(db, emp)
 
@@ -150,8 +151,8 @@ def test_list_punches_branches(db, admin):
     db.commit()
     try:
         with pytest.raises(Forbidden, match="Нет привязанного сотрудника"):
-            punches.list_punches(db, Principal(lonely, None))
-        assert isinstance(punches.list_punches(db, admin, date=local_now().date()), list)
+            punches.list_punches(punch_ports(db), Principal(lonely, None))
+        assert isinstance(punches.list_punches(punch_ports(db), admin, date=local_now().date()), list)
     finally:
         db.rollback()
         db.execute(delete(User).where(User.id == lonely.id))
@@ -167,10 +168,10 @@ def test_set_punch_note_guards(db, admin):
     db.commit()
     try:
         with pytest.raises(NotFound, match="Отметка не найдена"):
-            punches.set_punch_note(db, admin, 10 ** 9, punches.NoteIn(note="х"))
+            punches.set_punch_note(punch_ports(db), admin, 10 ** 9, punches.NoteIn(note="х"))
         with pytest.raises(Forbidden, match="только свои отметки"):
-            punches.set_punch_note(db, Principal(user, emp), punch.id, punches.NoteIn(note="х"))
-        assert punches.set_punch_note(db, admin, punch.id, punches.NoteIn(note=" сверх плана ")) == \
+            punches.set_punch_note(punch_ports(db), Principal(user, emp), punch.id, punches.NoteIn(note="х"))
+        assert punches.set_punch_note(punch_ports(db), admin, punch.id, punches.NoteIn(note=" сверх плана ")) == \
             "сверх плана"
     finally:
         _drop(db, emp)
@@ -181,8 +182,8 @@ def test_auto_double_tap_is_rejected(db, admin):
     """«auto» дважды подряд: вторая отметка в окне дубля — отказ «уже принята»."""
     emp = _emp(db)
     try:
-        punches.punch(db, readers.punches(db), admin, punches.PunchIn(kind="auto", employee_id=emp.id))
+        punches.punch(punch_ports(db), readers.punches(db), admin, punches.PunchIn(kind="auto", employee_id=emp.id))
         with pytest.raises(punches.Conflict, match="уже принята"):
-            punches.punch(db, readers.punches(db), admin, punches.PunchIn(kind="auto", employee_id=emp.id))
+            punches.punch(punch_ports(db), readers.punches(db), admin, punches.PunchIn(kind="auto", employee_id=emp.id))
     finally:
         _drop(db, emp)

@@ -16,6 +16,7 @@ from app.core.db import get_db
 from app.core.permissions import require_perm
 from app.core.schemas import Ok
 from app.modules.exchange.application.tables import XLSX_MEDIA_TYPE, attachment
+from app.modules.timesheet.composition import absence_ports
 
 from ..application import absence_statement, schedule_edit, schedule_grid
 from ..application.schedule_edit import AbsenceIn, ClearMonthIn, ManualShiftIn, RangeAbsenceIn
@@ -80,7 +81,7 @@ def range_absence(payload: RangeAbsenceIn, principal: Principal = Depends(requir
 def timeoff_hours(employee_id: int, date: dt.date,
                   principal: Principal = Depends(require_perm("schedule.view")), db: Session = Depends(get_db)):
     """Часы «выходного за ранее отработанные часы» для сотрудника и дня."""
-    return absence_statement.timeoff_hours(db, employee_id, date)
+    return absence_statement.timeoff_hours(absence_ports(db), employee_id, date)
 
 
 @router.get("/absence-period", response_model=AbsencePeriodOut)
@@ -88,7 +89,7 @@ def absence_period(employee_id: int, date: dt.date, absence_id: int | None = Non
                    principal: Principal = Depends(require_perm("schedule.view")),
                    db: Session = Depends(get_db)):
     """Непрерывный период одного отсутствия вокруг даты — для печати заявления."""
-    return absence_statement.absence_period(db, employee_id, date, absence_id)
+    return absence_statement.absence_period(absence_ports(db), employee_id, date, absence_id)
 
 
 @router.post("/reset-month", response_model=ResetMonthOut)

@@ -29,6 +29,7 @@ from openpyxl import load_workbook
 from sqlalchemy import delete, func, select
 
 from app.core.time import local_date
+from app.modules.timesheet import composition
 
 TODAY = local_date()
 PREV = (TODAY.replace(day=1) - dt.timedelta(days=1)).replace(day=1)
@@ -60,7 +61,6 @@ def _fill(admin, eid: int) -> None:
 def staff(admin_client, db, monkeypatch):
     """Штат периода: Аккуратов и Порядков с Табелем, Пропусков — без Табеля."""
     from app.modules.people.models import Employee
-    from app.modules.timesheet.application import mgmt_screen
 
     ids = {"ok1": _hire(admin_client, "Аккуратов Тест Закрытия", True),
            "ok2": _hire(admin_client, "Порядков Тест Закрытия", True),
@@ -70,7 +70,7 @@ def staff(admin_client, db, monkeypatch):
         return list(session.scalars(select(Employee).where(Employee.id.in_(ids.values()))
                                     .order_by(Employee.id)))
 
-    monkeypatch.setattr(mgmt_screen, "period_employees", period_employees)
+    monkeypatch.setattr(composition, "period_employees", period_employees)
     yield ids
     for eid in ids.values():          # удалённые не попадают в штат следующих тестов
         admin_client.post(f"/api/employees/{eid}/delete")
@@ -175,7 +175,6 @@ def test_direct_read_and_recalculate_require_saved_period_end(admin_client, staf
 
 def test_publish_checks_bounds_after_concurrent_close_commits(admin_client, staff, app_stack, db, monkeypatch):
     from app.modules.timesheet.adapters.sql_closings import SqlSettlementStore
-    from app.modules.timesheet.application import engine_settings
     from tests.conftest import _login
 
     _fill(admin_client, staff["bad"])
@@ -186,7 +185,7 @@ def test_publish_checks_bounds_after_concurrent_close_commits(admin_client, staf
     release = Event()
     backend: Queue[int] = Queue()
     save_result = SqlSettlementStore.save_result
-    lock_period_settings = engine_settings.lock_period_settings
+    lock_period_settings = composition.lock_period_settings
 
     def wait_before_save(store, *args, **kwargs):
         ready.set()
@@ -198,7 +197,7 @@ def test_publish_checks_bounds_after_concurrent_close_commits(admin_client, staf
         return lock_period_settings(session, exclusive=exclusive)
 
     monkeypatch.setattr(SqlSettlementStore, "save_result", wait_before_save)
-    monkeypatch.setattr(engine_settings, "lock_period_settings", trace_publish_lock)
+    monkeypatch.setattr(composition, "lock_period_settings", trace_publish_lock)
     with ThreadPoolExecutor(max_workers=2) as pool:
         closing_request = pool.submit(admin_client.post, "/api/mgmt/close", json=BODY)
         try:
@@ -396,14 +395,13 @@ def test_employee_ids_are_rejected(admin_client):
         assert r.status_code == 422, r.text
 
 
-def test_settings_show_who_is_not_closed(admin_client, staff, monkeypatch, db):
+def test_settings_show_who_is_not_closed(admin_client, staff, db):
     """Индикатор настроек — по сотрудникам: «закрыт у N из M» и кто не закрыт."""
-    from app.modules.timesheet.application import engine_settings, mgmt_screen
+    from app.modules.timesheet.application import engine_settings
     from tests.period_ops import period_action
 
-    monkeypatch.setattr(engine_settings, "period_employees", mgmt_screen.period_employees)
     assert period_action("close", staff["ok1"], PREV.year, PREV.month)["errors"] == []
-    state = engine_settings.period_state_of(db, PREV)
+    state = engine_settings.period_state_of(composition.settings_ports(db), PREV)
     assert state["closed"] is True and state["complete"] is False
     assert (state["closed_count"], state["total"]) == (1, 3)
     assert state["not_closed"] == ["Порядков Тест Закрытия", "Пропусков Тест Закрытия"]
@@ -412,5 +410,5 @@ def test_settings_show_who_is_not_closed(admin_client, staff, monkeypatch, db):
     _fill(admin_client, staff["bad"])
     assert admin_client.post("/api/mgmt/close", json=BODY).json()["ok"] is True
     db.expire_all()
-    state = engine_settings.period_state_of(db, PREV)
+    state = engine_settings.period_state_of(composition.settings_ports(db), PREV)
     assert state["complete"] is True and state["not_closed"] == [] and state["closed_count"] == 3

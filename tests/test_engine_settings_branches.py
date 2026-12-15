@@ -23,6 +23,7 @@ from app.modules.timesheet.adapters.orm import (
 from app.modules.timesheet.adapters.settings_codec import to_payload
 from app.modules.timesheet.adapters.sql_settings import SCOPE_GROUPS
 from app.modules.timesheet.application import engine_settings as es
+from app.modules.timesheet.composition import settings_ports
 from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.types.entities import Period
 
@@ -66,22 +67,22 @@ def test_version_note_of_system_seed():
 
 def test_current_unknown_version_is_404(db):
     with pytest.raises(NotFound, match="Публикация справочников не найдена"):
-        es.current(db, version_id=10 ** 9)
+        es.current(settings_ports(db), version_id=10 ** 9)
 
 
 def test_base_version_lock_conflict_without_versions(db, monkeypatch):
     monkeypatch.setattr(db, "scalar", lambda *a, **k: None)
     with pytest.raises(Conflict, match="Настройки изменились"):
-        es.lock_and_check_base_version(db, 5)
+        es.lock_and_check_base_version(settings_ports(db), 5)
 
 
 def test_guard_removed_codes_edges(db):
     # версии, которую сменяет новая, ещё нет — сверять не с чем
-    es.guard_removed_day_codes({"day_code_policy": {}}, db, dt.date(1999, 1, 1))
+    es.guard_removed_day_codes({"day_code_policy": {}}, settings_ports(db), dt.date(1999, 1, 1))
     # прежняя версия с испорченным справочником кодов — тоже пропускаем
     broken = _version(db, dt.date(2093, 6, 1), payload={"day_code_policy": 5})
     try:
-        es.guard_removed_day_codes({"day_code_policy": {}}, db, dt.date(2093, 6, 2))
+        es.guard_removed_day_codes({"day_code_policy": {}}, settings_ports(db), dt.date(2093, 6, 2))
     finally:
         _drop(db, broken)
     # изъятый код, которого нет в Табеле, — можно
@@ -89,7 +90,7 @@ def test_guard_removed_codes_edges(db):
                    payload={"day_code_policy": {"ТЕСТКОД": {"carries_hours": False,
                                                             "accepts_ut": False, "counts_in_ut": False}}})
     try:
-        es.guard_removed_day_codes({"day_code_policy": {}}, db, dt.date(2093, 6, 4))
+        es.guard_removed_day_codes({"day_code_policy": {}}, settings_ports(db), dt.date(2093, 6, 4))
     finally:
         _drop(db, own)
 
@@ -98,13 +99,13 @@ def test_publish_rejects_broken_policy_and_normalizes_color(db, admin):
     payload = to_payload(default_settings())
     payload["day_code_policy"]["Я"] = "не словарь"          # кодек отклоняет раньше цветовой сверки
     with pytest.raises(Validation, match="Некорректный формат настроек"):
-        es.publish(db, admin, es.SettingsIn(valid_from=dt.date(2093, 7, 1), payload=payload))
+        es.publish(settings_ports(db), admin, es.SettingsIn(valid_from=dt.date(2093, 7, 1), payload=payload))
     payload = to_payload(default_settings())
     payload["day_code_policy"]["Я"]["color"] = "красный"
     with pytest.raises(Validation, match="Цвет кода Табеля"):
-        es.publish(db, admin, es.SettingsIn(valid_from=dt.date(2093, 7, 1), payload=payload))
+        es.publish(settings_ports(db), admin, es.SettingsIn(valid_from=dt.date(2093, 7, 1), payload=payload))
     payload["day_code_policy"]["Я"]["color"] = "#AABBCC"
-    out = es.publish(db, admin, es.SettingsIn(valid_from=dt.date(2093, 7, 1), payload=payload))
+    out = es.publish(settings_ports(db), admin, es.SettingsIn(valid_from=dt.date(2093, 7, 1), payload=payload))
     ver = db.get(EngineSettingsVersion, out["id"])
     try:
         assert ver.payload["day_code_policy"]["Я"]["color"] == "#aabbcc"
@@ -115,14 +116,14 @@ def test_publish_rejects_broken_policy_and_normalizes_color(db, admin):
 # ── гранулярность ────────────────────────────────────────────────────────────
 
 def test_granularity_fallbacks(db, monkeypatch):
-    assert es._granularity(db, dt.date(1999, 1, 1)) == "month"      # версий ещё нет
+    assert es._granularity(settings_ports(db), dt.date(1999, 1, 1)) == "month"      # версий ещё нет
 
     class BadGet(dict):
         def get(self, *a, **k):
             raise TypeError("повреждено")
 
-    monkeypatch.setattr(es, "base_version", lambda _db, _on: SimpleNamespace(payload=BadGet()))
-    assert es._granularity(db, dt.date(2093, 1, 1)) == "month"
+    monkeypatch.setattr("app.modules.timesheet.composition.base_version", lambda _db, _on: SimpleNamespace(payload=BadGet()))
+    assert es._granularity(settings_ports(db), dt.date(2093, 1, 1)) == "month"
 
 
 def test_period_end_of_halves():
@@ -141,7 +142,7 @@ def test_guard_granularity_with_boundary_and_matching_closing(db):
     db.add(closing)
     db.commit()
     try:
-        es._guard_granularity_change(db, dt.date(2093, 5, 1), "half_month")   # обе половины доступны
+        es._guard_granularity_change(settings_ports(db), dt.date(2093, 5, 1), "half_month")   # обе половины доступны
     finally:
         _drop(db, closing, boundary)
 
@@ -155,7 +156,7 @@ def test_list_modifiers_of_month(db):
                            group="Смена 1")
     other_month = _modifier(db, name="double_overtime", value="1", date=dt.date(2093, 8, 1))
     try:
-        rows = es.list_modifiers(db, 2093, 7)
+        rows = es.list_modifiers(settings_ports(db), 2093, 7)
         mine = {r["id"]: r for r in rows}
         assert mine[day_row.id]["date"] == "2093-07-12" and mine[day_row.id]["title"] == "Двойные переработки"
         assert mine[period_row.id]["period_start"] == "2093-07-01" and mine[period_row.id]["group"] == "Смена 1"
@@ -166,36 +167,36 @@ def test_list_modifiers_of_month(db):
 
 def test_add_modifier_validation(db, admin):
     with pytest.raises(Validation, match="Значение: 1 / 0"):
-        es.add_modifier(db, admin, es.ModifierIn(name="double_overtime", value="auto",
+        es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="double_overtime", value="auto",
                                                  date=dt.date(2093, 7, 1)))
     with pytest.raises(Validation, match="сотрудник ИЛИ группа"):
-        es.add_modifier(db, admin, es.ModifierIn(name="double_overtime", value="1", employee_id=1,
+        es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="double_overtime", value="1", employee_id=1,
                                                  group="Смена 1", date=dt.date(2093, 7, 1)))
 
 
 def test_add_modifier_conflict_and_neighbours(db, admin):
-    first = es.add_modifier(db, admin, es.ModifierIn(name="double_overtime", value="1",
+    first = es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="double_overtime", value="1",
                                                      group="Смена 1", date=dt.date(2093, 7, 10)))
     try:
         # тот же уровень, другой день — не конфликт
-        second = es.add_modifier(db, admin, es.ModifierIn(name="double_overtime", value="0",
+        second = es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="double_overtime", value="0",
                                                           group="Смена 1", date=dt.date(2093, 7, 11)))
         # другая форма области (сотрудник вместо группы) — не конфликт
-        third = es.add_modifier(db, admin, es.ModifierIn(name="double_overtime", value="1",
+        third = es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="double_overtime", value="1",
                                                          employee_id=1, date=dt.date(2093, 7, 10)))
         # тот же сотрудник, но периодная форма — формы различаются, конфликта нет
-        fourth = es.add_modifier(db, admin, es.ModifierIn(name="double_overtime", value="0",
+        fourth = es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="double_overtime", value="0",
                                                           employee_id=1,
                                                           period_start=dt.date(2093, 7, 1)))
         # тот же сотрудник и тот же день — конфликт
         with pytest.raises(es.ModifierConflict):
-            es.add_modifier(db, admin, es.ModifierIn(name="double_overtime", value="0",
+            es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="double_overtime", value="0",
                                                      employee_id=1, date=dt.date(2093, 7, 10)))
         # периодная форма того же имени: пересечение периодов — конфликт
-        es.add_modifier(db, admin, es.ModifierIn(name="pays_overtime", value="1",
+        es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="pays_overtime", value="1",
                                                  group="Смена 1", period_start=dt.date(2093, 7, 1)))
         with pytest.raises(es.ModifierConflict) as refused:
-            es.add_modifier(db, admin, es.ModifierIn(name="pays_overtime", value="0",
+            es.add_modifier(settings_ports(db), admin, es.ModifierIn(name="pays_overtime", value="0",
                                                      group="Смена 1", period_start=dt.date(2093, 7, 1)))
         assert refused.value.detail["conflict_with"]["group"] == "Смена 1"
         rows = list(db.scalars(select(DayModifier).where(
@@ -214,12 +215,12 @@ def test_conflicting_direct_arcs(db):
         data = es.ModifierIn(name="plan_equals_fact", value="1", employee_id=1,
                              period_start=dt.date(2093, 8, 16))
         # period=None (защитная ветвь) и непересекающиеся половины месяца — конфликта нет
-        assert es._conflicting(db, data, None, "half_month") is None
-        assert es._conflicting(db, data, Period(dt.date(2093, 8, 16), dt.date(2093, 8, 31)),
+        assert es._conflicting(settings_ports(db), data, None, "half_month") is None
+        assert es._conflicting(settings_ports(db), data, Period(dt.date(2093, 8, 16), dt.date(2093, 8, 31)),
                                "half_month") is None
         same = es.ModifierIn(name="plan_equals_fact", value="1", employee_id=1,
                              period_start=dt.date(2093, 8, 1))
-        assert es._conflicting(db, same, Period(dt.date(2093, 8, 1), dt.date(2093, 8, 15)),
+        assert es._conflicting(settings_ports(db), same, Period(dt.date(2093, 8, 1), dt.date(2093, 8, 15)),
                                "half_month").id == row.id
     finally:
         _drop(db, row)
@@ -238,7 +239,7 @@ def test_health_with_broken_payload(db):
     # значение-не-словарь в windows: кодек падает TypeError — «Справочники повреждены»
     ver = _version(db, dt.date.today(), payload={"windows": {"Я": 5}})
     try:
-        out = es.health(db)
+        out = es.health(settings_ports(db))
         assert any(c["code"] == "CHK-PAYLOAD" for c in out["checks"])
     finally:
         _drop(db, ver)
@@ -258,7 +259,7 @@ def test_health_with_config_error_and_upcoming_rules(db):
     future_all = _modifier(db, name="counts_in_ut", value="1",
                            date=dt.date.today() + dt.timedelta(days=5))
     try:
-        out = es.health(db)
+        out = es.health(settings_ports(db))
         assert any(c["code"] == "CHK-STEP-DIVIDES-60" and c["screen"] == "calc" for c in out["checks"])
         assert any(u["kind"] == "version" and u["text"] == "Будущая версия" for u in out["upcoming"])
         name = db.scalar(select(Employee.full_name).where(Employee.id == emp_id))
@@ -271,7 +272,7 @@ def test_health_with_config_error_and_upcoming_rules(db):
 
 
 def test_app_checks_group_window_and_no_employees(db, monkeypatch):
-    out = es._app_checks(db, {"groups": ["ГруппаНикогоНеИспользует"],
+    out = es._app_checks(settings_ports(db), {"groups": ["ГруппаНикогоНеИспользует"],
                               "day_code_policy": {"Я": {"carries_hours": True}}, "windows": {}},
                          dt.date.today())
     codes = {c["code"] for c in out}
@@ -286,7 +287,7 @@ def test_app_checks_group_window_and_no_employees(db, monkeypatch):
         return real_scalars(stmt, *a, **k)
 
     monkeypatch.setattr(db, "scalars", without_employees)
-    out = es._app_checks(db, {"groups": []}, dt.date.today())
+    out = es._app_checks(settings_ports(db), {"groups": []}, dt.date.today())
     assert not [c for c in out if c["code"] == "APP-EMP-NO-VALUE"]
 
 
@@ -313,23 +314,23 @@ def test_rule_source_paths(db):
     db.commit()
     try:
         # ручное правило: запись того же имени и дня — источник «Отдельное правило»
-        source = es._rule_source(db, _entry(name="plan_equals_fact", day=other_day.date), other_day.date)
+        source = es._rule_source(settings_ports(db), _entry(name="plan_equals_fact", day=other_day.date), other_day.date)
         assert source["kind"] == "rule" and source["id"] == other_day.id
         # ручное правило на другой день не подходит; не double_overtime — сразу «из справочников»
-        source = es._rule_source(db, _entry(name="plan_equals_fact", day=day), day)
+        source = es._rule_source(settings_ports(db), _entry(name="plan_equals_fact", day=day), day)
         assert source["kind"] == "static"
         # календарь: свой охват отвечает
-        source = es._rule_source(db, _entry(group=shift, day=shift_day), shift_day)
+        source = es._rule_source(settings_ports(db), _entry(group=shift, day=shift_day), shift_day)
         assert source["kind"] == "calendar" and "праздник" in source["text"]
         # календарь есть, охват не подошёл, сотрудника нет — «из справочников»
-        source = es._rule_source(db, _entry(group=shift, day=day), day)
+        source = es._rule_source(settings_ports(db), _entry(group=shift, day=day), day)
         assert source["kind"] == "static"
         # ВИП-период сотрудника
-        source = es._rule_source(db, _entry(employee_id=emp_id, day=day), day)
+        source = es._rule_source(settings_ports(db), _entry(employee_id=emp_id, day=day), day)
         assert source["kind"] == "vip" and "ВИП" in source["text"]
         # сотрудник вне ВИП-периода — «из справочников»
         away = dt.date(2093, 10, 20)
-        source = es._rule_source(db, _entry(employee_id=emp_id, day=away), away)
+        source = es._rule_source(settings_ports(db), _entry(employee_id=emp_id, day=away), away)
         assert source["kind"] == "static"
     finally:
         _drop(db, other_day, cal_week5, cal_shift, vip)

@@ -7,6 +7,8 @@ from collections.abc import Callable
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
+from app.core.manifest import overview_checks
+from app.core.permissions import has_perm, principal_permissions
 from app.modules.people.ports.employment import EmploymentStore
 
 from .adapters.block_assignments import BlockIndex
@@ -32,7 +34,14 @@ from .adapters.sql_screens import (
 from .adapters.sql_settings import SCOPE_GROUPS as SCOPE_GROUPS
 from .adapters.sql_settings import SqlSettingsAdapter
 from .adapters.sql_settings import base_version as base_version
+from .application.absence_statement import AbsencePorts
+from .application.doublepay_edit import CalendarPorts
+from .application.employee_card import CardPorts
 from .application.engine_common import now_utc
+from .application.engine_settings import SettingsPorts
+from .application.mgmt_screen import ManagementPorts
+from .application.punches import PunchPorts
+from .application.statement_kinds import statement_kind_exists
 from .ports.engine import EnginePorts
 from .ports.grid import ScheduleConfig
 from .ports.settings import SettingsPort
@@ -72,3 +81,49 @@ def settings_reader(db: Session) -> SettingsPort:
 
 def staff_config(db: Session, employee_ids: list[int]) -> ScheduleConfig:
     return schedule_config(db, BlockIndex.load(db, employee_ids))
+
+
+def calendar_ports(db: Session) -> CalendarPorts:
+    return CalendarPorts(calendar_store(db), batch_transaction(db))
+
+
+def card_ports(db: Session) -> CardPorts:
+    return CardPorts(card_history(db), schedule_config(db))
+
+
+def absence_ports(db: Session) -> AbsencePorts:
+    return AbsencePorts(
+        records=absence_records(db), config=schedule_config(db),
+        statement_exists=lambda code: statement_kind_exists(db, code),
+        code_rows=lambda day: day_code_rows(db, day), code_colors=lambda: day_code_colors(db),
+    )
+
+
+def punch_ports(db: Session) -> PunchPorts:
+    return PunchPorts(
+        marks=mark_store(db), employment=lambda: employment_store(db), settings=settings_reader(db),
+        engine=lambda principal: engine_ports(db, principal), code_rows=lambda day: day_code_rows(db, day),
+        has_perm=lambda principal, key: has_perm(db, principal, key),
+        permissions=lambda principal: principal_permissions(db, principal), operation=batch_transaction(db),
+    )
+
+
+def management_ports(db: Session) -> ManagementPorts:
+    return ManagementPorts(
+        operation=batch_transaction(db), engine=lambda principal, at: engine_ports(db, principal, at),
+        employees=lambda start, end, ids: period_employees(db, start, end, ids), brief=emp_brief,
+        permissions=lambda principal: principal_permissions(db, principal),
+        lock_inputs=lambda ids: lock_employee_inputs(db, ids),
+    )
+
+
+def settings_ports(db: Session) -> SettingsPorts:
+    return SettingsPorts(
+        operation=batch_transaction(db), records=engine_records(db), config=schedule_config(db),
+        settings=settings_reader(db), base_version=lambda day: base_version(db, day),
+        staff_config=lambda ids: staff_config(db, ids), employees=lambda start, end: period_employees(db, start, end),
+        closed_periods=lambda period: closed_periods(db, period),
+        lock_settings=lambda: lock_period_settings(db, exclusive=True), overview_checks=lambda: overview_checks(db),
+        scope_groups=SCOPE_GROUPS, decode=lambda payload, strict: from_payload(payload, strict_step=strict),
+        encode=to_payload,
+    )

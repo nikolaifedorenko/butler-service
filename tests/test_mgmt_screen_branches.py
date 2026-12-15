@@ -15,6 +15,7 @@ from app.modules.timesheet.adapters.orm import EngineSettingsVersion
 from app.modules.timesheet.adapters.settings_codec import to_payload
 from app.modules.timesheet.application import mgmt_screen
 from app.modules.timesheet.application.months import half_month_period, month_period
+from app.modules.timesheet.composition import management_ports
 from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.types.entities import Period
 
@@ -32,7 +33,7 @@ def test_table_with_half_month_uses_half_period(db, admin):
     db.add(ver)
     db.commit()
     try:
-        data = mgmt_screen.table(db, admin, 2093, 3, 1)
+        data = mgmt_screen.table(management_ports(db), admin, 2093, 3, 1)
         assert data["granularity"] == "half_month" and data["half"] == 1
         assert data["period"] == {"start": "2093-03-01", "end": "2093-03-15"}
     finally:
@@ -64,9 +65,9 @@ def test_context_wraps_broken_settings_in_conflict(db, monkeypatch):
     ports = Mock()
     ports.store.closed_periods.return_value = ()
     ports.settings.load.side_effect = ValueError("настройка сломана")
-    monkeypatch.setattr(mgmt_screen, "engine_ports", lambda *args, **kwargs: ports)
+    monkeypatch.setattr("app.modules.timesheet.composition.engine_ports", lambda *args, **kwargs: ports)
     with pytest.raises(Conflict, match="настройка сломана"):
-        mgmt_screen._context(db, None, 2093, 3, None, None)
+        mgmt_screen._context(management_ports(db), None, 2093, 3, None, None)
 
 
 def test_table_wraps_late_settings_error_in_conflict(db, admin, monkeypatch):
@@ -76,4 +77,4 @@ def test_table_wraps_late_settings_error_in_conflict(db, admin, monkeypatch):
     now = dt.datetime.now(dt.UTC)
     monkeypatch.setattr(mgmt_screen, "_context", lambda *args, **kwargs: (now, ports, "month", period, [], True))
     with pytest.raises(Conflict, match="повторно сломано"):
-        mgmt_screen.table(db, admin, 2093, 4)
+        mgmt_screen.table(management_ports(db), admin, 2093, 4)
