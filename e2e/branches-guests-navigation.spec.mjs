@@ -114,7 +114,7 @@ test('профиль батлера после исчезновения гост
   await expect(page.locator('#view-mystays h2')).toBeFocused();
 });
 
-test('проверка доступности супруга не показывает подсказку в уже закрытой форме', async ({ page }) => {
+test('поздний ответ семейного дерева не открывает закрытый редактор и не уводит фокус', async ({ page }) => {
   await prepare(page, 'ivanov');
   const person = { ...guest, id: 625, name: 'Леснова Вера' };
   const family = { people: [guest, person], parents: [], kin: [], links: [{ id: 9, a: 624, b: 625, kind: 'spouse', editable: true }] };
@@ -123,14 +123,17 @@ test('проверка доступности супруга не показыв
     const { openBoardFamily } = await import('/static/js/modules/stays_family_canvas.js');
     openBoardFamily({ id: 624, name: 'Леснов Игорь' });
   });
-  const url = '**/api/stays/guests/625';
+  const trigger = page.locator('[data-family-control=union-add-9]');
+  await expect(trigger).toBeVisible();
+  const url = details + '/family';
   const gate = Promise.withResolvers();
-  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: person }); });
-  const [req] = await Promise.all([page.waitForRequest(url), click(page, '[data-family-control=union-add-9]')]);
+  await page.route(url, async r => { await gate.promise; await r.fulfill({ json: family }); });
+  const [req] = await Promise.all([page.waitForRequest(url), trigger.press('Enter')]);
   try { await page.keyboard.press('Escape'); } finally { gate.resolve(); }
   await finish(page, req);
   await expect(page.locator('[data-family-canvas-editor]')).toHaveCount(0);
   await expect(page.locator('[data-family-person="624"]')).toBeVisible();
+  await expect(trigger).toBeFocused();
 });
 
 test('на переполненной схеме каждая линия ребёнка остаётся между родителями', async ({ page }) => {
