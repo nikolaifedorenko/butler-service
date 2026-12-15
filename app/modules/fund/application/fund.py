@@ -7,10 +7,9 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy.orm import Session
-
 from app.core.errors import Validation
 
+from ..ports.dictionary import DictionaryWriter
 from ..ports.drafts import DraftStore
 
 
@@ -52,7 +51,7 @@ def apply_fields(row, data: dict, fields: tuple[str, ...]) -> None:
             setattr(row, k, data[k])
 
 
-def upsert_row(db: Session, model, rid: int | None, data: dict, fields, not_found: str):
+def upsert_row(db: DictionaryWriter, model, rid: int | None, data: dict, fields, not_found: str):
     if rid is None:
         row = model()
         db.add(row)
@@ -67,14 +66,14 @@ def upsert_row(db: Session, model, rid: int | None, data: dict, fields, not_foun
     return row, before
 
 
-_draft_store: Callable[[Session], DraftStore]
+_draft_store: Callable[[Any], DraftStore]
 
 
-def set_draft_store(factory: Callable[[Session], DraftStore]) -> None:
+def set_draft_store(factory: Callable[[Any], DraftStore]) -> None:
     global _draft_store
     _draft_store = factory
 
 
-def draft_store(db: Session) -> DraftStore:
+def draft_store(db: object) -> DraftStore:
     """Тот же контекст записи для фонда, бронирований и демо-загрузки."""
     return _draft_store(db)
