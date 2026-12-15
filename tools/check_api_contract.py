@@ -326,10 +326,10 @@ def _blocks(tokens: list[str]) -> list[Block]:
         elif token == "}" and block.parent:
             block = block.parent
         elif token == "function" and tokens[i + 2:i + 3] == ["("]:
-            # Перед объявлением после вызова JS может сам вставить точку с запятой.
-            # В присваивании (в том числе async) имя не выходит за пределы функции.
+            # Только в однозначном контексте выражения имя остаётся внутри функции.
+            # Иначе допускаем объявление после автоматической вставки точки с запятой.
             start = i - 1 if i and tokens[i - 1] == "async" else i
-            if not start or tokens[start - 1] in {"{", "}", ";", ")", "]", "export", "default"}:
+            if not start or tokens[start - 1] not in {"=", "(", "[", ",", "?"}:
                 block.bindings[tokens[i + 1]] = (i, [])
         elif token in {"let", "const", "var"} and i + 1 < len(tokens):
             _declare(block, tokens, i)
