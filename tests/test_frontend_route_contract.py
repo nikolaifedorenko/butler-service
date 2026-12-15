@@ -520,10 +520,16 @@ def test_function_declaration_after_line_break_hides_outer_builder(monkeypatch, 
             function url() { return dynamic(); }
             api(url());
         }
+        function g() {
+            api(url());
+            void x
+            function url() { return dynamic(); }
+            api(url());
+        }
     """, {"/api/a": {"post": {}}}, verbose=True)
     assert status == 0
     assert "Проверяемых вызовов: 0" in output
-    for line in (4, 6):
+    for line in (4, 6, 9, 12):
         assert f"app.js:{line} api — не удалось определить путь" in output
 
 
