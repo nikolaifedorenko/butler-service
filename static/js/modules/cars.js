@@ -62,7 +62,8 @@ window.addEventListener('scroll', e => {
       && Math.abs(anchor.left - openCarMenuAnchor.left) < 0.5) return;
   closeCarMenu();
 }, { passive: true, capture: true });
-window.addEventListener('resize', closeCarMenu);
+// Возвращаем фокус только из закрываемого меню. При смене ширины пользователь уже мог уйти в поиск.
+window.addEventListener('resize', () => closeCarMenu(openCarMenu?.contains(document.activeElement)));
 
 function positionCarMenu(button, pop) {
   const margin = 8, gap = 4;
