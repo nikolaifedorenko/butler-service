@@ -48,3 +48,23 @@ def test_update_rules_adds_missing_setting(db):
         if old is not None:
             db.add(Setting(key=key, value=old_value, description=old_description))
         db.commit()
+
+
+def test_rule_audit_failure_restores_previous_value(app_stack, db, monkeypatch):
+    key = "timeoff_default_hours"
+    query = select(Setting.value).where(Setting.key == key)
+    previous = db.scalar(query)
+    value = "7" if previous != "7" else "8"
+    deps = rule_ports(db)
+
+    def reject_audit(principal, action, target, payload):
+        deps.rules.flush()
+        assert db.scalar(query) == value
+        raise RuntimeError("Журнал недоступен")
+
+    monkeypatch.setattr(deps.operation, "audit", reject_audit)
+    with pytest.raises(RuntimeError, match="Журнал недоступен"):
+        rules.update_rules(deps, _admin(db), [rules.RuleIn(key=key, value=value)])
+    assert not db.in_transaction()
+    with app_stack["SessionLocal"]() as other:
+        assert other.scalar(query) == previous
