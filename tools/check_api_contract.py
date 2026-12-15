@@ -312,6 +312,8 @@ def _blocks(tokens: list[str]) -> list[Block]:
                     block.function = "col"
                 if first >= 2 and tokens[first - 2] == "function":
                     block.function = tokens[first - 1]
+                    # Имя функционального выражения доступно в его собственном теле.
+                    block.bindings[block.function] = (i, [])
                 block.function_scope = arrow or (first > 0 and tokens[first - 1] not in {
                     "if", "while", "for", "switch", "with", "catch",
                 })
@@ -324,8 +326,10 @@ def _blocks(tokens: list[str]) -> list[Block]:
         elif token == "}" and block.parent:
             block = block.parent
         elif token == "function" and tokens[i + 2:i + 3] == ["("]:
-            # Объявление функции затеняет внешний построитель даже до объявления.
-            if not i or tokens[i - 1] in {"{", "}", ";", "async", "export", "default"}:
+            # Перед объявлением после вызова JS может сам вставить точку с запятой.
+            # В присваивании (в том числе async) имя не выходит за пределы функции.
+            start = i - 1 if i and tokens[i - 1] == "async" else i
+            if not start or tokens[start - 1] in {"{", "}", ";", ")", "]", "export", "default"}:
                 block.bindings[tokens[i + 1]] = (i, [])
         elif token in {"let", "const", "var"} and i + 1 < len(tokens):
             _declare(block, tokens, i)
