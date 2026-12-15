@@ -32,8 +32,11 @@ from .adapters.sql_screens import (
 from .adapters.sql_settings import SCOPE_GROUPS as SCOPE_GROUPS
 from .adapters.sql_settings import SqlSettingsAdapter
 from .adapters.sql_settings import base_version as base_version
+from .application.absence_statement import AbsencePorts
 from .application.doublepay_edit import CalendarPorts
+from .application.employee_card import CardPorts
 from .application.engine_common import now_utc
+from .application.statement_kinds import statement_kind_exists
 from .ports.engine import EnginePorts
 from .ports.grid import ScheduleConfig
 from .ports.settings import SettingsPort
@@ -77,3 +80,15 @@ def staff_config(db: Session, employee_ids: list[int]) -> ScheduleConfig:
 
 def calendar_ports(db: Session) -> CalendarPorts:
     return CalendarPorts(calendar_store(db), batch_transaction(db))
+
+
+def card_ports(db: Session) -> CardPorts:
+    return CardPorts(card_history(db), schedule_config(db))
+
+
+def absence_ports(db: Session) -> AbsencePorts:
+    return AbsencePorts(
+        records=absence_records(db), config=schedule_config(db),
+        statement_exists=lambda code: statement_kind_exists(db, code),
+        code_rows=lambda day: day_code_rows(db, day), code_colors=lambda: day_code_colors(db),
+    )

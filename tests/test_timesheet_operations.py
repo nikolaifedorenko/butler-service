@@ -27,7 +27,7 @@ from app.modules.timesheet.application import (
 )
 from app.modules.timesheet.application.errors import TimesheetLockedError
 from app.modules.timesheet.application.period_params import ensure_period
-from app.modules.timesheet.composition import SqlBankEntries, calendar_ports
+from app.modules.timesheet.composition import SqlBankEntries, absence_ports, calendar_ports
 from app.modules.timesheet.interface import readers
 
 from .conftest import isolated_employee
@@ -219,9 +219,9 @@ def test_period_is_checked_once_for_every_screen(db, admin):
 
 def test_statement_hours_need_an_employee(db):
     with pytest.raises(errors.NotFound):
-        absence_statement.timeoff_hours(db, 10 ** 9, FAR)
+        absence_statement.timeoff_hours(absence_ports(db), 10 ** 9, FAR)
     with pytest.raises(errors.NotFound):
-        absence_statement.absence_period(db, 10 ** 9, FAR)
+        absence_statement.absence_period(absence_ports(db), 10 ** 9, FAR)
 
 
 def test_grid_without_full_rights_keeps_keys_and_hides_values(admin_client, employee_client):
