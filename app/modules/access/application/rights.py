@@ -7,59 +7,56 @@
 """
 from __future__ import annotations
 
-from pydantic import BaseModel
-from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session
+from collections.abc import Callable
 
-from app.core.audit import audit
+from pydantic import BaseModel
+
 from app.core.auth import Principal
-from app.core.auth_guards import can_manage_role, can_manage_user
-from app.core.db import transactional
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
-from app.core.identity import AccessGrant, AccessGroup, AccessGroupMember, Role, User
-from app.core.permissions import (
-    GRANTABLE_KEYS,
-    PERMISSIONS,
-    ROLE_DEFAULTS,
-    effective_permissions,
-    principal_permissions,
-    role_permissions,
-)
-from app.modules.people.models import Employee
+from app.core.operation import Commit, atomic
+from app.core.permissions import GRANTABLE_KEYS, PERMISSIONS, ROLE_DEFAULTS
+
+from ..ports.rights import RightsStore, RoleRow, Target
 
 EFFECTS = ("allow", "deny")
+_rights_store: Callable[[Commit], RightsStore]
 
 
-def _grants(rows) -> dict:
-    return {g.permission: g.effect for g in rows}
+def set_rights_store(factory: Callable[[Commit], RightsStore]) -> None:
+    global _rights_store
+    _rights_store = factory
 
 
-def catalog(db: Session) -> dict:
+def rights_store(db: Commit) -> RightsStore:
+    return _rights_store(db)
+
+
+def catalog(db: Commit) -> dict:
     """Экран «Права доступа»: каталог прав, роли, группы и пользователи с итоговыми правами."""
-    groups = list(db.scalars(select(AccessGroup).order_by(AccessGroup.name)))
+    store = rights_store(db)
+    groups = store.groups()
     members: dict[int, list[int]] = {}
-    for m in db.scalars(select(AccessGroupMember)):
-        members.setdefault(m.group_id, []).append(m.user_id)
-    users = list(db.scalars(select(User).order_by(User.username)))
+    for group_id, user_id in store.memberships():
+        members.setdefault(group_id, []).append(user_id)
+    users = store.users()
     emp_ids = {u.employee_id for u in users if u.employee_id}
-    emps = {e.id: e for e in db.scalars(select(Employee).where(Employee.id.in_(emp_ids)))} \
-        if emp_ids else {}
+    emps = store.employee_names(emp_ids) if emp_ids else {}
     return {
         "permissions": PERMISSIONS,
         "roles": [{"role": r.code, "title": r.title, "rank": r.rank,
                    "max_assignable_rank": r.max_assignable_rank, "builtin": r.builtin,
                    "users": sum(1 for u in users if u.role == r.code),
                    "defaults": sorted(ROLE_DEFAULTS.get(r.code, set())),
-                   "overrides": _grants(db.scalars(select(AccessGrant).where(AccessGrant.role == r.code))),
-                   "effective": sorted(role_permissions(db, r.code))} for r in _roles(db)],
+                   "overrides": dict(store.grants(("role", r.code))),
+                   "effective": sorted(store.role_permissions(r.code))} for r in store.roles()],
         "groups": [{"id": g.id, "name": g.name, "description": g.description, "members": members.get(g.id, []),
-                    "grants": _grants(db.scalars(select(AccessGrant).where(AccessGrant.group_id == g.id)))}
+                    "grants": dict(store.grants(("group_id", g.id)))}
                    for g in groups],
         "users": [{"id": u.id, "username": u.username, "role": u.role, "active": u.is_active,
-                   "name": emps[u.employee_id].full_name if u.employee_id in emps else u.username,
+                   "name": emps.get(u.employee_id, u.username) if u.employee_id is not None else u.username,
                    "groups": [g for g, ms in members.items() if u.id in ms],
-                   "grants": _grants(db.scalars(select(AccessGrant).where(AccessGrant.user_id == u.id))),
-                   "effective": sorted(effective_permissions(db, u.id, u.role))} for u in users],
+                   "grants": dict(store.grants(("user_id", u.id))),
+                   "effective": sorted(store.effective_permissions(u.id, u.role))} for u in users],
     }
 
 
@@ -67,18 +64,13 @@ class GrantsIn(BaseModel):
     grants: dict[str, str]           # permission → allow | deny | default
 
 
-def _replace_grants(db: Session, where, make, grants: dict[str, str]) -> dict:
+def _replace_grants(store: RightsStore, target: Target, grants: dict[str, str]) -> dict:
     bad = [k for k, v in grants.items() if k not in GRANTABLE_KEYS or v not in (*EFFECTS, "default")]
     if bad:
         raise Validation(f"Неизвестные права или значения: {', '.join(bad)}")
-    db.execute(delete(AccessGrant).where(where))
     clean = {k: v for k, v in grants.items() if v in EFFECTS}
-    db.add_all([make(k, v) for k, v in clean.items()])
+    store.replace_grants(target, clean)
     return clean
-
-
-def _roles(db: Session) -> list[Role]:
-    return list(db.scalars(select(Role).order_by(Role.rank.desc(), Role.title)))
 
 
 class RoleIn(BaseModel):
@@ -87,7 +79,7 @@ class RoleIn(BaseModel):
     max_assignable_rank: int    # до какого уровня её обладатель управляет учётками (-1 — никого)
 
 
-def _check_role(db: Session, payload: RoleIn, code: str = "") -> str:
+def _check_role(store: RightsStore, payload: RoleIn, code: str = "") -> str:
     title = payload.title.strip()
     if not title:
         raise Validation("Укажите название роли")
@@ -95,25 +87,25 @@ def _check_role(db: Session, payload: RoleIn, code: str = "") -> str:
         raise Validation("Уровень своей роли — от 1 до 99 (100 — администратор)")
     if not -1 <= payload.max_assignable_rank <= payload.rank:
         raise Validation("Роль не может назначать роли выше своего уровня")
-    if db.scalar(select(Role).where(Role.title == title, Role.code != code)):
+    if store.role_title_taken(title, code):
         raise Conflict("Роль с таким названием уже есть")
     return title
 
 
-@transactional
-def create_role(db: Session, principal: Principal, payload: RoleIn) -> str:
+@atomic(rights_store)
+def create_role(db: Commit, principal: Principal, payload: RoleIn) -> str:
     """Своя роль: прав по умолчанию у неё нет, они выдаются отдельно. Возвращает код роли."""
-    title = _check_role(db, payload)
-    taken = set(db.scalars(select(Role.code)))
+    store = rights_store(db)
+    title = _check_role(store, payload)
+    taken = store.role_codes()
     code = next(f"role_{n}" for n in range(1, len(taken) + 2) if f"role_{n}" not in taken)
-    db.add(Role(code=code, title=title, rank=payload.rank,
-                max_assignable_rank=payload.max_assignable_rank, builtin=False))
-    audit(db, principal, "access_role_create", f"role:{code}", payload.model_dump())
+    store.add_role(code, title, payload.rank, payload.max_assignable_rank)
+    store.audit(principal, "access_role_create", f"role:{code}", payload.model_dump())
     return code
 
 
-def _custom_role(db: Session, code: str) -> Role:
-    role = db.get(Role, code)
+def _custom_role(store: RightsStore, code: str) -> RoleRow:
+    role = store.role(code)
     if role is None:
         raise NotFound("Неизвестная роль")
     if role.builtin:
@@ -121,35 +113,37 @@ def _custom_role(db: Session, code: str) -> Role:
     return role
 
 
-@transactional
-def update_role(db: Session, principal: Principal, code: str, payload: RoleIn) -> None:
-    role = _custom_role(db, code)
-    role.title = _check_role(db, payload, code)
+@atomic(rights_store)
+def update_role(db: Commit, principal: Principal, code: str, payload: RoleIn) -> None:
+    store = rights_store(db)
+    role = _custom_role(store, code)
+    role.title = _check_role(store, payload, code)
     role.rank, role.max_assignable_rank = payload.rank, payload.max_assignable_rank
-    audit(db, principal, "access_role_update", f"role:{code}", payload.model_dump())
+    store.audit(principal, "access_role_update", f"role:{code}", payload.model_dump())
 
 
-@transactional
-def delete_role(db: Session, principal: Principal, code: str) -> None:
-    role = _custom_role(db, code)
-    used = db.scalar(select(func.count()).select_from(User).where(User.role == code))
+@atomic(rights_store)
+def delete_role(db: Commit, principal: Principal, code: str) -> None:
+    store = rights_store(db)
+    role = _custom_role(store, code)
+    used = store.user_count(code)
     if used:
         raise Conflict(f"Роль назначена пользователям ({used}) — сначала смените им роль")
-    db.execute(delete(AccessGrant).where(AccessGrant.role == code))
-    db.delete(role)
-    audit(db, principal, "access_role_delete", f"role:{code}", {"title": role.title})
+    store.replace_grants(("role", code), {})
+    store.delete_role(role)
+    store.audit(principal, "access_role_delete", f"role:{code}", {"title": role.title})
 
 
-@transactional
-def put_role(db: Session, principal: Principal, role: str, payload: GrantsIn) -> None:
-    target = db.get(Role, role)
+@atomic(rights_store)
+def put_role(db: Commit, principal: Principal, role: str, payload: GrantsIn) -> None:
+    store = rights_store(db)
+    target = store.role(role)
     if target is None:
         raise NotFound("Неизвестная роль")
-    can_manage_role(db, principal, target)
-    _guard_widening(db, principal, AccessGrant.role == role, payload.grants)
-    clean = _replace_grants(db, AccessGrant.role == role,
-                            lambda k, v: AccessGrant(role=role, permission=k, effect=v), payload.grants)
-    audit(db, principal, "access_role", f"role:{role}", clean)
+    store.can_manage_role(principal, target)
+    _guard_widening(store, principal, ("role", role), payload.grants)
+    clean = _replace_grants(store, ("role", role), payload.grants)
+    store.audit(principal, "access_role", f"role:{role}", clean)
 
 
 class GroupIn(BaseModel):
@@ -157,80 +151,79 @@ class GroupIn(BaseModel):
     description: str = ""
 
 
-@transactional
-def create_group(db: Session, principal: Principal, payload: GroupIn) -> int:
+@atomic(rights_store)
+def create_group(db: Commit, principal: Principal, payload: GroupIn) -> int:
+    store = rights_store(db)
     name = payload.name.strip()
     if not name:
         raise Validation("Укажите название группы")
-    if db.scalar(select(AccessGroup).where(AccessGroup.name == name)):
+    if store.group_name_taken(name):
         raise Conflict("Группа с таким названием уже есть")
-    g = AccessGroup(name=name, description=payload.description.strip())
-    db.add(g)
-    db.flush()
-    audit(db, principal, "access_group_create", f"group:{g.id}", {"name": name})
-    return g.id
+    group_id = store.add_group(name, payload.description.strip())
+    store.audit(principal, "access_group_create", f"group:{group_id}", {"name": name})
+    return group_id
 
 
-@transactional
-def update_group(db: Session, principal: Principal, group_id: int, payload: GroupIn) -> None:
-    g = db.get(AccessGroup, group_id)
+@atomic(rights_store)
+def update_group(db: Commit, principal: Principal, group_id: int, payload: GroupIn) -> None:
+    store = rights_store(db)
+    g = store.group(group_id)
     if not g:
         raise NotFound("Группа не найдена")
     name = payload.name.strip() or g.name
-    if name != g.name and db.scalar(select(AccessGroup).where(
-            AccessGroup.name == name, AccessGroup.id != group_id)):
+    if name != g.name and store.group_name_taken(name, group_id):
         raise Conflict("Группа с таким названием уже есть")
     before = {"name": g.name, "description": g.description}
     g.name, g.description = name, payload.description.strip()
-    audit(db, principal, "access_group_update", f"group:{g.id}", {"before": before, "after": payload.model_dump()})
+    store.audit(principal, "access_group_update", f"group:{g.id}", {"before": before, "after": payload.model_dump()})
 
 
-@transactional
-def delete_group(db: Session, principal: Principal, group_id: int) -> None:
-    g = db.get(AccessGroup, group_id)
+@atomic(rights_store)
+def delete_group(db: Commit, principal: Principal, group_id: int) -> None:
+    store = rights_store(db)
+    g = store.group(group_id)
     if not g:
         raise NotFound("Группа не найдена")
     # удаление выводит из группы всех участников — те же правила, что для состава
-    _guard_members(db, principal, group_id, set())
-    db.execute(delete(AccessGrant).where(AccessGrant.group_id == group_id))
-    db.execute(delete(AccessGroupMember).where(AccessGroupMember.group_id == group_id))
-    audit(db, principal, "access_group_delete", f"group:{group_id}", {"name": g.name})
-    db.delete(g)
+    _guard_members(store, principal, group_id, set())
+    store.replace_grants(("group_id", group_id), {})
+    store.replace_members(group_id, [])
+    store.audit(principal, "access_group_delete", f"group:{group_id}", {"name": g.name})
+    store.delete_group(g)
 
 
-@transactional
-def put_group_grants(db: Session, principal: Principal, group_id: int, payload: GrantsIn) -> None:
-    if not db.get(AccessGroup, group_id):
+@atomic(rights_store)
+def put_group_grants(db: Commit, principal: Principal, group_id: int, payload: GrantsIn) -> None:
+    store = rights_store(db)
+    if not store.group(group_id):
         raise NotFound("Группа не найдена")
     # права группы действуют на всех её участников — каждым надо уметь управлять
-    for u in db.scalars(select(User).join(AccessGroupMember, AccessGroupMember.user_id == User.id)
-                        .where(AccessGroupMember.group_id == group_id)):
-        can_manage_user(db, principal, u)
-    _guard_widening(db, principal, AccessGrant.group_id == group_id, payload.grants)
-    clean = _replace_grants(db, AccessGrant.group_id == group_id,
-                            lambda k, v: AccessGrant(group_id=group_id, permission=k, effect=v), payload.grants)
-    audit(db, principal, "access_group_grants", f"group:{group_id}", clean)
+    for u in store.members(group_id):
+        store.can_manage_user(principal, u)
+    _guard_widening(store, principal, ("group_id", group_id), payload.grants)
+    clean = _replace_grants(store, ("group_id", group_id), payload.grants)
+    store.audit(principal, "access_group_grants", f"group:{group_id}", clean)
 
 
 class MembersIn(BaseModel):
     user_ids: list[int]
 
 
-@transactional
-def put_members(db: Session, principal: Principal, group_id: int, payload: MembersIn) -> None:
-    if not db.get(AccessGroup, group_id):
+@atomic(rights_store)
+def put_members(db: Commit, principal: Principal, group_id: int, payload: MembersIn) -> None:
+    store = rights_store(db)
+    if not store.group(group_id):
         raise NotFound("Группа не найдена")
     ids = sorted(set(payload.user_ids))
     # пользователи проверяются до перезаписи состава
     if ids:
-        found = set(db.scalars(select(User.id).where(User.id.in_(ids))))
+        found = store.known_user_ids(ids)
         missing = [i for i in ids if i not in found]
         if missing:
             raise Validation(f"Пользователи не найдены: {', '.join(map(str, missing))}")
-    _guard_members(db, principal, group_id, set(ids))
-    db.execute(delete(AccessGroupMember).where(AccessGroupMember.group_id == group_id))
-    db.add_all([AccessGroupMember(group_id=group_id, user_id=u) for u in ids])
-    audit(db, principal, "access_group_members", f"group:{group_id}", {"user_ids": ids})
+    _guard_members(store, principal, group_id, set(ids))
+    store.replace_members(group_id, ids)
+    store.audit(principal, "access_group_members", f"group:{group_id}", {"user_ids": ids})
 
 
 def _raise_widened(keys: set[str]) -> None:
@@ -240,44 +233,44 @@ def _raise_widened(keys: set[str]) -> None:
         raise Forbidden(f"Нельзя выдать право, которого нет у вас: {listed}")
 
 
-def _guard_widening(db: Session, principal: Principal, where, grants: dict[str, str]) -> None:
+def _guard_widening(store: RightsStore, principal: Principal, target: Target, grants: dict[str, str]) -> None:
     """Права нельзя расширить сверх своих: новое allow
     либо снятие deny с права, которого у действующего нет. Уже стоящие выдачи (например,
     от администратора) не мешают править остальное. Одно правило для пользователя, роли
     и группы — иначе ограничение обходилось бы через соседнюю вкладку «Доступа»."""
-    before = {g.permission: g.effect for g in db.scalars(select(AccessGrant).where(where))}
+    before = dict(store.grants(target))
     after = {k: v for k, v in grants.items() if v in EFFECTS}
-    mine = principal_permissions(db, principal)
+    mine = store.principal_permissions(principal)
     _raise_widened({k for k in set(before) | set(after) if k not in mine and (
         (after.get(k) == "allow" and before.get(k) != "allow")
         or (before.get(k) == "deny" and after.get(k) != "deny"))})
 
 
-def _guard_members(db: Session, principal: Principal, group_id: int, ids: set[int]) -> None:
+def _guard_members(store: RightsStore, principal: Principal, group_id: int, ids: set[int]) -> None:
     """Состав группы — тоже выдача прав: вошедший получает её allow, вышедший теряет её deny.
     Менять состав можно только для тех, чьими учётками действующий управляет."""
-    before = set(db.scalars(select(AccessGroupMember.user_id).where(AccessGroupMember.group_id == group_id)))
+    before = store.member_ids(group_id)
     added, removed = ids - before, before - ids
     if not added and not removed:
         return
-    for u in db.scalars(select(User).where(User.id.in_(added | removed))):
-        can_manage_user(db, principal, u)
-    grants = list(db.scalars(select(AccessGrant).where(AccessGrant.group_id == group_id)))
-    mine = principal_permissions(db, principal)
-    _raise_widened({g.permission for g in grants if g.permission not in mine and (
-        (g.effect == "allow" and added) or (g.effect == "deny" and removed))})
+    for u in store.users_by_id(added | removed):
+        store.can_manage_user(principal, u)
+    grants = store.grants(("group_id", group_id))
+    mine = store.principal_permissions(principal)
+    _raise_widened({key for key, effect in grants if key not in mine and (
+        (effect == "allow" and added) or (effect == "deny" and removed))})
 
 
-@transactional
-def put_user_grants(db: Session, principal: Principal, user_id: int, payload: GrantsIn) -> None:
-    u = db.get(User, user_id)
+@atomic(rights_store)
+def put_user_grants(db: Commit, principal: Principal, user_id: int, payload: GrantsIn) -> None:
+    store = rights_store(db)
+    u = store.user(user_id)
     if not u:
         raise NotFound("Пользователь не найден")
     if u.id == principal.user.id and payload.grants.get("access.manage") == "deny":
         raise Conflict("Нельзя снять с себя право управления доступом")
     # индивидуальные права — по иерархии учёток: ранг цели как в can_manage_user
-    can_manage_user(db, principal, u)
-    _guard_widening(db, principal, AccessGrant.user_id == user_id, payload.grants)
-    clean = _replace_grants(db, AccessGrant.user_id == user_id,
-                            lambda k, v: AccessGrant(user_id=user_id, permission=k, effect=v), payload.grants)
-    audit(db, principal, "access_user_grants", f"user:{u.username}", clean)
+    store.can_manage_user(principal, u)
+    _guard_widening(store, principal, ("user_id", user_id), payload.grants)
+    clean = _replace_grants(store, ("user_id", user_id), payload.grants)
+    store.audit(principal, "access_user_grants", f"user:{u.username}", clean)
