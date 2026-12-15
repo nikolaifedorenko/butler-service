@@ -770,3 +770,11 @@ def test_report_and_delivery_operations_do_not_depend_on_sql(mod, scenario):
     forbidden = ("app.core.db.", "app.core.audit.", "app.core.permissions.", "app.core.media.save_photo_ref")
     assert not _storage_imports(imports)
     assert not [name for name in imports if name.startswith(forbidden)]
+
+
+def test_reset_files_use_backup_port():
+    path = _mod_root("stays") / "application" / "fund_reset.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not [name for name in imports if name.split(".")[0] in {"os", "pathlib"}
+                or name == "app.core.media.BASE_DIR"]
+    assert any(name.startswith("app.modules.stays.ports.backups.") for name in imports)

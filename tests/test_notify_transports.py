@@ -359,3 +359,18 @@ def test_outbox_job_without_news_logs_nothing(monkeypatch):
     monkeypatch.setattr(jobs, "fail_stale_sending", lambda db: 0)
     monkeypatch.setattr(jobs, "run_outbox", lambda db: [])
     assert jobs.outbox_job(None, {}) == {"stale": 0, "sent": 0}
+
+
+def test_email_delivery_without_journal_reads_attachments(tmp_path):
+    from app.modules.notify.application.dispatch import Attachment, deliver
+
+    path = tmp_path / "photo.png"
+    path.write_bytes(b"photo")
+    files = [Attachment(path.name, path, "image/png", 1)]
+    sent = []
+
+    def mailer(config, message):
+        sent.extend(part.get_payload(decode=True) for part in message.iter_attachments())
+
+    deliver(cfg=CFG, channel="email", target="test@example.invalid", message="Фото", attachments=files, mailer=mailer)
+    assert sent == [b"photo"]

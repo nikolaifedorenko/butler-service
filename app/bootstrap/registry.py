@@ -85,6 +85,7 @@ def wire() -> None:
     from app.modules.settings.interface.settings_api import set_template_settings
     from app.modules.stays.adapters.allocation import SqlAllocationStore
     from app.modules.stays.adapters.availability import SqlAvailabilityStore
+    from app.modules.stays.adapters.backups import LocalBackups
     from app.modules.stays.adapters.coverage import SqlCoverageStore
     from app.modules.stays.adapters.dictionaries import SqlStayCatalog
     from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
@@ -102,7 +103,7 @@ def wire() -> None:
         reservations,
     )
     from app.modules.stays.application.availability import Availability
-    from app.modules.stays.application.fund_reset import set_task_links_provider
+    from app.modules.stays.application.fund_reset import set_backups, set_task_links_provider
     from app.modules.stays.application.stays_directories import Directories
     from app.modules.stays.interface import _ops, directories_api
     from app.modules.stays.ports.guest_reads import GuestAccess, GuestReaders
@@ -254,5 +255,6 @@ def wire() -> None:
     set_statement_resources(lambda db: StatementResources(SqlStatementStore(db), DocumentFiles()))
     set_template_settings(SqlStatementStore)
     statement_kinds.set_lookup(lambda db, code: statement_kind_exists(SqlStatementStore(db), code))
+    set_backups(LocalBackups())
     set_task_links_provider(lambda db: stay_links(SqlTaskStore(db)))
     guest_merge.set_task_guest_repoint(lambda db, keep, drop: repoint_guest_sources(SqlTaskStore(db), keep, drop))

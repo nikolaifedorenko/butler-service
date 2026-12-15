@@ -5,8 +5,6 @@
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 from app.core.auth import Principal
 from app.core.errors import NotFound
 from app.modules.fund.application import fund_drafts as fd
@@ -39,7 +37,7 @@ def reset(db: object, principal: Principal, data: bytes, filename: str | None, c
 
 
 @transactional
-def backup_file(db: object, principal: Principal, name: str) -> Path:
+def backup_file(db: object, principal: Principal, name: str) -> str:
     """Копия перед начальной загрузкой: имя строго stays-YYYYMMDD-HHMMSS.xlsx, без путей. В
     копии персональные данные гостей — скачивание попадает в журнал аудита."""
     path = fr.backup_path(name)
