@@ -778,3 +778,33 @@ def test_reset_files_use_backup_port():
     assert not [name for name in imports if name.split(".")[0] in {"os", "pathlib"}
                 or name == "app.core.media.BASE_DIR"]
     assert any(name.startswith("app.modules.stays.ports.backups.") for name in imports)
+
+
+def test_application_dependencies() -> None:
+    strict = {
+        "settings.application.rules",
+        "timesheet.application.punches",
+        "timesheet.application.engine_settings",
+        "timesheet.application.doublepay_edit",
+        "timesheet.application.mgmt_screen",
+        "timesheet.application.absence_statement",
+        "timesheet.application.employee_card",
+    }
+    forbidden = {}
+    for module in MODULES:
+        for path in _py_files(_mod_root(module) / "application"):
+            source = _module_of(path).removeprefix("app.modules.")
+            imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+            violations = sorted(
+                name for name in imports
+                if "composition" in name.split(".") or (
+                    source in strict and (
+                        "adapters" in name.split(".")
+                        or name.startswith(("app.core.audit.", "app.core.db.", "app.core.permissions."))
+                        or name in {"app.core.audit", "app.core.db", "app.core.permissions"}
+                    )
+                )
+            )
+            if violations:
+                forbidden[source] = violations
+    assert not forbidden, forbidden
