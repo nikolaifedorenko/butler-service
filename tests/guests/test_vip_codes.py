@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
-from app.modules.guests.application.catalog import Guest, VipCode
+from app.modules.guests.models import Guest, VipCode
 from app.modules.stays.adapters.orm import Reservation, StaysSettings
 from tests.stays.helpers import API
 

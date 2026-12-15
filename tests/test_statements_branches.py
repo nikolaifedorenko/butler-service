@@ -16,7 +16,7 @@ from app.modules.docs.adapters.templates import DocumentFiles
 from app.modules.docs.application import statements
 from app.modules.docs.application.statements import KindUpdate, RenderIn
 from app.modules.docs.ports.statements import StatementResources
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 
 def _resources(db) -> StatementResources:
@@ -101,7 +101,7 @@ def test_render_counts_hours_from_interval(db, monkeypatch):
 
 def test_employee_details_survive_detach(db):
     """Данные для бланка остаются доступны без ленивой загрузки подразделения."""
-    from app.modules.people.application.catalog import Department
+    from app.modules.people.models import Department
 
     employee = Employee(full_name="Проверка снимка", subdivision="Ресепшен")
     db.add(employee)

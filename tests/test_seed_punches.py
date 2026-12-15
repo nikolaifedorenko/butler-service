@@ -11,15 +11,15 @@ from sqlalchemy import select
 
 from app.bootstrap import seed
 from app.core.time import from_local
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.application.base_schedule import save_base_config
-from app.modules.timesheet.application.catalog import (
+from app.modules.timesheet.composition import schedule_config
+from app.modules.timesheet.domain.settings.defaults import default_settings
+from app.modules.timesheet.models import (
     BlockAssignment,
     Punch,
     TabelDay,
 )
-from app.modules.timesheet.composition import schedule_config
-from app.modules.timesheet.domain.settings.defaults import default_settings
 
 
 class _Rnd:

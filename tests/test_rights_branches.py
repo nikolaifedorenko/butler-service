@@ -13,7 +13,7 @@ from app.core.errors import Conflict, NotFound, Validation
 from app.core.identity import AccessGroup, Role, User
 from app.modules.access.application import rights
 from app.modules.access.application.rights import GroupIn, RoleIn
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 BAD_ID = 10**9 + 7
 

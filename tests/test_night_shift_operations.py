@@ -38,7 +38,7 @@ def _open_shift(db, freeze):
 def _principal(db, username: str):
     from app.core.auth import Principal
     from app.core.identity import User
-    from app.modules.people.application import Employee
+    from app.modules.people.models import Employee
 
     user = db.scalar(select(User).where(User.username == username))
     return Principal(user, db.get(Employee, user.employee_id) if user.employee_id else None)

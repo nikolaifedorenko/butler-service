@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 
 from app.core.audit import AuditLog
 from app.core.time import from_local, local_date, now
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import PeriodClosing, Punch
 from app.modules.timesheet.adapters.sql_punch import SqlPunchAdapter
 from app.modules.timesheet.application import punches

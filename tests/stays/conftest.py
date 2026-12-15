@@ -45,7 +45,7 @@ def today(monkeypatch):
 
     from app.core.db import SessionLocal
     from app.modules.fund.application import fund_drafts
-    from app.modules.fund.application.catalog import FundVersion
+    from app.modules.fund.models import FundVersion
     from app.modules.stays.application import allocation, reservations
 
     with SessionLocal() as s:
@@ -64,7 +64,7 @@ def today(monkeypatch):
 def _drop_versions(s, ids: list[int]) -> None:
     from sqlalchemy import delete, update
 
-    from app.modules.fund.application.catalog import (
+    from app.modules.fund.models import (
         CategoryState,
         FundVersion,
         GroupState,
@@ -125,8 +125,8 @@ def big_fund(app_stack):
     from app.core.db import SessionLocal
     from app.core.time import local_date
     from app.modules.fund.application import fund_drafts as fd
-    from app.modules.fund.application.catalog import CategoryState
-    from app.modules.guests.application.catalog import Guest, VipCode
+    from app.modules.fund.models import CategoryState
+    from app.modules.guests.models import Guest, VipCode
     from app.modules.stays.adapters.orm import Occupant, Reservation
     from app.modules.stays.application import fund_publish as fp
     from app.modules.stays.application.allocation import run_allocation
@@ -185,7 +185,7 @@ def butlers(app_stack, manager_role_client):
 
     from app.core.db import SessionLocal
     from app.core.time import local_date
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.application.roster import roster
     from app.modules.timesheet.composition import engine_ports
 

@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.modules.guests.application import family, guests
-from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.family_view import FamilyView
+from app.modules.guests.models import Guest
 from app.modules.stays.application import guest_access, guests_list, history, mine
 from app.modules.stays.application.guest_card import card, mine_guest_card
 from app.modules.stays.application.visibility import Level, level_for

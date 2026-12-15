@@ -3,10 +3,8 @@
 Транзакционный advisory-lock PostgreSQL: снимается с концом транзакции."""
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
-
 from .fund import draft_store
 
 
-def lock_module(db: Session) -> None:
+def lock_module(db: object) -> None:
     draft_store(db).lock()

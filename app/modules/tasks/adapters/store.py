@@ -14,10 +14,10 @@ from app.core.auth import Principal
 from app.core.db import affected_rows, transaction
 from app.core.identity import Role, User
 from app.modules.fund.application.locking import lock_module
-from app.modules.guests.application.catalog import Guest
-from app.modules.people.application.catalog import Employee
+from app.modules.guests.models import Guest
+from app.modules.people.models import Employee
 from app.modules.stays.application import mine
-from app.modules.stays.application.catalog import Reservation
+from app.modules.stays.models import Reservation
 
 from ..ports.store import Event, Mine, NewTask, Pair, StayLink, TaskData, Team
 from .orm import AssignmentRule, Task, TaskEvent

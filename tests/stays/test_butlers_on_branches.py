@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 from app.modules.fund.application.fund_versions import fund_for
-from app.modules.guests.application.catalog import Guest
+from app.modules.guests.models import Guest
 from app.modules.people.application import Employee
 from app.modules.stays.adapters.orm import CoverageGuest, CoverageLine, Occupant, Reservation
 from app.modules.stays.application import context

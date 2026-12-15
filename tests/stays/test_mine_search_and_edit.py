@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 
 from app.modules.guests.application import family
-from app.modules.guests.application.catalog import Guest
+from app.modules.guests.models import Guest
 from app.modules.stays.application import mine
 from tests.board.test_mine_screens import D, on_day  # noqa: F401 — фикстура
 from tests.board.test_occupancy_and_mine import _body, _doc

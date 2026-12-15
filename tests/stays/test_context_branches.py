@@ -8,9 +8,9 @@ import datetime as dt
 
 from sqlalchemy import select
 
-from app.modules.fund.application.catalog import CategoryState
 from app.modules.fund.application.fund_versions import fund_for
-from app.modules.people.application.catalog import Employee
+from app.modules.fund.models import CategoryState
+from app.modules.people.models import Employee
 from app.modules.stays.adapters.orm import CoverageLine, Occupant, Reservation
 from app.modules.stays.application import context
 from app.modules.stays.domain.escort import EscortNeed

@@ -11,7 +11,7 @@ import pytest
 from app.modules.board.adapters import guest_calendar
 from app.modules.board.adapters.guest_calendar import SqlCalendarReader
 from app.modules.stays.application import guest_events as ge
-from app.modules.stays.application.catalog import Occupant
+from app.modules.stays.models import Occupant
 
 D = dt.date(2029, 3, 10)
 FIRST = dt.date(2029, 3, 1)
@@ -82,7 +82,7 @@ def test_weddings_skips_invisible_and_out_of_month(db):
     """Связи супругов: день вне месяца/без даты и пары без видимых гостей пропускаются."""
     from sqlalchemy import delete
 
-    from app.modules.guests.application.catalog import Guest, GuestLink
+    from app.modules.guests.models import Guest, GuestLink
 
     feb_first, feb_last = dt.date(2029, 2, 1), dt.date(2029, 2, 28)
     rows = [Guest(last_name=f"Свадьба{i}", search_text=f"w{i}") for i in range(6)]

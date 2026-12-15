@@ -9,7 +9,7 @@ from tests.test_roster import D0, _clean, _staff, _utc
 
 
 def test_duty_maps_roster(db):
-    from app.modules.timesheet.application.catalog import ScheduleAbsence, ScheduleShift, TabelDay
+    from app.modules.timesheet.models import ScheduleAbsence, ScheduleShift, TabelDay
     a, b = _staff(db, 2)
     _clean(db, [a, b])
     db.add_all([ScheduleShift(employee_id=a, date=D0, start_utc=_utc(D0, 8), end_utc=_utc(D0, 20), source="manual"),
@@ -24,8 +24,8 @@ def test_duty_maps_roster(db):
 
 
 def test_preset_shifts(db):
-    from app.modules.timesheet.application.catalog import ShiftType
     from app.modules.timesheet.application.schedule_view import preset_shifts
+    from app.modules.timesheet.models import ShiftType
     kind = ShiftType(name="ночь", kind="work", start_time="20:00", end_time="08:00", overnight=True)
     (s,) = preset_shifts("7", D0, kind)
     assert s.employee_id == "7"

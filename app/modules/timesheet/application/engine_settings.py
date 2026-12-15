@@ -10,10 +10,8 @@ import datetime as dt
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, text
-from sqlalchemy.orm import Session
 
-from app.core.audit import AuditLog, audit
+from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.config import settings as app_settings
 from app.core.db import transactional
@@ -21,23 +19,21 @@ from app.core.errors import Conflict, NotFound, Validation
 from app.core.format import normalize_hex_color
 from app.core.manifest import audit_titles, overview_checks
 from app.core.time import local_date, local_iso, local_midnight, utc_iso
-from app.modules.people.application import Employee, normalize_group
+from app.modules.people.application import normalize_group
 from app.modules.timesheet.composition import schedule_config
 
-from ..adapters.block_assignments import BlockIndex
-from ..adapters.orm import (
-    DayModifier,
-    DeferredCarry,
-    DoublePayDay,
-    EngineSettingsVersion,
-    PeriodClosing,
-    TabelDay,
-    VipDoublePay,
+from ..composition import (
+    SCOPE_GROUPS,
+    base_version,
+    closed_periods,
+    engine_records,
+    from_payload,
+    lock_period_settings,
+    period_employees,
+    settings_reader,
+    staff_config,
+    to_payload,
 )
-from ..adapters.settings_codec import from_payload, to_payload
-from ..adapters.sql_closings import closed_periods, lock_period_settings
-from ..adapters.sql_settings import SCOPE_GROUPS, SqlSettingsAdapter, base_version
-from ..composition import period_employees
 from ..domain.settings.defaults import default_settings
 from ..domain.settings.resolve_modifier import resolve_modifier_trace
 from ..domain.settings.types import (
@@ -50,6 +46,10 @@ from ..domain.settings.types import (
 from ..domain.settings.validate import validate_settings
 from ..domain.types.entities import Day, Period
 from ..domain.types.errors import ConfigError
+from ..ports.records import (
+    DayModifier,
+    EngineSettingsVersion,
+)
 from .base_schedule import load_base_config, pattern_for_date
 from .calendar_periods import month_period, period_granularity
 from .months import next_period, period_containing
@@ -62,11 +62,9 @@ MODIFIER_TITLES = {"double_overtime": "Двойные переработки", "
 
 class ModifierConflict(Conflict):
     """Правило того же уровня на те же дни уже есть; ``conflict_with`` — эта запись."""
-
     def __init__(self, message: str, conflict_with: dict):
         super().__init__(message)
         self.conflict_with = conflict_with
-
     @property
     def detail(self) -> dict:
         return {"message": self.message, "conflict_with": self.conflict_with}
@@ -78,18 +76,18 @@ def _version_note(version: EngineSettingsVersion) -> str:
     return version.note
 
 
-def current(db: Session, on: dt.date | None = None, *, version_id: int | None = None) -> dict:
+def current(db, on: dt.date | None = None, *, version_id: int | None = None) -> dict:
     """Действующая на дату версия справочников и список последних версий."""
+    store = engine_records(db)
     day = on or local_date()
-    ver = base_version(db, day) if version_id is None else db.get(EngineSettingsVersion, version_id)
+    ver = base_version(db, day) if version_id is None else store.version(version_id)
     if version_id is not None and ver is None:
         raise NotFound("Публикация справочников не найдена")
     payload = ver.payload if ver else to_payload(default_settings())
-    versions = db.scalars(select(EngineSettingsVersion).order_by(EngineSettingsVersion.valid_from.desc(),
-                                                                 EngineSettingsVersion.id.desc()).limit(50))
+    versions = store.versions()
     return {"active": {"id": ver.id if ver else None, "valid_from": ver.valid_from.isoformat() if ver else None,
                        "payload": payload},
-            "latest_id": db.scalar(select(func.max(EngineSettingsVersion.id))),
+            "latest_id": store.latest(),
             "versions": [{"id": v.id, "valid_from": v.valid_from.isoformat(), "note": _version_note(v),
                           "created_by": "Система" if v.created_by_name == "system" else v.created_by_name, "created_at": utc_iso(v.created_at)} for v in versions],
             "modifier_names": [{"name": n, "title": MODIFIER_TITLES[n]} for n in MODIFIER_NAMES]}
@@ -105,7 +103,6 @@ class SettingsIn(BaseModel):
 
 def applies_from(valid_from: dt.date, granularity: str) -> dt.date:
     """Дата начала первого периода, который посчитается по новой версии.
-
     Версия выбирается по дате НАЧАЛА периода (`base_version(db, period.start)`), а не
     подневно, поэтому любая дата внутри периода эквивалентна началу следующего —
     интерфейс показывает эту дату ДО публикации, чтобы «действует с 12.10» не
@@ -115,17 +112,16 @@ def applies_from(valid_from: dt.date, granularity: str) -> dt.date:
     return period.start if period.start >= valid_from else next_period(period, granularity).start
 
 
-def period_state_of(db: Session, start: dt.date) -> dict:
+def period_state_of(db, start: dt.date) -> dict:
     """Закрыт ли период, начинающийся `start`, — по сотрудникам, и доступен ли пересчёт.
-
     Закрытие идёт «всё или ничего» по штату, но период
     мог остаться закрытым частично — прежние правила, сбой посреди закрытия. Раньше
     признак брал общий максимум закрытий: один закрытый сотрудник делал «закрытым» весь
     период. Теперь — «закрыт у N из M» и кто не закрыт; пересчёт — только у всех сразу.
     """
-    last = db.scalar(select(func.max(PeriodClosing.period_start)))
-    rows = db.execute(select(PeriodClosing.employee_id, PeriodClosing.period_end)
-                      .where(PeriodClosing.period_start == start)).all()
+    store = engine_records(db)
+    last = store.last_closed()
+    rows = store.closed(start)
     out: dict[str, Any] = {
         "start": start.isoformat(), "closed": bool(rows),
         "last_closed_start": last.isoformat() if last else None,
@@ -133,20 +129,21 @@ def period_state_of(db: Session, start: dt.date) -> dict:
         "recalc_available": False}
     if not rows:
         return out
-    end = max(r.period_end for r in rows)
-    closed_ids = {r.employee_id for r in rows}
+    end = max(end_date for _, end_date in rows)
+    closed_ids = {employee_id for employee_id, _ in rows}
     staff = period_employees(db, start, end)
     missing = sorted(e.display_name for e in staff if e.id not in closed_ids)
     complete = bool(staff) and not missing
-    later = db.scalar(select(PeriodClosing.id).where(PeriodClosing.period_start > start).limit(1))
+    later = store.later(start)
     return {**out, "end": end.isoformat(), "total": len(staff),
             "closed_count": len(staff) - len(missing), "complete": complete,
             "not_closed": missing, "recalc_available": complete and later is None}
 
 
 @transactional
-def publish(db: Session, principal: Principal, data: SettingsIn) -> dict:
+def publish(db, principal: Principal, data: SettingsIn) -> dict:
     """Опубликовать новую версию справочников: проверки ввода, затем запись версии."""
+    store = engine_records(db)
     try:
         st = from_payload(data.payload, strict_step=True)
         validate_settings(st)
@@ -180,37 +177,34 @@ def publish(db: Session, principal: Principal, data: SettingsIn) -> dict:
     _guard_deferred_tariffs(st, applies_from(data.valid_from, st.period_granularity), db)
     lock_and_check_base_version(db, data.base_version_id)
     _guard_granularity_change(db, data.valid_from, st.period_granularity)
-    v = EngineSettingsVersion(valid_from=data.valid_from, payload=data.payload,
-                              note=data.note[:255], created_by_name=principal.name)
-    db.add(v)
-    db.flush()
+    v = store.publish(data.valid_from, data.payload, data.note[:255], principal.name)
+    store.flush()
     audit(db, principal, "engine_settings", f"settings:{v.id}", {"valid_from": data.valid_from, "note": data.note})
     start = applies_from(data.valid_from, st.period_granularity)
     return {"ok": True, "id": v.id, "applies_from": start.isoformat(),
             "period": period_state_of(db, start)}
 
 
-def lock_and_check_base_version(db: Session, base_version_id: int | None) -> None:
+def lock_and_check_base_version(db, base_version_id: int | None) -> None:
     """«Моя версия ещё последняя?» и вставка новой — под одной блокировкой (CONC-03).
-
     Раньше сверка и вставка не были атомарны: две вкладки, опубликовавшие в одну и ту же
     долю секунды, проходили обе, и правки первой молча терялись. Блокировка — пустой UPDATE последней версии: на PostgreSQL это замок
     строки, на SQLite — замок записи базы; вторая публикация ждёт первую, затем
     перечитывает последнюю версию и получает 409."""
+    store = engine_records(db)
     if base_version_id is None:
         return
-    latest = db.scalar(select(func.max(EngineSettingsVersion.id)))
+    latest = store.latest()
     if latest is not None:
-        db.execute(text("UPDATE engine_settings_versions SET id = id WHERE id = :id"), {"id": latest})
-        latest = db.scalar(select(func.max(EngineSettingsVersion.id)))
+        store.lock(latest)
+        latest = store.latest()
     if latest != base_version_id:
         raise Conflict(
             "Настройки изменились, пока вы редактировали. Обновите страницу и внесите правки заново.")
 
 
-def guard_removed_day_codes(payload: dict, db: Session, valid_from: dt.date) -> None:
+def guard_removed_day_codes(payload: dict, db, valid_from: dt.date) -> None:
     """Удаление кода Табеля из справочника — с серверной защитой.
-
     Владелец разрешил удалять коды из карточек «Коды Табеля», но версия, которая
     сломала бы расчёт, опубликована не будет: код, стоящий в Табеле, изъять нельзя
     (расчёт закрытых периодов сошёл бы с истории — UnknownDayCodeError,
@@ -230,8 +224,7 @@ def guard_removed_day_codes(payload: dict, db: Session, valid_from: dt.date) -> 
     removed = old_codes - new_codes
     if not removed:
         return
-    used = sorted(set(db.scalars(select(TabelDay.code)
-                                 .where(TabelDay.code.in_(removed)).distinct())))
+    used = engine_records(db).used_codes(removed)
     if used:
         listed = ", ".join(f"«{c}»" for c in used)
         raise Validation(
@@ -240,15 +233,11 @@ def guard_removed_day_codes(payload: dict, db: Session, valid_from: dt.date) -> 
             "периодов.")
 
 
-def _guard_deferred_tariffs(st, start: dt.date, db: Session) -> None:
+def _guard_deferred_tariffs(st, start: dt.date, db) -> None:
     """Тариф, по которому лежит перенос в ещё не закрытый период новой версии, из весов
     не убирается: тариф блока заморожен прошлым периодом, и закрытие следующего упало
     бы на CHK-DEFERRED-IN."""
-    closed = select(PeriodClosing.id).where(PeriodClosing.employee_id == DeferredCarry.employee_id,
-                                            PeriodClosing.period_start == DeferredCarry.period_start)
-    used = sorted(set(db.scalars(select(DeferredCarry.tariff).where(
-        DeferredCarry.period_start >= start, DeferredCarry.tariff.not_in(list(st.weights)),
-        ~closed.exists()).distinct())))
+    used = engine_records(db).tariffs(start, list(st.weights))
     if used:
         listed = ", ".join(f"«{t}»" for t in used)
         raise Validation(
@@ -257,13 +246,11 @@ def _guard_deferred_tariffs(st, start: dt.date, db: Session) -> None:
             "каскаде, пока эти периоды не закрыты.")
 
 
-def list_modifiers(db: Session, year: int, month: int) -> list[dict]:
+def list_modifiers(db, year: int, month: int) -> list[dict]:
     ensure_period(year, month)
     first = dt.date(year, month, 1)
     last = dt.date(year + (month == 12), month % 12 + 1, 1) - dt.timedelta(days=1)
-    rows = db.scalars(select(DayModifier).where(
-        ((DayModifier.date >= first) & (DayModifier.date <= last)) | (DayModifier.period_start == first))
-        .order_by(DayModifier.date, DayModifier.id))
+    rows = engine_records(db).modifiers(first, last)
     return [{"id": m.id, "name": m.name, "title": MODIFIER_TITLES.get(m.name, m.name), "value": m.value,
              "employee_id": m.employee_id, "group": m.group, "date": m.date.isoformat() if m.date else None,
              "period_start": m.period_start.isoformat() if m.period_start else None, "note": m.note,
@@ -285,20 +272,16 @@ def _scope_form(data: ModifierIn) -> tuple:
     return (bool(data.employee_id), bool(data.group), bool(data.date), bool(data.period_start))
 
 
-def _conflicting(db: Session, data: ModifierIn, period: Period | None,
+def _conflicting(db, data: ModifierIn, period: Period | None,
                  granularity: str) -> DayModifier | None:
     """Запись того же уровня приоритета, матчащая те же дни (CHK-MODIFIER-CONFLICT).
-
     Ищем до сохранения: конфликт, обнаруженный при загрузке настроек, останавливает
     расчёт всех вкладок периода, а исправить его можно только здесь. Форма области
     задаёт уровень один-в-один (3.5), поэтому сравниваем её, а не номер уровня:
     доменный `scope_level` принимает `ModifierEntry`, которого на стороне записи ещё нет.
     """
     form = _scope_form(data)
-    q = select(DayModifier).where(DayModifier.name == data.name,
-                                  DayModifier.employee_id == data.employee_id,
-                                  DayModifier.group == (data.group or ""))
-    for other in db.scalars(q):
+    for other in engine_records(db).matching(data.name, data.employee_id, data.group or ""):
         if (bool(other.employee_id), bool(other.group), bool(other.date),
                 bool(other.period_start)) != form:
             continue
@@ -314,7 +297,7 @@ def _conflicting(db: Session, data: ModifierIn, period: Period | None,
     return None
 
 
-def _granularity(db: Session, on: dt.date) -> str:
+def _granularity(db, on: dt.date) -> str:
     ver = base_version(db, on)
     if ver is None:
         return "month"
@@ -324,15 +307,14 @@ def _granularity(db: Session, on: dt.date) -> str:
         return "month"
 
 
-def _guard_granularity_change(db: Session, valid_from: dt.date, granularity: str) -> None:
+def _guard_granularity_change(db, valid_from: dt.date, granularity: str) -> None:
     if granularity == _granularity(db, valid_from):
         return
     if valid_from.day != 1:
         raise Validation(
             "Гранулярность периода меняется только с 1-го числа месяца — иначе новая "
             "цепочка периодов начнётся посреди периода прежней")
-    boundary = db.scalar(select(func.min(EngineSettingsVersion.valid_from))
-                         .where(EngineSettingsVersion.valid_from > valid_from))
+    boundary = engine_records(db).boundary(valid_from)
     last_date = dt.date.max
     if boundary is not None:
         last_date = (boundary - dt.timedelta(days=1) if boundary.day == 1
@@ -360,8 +342,9 @@ def _period_end_of(start: dt.date, granularity: str) -> dt.date:
 
 
 @transactional
-def add_modifier(db: Session, principal: Principal, data: ModifierIn) -> int:
+def add_modifier(db, principal: Principal, data: ModifierIn) -> int:
     """Добавить правило дня или периода. Возвращает номер записи."""
+    store = engine_records(db)
     if data.name not in MODIFIER_NAMES:
         raise Validation("Неизвестный модификатор")
     if data.value not in ("1", "0", "auto") or (data.value == "auto" and data.name != "plan_equals_fact"):
@@ -375,7 +358,7 @@ def add_modifier(db: Session, principal: Principal, data: ModifierIn) -> int:
     period = None if start is None else Period(start, _period_end_of(start, granularity))
     conflict = _conflicting(db, data, period, granularity)
     if conflict is not None:
-        employee = db.get(Employee, conflict.employee_id) if conflict.employee_id else None
+        employee = store.employee(conflict.employee_id) if conflict.employee_id else None
         scope = (employee.full_name if employee else "сотрудник") if conflict.employee_id else (
             f"группа «{conflict.group}»" if conflict.group else "все сотрудники")
         when = (f"{conflict.date:%d.%m.%Y}" if conflict.date else
@@ -388,20 +371,20 @@ def add_modifier(db: Session, principal: Principal, data: ModifierIn) -> int:
              "date": conflict.date.isoformat() if conflict.date else None,
              "period_start": conflict.period_start.isoformat() if conflict.period_start else None,
              "author": conflict.created_by_name or ""})
-    m = DayModifier(**{**data.model_dump(), "created_by_name": principal.name})
-    db.add(m)
-    db.flush()
+    m = store.add({**data.model_dump(), "created_by_name": principal.name})
+    store.flush()
     audit(db, principal, "day_modifier_create", f"modifier:{m.id}", data.model_dump())
     return m.id
 
 
 @transactional
-def delete_modifier(db: Session, principal: Principal, mod_id: int) -> None:
-    m = db.get(DayModifier, mod_id)
+def delete_modifier(db, principal: Principal, mod_id: int) -> None:
+    store = engine_records(db)
+    m = store.modifier(mod_id)
     if not m:
         raise NotFound("Модификатор не найден")
     audit(db, principal, "day_modifier_delete", f"modifier:{m.id}", {"name": m.name, "date": m.date})
-    db.delete(m)
+    store.delete(m)
 
 
 # ── «Обзор» и «Проверитель» раздела настроек ─────────────────────────────────
@@ -447,31 +430,28 @@ def _scope_text(entry) -> str:
     return f"{who}, {when}"
 
 
-def _app_checks(db: Session, payload: dict, day: dt.date) -> list[dict]:
+def _app_checks(db, payload: dict, day: dt.date) -> list[dict]:
     """Прикладные сверки D18/D19: то, что домен не знает (словарь смен, сотрудники, блоки)."""
+    store = engine_records(db)
     out: list[dict] = []
     codes = payload.get("day_code_policy") or {}
-
     # Значение рабочего дня — атрибут сотрудника: без него цикл
     # не заполнит рабочие дни, поэтому подсвечиваем таких сотрудников заранее.
-
-    emps = list(db.scalars(select(Employee).where(Employee.deleted_at.is_(None))))
+    emps = store.employees()
     if emps:
         cfg = load_base_config(schedule_config(db))
-        index = BlockIndex.load(db, [e.id for e in emps])
+        config = staff_config(db, [e.id for e in emps])
         today = local_date()
         for e in emps:
-            pat = pattern_for_date(schedule_config(db, index), e, today, cfg)
+            pat = pattern_for_date(config, e, today, cfg)
             if pat.get("kind") == "manual" or (pat.get("value") or "").strip():
                 continue
             out.append({"code": "APP-EMP-NO-VALUE", "level": "warn", "screen": "employees",
                         "text": (f"У сотрудника «{e.full_name}» не задано значение рабочего "
                                  f"дня — рабочие дни не заполнятся из циклов. Выберите код "
                                  f"в карточке («Перевод в блок»)")})
-
     cfg_groups = set(payload.get("groups") or [])
-    used = {normalize_group(e.schedule_group) for e in db.scalars(
-        select(Employee).where(Employee.deleted_at.is_(None)))}
+    used = {normalize_group(e.schedule_group) for e in store.employees()}
     blocks = set((load_base_config(schedule_config(db)).get("groups") or {}).keys())
     for g in sorted(cfg_groups - used - blocks):
         out.append({"code": "APP-GROUP-UNUSED", "level": "warn", "screen": "groups",
@@ -480,7 +460,6 @@ def _app_checks(db: Session, payload: dict, day: dt.date) -> list[dict]:
     for g in sorted(used - cfg_groups):
         out.append({"code": "APP-GROUP-UNKNOWN", "level": "error", "screen": "groups",
                     "text": (f"Группы «{g}» нет в справочнике. Добавьте её или переведите сотрудников в другую группу.")})
-
     windows = payload.get("windows") or {}
     win_codes = {str(k).split(" ")[0] for k in windows}
     for code, row in codes.items():
@@ -488,19 +467,18 @@ def _app_checks(db: Session, payload: dict, day: dt.date) -> list[dict]:
             out.append({"code": "APP-CODE-NO-WINDOW", "level": "warn", "screen": "codes",
                         "text": (f"Код «{code}» несёт часы, но у него нет ни одного окна "
                                  f"(значения Табеля) — строку с таким кодом не сохранить")})
-
     # сверки остальных модулей — из их манифестов (ночной обход, ответственные службы)
     out += overview_checks(db)
     return out
 
 
-def health(db: Session, on: dt.date | None = None) -> dict:
+def health(db, on: dt.date | None = None) -> dict:
     """Здоровье конфигурации + паспорт объекта для экрана «Обзор».
-
     Два слоя: (1) доменные проверки уровня 1 на payload действующей версии —
     те же CHK-*, что останавливают расчёт, но показанные ДО сохранения;
     (2) прикладные сверки (группы ↔ блоки, коды ↔ словарь смен, коды ↔ окна).
     """
+    store = engine_records(db)
     day = on or local_date()
     ver = base_version(db, day)
     payload = ver.payload if ver else to_payload(default_settings())
@@ -515,22 +493,16 @@ def health(db: Session, on: dt.date | None = None) -> dict:
         checks.append({"code": "CHK-PAYLOAD", "level": "error", "screen": "expert",
                        "text": "Справочники повреждены. Восстановите настройки из истории или обратитесь к администратору."})
     checks += _app_checks(db, payload, day)
-
     first = day.replace(day=1)
     last = dt.date(day.year + (day.month == 12), day.month % 12 + 1, 1) - dt.timedelta(days=1)
-    active_rules = list(db.scalars(select(DayModifier).where(
-        ((DayModifier.date >= first) & (DayModifier.date <= last)) | (DayModifier.period_start == first))))
+    active_rules = store.modifiers(first, last)
     upcoming: list[dict] = []
-    for v in db.scalars(select(EngineSettingsVersion).where(EngineSettingsVersion.valid_from > day)
-                        .order_by(EngineSettingsVersion.valid_from).limit(10)):
+    for v in store.upcoming(day):
         upcoming.append({"kind": "version", "date": v.valid_from.isoformat(), "screen": "calc",
                          "text": _version_note(v) or "Обновление справочников"})
-    pending_rules = list(db.scalars(select(DayModifier).where(
-        or_(DayModifier.date > day, DayModifier.period_start > day))
-        .order_by(DayModifier.date, DayModifier.id).limit(15)))
+    pending_rules = store.pending(day)
     employee_ids = {m.employee_id for m in pending_rules if m.employee_id is not None}
-    employee_names = dict(db.execute(select(Employee.id, Employee.full_name).where(
-        Employee.id.in_(employee_ids))).tuples().all()) if employee_ids else {}
+    employee_names = store.employee_names(employee_ids) if employee_ids else {}
     for m in pending_rules:
         who = (employee_names.get(m.employee_id, "сотрудник") if m.employee_id
                else f"группа «{m.group}»" if m.group else "все")
@@ -539,21 +511,16 @@ def health(db: Session, on: dt.date | None = None) -> dict:
                          "text": f"{MODIFIER_TITLES.get(m.name, 'Правило расчёта')} — "
                                  f"{_mod_value_text(m.name, m.value)}, {who}"})
     upcoming.sort(key=lambda x: x["date"])
-
     since = local_midnight(day - dt.timedelta(days=30))
     recent = []
     titles = audit_titles()
-    for r in db.scalars(select(AuditLog).where(AuditLog.action.in_(SETTINGS_ACTIONS),
-                                               AuditLog.ts >= since)
-                        .order_by(AuditLog.ts.desc(), AuditLog.id.desc()).limit(12)):
+    for r in store.events(SETTINGS_ACTIONS, since):
         recent.append({"ts": local_iso(r.ts) or "", "actor": r.actor_name,
                        "action": r.action, "target": r.target,
                        "title": titles.get(r.action, "Изменение настроек")})
-
     granularity = payload.get("period_granularity", "month")
     current = period_containing(day, granularity)
-    last_closed = db.scalar(select(func.max(PeriodClosing.period_start)))
-
+    last_closed = store.last_closed()
     return {"on": day.isoformat(),
             "periods": {"granularity": granularity,
                         "current": {"start": current.start.isoformat(),
@@ -579,13 +546,11 @@ def health(db: Session, on: dt.date | None = None) -> dict:
             "checks": checks, "upcoming": upcoming, "recent": recent}
 
 
-def _rule_source(db: Session, entry, day: dt.date) -> dict:
+def _rule_source(db, entry, day: dt.date) -> dict:
     """Откуда взялась выигравшая запись: ручное правило, календарь, ВИП или версия."""
+    store = engine_records(db)
     emp_id = int(entry.employee_id) if entry.employee_id else None
-    q = select(DayModifier).where(DayModifier.name == entry.name,
-                                  DayModifier.employee_id == emp_id,
-                                  DayModifier.group == (entry.group or ""))
-    for row in db.scalars(q):
+    for row in store.matching(entry.name, emp_id, entry.group or ""):
         same_day = entry.day is not None and row.date == entry.day
         same_period = (entry.period is not None and row.period_start == entry.period.start)
         if same_day or same_period:
@@ -595,16 +560,14 @@ def _rule_source(db: Session, entry, day: dt.date) -> dict:
                             + (f" · добавил(а) {row.created_by_name}" if row.created_by_name else "")}
     if entry.name == MOD_DOUBLE:
         scope_title = {"shift": "сменщики", "week5": "пятидневка", "all": "все"}
-        for d in db.scalars(select(DoublePayDay).where(DoublePayDay.date == day)):
+        for d in store.double_pay(day):
             if entry.group in SCOPE_GROUPS.get(d.scope, (None,)):
                 return {"kind": "calendar", "id": d.id, "author": "", "note": d.note or "",
                         "text": (f"производственный календарь: день двойной оплаты "
                                  f"({scope_title.get(d.scope, d.scope)})"
                                  + (f" · {d.note}" if d.note else ""))}
         if emp_id:
-            v = db.scalar(select(VipDoublePay).where(VipDoublePay.employee_id == emp_id,
-                                                     VipDoublePay.start_date <= day,
-                                                     VipDoublePay.end_date >= day))
+            v = store.vip(emp_id, day)
             if v:
                 return {"kind": "vip", "id": v.id, "author": "", "note": v.note or "",
                         "text": f"ВИП-период {v.start_date:%d.%m.%Y}–{v.end_date:%d.%m.%Y}"
@@ -613,13 +576,13 @@ def _rule_source(db: Session, entry, day: dt.date) -> dict:
             "text": "Правило из справочников"}
 
 
-def resolve_rules(db: Session, employee_id: int, date: dt.date, name: str | None = None) -> dict:
+def resolve_rules(db, employee_id: int, date: dt.date, name: str | None = None) -> dict:
     """«Проверитель»: какое значение правила подействовало для сотрудника в день и почему.
-
     Приоритет 1–7 считается ДОМЕНОМ (`resolve_modifier_trace`) — тем же кодом, что и
     расчёт; здесь добавляются только объяснение источника и цепочка уровней.
     """
-    emp = db.get(Employee, employee_id)
+    store = engine_records(db)
+    emp = store.employee(employee_id)
     if emp is None:
         raise NotFound("Сотрудник не найден")
     if name is not None and name not in MODIFIER_NAMES:
@@ -627,9 +590,8 @@ def resolve_rules(db: Session, employee_id: int, date: dt.date, name: str | None
     granularity = _granularity(db, date)
     period = period_containing(date, granularity)
     # повреждённые настройки — ConfigError: общий обработчик отвечает 409
-    st = SqlSettingsAdapter(db).load(period)
-
-    row = db.scalar(select(TabelDay).where(TabelDay.employee_id == employee_id, TabelDay.date == date))
+    st = settings_reader(db).load(period)
+    row = store.day(employee_id, date)
     group = normalize_group(emp.schedule_group) or "Другие смены"
     code = row.code if row else ""
     day = Day(date, code or "В", int(row.plan_minutes) if row else 0, str(employee_id), group)
@@ -658,7 +620,7 @@ def resolve_rules(db: Session, employee_id: int, date: dt.date, name: str | None
                     "chain": [{"level": lv, "form": CHAIN_FORMS[lv], "hit": lv == res.level}
                               for lv in range(1, 8)]})
     version_id = int(st.versions[0][1:]) if st.versions and st.versions[0].startswith("v") else None
-    version = db.get(EngineSettingsVersion, version_id) if version_id is not None else None
+    version = store.version(version_id) if version_id is not None else None
     return {"employee": {"id": emp.id, "name": emp.display_name or emp.full_name,
                          "full_name": emp.full_name, "group": group},
             "date": date.isoformat(), "code": code, "plan_minutes": int(row.plan_minutes) if row else 0,

@@ -257,7 +257,7 @@ def _owner_family(c):
 def test_owner_example_via_api(manager_client, db):
     from sqlalchemy import func
 
-    from app.modules.guests.application.catalog import GuestLink
+    from app.modules.guests.models import GuestLink
 
     g = _owner_family(manager_client)
     petr = _guest(manager_client, "Петров" + _uniq(), first_name="Пётр", gender="m")
@@ -426,7 +426,7 @@ def test_toggle_former_requires_edit(names_client, manager_client):
 def _guest_count(db) -> int:
     from sqlalchemy import func
 
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     db.expire_all()
     return db.scalar(select(func.count(Guest.id)))
 
@@ -434,7 +434,7 @@ def _guest_count(db) -> int:
 def _link_count(db) -> int:
     from sqlalchemy import func
 
-    from app.modules.guests.application.catalog import GuestLink
+    from app.modules.guests.models import GuestLink
     db.expire_all()
     return db.scalar(select(func.count(GuestLink.id)))
 
@@ -654,7 +654,7 @@ def test_butler_cannot_change_special_or_code(butler_client, manager_client, man
 
 def _orm_guest(gid):
     from app.core.db import SessionLocal
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     with SessionLocal() as s:
         return s.get(Guest, gid)
 

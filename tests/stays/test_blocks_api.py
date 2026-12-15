@@ -244,8 +244,8 @@ def test_long_block_preview_window(manager_role_client, manager_client, big_fund
     from sqlalchemy import select as sel
 
     from app.core.db import SessionLocal
-    from app.modules.fund.application.catalog import CategoryState, UnitState
-    from app.modules.guests.application.catalog import Guest, GuestPref
+    from app.modules.fund.models import CategoryState, UnitState
+    from app.modules.guests.models import Guest, GuestPref
 
     with SessionLocal() as s:
         big = list(s.scalars(sel(CategoryState.category_id).where(CategoryState.code.in_(("BIGDLX", "BIGSTE", "BIGVIL")))

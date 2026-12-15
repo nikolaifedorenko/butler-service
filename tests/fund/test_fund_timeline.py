@@ -7,15 +7,6 @@ import uuid
 import pytest
 from sqlalchemy import delete
 
-from app.modules.fund.application.catalog import (
-    Category,
-    CategoryState,
-    FundGroup,
-    FundVersion,
-    GroupState,
-    Unit,
-    UnitState,
-)
 from app.modules.fund.application.fund_versions import (
     INITIAL_DATE,
     CategoryInfo,
@@ -27,6 +18,15 @@ from app.modules.fund.application.fund_versions import (
     fund_for,
     fund_on,
     snapshot_of,
+)
+from app.modules.fund.models import (
+    Category,
+    CategoryState,
+    FundGroup,
+    FundVersion,
+    GroupState,
+    Unit,
+    UnitState,
 )
 from app.modules.stays.domain import halfday
 from tests.stays.helpers import kind_id

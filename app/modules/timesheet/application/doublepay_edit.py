@@ -22,17 +22,19 @@ import datetime as dt
 import re
 
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.orm import Session, object_session
 
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transactional
 from app.core.errors import NotFound, Validation
 from app.core.time import WD_SHORT, now
-from app.modules.people.application import Employee
 
-from ..adapters.orm import DoublePayDay, VipDoublePay
+from ..composition import calendar_store
+from ..ports.records import (
+    DoublePayDay,
+    Employee,
+    VipDoublePay,
+)
 from .doublepay import REASON_TITLES, SCOPE_ALL, SCOPE_TITLES, SCOPES
 
 
@@ -78,11 +80,7 @@ def _day_dict(d: DoublePayDay) -> dict:
             "note": d.note or ""}
 
 
-def _vip_dict(v: VipDoublePay) -> dict:
-    # связи с сотрудником у модели нет (другой модуль): он берётся из сессии объекта по
-    # employee_id — повторные обращения в списке бесплатны (identity map)
-    sess = object_session(v)
-    emp = sess.get(Employee, v.employee_id) if sess is not None else None
+def _vip_dict(v: VipDoublePay, emp: Employee | None) -> dict:
     days = (v.end_date - v.start_date).days + 1
     return {"id": v.id, "employee_id": v.employee_id,
             "employee_name": (emp.display_name if emp else f"#{v.employee_id}"),
@@ -91,18 +89,11 @@ def _vip_dict(v: VipDoublePay) -> dict:
             "days": days, "note": v.note or "", "author": v.created_by_name or ""}
 
 
-def calendar(db: Session, year: int | None = None) -> dict:
+def calendar(db, year: int | None = None) -> dict:
     """Календарь двойных дней (за год или весь) + ВИП-периоды."""
-    q = select(DoublePayDay).order_by(DoublePayDay.date)
-    if year:
-        q = q.where(DoublePayDay.date >= dt.date(year, 1, 1),
-                    DoublePayDay.date <= dt.date(year, 12, 31))
-    days = [_day_dict(d) for d in db.scalars(q)]
-    vq = select(VipDoublePay).order_by(VipDoublePay.start_date.desc(), VipDoublePay.id.desc())
-    if year:
-        vq = vq.where(VipDoublePay.start_date <= dt.date(year, 12, 31),
-                      VipDoublePay.end_date >= dt.date(year, 1, 1))
-    vips = [_vip_dict(v) for v in db.scalars(vq)]
+    store = calendar_store(db)
+    days = [_day_dict(d) for d in store.days(year)]
+    vips = [_vip_dict(v, store.employee(v.employee_id)) for v in store.vips(year)]
     return {"days": days, "vip": vips, "year": year,
             "scopes": [{"id": s, "title": SCOPE_TITLES[s]} for s in SCOPES],
             "reason_titles": REASON_TITLES}
@@ -118,10 +109,11 @@ class DaysIn(BaseModel):
 
 
 @transactional
-def add_days(db: Session, principal: Principal, payload: DaysIn) -> dict:
+def add_days(db, principal: Principal, payload: DaysIn) -> dict:
     """Добавить дни двойной оплаты: списком дат или периодом (можно с фильтром
     по дням недели — например все субботы года для пятидневки).
     Существующие даты обновляются (scope/примечание)."""
+    store = calendar_store(db)
     if payload.scope not in SCOPES:
         raise Validation("scope должен быть одним из: " + ", ".join(SCOPES))
     dates = _parse_dates_list(payload.dates)
@@ -147,13 +139,13 @@ def add_days(db: Session, principal: Principal, payload: DaysIn) -> dict:
     note = (payload.note or "").strip()[:255]
 
     added, updated = 0, 0
-    existing = {d.date: d for d in db.scalars(select(DoublePayDay).where(
-        DoublePayDay.date.in_(dates)))}
+    existing = {d.date: d for d in store.selected(dates)}
+
     for d in dates:
         row = existing.get(d)
         if row is None:
-            db.add(DoublePayDay(date=d, scope=payload.scope, note=note,
-                                created_by=principal.user.id, created_at=now()))
+            store.add_day(d, payload.scope, note, principal.user.id, now())
+
             added += 1
         else:
             row.scope = payload.scope
@@ -163,21 +155,21 @@ def add_days(db: Session, principal: Principal, payload: DaysIn) -> dict:
           {"count": len(dates), "added": added, "updated": updated,
            "scope": payload.scope, "note": note,
            "dates": [d.isoformat() for d in dates[:80]]})
-    db.flush()
+    store.flush()
     return {"ok": True, "added": added, "updated": updated,
-            "days": [_day_dict(d) for d in db.scalars(select(DoublePayDay).where(
-                DoublePayDay.date.in_(dates)).order_by(DoublePayDay.date))]}
+            "days": [_day_dict(d) for d in store.selected(dates)]}
 
 
 @transactional
-def delete_day(db: Session, principal: Principal, day_id: int) -> dict:
+def delete_day(db, principal: Principal, day_id: int) -> dict:
     """Убрать день из календаря. Возвращает удалённую запись."""
-    row = db.get(DoublePayDay, day_id)
+    store = calendar_store(db)
+    row = store.day(day_id)
     if row is None:
         raise NotFound("День не найден")
     data = _day_dict(row)
     date = row.date
-    db.delete(row)
+    store.delete_day(row)
     audit(db, principal, "doublepay_day_delete", date.isoformat(), data)
     return data
 
@@ -190,9 +182,10 @@ class VipIn(BaseModel):
 
 
 @transactional
-def add_vip(db: Session, principal: Principal, payload: VipIn) -> dict:
+def add_vip(db, principal: Principal, payload: VipIn) -> dict:
     """Назначить сотруднику период двойных переработок (работа с ВИП-гостем)."""
-    emp = db.get(Employee, payload.employee_id)
+    store = calendar_store(db)
+    emp = store.employee(payload.employee_id)
     if emp is None or emp.deleted_at is not None:
         raise NotFound("Сотрудник не найден")
     start = _parse_date(payload.start_date)
@@ -203,26 +196,25 @@ def add_vip(db: Session, principal: Principal, payload: VipIn) -> dict:
         raise Validation("Конец периода раньше начала")
     if (end - start).days > 366:
         raise Validation("Слишком длинный период (максимум год)")
-    vip = VipDoublePay(employee_id=emp.id, start_date=start, end_date=end,
-                       note=(payload.note or "").strip()[:255],
-                       created_by=principal.user.id, created_by_name=_author_name(principal),
-                       created_at=now())
-    db.add(vip)
+    vip = store.add_vip(
+        emp.id, start, end, (payload.note or "").strip()[:255], principal.user.id, _author_name(principal), now()
+    )
     audit(db, principal, "vip_doublepay_add", f"employee:{emp.id}",
           {"start": start.isoformat(), "end": end.isoformat(), "note": vip.note,
            "employee": emp.full_name})
-    db.flush()
-    return _vip_dict(vip)
+    store.flush()
+    return _vip_dict(vip, emp)
 
 
 @transactional
-def delete_vip(db: Session, principal: Principal, vip_id: int) -> dict:
+def delete_vip(db, principal: Principal, vip_id: int) -> dict:
     """Убрать ВИП-период. Возвращает удалённую запись."""
-    vip = db.get(VipDoublePay, vip_id)
+    store = calendar_store(db)
+    vip = store.vip(vip_id)
     if vip is None:
         raise NotFound("Период не найден")
-    data = _vip_dict(vip)
+    data = _vip_dict(vip, store.employee(vip.employee_id))
     emp_id = vip.employee_id
-    db.delete(vip)
+    store.delete_vip(vip)
     audit(db, principal, "vip_doublepay_delete", f"employee:{emp_id}", data)
     return data

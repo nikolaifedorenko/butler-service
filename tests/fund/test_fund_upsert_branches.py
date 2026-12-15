@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app.modules.fund.application import fund
-from app.modules.fund.application.catalog import CategoryKind
+from app.modules.fund.models import CategoryKind
 
 
 def test_upsert_row_missing_record_is_fund_error(db):

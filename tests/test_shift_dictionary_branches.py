@@ -14,13 +14,13 @@ from sqlalchemy import delete, select
 from app.core.auth import Principal
 from app.core.errors import Conflict
 from app.core.identity import User
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.sql_settings import SqlSettingsAdapter
 from app.modules.timesheet.adapters.sql_shift_dictionary import SqlShiftDictionary
 from app.modules.timesheet.application import shift_dictionary as sd
-from app.modules.timesheet.application.catalog import ShiftRevision, ShiftType
 from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.settings.types import Window
+from app.modules.timesheet.models import ShiftRevision, ShiftType
 
 
 def _principal(db, username: str = "admin") -> Principal:

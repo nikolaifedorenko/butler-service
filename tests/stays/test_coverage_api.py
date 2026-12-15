@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from app.core.audit import AuditLog
 from app.modules.fund.application.fund_versions import CategoryInfo, FundSnapshot, FundTimeline, GroupInfo, UnitInfo
-from app.modules.guests.application.catalog import Guest, VipCode
+from app.modules.guests.models import Guest, VipCode
 from app.modules.stays.adapters.orm import CoverageLine, Occupant, Reservation
 from app.modules.stays.application.context import StaysContext
 from app.modules.stays.domain.escort import EscortNeed
@@ -56,7 +56,7 @@ def test_template_pair_by_schedule(manager_role_client, manager_client, butlers)
 
 
 def test_template_requires_escort(manager_role_client, manager_client, butlers, db):
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     _, _, res = _res(manager_role_client, manager_client, butlers)
     stranger = db.scalar(select(Employee.id).where(Employee.full_name.like("Соколова%")))
     r = _template(manager_client, res, "single", [stranger])
@@ -69,7 +69,7 @@ def test_hole_without_butler(manager_role_client, manager_client, butlers):
 
 
 def test_off_shift_warning_and_add_shift(manager_role_client, manager_client, butlers, db):
-    from app.modules.timesheet.application.catalog import ShiftType, TabelDay
+    from app.modules.timesheet.models import ShiftType, TabelDay
     a = butlers["a"]
     _, _, res = _res(manager_role_client, manager_client, butlers)
     assert _template(manager_client, res, "single", [a]).status_code == 200
@@ -101,7 +101,7 @@ def test_add_shift_requires_schedule_edit(assign_only_client, butlers):
 
 def test_vacation_in_schedule_gives_replacement(manager_role_client, manager_client, butlers, db):
     """«На что смотреть» №3: отпуск поставили после назначения — «нужна подмена»."""
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
     a = butlers["a"]
     _, _, res = _res(manager_role_client, manager_client, butlers, nights=2)
     assert _template(manager_client, res, "single", [a], nights=2).status_code == 200

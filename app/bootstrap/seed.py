@@ -24,20 +24,20 @@ from app.core.db import transactional
 from app.core.identity import User
 from app.core.roles import ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, ROLE_SUPERVISOR
 from app.core.settings_store import Setting
-from app.modules.people.application.catalog import (
+from app.modules.people.models import (
     Department,
     Employee,
     EmploymentPeriod,
     PositionHistory,
 )
-from app.modules.timesheet.application.catalog import (
+from app.modules.timesheet.composition import schedule_config
+from app.modules.timesheet.models import (
     BankAdjustment,
     BlockAssignment,
     Punch,
     ScheduleAbsence,
     ShiftType,
 )
-from app.modules.timesheet.composition import schedule_config
 
 from ..core.security import MIN_PASSWORD_LEN, hash_password
 from ..core.time import from_local, local_date, local_midnight, local_now
@@ -117,7 +117,7 @@ def _seed_absence_codes(db: Session, emp: Employee, d1: int, d2: int, code: str,
     policy = defaults.day_code_policy.get(code)
     if policy is None or policy.carries_hours:
         return
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
     for day_n in range(d1, d2 + 1):
         try:
             date = dt.date(today.year, today.month, day_n)
@@ -131,7 +131,7 @@ def _find_away_day(db: Session, emp: Employee, today: dt.date) -> dt.date:
     """Ближайший рабочий по Табелю день назад от today−3. «Отпросился» осмысленно только
     в день со сменой и часами (в дне без смены блок отсутствия в ячейке не показывается),
     сдвиг назад не длиннее 8 дней — дальше берём today−10 без проверки."""
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
     away_day = today - dt.timedelta(days=3)
     for _ in range(8):
         row = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp.id,
@@ -147,7 +147,7 @@ def _add_demo_punch(db: Session, emp_id: int, ts: dt.datetime, kind: str, note: 
     """Отметка в журнале; будущие не пишутся (смена ещё идёт, появится сама)."""
     if ts > now:
         return
-    from app.modules.timesheet.application.catalog import Punch
+    from app.modules.timesheet.models import Punch
     db.add(Punch(employee_id=emp_id, ts=ts.replace(second=rnd.randint(0, 59), microsecond=0),
                  kind=kind, source="web", note=note))
 
@@ -313,7 +313,7 @@ def _fill_empty(db: Session) -> None:
         employees.append((emp, pattern, offset))
     db.flush()
 
-    from app.modules.people.application.catalog import EmergencyContact
+    from app.modules.people.models import EmergencyContact
     demo_contacts = {
         "Иванов": [("Иванова Мария Ивановна", "+7 916 100-20-33", "мать"),
                    ("Иванов Сергей Иванович", "+7 916 100-20-40", "брат")],
@@ -362,7 +362,7 @@ def _fill_empty(db: Session) -> None:
     db.flush()
 
     # ───────────────────── планируемые отсутствия текущего месяца — коды Табеля ─────────────────────
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
 
     from ..modules.timesheet.domain.settings.defaults import default_settings
     defaults = default_settings()
@@ -432,7 +432,7 @@ def _fill_empty(db: Session) -> None:
     # ───────────────────── ночной отчёт и электрокары (вне движка) ─────────────────────
     _seed_night_dirs(db)
     _seed_cars(db, {e.full_name.split()[0]: e for e, _, _ in employees})
-    from ..modules.stays.application.demo import seed_stays_demo
+    from .stays_demo import seed_stays_demo
     seed_stays_demo(db)                                   # «Шахматка»: фонд, гости, брони, батлеры
 
 

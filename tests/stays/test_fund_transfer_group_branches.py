@@ -15,7 +15,7 @@ from app.modules.stays.application.context import allocation_store
 
 
 def test_transfer_covers_group_members(db):
-    from app.modules.fund.application.catalog import CategoryState
+    from app.modules.fund.models import CategoryState
 
     category_id = db.scalar(select(CategoryState.category_id).limit(1))
     group = StayGroup(title="Группа перевода")

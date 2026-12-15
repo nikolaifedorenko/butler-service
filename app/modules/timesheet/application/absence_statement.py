@@ -9,17 +9,18 @@ from __future__ import annotations
 import datetime as dt
 from collections import Counter
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.errors import NotFound
 from app.core.format import hours_text
 from app.core.time import TZ
-from app.modules.people.application import Employee, suggest_genitive
+from app.modules.people.application import suggest_genitive
 from app.modules.timesheet.composition import schedule_config
 
-from ..adapters.orm import ScheduleAbsence, ShiftType, TabelDay
-from ..composition import day_code_colors, day_code_rows
+from ..composition import absence_records, day_code_colors, day_code_rows
+from ..ports.records import (
+    Employee,
+    ScheduleAbsence,
+    ShiftType,
+)
 from .months import month_period
 from .schedule_grid import period_settings
 from .schedule_helpers import DEFAULT_RULES, load_rules
@@ -31,7 +32,7 @@ DOC_WHOLE_SHIFT = "day_off_hours"
 DOC_PARTIAL_SHIFT = "time_off_request"
 
 
-def doc_type_of_absence(db: Session, kind: ShiftType, whole_shift: bool) -> str:
+def doc_type_of_absence(db, kind: ShiftType, whole_shift: bool) -> str:
     """Какое заявление печатать по отсутствию.
 
     Словарь смен содержит единственный вид отсутствия — системный
@@ -45,7 +46,7 @@ def doc_type_of_absence(db: Session, kind: ShiftType, whole_shift: bool) -> str:
     return wanted if statement_kind_exists(db, wanted) else own
 
 
-def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[float | None, str]:
+def standard_day_hours(db, st, emp, day: dt.date) -> tuple[float | None, str]:
     """Часы «выходного за ранее отработанные часы» — стандартное окно смен сотрудника.
 
     Порядок вывода:
@@ -61,6 +62,7 @@ def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[float | None
     отсутствие не влияет на план, часы и банк (RUL-ABSENCE-ONLY-FLAGS), недостачу дня
     гасит банк (EX-29).
     """
+    store = absence_records(db)
     def window_hours(row) -> float | None:
         if row is None:
             return None
@@ -70,19 +72,19 @@ def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[float | None
         window = st.windows.get(f"{row.code} {fmt_hours_strict(row.plan_minutes, row.employee_id, row.date)}")
         return None if window is None else window.length / 60
 
-    own = window_hours(db.scalar(select(TabelDay).where(TabelDay.employee_id == emp.id,
-                                                        TabelDay.date == day)))
+    own = window_hours(store.day(emp.id, day))
+
     if own is not None:
         return own, "window_of_day"
     # день, который меняют на выходной: ближайший предыдущий рабочий день сотрудника
     for back in range(1, 15):
-        prev = window_hours(db.scalar(select(TabelDay).where(
-            TabelDay.employee_id == emp.id, TabelDay.date == day - dt.timedelta(days=back))))
+        prev = window_hours(store.day(emp.id, day - dt.timedelta(days=back)))
+
         if prev is not None:
             return prev, "window_of_day"
     since = day - dt.timedelta(days=90)
-    lengths = [window_hours(r) for r in db.scalars(select(TabelDay).where(
-        TabelDay.employee_id == emp.id, TabelDay.date >= since, TabelDay.date <= day))]
+    lengths = [window_hours(r) for r in store.days(emp.id, since, day)]
+
     known = [v for v in lengths if v is not None]
     if known:
         return Counter(known).most_common(1)[0][0], "timesheet_mode"
@@ -93,12 +95,12 @@ def standard_day_hours(db: Session, st, emp, day: dt.date) -> tuple[float | None
         return float(DEFAULT_RULES["timeoff_default_hours"]), "default"
 
 
-def st_day(db: Session, day: dt.date):
+def st_day(db, day: dt.date):
     """Настройки периода, содержащего день (для вывода часов отсутствия)."""
     return period_settings(schedule_config(db), month_period(day.year, day.month))
 
 
-def _covers_whole_day(db: Session, st, employee_id: int, day: dt.date,
+def _covers_whole_day(db, st, employee_id: int, day: dt.date,
                       start_local: dt.datetime, end_local: dt.datetime) -> bool:
     """Отсутствие покрывает рабочую часть дня целиком.
 
@@ -106,19 +108,19 @@ def _covers_whole_day(db: Session, st, employee_id: int, day: dt.date,
     смена 08:00–20:00 покрыта записью 08:00–20:00), а не с календарными сутками —
     иначе заявление печаталось бы с длиной записи вместо нормы смены.
     """
-    row = db.scalar(select(TabelDay).where(TabelDay.employee_id == employee_id,
-                                           TabelDay.date == day))
+    row = absence_records(db).day(employee_id, day)
+
     return covers_window(st, row, day, start_local, end_local)
 
 
-def timeoff_hours(db: Session, employee_id: int, date: dt.date) -> dict:
+def timeoff_hours(db, employee_id: int, date: dt.date) -> dict:
     """Часы «выходного за ранее отработанные часы» для сотрудника и дня.
 
     Значение выводится, а не задаётся константой:
     стандартное окно смен сотрудника из Табеля → мода окон за 90 дней → глобальный
     fallback. `hours_source` показывает, какое правило сработало.
     """
-    emp = db.get(Employee, employee_id)
+    emp = absence_records(db).employee(employee_id)
     if emp is None:
         raise NotFound("Сотрудник не найден")
     st = period_settings(schedule_config(db), month_period(date.year, date.month))
@@ -127,7 +129,7 @@ def timeoff_hours(db: Session, employee_id: int, date: dt.date) -> dict:
             "hours_source": source}
 
 
-def _interval_info(db: Session, emp: Employee | None, row: ScheduleAbsence) -> dict | None:
+def _interval_info(db, emp: Employee | None, row: ScheduleAbsence) -> dict | None:
     """Интервал согласованного отсутствия как фрагмент заявления.
 
     None — запись без вида словаря либо у вида нет заявления (doc_type пуст):
@@ -135,7 +137,7 @@ def _interval_info(db: Session, emp: Employee | None, row: ScheduleAbsence) -> d
     окно смен сотрудника, интервал — длина записи."""
     if not row.kind_id:
         return None
-    kind = db.get(ShiftType, row.kind_id)
+    kind = absence_records(db).shift(row.kind_id)
     if kind is None:
         return None
     start_local = row.start_utc.astimezone(TZ)
@@ -164,7 +166,7 @@ def _interval_info(db: Session, emp: Employee | None, row: ScheduleAbsence) -> d
             "doc_type": doc}
 
 
-def absence_period(db: Session, employee_id: int, date: dt.date,
+def absence_period(db, employee_id: int, date: dt.date,
                    absence_id: int | None = None) -> dict:
     """Непрерывный период одного отсутствия вокруг даты — для печати заявления.
 
@@ -176,7 +178,8 @@ def absence_period(db: Session, employee_id: int, date: dt.date,
     по умолчанию заявление ОДНО на все интервалы дня (`intervals`, `intervals_text`
     — перечень «с 14:00 до 16:00 (2 ч) и с 18:00 до 20:00 (2 ч)», `hours` — сумма);
     с `absence_id` — заявление по одному выбранному интервалу."""
-    emp = db.get(Employee, employee_id)
+    store = absence_records(db)
+    emp = store.employee(employee_id)
     employee_payload = None if emp is None else {
         "id": emp.id, "full_name": emp.full_name, "short_name": emp.display_name,
         "full_name_genitive": emp.full_name_genitive or suggest_genitive(emp.full_name),
@@ -187,9 +190,7 @@ def absence_period(db: Session, employee_id: int, date: dt.date,
     # 1) согласованные отсутствия дня («отпросился») — записи Графика с типом-заявлением
     day_lo = dt.datetime.combine(date, dt.time(0), TZ).astimezone(dt.UTC)
     day_hi = day_lo + dt.timedelta(days=1)
-    day_rows = list(db.scalars(select(ScheduleAbsence).where(
-        ScheduleAbsence.employee_id == employee_id, ScheduleAbsence.start_utc < day_hi,
-        ScheduleAbsence.end_utc > day_lo).order_by(ScheduleAbsence.start_utc)))
+    day_rows = store.absences(employee_id, day_lo, day_hi)
     intervals = [iv for iv in (_interval_info(db, emp, r) for r in day_rows) if iv]
     if absence_id is not None:
         intervals = [iv for iv in intervals if iv["id"] == absence_id]
@@ -226,8 +227,8 @@ def absence_period(db: Session, employee_id: int, date: dt.date,
                 "intervals": intervals, "intervals_text": intervals_text,
                 "notes": sorted({iv["note"] for iv in intervals if iv["note"]})}
     # 2) отсутствие на период — непрерывный диапазон одного кода Табеля
-    rows = {r.date: r for r in db.scalars(select(TabelDay).where(
-        TabelDay.employee_id == employee_id).order_by(TabelDay.date))}
+    rows = {r.date: r for r in store.all_days(employee_id)}
+
     anchor = rows.get(date)
     if anchor is None:
         raise NotFound("В эту дату нет назначенного отсутствия")

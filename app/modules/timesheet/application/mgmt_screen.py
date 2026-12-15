@@ -18,16 +18,14 @@ from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transaction
 from app.core.errors import Conflict, NotFound
 from app.core.permissions import principal_permissions
 from app.modules.exchange.application.tables import write_xlsx
 
-from ..composition import emp_brief, engine_ports, lock_employee_inputs, period_employees
+from ..composition import batch_transaction, emp_brief, engine_ports, lock_employee_inputs, period_employees
 from ..domain.settings.types import GRANULARITY_HALF_MONTH
 from ..domain.time.local_midnight import next_midnight
 from ..domain.types.entities import Employment, Period
@@ -60,7 +58,7 @@ _ROW_KEYS = ("revision", "closed_by", "closed_at", "versions", "effective_period
 _NOT_SAVED = {"revision": None, "closed_by": None, "closed_at": None, "versions": None}
 
 
-def _row(db: Session, ports, emp, period: Period, now: dt.datetime, detail: bool, settings_match: bool) -> dict:
+def _row(db, ports, emp, period: Period, now: dt.datetime, detail: bool, settings_match: bool) -> dict:
     eid = str(emp.id)
     base = {**dict.fromkeys(_ROW_KEYS), "employee": emp_brief(emp), "error": None, "error_code": None}
     try:
@@ -73,15 +71,23 @@ def _row(db: Session, ports, emp, period: Period, now: dt.datetime, detail: bool
         can_close_now = now >= next_midnight(effective_end, ports.settings.load(period).tz)
         meta = (ports.store.saved_meta(eid, period)
                 if state.closed and hasattr(ports.store, "saved_meta") else {}) or {}
-        return {**base, **_NOT_SAVED, **meta,
-                **period_view_dict(view, period, detail=detail),
-                "state": {"closed": state.closed, "previous_closed": state.previous_closed,
-                          "next_closed": state.next_closed,
-                          "opening_bank_set": state.opening_bank_set,
-                          "can_close": (not state.closed)
-                          and (state.previous_closed or state.opening_bank_set) and can_close_now,
-                          "can_recalculate": state.closed and not state.next_closed and settings_match},
-                "source": "saved" if state.closed else "view"}
+        return {
+            **base,
+            **_NOT_SAVED,
+            **meta,
+            **period_view_dict(view, period, detail=detail),
+            "state": {
+                "closed": state.closed,
+                "previous_closed": state.previous_closed,
+                "next_closed": state.next_closed,
+                "opening_bank_set": state.opening_bank_set,
+                "can_close": (not state.closed)
+                and (state.previous_closed or state.opening_bank_set)
+                and can_close_now,
+                "can_recalculate": state.closed and not state.next_closed and settings_match,
+            },
+            "source": "saved" if state.closed else "view",
+        }
     except PreviousPeriodNotClosedError as exc:
         if exc.reason == "opening_bank":
             return {**base, "error": "Отсутствует начальный остаток часов", "error_code": "OPENING_BANK_REQUIRED"}
@@ -121,7 +127,7 @@ def _saved_granularity(ports: EnginePorts, month: Period) -> str | None:
     return next(iter(modes), None)
 
 
-def _context(db: Session, principal: Principal | None, year: int, month: int,
+def _context(db, principal: Principal | None, year: int, month: int,
              half: int | None, ids: list[int] | None, *, write: bool = False):
     """Контекст вкладки: порты, гранулярность, период, сотрудники.
 
@@ -145,7 +151,7 @@ def _context(db: Session, principal: Principal | None, year: int, month: int,
     return now, ports, granularity, period, emps, settings_match
 
 
-def table(db: Session, principal: Principal, year: int, month: int, half: int | None = None,
+def table(db, principal: Principal, year: int, month: int, half: int | None = None,
           employee_id: int | None = None, detail: bool = False) -> dict:
     """Управленческий табель периода: по строке на сотрудника."""
     now, ports, granularity, period, emps, settings_match = _context(
@@ -226,14 +232,15 @@ def _error_row(emp: _PeriodEmployee, exc: Exception) -> _PeriodError:
     return {"employee_id": emp.id, "name": emp.name, "error": error_text(exc)}
 
 
-def _audit_batch(db: Session, principal: Principal, action: str, target: str, out: PeriodActionResult) -> None:
+def _audit_batch(db, principal: Principal, action: str, target: str, out: PeriodActionResult) -> None:
     audit(db, principal, action, target, {"employees": [d["employee_id"] for d in out["done"]],
                                           "stage": out["stage"], "errors": out["errors"]})
 
 
-def _run_all(db: Session, principal: Principal, payload: PeriodAction, check: _PeriodOperation,
+def _run_all(db, principal: Principal, payload: PeriodAction, check: _PeriodOperation,
              action: _PeriodOperation, audit_action: str, *, skip_closed: bool) -> PeriodActionResult:
     """Предпроверка всех, затем атомарное сохранение результатов всего штата."""
+    store = batch_transaction(db)
     now, ports, _granularity, period, emps, _match = _context(
         db, principal, payload.year, payload.month, payload.half, None, write=True)
     out: PeriodActionResult = {"period": {"start": period.start.isoformat(), "end": period.end.isoformat()},
@@ -254,11 +261,11 @@ def _run_all(db: Session, principal: Principal, payload: PeriodAction, check: _P
                 out["skipped_closed"] += 1
             else:
                 out["errors"].append(_error_row(employee, exc))
-    db.rollback()  # предпроверка только читала
+    store.rollback()  # предпроверка только читала
     target = f"{payload.year}-{payload.month:02d}"
     if not out["errors"]:
         try:
-            with transaction(db):
+            with store.transaction():
                 _save_all(db, principal, period, now, engine_ports(db, principal, now), todo, action, audit_action, out,
                           skip_closed=skip_closed)
                 _audit_batch(db, principal, audit_action, target, out)
@@ -267,12 +274,12 @@ def _run_all(db: Session, principal: Principal, payload: PeriodAction, check: _P
         else:
             out["ok"] = True
             return out
-    with transaction(db):
+    with store.transaction():
         _audit_batch(db, principal, audit_action, target, out)
     return out
 
 
-def _save_all(db: Session, principal: Principal, period: Period, now: dt.datetime, ports: EnginePorts,
+def _save_all(db, principal: Principal, period: Period, now: dt.datetime, ports: EnginePorts,
               todo: list[_PeriodEmployee], action: _PeriodOperation, audit_action: str,
               out: PeriodActionResult, *, skip_closed: bool) -> None:
     """Порядок блокировок совпадает с массовыми правками входных данных."""
@@ -299,18 +306,18 @@ def _save_all(db: Session, principal: Principal, period: Period, now: dt.datetim
     out["done"] = done
 
 
-def close(db: Session, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
+def close(db, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
     """Закрыть период у всего штата; у кого он уже закрыт — пропустить."""
     return _run_all(db, principal, payload, check_close, close_period, "period_close", skip_closed=True)
 
 
-def recalc(db: Session, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
+def recalc(db, principal: Principal, payload: PeriodAction) -> PeriodActionResult:
     """Пересчитать последний закрытый период у всего штата."""
     return _run_all(db, principal, payload, check_recalculate, recalculate, "period_recalculate",
                     skip_closed=False)
 
 
-def export_xlsx(db: Session, principal: Principal, year: int, month: int,
+def export_xlsx(db, principal: Principal, year: int, month: int,
                 half: int | None = None) -> tuple[bytes, str]:
     """УТ в Excel — форма ``exports.mgmt_sheet``. Возвращает (файл, имя файла)."""
     data = table(db, principal, year, month, half)

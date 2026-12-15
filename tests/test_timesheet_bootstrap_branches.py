@@ -10,9 +10,9 @@ from types import SimpleNamespace
 from sqlalchemy import delete, select
 
 from app.core.settings_store import Setting
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet import bootstrap as tsb
-from app.modules.timesheet.application.catalog import EngineSettingsVersion
+from app.modules.timesheet.models import EngineSettingsVersion
 
 
 def test_initial_payload_carries_legacy_rules_safely(db):

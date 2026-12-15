@@ -35,7 +35,7 @@ def test_demo_fund_and_warnings(demo_db):
     """Демо показывает весь фонд, гостей, брони и по примеру каждого предупреждения."""
     from app.core.time import local_date
     from app.modules.fund.application.fund_versions import INITIAL_DATE, fund_on
-    from app.modules.guests.application.catalog import Guest, GuestLink
+    from app.modules.guests.models import Guest, GuestLink
     from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
     from app.modules.stays.adapters.orm import Reservation
     from app.modules.stays.application.context import load_context
@@ -60,8 +60,8 @@ def test_demo_fund_and_warnings(demo_db):
 
 
 def test_demo_idempotent(db):
-    from app.modules.fund.application.catalog import Category
-    from app.modules.stays.application.demo import seed_stays_demo
+    from app.bootstrap.stays_demo import seed_stays_demo
+    from app.modules.fund.models import Category
     before = db.scalar(select(func.count(Category.id)))
     seed_stays_demo(db)
     assert db.scalar(select(func.count(Category.id))) == before
@@ -88,8 +88,8 @@ def test_demo_has_tree(db):
 
 def test_demo_has_flags(db):
     from app.core.time import local_date
-    from app.modules.fund.application.catalog import UnitFlag
     from app.modules.fund.application.fund_versions import fund_on
+    from app.modules.fund.models import UnitFlag
 
     fund = fund_on(db, local_date())
     titles = {f.id: f.title for f in db.scalars(select(UnitFlag))}
@@ -101,8 +101,8 @@ def test_demo_future_version_splits_connect(db):
     """Будущая версия демо (seed_connect_split) остаётся на весь прогон: правки «сегодня» других
     тестов переносятся в неё публикацией (§4.4)."""
     from app.core.time import local_date
-    from app.modules.fund.application.catalog import FundVersion, UnitLineage
     from app.modules.fund.application.fund_versions import fund_on
+    from app.modules.fund.models import FundVersion, UnitLineage
 
     version = db.scalar(select(FundVersion).where(FundVersion.status == "published",
                                                   FundVersion.note == "Деление коннекта 12134"))
@@ -133,8 +133,8 @@ def test_seed_initial_refuses_filled_version(db):
 
 def test_demo_three_generation_family(db):
     """Демо (B1): семья Петровых из трёх поколений — родство вычисляется, правнук виден у прабабушки."""
-    from app.modules.guests.application.catalog import Guest
     from app.modules.guests.application.family import family
+    from app.modules.guests.models import Guest
 
     by = {(g.last_name, g.first_name): g for g in db.scalars(select(Guest).where(Guest.ext_system == "demo"))}
     anna, petr = by[("Смирнова", "Анна")], by[("Петров", "Пётр")]
@@ -144,7 +144,7 @@ def test_demo_three_generation_family(db):
 
 
 def test_demo_has_special_and_codes(db):
-    from app.modules.guests.application.catalog import Guest, VipCode
+    from app.modules.guests.models import Guest, VipCode
     from app.modules.stays.adapters.orm import Reservation
 
     assert db.scalar(select(func.count(Guest.id)).where(Guest.ext_system == "demo", Guest.special.is_(True))) >= 2

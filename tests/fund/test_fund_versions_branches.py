@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import delete
 
 from app.modules.fund.application import fund_versions as fv
-from app.modules.fund.application.catalog import FundVersion
+from app.modules.fund.models import FundVersion
 
 
 def test_snapshot_of_unknown_version_is_lookup_error(db):

@@ -11,7 +11,7 @@ from sqlalchemy import delete
 
 from app.modules.people.adapters.employment import SqlEmploymentStore
 from app.modules.people.application import employment
-from app.modules.people.application.catalog import Employee, EmploymentPeriod
+from app.modules.people.models import Employee, EmploymentPeriod
 
 
 def _emp(db) -> Employee:

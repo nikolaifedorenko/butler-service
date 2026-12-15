@@ -16,22 +16,10 @@ BUSINESS_CODES = {"Я", "К", "В", "ДО", "ОТ", "ОВ", "Б", "НБ", "НН"
 FORBIDDEN_DOMAIN_MODULES = ("application", "adapters", "interface", "ports")
 DIRTY_CALLS = {"now", "today"}          # datetime.now() / date.today()
 
-# Фаза C2 (EXECUTION-SPEC-v2 §7, §11.2 G3): легаси-хелперы, поглощённые модулем
-# «как есть» (логика не переписывалась). Им разрешены ТРАНЗИТНЫЕ импорты:
-# собственный слой adapters (ORM-модели) и публичные границы других модулей
-# (app.modules.people.application — каталог/группы/трудоустройство; с C4
-# группы и employment живут в модуле employees). Файлы самого движка остаются
-# полностью чистыми: закон для них не ослаблен.
-# catalog.py — публичная данных-поверхность модуля (граница R3/R4): намеренный
-# re-export из adapters для ДРУГИХ модулей; не легаси, а проектное решение C4.
-# exports.py — формы выгрузки (Excel, документ для PDF): описывает их типами сервиса exchange
-# (ADR-0013, раздел 5).
-# Операции экранов (ADR-0013, раздел 4): прикладной слой отдаёт интерфейсу готовый ответ,
-# поэтому читает таблицы модуля и справочник сотрудников (people).
-SCREEN_OPERATION_FILES = {"absence_statement.py", "punches.py",
-                          "mgmt_screen.py",
-                          "doublepay_edit.py", "engine_settings.py"}
-TRANSIT_APPLICATION_FILES = {"catalog.py", "exports.py"} | SCREEN_OPERATION_FILES
+# Сценарии табеля обращаются к публичным функциям кадрового справочника
+# и к формам экспорта. Собственные адаптеры подключаются за пределами application.
+TRANSIT_APPLICATION_FILES = {"absence_statement.py", "punches.py", "mgmt_screen.py",
+                             "engine_settings.py", "exports.py"}
 TRANSIT_APP_PREFIXES = ("app.modules.people", "app.modules.exchange")
 
 
@@ -91,7 +79,7 @@ def test_application_does_not_import_adapters_or_interface():
                                                             "app.modules.exchange.application.documents",
                                                             "app.modules.exchange.application.tables"}:
                 continue
-            if "interface" in parts or "adapters" in parts and not transit or imp.startswith("app.") and "timesheet" not in parts \
+            if "interface" in parts or "adapters" in parts or imp.startswith("app.") and "timesheet" not in parts \
                     and not imp.startswith("app.core.") \
                     and not (transit and imp.startswith(TRANSIT_APP_PREFIXES)):
                 offenders.append((str(path), imp))

@@ -12,9 +12,9 @@ import pytest
 from sqlalchemy import delete
 
 from app.core.errors import NotFound
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.application import absence_statement
-from app.modules.timesheet.application.catalog import ScheduleAbsence, ShiftType, TabelDay
+from app.modules.timesheet.models import ScheduleAbsence, ShiftType, TabelDay
 
 DAY = dt.date(2029, 3, 10)
 BAD_ID = 10**9 + 7
@@ -159,10 +159,10 @@ def test_standard_day_hours_prefers_timesheet_mode(db):
     """Есть строки Табеля за 90 дней — режим определяется по ним (timesheet_mode)."""
     import datetime as dt
 
-    from app.modules.people.application import Employee, EmploymentPeriod
+    from app.modules.people.models import Employee, EmploymentPeriod
     from app.modules.timesheet.application.absence_statement import standard_day_hours
-    from app.modules.timesheet.application.catalog import TabelDay
     from app.modules.timesheet.domain.settings.defaults import default_settings
+    from app.modules.timesheet.models import TabelDay
 
     emp = Employee(full_name="Режим Табеля")
     db.add(emp)

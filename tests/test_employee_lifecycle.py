@@ -16,8 +16,8 @@ from app.modules.cars.adapters.orm import Car, CarHistory
 from app.modules.employees.adapters.store import SqlEmployeeStore
 from app.modules.employees.application import lifecycle as lc
 from app.modules.employees.interface.employees import employee_store
-from app.modules.people.application import Employee, EmploymentPeriod, PositionHistory
-from app.modules.timesheet.application.catalog import BlockAssignment
+from app.modules.people.models import Employee, EmploymentPeriod, PositionHistory
+from app.modules.timesheet.models import BlockAssignment
 
 D1, D2, D3 = dt.date(2093, 1, 1), dt.date(2093, 2, 1), dt.date(2093, 3, 1)
 

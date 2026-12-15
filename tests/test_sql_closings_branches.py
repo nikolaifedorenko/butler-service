@@ -8,7 +8,7 @@ import datetime as dt
 import pytest
 from sqlalchemy import delete, select
 
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import PeriodClosing
 from app.modules.timesheet.adapters.sql_closings import SqlSettlementStore
 from app.modules.timesheet.application.months import month_period

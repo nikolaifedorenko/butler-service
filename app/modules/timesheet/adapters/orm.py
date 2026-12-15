@@ -6,7 +6,7 @@ punch.py (отметки), schedule.py (график и смены), engine_stor
 DoublePayDay, VipDoublePay). Каталог персонала (Employee, Department, …) в
 фазе C4 переехал в modules/employees/adapters/orm.py. Кросс-модульных relationship нет — FK строками, сотрудники
 достаются по employee_id через employees.application (батч-словари в экранах).
-Публичная поверхность для других модулей — application/catalog.py.
+Публичная поверхность для других модулей — models.py.
 """
 from __future__ import annotations
 

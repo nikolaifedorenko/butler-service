@@ -35,7 +35,7 @@ def _res(client, cat, ci: str, co: str, guests: list[dict], **kw) -> dict:
 
 def _short(employee_id: int) -> str:
     from app.core.db import SessionLocal
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
 
     with SessionLocal() as s:
         e = s.get(Employee, employee_id)
@@ -224,7 +224,7 @@ def test_staff_guest_stays_explicit_line_beats_whole(manager_role_client, manage
     """Карточка гостя у службы: в ночь, когда гостя явно ведёт B, строка «вся бронь» A его не
     ведёт; в остальные ночи A — по-прежнему батлер гостя."""
     from app.core.db import SessionLocal
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     from app.modules.stays.adapters.orm import CoverageLine
 
     a_id, b_id = butlers["a"], butlers["b"]
@@ -326,7 +326,7 @@ def test_month_load_levels_one_many_over(manager_role_client, manager_client, bu
 @pytest.fixture()
 def tabel_days():
     from app.core.db import SessionLocal
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
 
     made: list[tuple[int, dt.date]] = []
 
@@ -430,9 +430,9 @@ def history_of():
     """Батлер (новый, неактивный сотрудник) с n своими броннями в прошлом (2001–2005) и одной
     сегодня; общий гость — во всех. Без API: так быстрее. Удаляется после теста."""
     from app.core.db import SessionLocal
-    from app.modules.fund.application.catalog import CategoryState
-    from app.modules.guests.application.catalog import Guest
-    from app.modules.people.application.catalog import Employee
+    from app.modules.fund.models import CategoryState
+    from app.modules.guests.models import Guest
+    from app.modules.people.models import Employee
     from app.modules.stays.adapters.orm import CoverageLine, Occupant, Reservation
 
     made: list[tuple[int, list[int], list[int]]] = []
@@ -476,7 +476,7 @@ def history_of():
 
 def test_mine_budget_independent_of_history(history_of, sql_counter, on_day, db):
     """Каждый из четырёх ответов — одно и то же число SQL-операторов при 5 и 500 своих бронях."""
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
     from app.modules.stays.application import guest_card, guest_edit
 

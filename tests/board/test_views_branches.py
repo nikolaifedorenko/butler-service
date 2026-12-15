@@ -13,8 +13,8 @@ import pytest
 from app.modules.board.application import views
 from app.modules.board.application.views import BoardRow, ViewError
 from app.modules.board.interface import readers
-from app.modules.fund.application.catalog import UnitFlag
 from app.modules.fund.application.fund_versions import CategoryInfo, UnitInfo
+from app.modules.fund.models import UnitFlag
 from app.modules.stays.application.view_filters import BoardFilters
 
 DAY = dt.date(2029, 3, 10)

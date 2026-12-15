@@ -5,15 +5,15 @@ import pytest
 from sqlalchemy import func, select
 
 from app.core.audit import AuditLog
-from app.modules.guests.application.catalog import Guest, GuestLink
-from app.modules.stays.application import guest_edit
+from app.modules.guests.models import Guest, GuestLink
+from app.modules.stays.adapters import reservations
 from tests.stays.helpers import API, make_guest, uniq
 
 
 def test_guest_is_not_saved_when_audit_fails(manager_client, db, monkeypatch):
     def broken(*_a, **_k):
         raise RuntimeError("журнал недоступен")
-    monkeypatch.setattr(guest_edit, "audit", broken)
+    monkeypatch.setattr(reservations, "audit", broken)
     last = "Откат" + uniq()
     with pytest.raises(RuntimeError):
         manager_client.post(f"{API}/guests", json={"last_name": last})

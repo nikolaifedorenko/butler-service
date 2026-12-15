@@ -11,7 +11,7 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
 from app.modules.fund.application.fund import upsert_row
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 
 from ..ports.dictionaries import EscortRecord, LabelRecord, Settings, StaffMember
 from .orm import Escort, Label, Reservation, StaysSettings

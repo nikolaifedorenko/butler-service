@@ -9,14 +9,6 @@ from sqlalchemy import delete, select, update
 
 from app.modules.fund.adapters.orm import UnitStateFlag
 from app.modules.fund.application import fund_drafts as fd
-from app.modules.fund.application.catalog import (
-    CategoryState,
-    FundGroup,
-    FundVersion,
-    GroupState,
-    UnitFlag,
-    UnitState,
-)
 from app.modules.fund.application.fund import FundConflict, FundError, draft_store
 from app.modules.fund.application.fund_versions import snapshot_of
 from app.modules.fund.application.fund_xlsx import (
@@ -25,6 +17,14 @@ from app.modules.fund.application.fund_xlsx import (
     ParsedFund,
     ParsedGroup,
     ParsedUnit,
+)
+from app.modules.fund.models import (
+    CategoryState,
+    FundGroup,
+    FundVersion,
+    GroupState,
+    UnitFlag,
+    UnitState,
 )
 from app.modules.fund.ports.drafts import MutableFund
 from tests.fund.test_fund_drafts import NOW, V0, D, _open, world  # noqa: F401 — world это фикстура

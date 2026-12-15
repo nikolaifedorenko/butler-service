@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 from sqlalchemy import event, select
 
 from app.core.audit import AuditLog
-from app.modules.stays.application.catalog import Logistics
+from app.modules.stays.models import Logistics
 from tests.stays.helpers import API, create_res, make_category, make_guest, uniq
 
 Q = {"first": "2037-02-01", "last": "2037-02-07"}
