@@ -13,7 +13,7 @@ close_period; «Пересчитать» → recalculate (только посл�
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
@@ -49,7 +49,7 @@ from .views import period_view_dict
 class ManagementPorts:
     operation: BatchTransaction
     engine: Callable[[Principal | None, dt.datetime], EnginePorts]
-    employees: Callable[[dt.date, dt.date, list[int] | None], list[Employee]]
+    employees: Callable[[dt.date, dt.date, list[int] | None], Sequence[Employee]]
     brief: Callable[[Employee], EmployeeBrief]
     permissions: Callable[[Principal], set[str]]
     lock_inputs: Callable[[Iterable[int]], None]
@@ -295,7 +295,7 @@ def _save_all(deps: ManagementPorts, principal: Principal, period: Period, now: 
     """Порядок блокировок совпадает с массовыми правками входных данных."""
     out["stage"] = "save"
     ports.store.lock_period_settings()
-    deps.lock_inputs((emp.id for emp in todo))
+    deps.lock_inputs(emp.id for emp in todo)
     done: list[_PeriodDone] = []
     for emp in todo:
         eid = str(emp.id)
