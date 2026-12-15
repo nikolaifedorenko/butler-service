@@ -1311,7 +1311,7 @@ tr.fund-retired td .badge { text-decoration: none; }
 .ft-block { margin-top: 10px; }
 .ft-block h5 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
 .ft-ex-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 0; }
-.ft-person.ft-muted { opacity: .6; }
+.ft-person.ft-muted { color: var(--muted); }
 .ft-ex-block .ft-person { border-style: dashed; }
 .ft-actions { display: inline-flex; gap: 4px; }
 

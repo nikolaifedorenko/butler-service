@@ -8,6 +8,7 @@ import { guestPickContent } from '../ui/guest_picker.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { STAYS_GENDER } from './stays_values.js';
 
+const LINK_LABEL = { parent: 'родительство', spouse: 'брак', partner: 'партнёрство' };
 const STAYS_FAMILY_ADD = { parent: '+ родитель', spouse: '+ супруг(а)', partner: '+ партнёр', child: '+ ребёнок' };
 const STAYS_FAMILY_ADD_TITLE = { parent: 'Добавить родителя', spouse: 'Добавить супруга(у)',
   partner: 'Добавить партнёра', child: 'Добавить ребёнка' };
@@ -45,27 +46,14 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
     const current = around.spouses.find(s => !s.link.former);
     const blocked = (kind === 'parent' && around.parents.length >= 2 && 'У гостя уже два родителя — сначала удалите связь') || '';
     const related = [...around.spouses, ...around.partners].sort((a, b) => Number(a.link.former) - Number(b.link.former));
-    const candidates = related.filter((item, index) => related.findIndex(other => other.id === item.id) === index);
-    const canEditAll = can('stays.edit');
+    const available = new Set(fam.people.filter(person => person.editable).map(person => person.id));
+    // delete возвращает true только при первом появлении доступного гостя.
+    const candidates = related.filter(item => available.delete(item.id));
     const secondParent = fam.people.find(person => person.id === secondParentId && person.editable) || null;
     panel = { kind, blocked, formerSpouse: !former && kind === 'spouse' && current ? current : null, makeFormer: true,
       former, start: '', end: '',
       saving: false, first: lookup(), second: lookup(), mode: 'existing', child: null, secondParent,
-      draft: { last_name: '', first_name: '', gender: '' }, candidates: canEditAll ? candidates : [] };
-    const active = panel;
-    if (kind === 'child' && !canEditAll) {
-      // Карточка под тем же правом подтверждает, что батлер может выбрать этого гостя.
-      Promise.all(candidates.slice(0, 6).map(async candidate => {
-        try {
-          await api(`/api/stays/guests/${candidate.id}`, { silent: true });
-          return candidate;
-        } catch { return null; }
-      })).then(allowed => {
-        if (panel !== active || !host.isConnected) return;
-        active.candidates = allowed.filter(Boolean);
-        paint();
-      });
-    }
+      draft: { last_name: '', first_name: '', gender: '' }, candidates };
     paint();
     $('[data-ft-q]', host)?.focus();
   };
@@ -78,6 +66,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
     draw(id);
   };
 
+  const focusAdd = kind => $(`[data-ft-add="${kind}"]`, host)?.focus();
   const done = async (kind, target, extra = {}, source = centre) => {
     const active = panel;
     // Все вызовы идут из текущего fieldset, заблокированного на время запроса.
@@ -95,7 +84,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
       await link(kind, target, extra, source);
       toast('Связь добавлена');
       changed();
-      if (!initialAdd && panel === active) { panel = null; await draw(); }
+      if (!initialAdd && panel === active) { panel = null; await draw(); focusAdd(kind); }
     } catch (e) {
       if (panel !== active || !host.isConnected) return;
       toast(e.message, 'err');
@@ -160,9 +149,10 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
   const resultsView = (people, view) => people === null ? nothing
     : people.length ? people.map(view) : html`<span class="muted">Гости не найдены</span>`;
   const cancel = () => {
+    const { kind } = panel;
     panel = null;
     if (initialAdd) onCancel?.();
-    else paint();
+    else { paint(); focusAdd(kind); }
   };
 
   const marriageDates = active => html`<div class="sb-line ft-fields">
@@ -198,7 +188,7 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
     const picks = new Map(fam.people.map(person => [person.id, person]));
     const suggestion = ({ id, link: rel }) => {
       const person = picks.get(id);
-      if (!person || id === child?.person.id) return nothing;
+      if (id === child?.person.id) return nothing;
       const label = rel.kind === 'partner' ? (rel.former ? 'Бывший партнёр' : 'Партнёр')
         : (rel.former ? 'Бывший супруг или супруга' : 'Супруг или супруга');
       return html`<button type="button" class="btn btn-sm guest-pick-button" data-ft-second-pick=${id}
@@ -276,7 +266,8 @@ export async function renderFamilyTree(host, guestId, { editable = false, onChan
     const name = id => people.get(id)?.name || '#' + id;
     const per = (id, cls) => person(c, people, title, id, cls);
     const del = l => (editable ? html`<button type="button" class="ft-del" data-ft-del=${l.id} title="Удалить связь"
-      aria-label="Удалить связь" ?disabled=${moving || !!panel?.saving} @click=${e => removeLink(e, l)}>×</button>` : nothing);
+      aria-label=${'Удалить связь · ' + name(l.a) + ' и ' + name(l.b) + ' · ' + LINK_LABEL[l.kind]}
+      ?disabled=${moving || !!panel?.saving} @click=${e => removeLink(e, l)}>×</button>` : nothing);
     const vline = l => html`<span class="ft-link ft-v">│${del(l)}</span>`;
     const currentSpouse = spouses.find(s => !s.link.former);
     const currentPartners = partners.filter(p => !p.link.former);
