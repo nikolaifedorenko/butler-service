@@ -27,7 +27,12 @@ CALL_METHOD = {
     "api": "GET", "fetch": "GET", "multipartApi": "POST", "downloadBlob": "GET", "open": "GET",
     "fundPostFile": "POST", "staysConfirmDelete": "DELETE",
 }
-CUSTOM_CALLS = {"mutate", "fundWrite", "previewThenSave"}
+CUSTOM_CALLS = {"mutate", "fundWrite", "previewThenSave", "matrixModal", "col"}
+FORWARDERS = {
+    "api": "path", "multipartApi": "path", "downloadBlob": "path", "mutate": "path",
+    "fundPostFile": "url", "fundWrite": "url", "previewThenSave": "url",
+    "staysConfirmDelete": "url", "matrixModal": "url", "col": "url", "renameDictModal": "url",
+}
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 DYNAMIC = "{}"
 TEMPLATE = "`"
@@ -39,6 +44,12 @@ REGEX_LITERAL = re.compile(r"/(?:\\.|(?:\[(?:\\.|[^\]\\\n])*\])|[^/\[\\\n])+/[a-
 REGEX_STARTS = {"(", "[", "{", "=", ",", ":", ";", "!", "?", "return"}
 OPENS = {"(": ")", "[": "]", "{": "}"}
 CLOSES = set(OPENS.values())
+
+
+class Template(str):
+    """Первое выражение шаблона для адресов вида `${path}&preview=1`."""
+
+    prefix: list[str]
 
 
 @dataclass
@@ -54,15 +65,21 @@ def _scopes(source: str) -> list[Scope]:
     def template(start: int) -> tuple[str, int]:
         start += 1
         parts = [TEMPLATE]
+        prefix: list[str] = []
         while start < len(source):
             char = source[start]
             if char == TEMPLATE:
-                return "".join([*parts, TEMPLATE]), start + 1
+                value = Template("".join([*parts, TEMPLATE]))
+                value.prefix = prefix
+                return value, start + 1
             if char == "\\":
                 parts.append(source[start:start + 2])
                 start += 2
             elif source.startswith("${", start):
+                child = len(scopes)
                 start = code(start + 2, interpolation=True)
+                if len(parts) == 1:
+                    prefix = scopes[child].tokens
                 parts.append(DYNAMIC)
             else:
                 parts.append(char)
@@ -163,11 +180,20 @@ def _option(opts: list[str], key: str, default: list[str]) -> list[str]:
 class Request:
     choices: list[tuple[str, str]] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    category: str = ""
 
 
 def _request_choices(name: str, args: list[list[str]]) -> Request:
     urls = args[0]
-    if name == "fundWrite":  # fundWrite(draft, method, url, body)
+    if name == "col":
+        if len(args) < 3:
+            return Request(reasons=["не указан путь справочника"])
+        urls = args[2]
+        methods = ["'POST'"]
+    elif name == "matrixModal":
+        urls = _option(args[0], "url", [])
+        methods = ["'PUT'"]
+    elif name == "fundWrite":  # fundWrite(draft, method, url, body)
         if len(args) < 3:
             return Request(reasons=["не хватает аргументов команды фонда"])
         methods, urls = args[1:3]
@@ -206,6 +232,8 @@ def _request_choices(name: str, args: list[list[str]]) -> Request:
             if name == "previewThenSave" and (verb, path.partition("?")[0]) != ("POST", "/api/stays/guests"):
                 path += separator + "preview=1"
             result.choices.append((verb, path))
+            if name == "col":
+                result.choices.extend((operation, path + "/" + DYNAMIC) for operation in ("PUT", "DELETE"))
         else:
             missing = []
             if path is None:
@@ -217,46 +245,167 @@ def _request_choices(name: str, args: list[list[str]]) -> Request:
     return result
 
 
-def _literal_arguments(tokens: list[str]) -> dict[int, str]:
-    """Адреса вида const name = '/api/...'; с однозначной областью видимости.
+@dataclass
+class Block:
+    parent: Block | None
+    bindings: dict[str, tuple[int, list[str]]] = field(default_factory=dict)
+    function: str = ""
 
-    Подставляем только целый первый аргумент запроса. Упоминание имени в любой
-    другой роли (включая параметр функции) запрещает подстановку в этой области.
-    """
-    blocks: list[dict[str, str]] = [{}]
-    seen: dict[int, tuple[str, str]] = {}
-    ambiguous = set()
-    declarations = set()
+    def lookup(self, name: str, index: int) -> list[str]:
+        block: Block | None = self
+        while block:
+            if name in block.bindings:
+                start, value = block.bindings[name]
+                return value if start < index else []
+            block = block.parent
+        return []
+
+
+def _blocks(tokens: list[str]) -> list[Block]:
+    """Сначала собираем объявления, чтобы поздний const тоже затенял внешнее имя."""
+    block = Block(None)
+    result = []
+    opens: list[int] = []
+    pairs: dict[int, int] = {}
+    arrows: list[tuple[int, Block]] = []
     for i, token in enumerate(tokens):
+        if token in CLOSES or token in {",", ";"}:
+            while arrows and arrows[-1][0] == len(opens):
+                _, block = arrows.pop()
+        result.append(block)
+        if token in OPENS:
+            opens.append(i)
+        elif token in CLOSES and opens:
+            pairs[i] = opens.pop()
         if token == "{":
-            blocks.append({})
-        elif token == "}" and len(blocks) > 1:
-            blocks.pop()
-        # Только самостоятельное объявление. У const в заголовке for другая область видимости.
-        elif (i >= 1 and tokens[i - 1] == "const" and i + 3 < len(tokens)
-              and (i == 1 or tokens[i - 2] in {";", "{", "}", "export"})
-              and tokens[i + 1] == "=" and tokens[i + 3] == ";"
-              and _url([tokens[i + 2]]) is not None):
-            if token in declarations:
-                ambiguous.add(token)
-            declarations.add(token)
-            blocks[-1][token] = tokens[i + 2]
-        elif re.fullmatch(r"[\w$]+", token):
-            if (i >= 2 and tokens[i - 2] in CALL_METHOD and tokens[i - 1] == "("
-                    and tokens[i + 1:i + 2] in ([","], [")"])
-                    and (i == 2 or tokens[i - 3] != "function")):
-                for block in reversed(blocks):
-                    if token in block:
-                        seen[i] = token, block[token]
-                        break
-            else:
-                ambiguous.add(token)
-    return {i: literal for i, (name, literal) in seen.items() if name not in ambiguous}
+            block = Block(block, function=block.function)
+            arrow = tokens[max(0, i - 2):i] == ["=", ">"]
+            last = i - 3 if arrow else i - 1
+            if last in pairs and tokens[last] == ")":
+                first = pairs[last]
+                if arrow and first >= 3 and tokens[first - 3:first] == ["const", "col", "="]:
+                    block.function = "col"
+                if first >= 2 and tokens[first - 2] == "function":
+                    block.function = tokens[first - 1]
+                if arrow or (first and tokens[first - 1] not in {"if", "while", "switch", "with"}):
+                    for param in tokens[first + 1:last]:
+                        block.bindings[param] = (i, [])
+            elif arrow and last >= 0:
+                block.bindings[tokens[last]] = (i, [])
+        elif token == "}" and block.parent:
+            block = block.parent
+        elif token in {"let", "const", "var"} and i + 1 < len(tokens):
+            name = tokens[i + 1]
+            value = []
+            if name in {"[", "{"}:
+                for parts in _split(tokens[i + 2:], ",", closing=OPENS[name]):
+                    for part in parts:
+                        block.bindings[part] = (i, [])
+            elif (token == "const" and (not i or tokens[i - 1] in {";", "{", "}", "export"})
+                  and tokens[i + 2:i + 3] == ["="]):
+                value = next(_split(tokens[i + 3:], ";", closing=";"), [])
+            block.bindings[name] = (i, value)
+        elif tokens[i:i + 2] == ["=", ">"] and tokens[i + 2:i + 3] != ["{"] and i:
+            arrows.append((len(opens), block))
+            block = Block(block, function=block.function)
+            start = pairs.get(i - 1, i - 1)
+            for param in tokens[start:i]:
+                block.bindings[param] = (i, [])
+    return result
 
 
-def _calls_in(tokens: list[str]) -> Iterator[tuple[int, Request]]:
-    constants = _literal_arguments(tokens) if "const" in tokens else {}
+def _append_query(value: list[str], suffix: str) -> list[str]:
+    if split := _ternary(value):
+        condition, left, right = split
+        return condition + ["?"] + _append_query(left, suffix) + [":"] + _append_query(right, suffix)
+    if url := _url(value):
+        return [repr(url + suffix)]
+    return value
+
+
+def _resolve(expr: list[str], block: Block, index: int) -> list[str]:
+    if not expr:
+        return expr
+    first = expr[0]
+    if len(expr) == 1 and isinstance(first, Template) and first.prefix and first[3:4] in {"?", "&"}:
+        return _append_query(_resolve(first.prefix, block, index), first[3:-1])
+    if len(expr) > 2 and expr[1] == "+":
+        prefix = _literal(expr[:1])
+        if prefix and prefix.startswith("/api/") and prefix.endswith("/") and re.fullmatch(
+            r"[\w$]+(?:\.[\w$]+)*", "".join(expr[2:])
+        ):
+            return [repr(prefix + DYNAMIC)]
+        if expr[2] == "(" and expr[-1] == ")" and (split := _ternary(expr[3:-1])):
+            base = block.lookup(first, index)
+            suffixes = [_literal(branch) for branch in split[1:]]
+            if _url(base) and all(v == "" or (v and v.startswith("?")) for v in suffixes):
+                return split[0] + ["?"] + _append_query(base, suffixes[0] or "") + [":"] + _append_query(base, suffixes[1] or "")
+    value = block.lookup(first, index)
+    if not value:
+        return expr
+    if len(expr) == 1:
+        if len(value) == 4 and value[1] == "(" and value[-1] == ")":
+            # Привязка к объявлению строителя в месте создания константы.
+            owner = block
+            while first not in owner.bindings and owner.parent:
+                owner = owner.parent
+            return _resolve(value, owner, owner.bindings[first][0])
+        return value
+    if expr[1:] == ["(", ")"] and value[:4] == ["(", ")", "=", ">"]:
+        body = value[4:]
+        return body[1:-1] if body[:1] == ["("] and body[-1:] == [")"] else body
+    if first == "exportPath" and expr[1:2] == ["("] and expr[-1] == ")" and value.count("return") == 1:
+        tail = value[value.index("return") + 1:]
+        if (tail[-2:] == [";", "}"] and value[:1] == ["("] and ")" in value
+                and value[value.index(")") + 1:][:2] == ["=", ">"]):
+            return tail[:-2]
+    if len(expr) == 4 and expr[1] == "(" and expr[3] == ")" and value[1:3] == ["=", ">"]:
+        return value[3:]
+    return expr
+
+
+def _map_request(args: list[list[str]], value: list[str]) -> Request:
+    """Чтение из объекта с полями вида key: условие && '/api/...'."""
+    result = Request()
+    for number, prop in enumerate(_split(value[1:-1], ","), 1):
+        if not prop:
+            continue
+        url = prop[2:] if prop[1:2] == [":"] else []
+        if url[-3:-1] == ["&", "&"] and "?" not in url and "|" not in url:
+            url = url[-1:]
+        branch = _request_choices("api", [url, *args[1:]])
+        result.choices.extend(branch.choices)
+        result.reasons.extend(f"ветвь {number} — {reason}" for reason in branch.reasons)
+    return result
+
+
+def _lease_import(tokens: list[str], js: Path, root: Block) -> None:
+    """Единственный поддержанный импорт строителя пути, без обхода графа модулей."""
+    name = "reservationEditLeasePath"
+    module = js.with_name("stays_edit_lease.js")
+    if name not in tokens or not module.is_file():
+        return
+    for index, token in enumerate(tokens):
+        if token != "import" or tokens[index + 1:index + 5] != ["{", name, "}", "from"]:
+            continue
+        if _literal(tokens[index + 5:index + 6]) != "./stays_edit_lease.js":
+            continue
+        exported = _scopes(module.read_text(encoding="utf-8"))[0].tokens
+        for i, part in enumerate(exported):
+            if part == "export" and exported[i + 1:i + 4] == ["const", name, "="]:
+                value = next(_split(exported[i + 4:], ";", closing=";"), [])
+                root.bindings[name] = (index, value)
+                return
+
+
+def _calls_in(tokens: list[str], js: Path, dictionary: bool) -> Iterator[tuple[int, Request]]:
+    if not any(token in CALL_METHOD or token in CUSTOM_CALLS for token in tokens):
+        return
+    blocks = _blocks(tokens)
+    _lease_import(tokens, js, blocks[0])
     for index, name in enumerate(tokens[:-1]):
+        if name == "col" and not dictionary:
+            continue
         if (name not in CALL_METHOD and name not in CUSTOM_CALLS) or tokens[index + 1] != "(":
             continue
         if name == "open" and tokens[max(0, index - 2):index] != ["window", "."]:
@@ -265,9 +414,28 @@ def _calls_in(tokens: list[str]) -> Iterator[tuple[int, Request]]:
             continue
         args = list(_split(tokens[index + 2:], ",", closing=")"))
         if args:
-            if index + 2 in constants:
-                args[0] = [constants[index + 2]]
-            yield index, _request_choices(name, args)
+            block = blocks[index]
+            original = args[0]
+            args[0] = _resolve(original, block, index)
+            if name in {"api", "fetch"} and len(args) > 1 and args[1][:1] == ["{"]:
+                method = _option(args[1], "method", [repr("GET")])
+                args[1] = ["{", "method", ":", *_resolve(method, block, index), "}"]
+            if name == "api" and len(original) == 4 and original[1] == "[" and original[3] == "]":
+                mapping = block.lookup(original[0], index)
+                if mapping[:1] == ["{"] and mapping[-1:] == ["}"]:
+                    yield index, _map_request(args, mapping)
+                    continue
+            request = _request_choices(name, args)
+            if request.reasons and not request.choices:
+                if name == "open" and (_literal(args[0]) == "" or args[0][:4] == ["URL", ".", "createObjectURL", "("]):
+                    request.category = "локальное окно"
+                elif name == "downloadBlob" and original[1:] == [".", "backup_url"]:
+                    request.category = "backup_url из ответа сервера"
+                elif (block.function in FORWARDERS and len(original) == 1
+                      and (original[0].prefix if isinstance(original[0], Template) else original)
+                      == [FORWARDERS[block.function]]):
+                    request.category = f"обёртка {block.function}"
+            yield index, request
 
 
 @dataclass(frozen=True, order=True)
@@ -303,7 +471,7 @@ class NativeForms(HTMLParser):
             self.calls.add(Call.parse(method, url))
 
 
-def frontend_calls() -> tuple[set[Call], set[str], list[str]]:
+def _scan(classified: list[str]) -> tuple[set[Call], set[str], list[str]]:
     forms = NativeForms()
     index_html = JS_DIR.parent / "index.html"
     if index_html.is_file():
@@ -315,15 +483,25 @@ def frontend_calls() -> tuple[set[Call], set[str], list[str]]:
     root = BASE if JS_DIR.is_relative_to(BASE) else JS_DIR.parent
     for js in sorted(JS_DIR.rglob("*.js")):
         source = js.read_text(encoding="utf-8")
-        for scope in _scopes(source):
+        scopes = _scopes(source)
+        dictionary = any(scopes[0].tokens[i:i + 6] == ["const", "col", "=", "(", "result", ","]
+                         for i, token in enumerate(scopes[0].tokens) if token == "const")
+        for scope in scopes:
             referenced.update(Call.parse("", url).path for token in scope.tokens if (url := _url([token])))
-            for index, request in _calls_in(scope.tokens):
+            for index, request in _calls_in(scope.tokens, js, dictionary):
                 if request.reasons:
                     line = source.count("\n", 0, scope.offsets[index]) + 1
                     where = f"{js.relative_to(root)}:{line} {scope.tokens[index]}"
-                    unresolved.append(f"{where} — {'; '.join(request.reasons)}")
+                    if request.category:
+                        classified.append(f"{where} — {request.category}")
+                    else:
+                        unresolved.append(f"{where} — {'; '.join(request.reasons)}")
                 calls.update(Call.parse(verb, path) for verb, path in request.choices)
     return calls, referenced - {call.path for call in calls}, unresolved
+
+
+def frontend_calls() -> tuple[set[Call], set[str], list[str]]:
+    return _scan([])
 
 
 def route_patterns() -> dict[str, dict[str, set[str]]]:
@@ -373,7 +551,8 @@ def _candidate_paths(path: str, routes: dict[str, dict[str, set[str]]]) -> Itera
 def main() -> int:
     verbose = "--verbose" in sys.argv
     routes = route_patterns()
-    calls, references, unresolved = frontend_calls()
+    classified: list[str] = []
+    calls, references, unresolved = _scan(classified)
     broken: list[tuple[Call, str]] = []
     used: set[tuple[str, str]] = set()
     for call in sorted(calls):
@@ -406,6 +585,10 @@ def main() -> int:
         if unresolved:
             print("\nНепроверенные вызовы и альтернативы:")
             for detail in unresolved:
+                print(f"   {detail}")
+        if classified:
+            print(f"\nОтдельно классифицированные вызовы ({len(classified)}):")
+            for detail in classified:
                 print(f"   {detail}")
         if references:
             print("\nПути, для которых проверено только наличие маршрута:")
