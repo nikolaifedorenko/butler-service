@@ -414,13 +414,9 @@ def read():
 # Действующие прямые зависимости application. При переносе за порт удаляем файл из
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
-    "ORM": {"access": "auth rights", "night": "catalog", "notify": "catalog"},
+    "ORM": {"access": "auth rights"},
     "SQLAlchemy": {"access": "auth rights"},
-    "Session": {
-        "access": "auth rights",
-        "night": "jobs night night_notify shift",
-        "notify": "dispatch jobs settings",
-    },
+    "Session": {"access": "auth rights"},
 }
 
 
@@ -726,11 +722,11 @@ def test_plan_consumers_receive_ports(module, scenario, port):
 
 
 def test_notification_dispatch_uses_outbox_port():
-    """Фасад с Session распоряжается транзакциями, запросы и модели остаются в адаптере."""
+    """Сценарий распоряжается транзакциями через порт, запросы и модели остаются в адаптере."""
     path = _mod_root("notify") / "application" / "dispatch.py"
     source = path.read_text(encoding="utf-8")
     imports = _import_paths(source, _module_of(path))
-    assert _storage_imports(imports) <= {"Session"}
+    assert not _storage_imports(imports)
     assert not [name for name in imports if ".catalog." in name or ".adapters.store" in name
                 or ".adapters.outbox" in name or name == "app.core.media.Photo"]
     assert any(name.startswith("app.modules.notify.ports.outbox.") for name in imports)
@@ -756,7 +752,7 @@ def test_night_reports_use_ports(scenario):
     path = _mod_root("night") / "application" / f"{scenario}.py"
     source = path.read_text(encoding="utf-8")
     imports = _import_paths(source, _module_of(path))
-    assert _storage_imports(imports) <= (set() if scenario == "night_export" else {"Session"})
+    assert not _storage_imports(imports)
     assert not [name for name in imports if ".adapters." in name or ".catalog." in name
                 or name.startswith(("app.core.settings_store", "app.core.media.Photo", "app.core.media.photos_of"))]
     assert any(name.startswith("app.modules.night.ports.reports.") for name in imports)
@@ -774,3 +770,14 @@ def test_shift_dictionary_uses_ports(scenario):
                  "app.modules.timesheet.adapters", "app.modules.timesheet.models")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
+
+@pytest.mark.parametrize(("mod", "scenario"), [
+    ("night", "jobs"), ("night", "night"), ("night", "night_notify"), ("night", "shift"),
+    ("notify", "jobs"), ("notify", "dispatch"), ("notify", "settings"),
+])
+def test_report_and_delivery_operations_do_not_depend_on_sql(mod, scenario):
+    path = _mod_root(mod) / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    forbidden = ("app.core.db.", "app.core.audit.", "app.core.permissions.", "app.core.media.save_photo_ref")
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if name.startswith(forbidden)]

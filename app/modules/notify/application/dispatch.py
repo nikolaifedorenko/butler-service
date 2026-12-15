@@ -21,10 +21,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy.orm import Session
-
-from app.core.db import transaction
 from app.core.media import ALLOWED_EXT, ALLOWED_VIDEO_EXT, BASE_DIR
+from app.core.operation import Commit
 from app.core.request_trace import job_attempt, request_id, trace_event
 from app.core.time import local_iso, local_now
 
@@ -53,8 +51,8 @@ UNKNOWN_DELIVERY = (f"{UNKNOWN_PREFIX}: отправку прервал пере
 
 @dataclass(frozen=True)
 class GroupHooks:
-    release: Callable[[Session, int], None]
-    retry: Callable[[Session, int, list[int]], None]
+    release: Callable[[Commit, int], None]
+    retry: Callable[[Commit, int, list[int]], None]
 
 
 _group_hooks: dict[str, GroupHooks] = {}
@@ -76,7 +74,7 @@ class Attachment:
     photo_id: int
 
 
-def attachments_of(db: Session, photo_ids: Sequence) -> list[Attachment]:
+def attachments_of(db: Commit, photo_ids: Sequence) -> list[Attachment]:
     """Файлы вложений из хранилища. Удалённые по сроку хранения пропускаем:
     сообщение уходит без них, а в журнале остаётся фактическое число вложений."""
     store = notify_store(db)
@@ -205,25 +203,25 @@ def dispatch_dict(d: Delivery) -> dict:
     }
 
 
-_notify_store: Callable[[Session], NotifyStore]
+_notify_store: Callable[[Commit], NotifyStore]
 
 
-def set_notify_store(factory: Callable[[Session], NotifyStore]) -> None:
+def set_notify_store(factory: Callable[[Commit], NotifyStore]) -> None:
     global _notify_store
     _notify_store = factory
 
 
-def notify_store(db: Session) -> NotifyStore:
+def notify_store(db: Commit) -> NotifyStore:
     return _notify_store(db)
 
 
-def journal_of(db: Session, domain: str, ref_id: int | None = None,
+def journal_of(db: Commit, domain: str, ref_id: int | None = None,
                limit: int = 200) -> list[Delivery]:
     """Строки общего журнала раздела (или всего приложения, если ref_id не задан)."""
     return list(notify_store(db).by_domain(domain, ref_id, max(1, min(limit, 500))))
 
 
-def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
+def queue_group(db: Commit, *, domain: str, ref_id: int, actor_id: int | None,
                 actor_name: str, group: dict, message: str, subject: str = "") -> list[Delivery]:
     """Поставить сообщения группы недостатков в очередь (outbox): по строке журнала на
     доставку, status=queued, без сети. Отправляет run_outbox() после commit очереди.
@@ -263,11 +261,11 @@ def queue_group(db: Session, *, domain: str, ref_id: int, actor_id: int | None,
     return rows
 
 
-def claim(db: Session, row_id: int, from_status: str) -> bool:
+def claim(db: Commit, row_id: int, from_status: str) -> bool:
     """Взять строку журнала в отправку: from_status → sending одним UPDATE и commit ДО сети.
     Второй отправитель (двойной повтор, фоновая доотправка, другой воркер) получит False."""
     store = notify_store(db)
-    with transaction(db):
+    with notify_store(db).transaction():
         if from_status == "failed":
             group_id = store.group_id(row_id)
             if group_id is not None:
@@ -289,7 +287,7 @@ def _telegram_media_count(progress: dict) -> int:
     return sum(key.startswith("media:") for key in progress.get("receipts", {}))
 
 
-def _release_failed_group(db: Session, row: Delivery) -> None:
+def _release_failed_group(db: Commit, row: Delivery) -> None:
     hooks = _group_hooks.get(row.domain)
     if hooks is None or row.group_id is None or not is_definite_failure(row):
         return
@@ -317,7 +315,7 @@ def _delivery_trace(row: Delivery) -> dict[str, str | int | None]:
     }
 
 
-def deliver_row(db: Session, row: Delivery, *, cfg: NotifyConfig | None = None,
+def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
                 bot=None, mailer=None) -> dict[str, str | int | None] | None:
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
     Первая отправка и ручной повтор идут одним путём. Возвращает поля для лога после коммита,
@@ -331,7 +329,7 @@ def deliver_row(db: Session, row: Delivery, *, cfg: NotifyConfig | None = None,
 
     def confirm(progress: dict) -> None:
         # До следующего запроса сохраняем квитанцию и продлеваем активную попытку.
-        with transaction(db):
+        with notify_store(db).transaction():
             receipt = Receipt(telegram_progress=progress, sending_at=local_now(),
                               external_id=str(progress["receipts"]["text:0"]),
                               media_count=_telegram_media_count(progress))
@@ -375,7 +373,7 @@ def deliver_row(db: Session, row: Delivery, *, cfg: NotifyConfig | None = None,
     return _delivery_trace(row) if applied else None
 
 
-def run_outbox(db: Session, *, ids: Sequence[int] | None = None,
+def run_outbox(db: Commit, *, ids: Sequence[int] | None = None,
                cfg: NotifyConfig | None = None, bot=None, mailer=None) -> list[Delivery]:
     """Отправить очередь: строки ids — сразу из запроса, без ids — все queued (фоновая
     доотправка — задача очереди notify_outbox). Состояние sending фиксируем до сети,
@@ -394,7 +392,7 @@ def run_outbox(db: Session, *, ids: Sequence[int] | None = None,
     return done
 
 
-def fail_stale_sending(db: Session) -> int:
+def fail_stale_sending(db: Commit) -> int:
     """Строки, застрявшие в sending (процесс упал посреди доставки): дошло ли сообщение —
     неизвестно. Автоматически не повторяем — дубль службе хуже; помечаем ошибкой, чтобы
     повторить вручную после проверки."""

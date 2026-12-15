@@ -5,11 +5,11 @@ GET-запросы раздела читают базу без записей; �
 """
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
+from app.core.operation import Commit
 
 from .night import sync_reports
 
 
-def sync_reports_job(db: Session, payload: dict) -> dict:
+def sync_reports_job(db: Commit, payload: dict) -> dict:
     """Один раунд обслуживания; возвращает результат ``sync_reports``."""
     return sync_reports(db, force=True)

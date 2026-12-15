@@ -328,13 +328,13 @@ def open_shift(db, freeze):
 
     from app.core.media import Photo, unlink_photo
     from app.modules.cars.adapters.orm import CarNightCheck
-    from app.modules.night.application.catalog import (
+    from app.modules.night.application.night import ensure_report
+    from app.modules.night.models import (
         NightAreaSection,
         NightCheckItem,
         NightInterception,
         NightReport,
     )
-    from app.modules.night.application.night import ensure_report
 
     @_cm
     def _open():
@@ -400,6 +400,9 @@ def open_shift(db, freeze):
                 db.flush()
                 fresh = db.get(NightReport, rep.id)
                 if fresh is not None:
+                    # В сессии могли остаться уже удалённые секции. Перед каскадным
+                    # удалением отчёта перечитываем их, чтобы не удалять дважды.
+                    db.expire(fresh, ["areas"])
                     db.delete(fresh)
             else:
                 (rep.status, rep.closed_at, rep.close_reason,

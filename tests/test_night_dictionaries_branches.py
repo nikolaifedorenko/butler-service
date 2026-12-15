@@ -15,7 +15,8 @@ from app.core.errors import Conflict, NotFound, Rejected
 from app.core.identity import User
 from app.modules.night.adapters.dictionaries import SqlDictionaryStore
 from app.modules.night.application import dictionaries as nd
-from app.modules.night.application.catalog import (
+from app.modules.night.application.night import ensure_report
+from app.modules.night.models import (
     ChecklistItem,
     ChecklistOverride,
     NightArea,
@@ -25,8 +26,7 @@ from app.modules.night.application.catalog import (
     NightZone,
     ZoneChecklistItem,
 )
-from app.modules.night.application.night import ensure_report
-from app.modules.notify.application.catalog import ResponsibilityService
+from app.modules.notify.models import ResponsibilityService
 
 SHIFT_D = dt.date(2026, 5, 21)          # своя дата смены — не пересекается с test_night_zones
 

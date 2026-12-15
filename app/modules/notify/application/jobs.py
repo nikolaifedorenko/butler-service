@@ -7,14 +7,14 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy.orm import Session
+from app.core.operation import Commit
 
 from .dispatch import fail_stale_sending, run_outbox
 
 log = logging.getLogger("uvicorn.error")
 
 
-def outbox_job(db: Session, payload: dict) -> dict:
+def outbox_job(db: Commit, payload: dict) -> dict:
     """Пометить прерванные отправки и доотправить очередь; возвращает счётчики."""
     stale = fail_stale_sending(db)
     sent = sum(row.status == "sent" for row in run_outbox(db))

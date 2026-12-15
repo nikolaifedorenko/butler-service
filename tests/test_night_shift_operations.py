@@ -10,8 +10,9 @@ from sqlalchemy import func, select
 
 from app.core import errors
 from app.core.audit import AuditLog
+from app.modules.night.adapters.reports import SqlReportStore
 from app.modules.night.application import shift
-from app.modules.night.application.catalog import NightAreaSection, NightInterception, NightReport
+from app.modules.night.models import NightAreaSection, NightInterception, NightReport
 
 SHIFT_DAY = dt.date(2026, 4, 20)
 
@@ -97,7 +98,7 @@ def test_failed_operation_leaves_nothing(app_stack, db, freeze, monkeypatch):
         def broken_audit(*args, **kwargs):
             raise RuntimeError("журнал недоступен")
 
-        monkeypatch.setattr(shift, "audit", broken_audit)
+        monkeypatch.setattr(SqlReportStore, "audit", broken_audit)
         with pytest.raises(RuntimeError):
             shift.answer_item(db, who, item_id, "bad", "не должно сохраниться")
         monkeypatch.undo()
@@ -153,13 +154,14 @@ def test_failed_audit_rolls_back_manual_closing(app_stack, db, freeze, monkeypat
         admin = _principal(db, "admin")
         report_id = rep.id
 
-        def fail(session, principal, action, target, data):
+        def fail(store, principal, action, target, data):
+            session = store.db
             assert action == "night_report_close"
             session.flush()
             assert session.get(NightReport, report_id).status == "closed"
             raise RuntimeError("журнал недоступен")
 
-        monkeypatch.setattr(shift, "audit", fail)
+        monkeypatch.setattr(SqlReportStore, "audit", fail)
         with pytest.raises(RuntimeError, match="журнал недоступен"):
             shift.close_report(db, admin, report_id, force=True)
         with app_stack["SessionLocal"]() as other:

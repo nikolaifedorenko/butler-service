@@ -9,7 +9,7 @@ from app.core import errors
 from app.core.audit import AuditLog
 from app.modules.night.adapters.dictionaries import SqlDictionaryStore
 from app.modules.night.application import dictionaries as dicts
-from app.modules.night.application.catalog import NightArea, NightZone
+from app.modules.night.models import NightArea, NightZone
 
 NAME = "Проверка транзакции справочника"
 

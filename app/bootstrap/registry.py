@@ -36,6 +36,7 @@ def wire() -> None:
     from sqlalchemy.orm import Session
 
     from app.core import media
+    from app.core.operation import Commit
     from app.modules.access.interface import readers as access_readers
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
@@ -144,7 +145,12 @@ def wire() -> None:
     time_readers.shift_dictionary = SqlShiftDictionary
     time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
-    set_notify_store(SqlNotifyStore)
+    def session_of(operation: Commit) -> Session:
+        # Контекст запроса или фоновой задачи передаётся во все адаптеры без второй сессии.
+        assert isinstance(operation, Session)
+        return operation
+
+    set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)
@@ -231,9 +237,9 @@ def wire() -> None:
     cars_api.set_car_store(SqlCarStore)
     set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db), SqlBankEntries(db)))
     time_composition.set_employment_store(SqlEmploymentStore)
-    night.set_report_store(SqlReportStore)
-    night.set_car_store(SqlCarStore)
-    night.set_dictionary_store(SqlDictionaryStore)
+    night.set_report_store(lambda db: SqlReportStore(session_of(db)))
+    night.set_car_store(lambda db: SqlCarStore(session_of(db)))
+    night.set_dictionary_store(lambda db: SqlDictionaryStore(session_of(db)))
     night_dicts_api.set_dictionary_store(SqlDictionaryStore)
     media.set_rules_provider(lambda db: schedule_helpers.load_rules(time_composition.schedule_config(db)))
     media.set_delete_guard(photo_delete_blocker)

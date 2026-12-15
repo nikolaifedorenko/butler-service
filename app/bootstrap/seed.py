@@ -505,14 +505,14 @@ def _seed_night_dirs(db: Session) -> None:
 
     from sqlalchemy import select
 
-    from app.modules.night.application.catalog import (
+    from app.modules.night.models import (
         ChecklistItem,
         ChecklistOverride,
         NightArea,
         NightZone,
         ZoneChecklistItem,
     )
-    from app.modules.notify.application.catalog import ResponsibilityService
+    from app.modules.notify.models import ResponsibilityService
 
     services: dict[str, int] = {}
     for name, order, tg, mail, email_to, email_copy, note in NIGHT_SERVICES_DEMO:

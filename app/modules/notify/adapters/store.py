@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Iterable
+from contextlib import AbstractContextManager
 
 from sqlalchemy import select
 
+from app.core.audit import audit
+from app.core.auth import Principal
+from app.core.db import transaction
 from app.core.settings_store import Setting
 
 from .orm import NotifyChat, NotifyTemplate, ResponsibilityService
@@ -54,3 +58,9 @@ class SqlNotifyStore(SqlOutbox):
 
     def add_parameter(self, key: str, value: str) -> None:
         self.db.add(Setting(key=key, value=value))
+
+    def transaction(self) -> AbstractContextManager[None]:
+        return transaction(self.db)
+
+    def audit(self, principal: Principal, action: str, target: str, payload: dict | None = None) -> None:
+        audit(self.db, principal, action, target, payload)

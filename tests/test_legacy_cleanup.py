@@ -11,7 +11,7 @@ PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08
 
 def test_delete_area_removes_item_photos(manager_client, db, open_shift):
     from app.core.media import BASE_DIR, Photo, save_photo
-    from app.modules.night.application.catalog import NightArea, NightAreaSection, NightCheckItem
+    from app.modules.night.models import NightArea, NightAreaSection, NightCheckItem
 
     with open_shift() as rep:
         area = NightArea(name="Тест DEAD-01: объект на удаление", sort_order=999)

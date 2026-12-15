@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.cars.adapters.orm import Car, CarNightCheck
 from app.modules.night.application import night
-from app.modules.night.application.catalog import NightAreaSection, NightReport
+from app.modules.night.models import NightAreaSection, NightReport
 
 
 def test_ensure_report_skips_future_shift_before_start(db, freeze):

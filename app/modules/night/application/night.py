@@ -23,9 +23,7 @@ import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy.orm import Session
-
-from app.core.db import transaction, transactional
+from app.core.operation import Commit, atomic
 from app.core.time import TZ, local_iso, local_now, to_local
 from app.modules.cars.ports.store import CarStore
 
@@ -33,35 +31,35 @@ from ..ports.dictionaries import DictionaryStore
 from ..ports.reports import AreaSnapshot, CheckItem, NewItem, NewSection, Report, ReportSection, ReportStore
 from .dictionaries import effective_items
 
-_report_store: Callable[[Session], ReportStore]
+_report_store: Callable[[Commit], ReportStore]
 
 
-def set_report_store(factory: Callable[[Session], ReportStore]) -> None:
+def set_report_store(factory: Callable[[Commit], ReportStore]) -> None:
     global _report_store
     _report_store = factory
 
 
-def report_store(db: Session) -> ReportStore:
+def report_store(db: Commit) -> ReportStore:
     return _report_store(db)
 
 
-_dictionary_store: Callable[[Session], DictionaryStore]
+_dictionary_store: Callable[[Commit], DictionaryStore]
 
 
-def set_dictionary_store(factory: Callable[[Session], DictionaryStore]) -> None:
+def set_dictionary_store(factory: Callable[[Commit], DictionaryStore]) -> None:
     global _dictionary_store
     _dictionary_store = factory
 
 
-_car_store: Callable[[Session], CarStore]
+_car_store: Callable[[Commit], CarStore]
 
 
-def set_car_store(factory: Callable[[Session], CarStore]) -> None:
+def set_car_store(factory: Callable[[Commit], CarStore]) -> None:
     global _car_store
     _car_store = factory
 
 
-def car_store(db: Session) -> CarStore:
+def car_store(db: Commit) -> CarStore:
     """Без открытия второй сессии — замки отчёта действуют до завершения всей операции."""
     return _car_store(db)
 
@@ -95,8 +93,8 @@ def close_deadline(shift_d: dt.date) -> dt.datetime:
     return dt.datetime.combine(shift_d + dt.timedelta(days=1), SHIFT_END, TZ)
 
 
-@transactional
-def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> Report | None:
+@atomic(report_store)
+def ensure_report(db: Commit, shift_d: dt.date, *, cars_step: bool = True) -> Report | None:
     """Создать отчёт за смену, если его ещё нет (идемпотентно).
 
     Снимок областей: активные области справочника + их активные пункты.
@@ -144,7 +142,7 @@ def ensure_report(db: Session, shift_d: dt.date, *, cars_step: bool = True) -> R
     return report
 
 
-def lock_report(db: Session, report_id: int, *, with_areas: bool = False) -> Report | None:
+def lock_report(db: Commit, report_id: int, *, with_areas: bool = False) -> Report | None:
     """Взять общий замок операций смены до commit и перечитать состояние отчёта."""
     return report_store(db).lock_report(report_id, with_areas=with_areas)
 
@@ -161,7 +159,7 @@ SYNC_INTERVAL_SECONDS = 120
 _last_sync: dict[str, float] = {"ts": 0.0}
 
 
-def sync_reports(db: Session, *, force: bool = False) -> dict:
+def sync_reports(db: Commit, *, force: bool = False) -> dict:
     """Обслуживание отчётов (старт сервера / фоновый раунд): досоздать пропущенные
     смены (сервер был выключен) и закрыть наступившие.
 
@@ -175,7 +173,7 @@ def sync_reports(db: Session, *, force: bool = False) -> dict:
         return {"created": [], "closed": [], "skipped": True}
     created: list[str] = []
     closed: list[str] = []
-    with transaction(db):
+    with report_store(db).transaction():
         today = current_shift_date()
         store = report_store(db)
         have = store.dates_through(today)
@@ -307,7 +305,7 @@ def duty_of(rep: Report) -> str:
     return ", ".join(sorted(names)) or "—"
 
 
-def defects_of(db: Session, rep: Report) -> dict:
+def defects_of(db: Commit, rep: Report) -> dict:
     """Недостатки смены для консолидированной отправки службам (этап 5).
 
     В отчёт попадают три рода позиций:
@@ -377,7 +375,7 @@ def defects_of(db: Session, rep: Report) -> dict:
     }
 
 
-def car_checks_of(db: Session, rep: Report) -> tuple[list[dict], list[dict]]:
+def car_checks_of(db: Commit, rep: Report) -> tuple[list[dict], list[dict]]:
     """Снимок обхода электрокаров за смену + перехваты (нужны и API, и выгрузке DOCX)."""
     out = []
     checks = car_store(db).report_checks(rep.id)
@@ -408,7 +406,7 @@ def car_checks_of(db: Session, rep: Report) -> tuple[list[dict], list[dict]]:
     return out, interceptions
 
 
-def report_dict(rep: Report, *, with_items: bool = True, db: Session | None = None) -> dict:
+def report_dict(rep: Report, *, with_items: bool = True, db: Commit | None = None) -> dict:
     sections = sorted(rep.areas, key=lambda s: (s.sort_order, s.id))
     prog = progress_of(sections)
     data: dict[str, Any] = {
@@ -431,7 +429,7 @@ def report_dict(rep: Report, *, with_items: bool = True, db: Session | None = No
     return data
 
 
-def photo_delete_blocker(db: Session, photo) -> str | None:
+def photo_delete_blocker(db: Commit, photo) -> str | None:
     """Фото закрытого ночного отчёта не удаляется: ошибочное —
     сначала переоткрыть отчёт; фото закрытой области — сначала взять её в работу.
     None — удалять можно (core/media.delete_photo)."""
