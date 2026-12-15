@@ -412,7 +412,7 @@ _STORAGE_IMPORTS = {
         "notify": "catalog",
         "people": "catalog",
         "stays": (
-            "catalog context coverage coverage_edit demo fund_publish "
+            "catalog context demo fund_publish "
             "fund_reset guest_merge mine"
         ),
         "timesheet": (
@@ -427,7 +427,7 @@ _STORAGE_IMPORTS = {
         "guests": "family guests",
         "settings": "rules",
         "stays": (
-            "context coverage demo fund_publish fund_reset guest_merge "
+            "context demo fund_publish fund_reset guest_merge "
             "mine"
         ),
         "timesheet": (
@@ -444,7 +444,7 @@ _STORAGE_IMPORTS = {
         "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
-            "context coverage coverage_edit demo duty fund_admin fund_publish "
+            "context demo fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
             "mine "
             "visibility"
@@ -714,7 +714,7 @@ def test_calculation_inputs_use_ports(scenario):
 
 @pytest.mark.parametrize("scenario", [
     "reservations", "reservation_edit", "preview", "previewed", "allocation",
-    "blocks", "block_edit", "ooo", "ooo_edit",
+    "blocks", "block_edit", "ooo", "ooo_edit", "coverage", "coverage_edit", "duty",
 ])
 def test_reservation_operations_use_ports(scenario):
     """Сессия, запросы, запись журнала и блокировка остаются в адаптерах."""
@@ -722,7 +722,8 @@ def test_reservation_operations_use_ports(scenario):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     assert not _storage_imports(imports)
     forbidden = ("app.core.db", "app.core.audit", "app.modules.fund.application.locking",
-                 "app.core.external.find_external", "app.core.external.set_external")
+                 "app.core.external.find_external", "app.core.external.set_external",
+                 "app.modules.timesheet.composition", "app.core.permissions.principal_permissions")
     assert not [i for i in imports if i.startswith(forbidden) or ".catalog." in i or ".adapters." in i]
     assert any(i.startswith("app.modules.stays.ports.") for i in imports)
 

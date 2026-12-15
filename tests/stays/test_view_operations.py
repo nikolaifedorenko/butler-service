@@ -12,8 +12,9 @@ from sqlalchemy import event, func, select, update
 from app.core.audit import AuditLog
 from app.modules.board.application import export
 from app.modules.fund.application.catalog import FundVersion
+from app.modules.stays.adapters.coverage import SqlCoverageStore
 from app.modules.stays.adapters.orm import Assignment, CoverageLine
-from app.modules.stays.application import coverage_edit
+from app.modules.stays.interface._ops import coverage
 
 from .helpers import API, create_res, make_category
 from .test_allocation_versions import _rename, _version
@@ -30,7 +31,7 @@ def test_template_is_not_saved_when_audit_fails(manager_role_client, manager_cli
 
     def broken(*_a, **_k):
         raise RuntimeError("журнал недоступен")
-    monkeypatch.setattr(coverage_edit, "audit", broken)
+    monkeypatch.setattr(SqlCoverageStore, "audit", broken)
     with pytest.raises(RuntimeError):
         _template(manager_client, res, "single", [butlers["a"]])
     db.rollback()
@@ -54,21 +55,23 @@ def test_add_shift_audit_is_all_or_nothing(manager_role_client, manager_client, 
     off = next(d for d in butlers["days"][:6] if not butlers["on"](a, d))
     kind = db.scalar(select(ShiftType).where(ShiftType.kind == "work").order_by(ShiftType.id))
     calls: list[str] = []
-    real = coverage_edit.audit
+    real = SqlCoverageStore.audit
 
     def second_fails(db_, principal, action, *args, **kw):
         calls.append(action)
         if len(calls) == 2:
             raise RuntimeError("журнал недоступен")
         return real(db_, principal, action, *args, **kw)
-    monkeypatch.setattr(coverage_edit, "audit", second_fails)
+    monkeypatch.setattr(SqlCoverageStore, "audit", second_fails)
     before = _count(db, AuditLog, AuditLog.action == "schedule_manual_shift")
+    before_duty = coverage(db).duty.duty([a], off, off)
     with pytest.raises(RuntimeError):
         manager_client.post(f"{API}/coverage/add-shift",
                             json={"employee_id": a, "day": off.isoformat(), "shift_type_id": kind.id})
     db.rollback()
     assert calls == ["schedule_manual_shift", "stays_add_shift"]
     assert _count(db, AuditLog, AuditLog.action == "schedule_manual_shift") == before
+    assert coverage(db).duty.duty([a], off, off) == before_duty
 
 
 def test_replaced_params_and_bad_ids_are_422(manager_client):
