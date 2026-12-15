@@ -24,7 +24,7 @@ from app.modules.fund.application.fund_drafts import FundFileError
 from app.modules.fund.application.fund_versions import INITIAL_DATE
 from app.modules.fund.models import FundVersion, GroupState, UnitState
 from app.modules.guests.models import CustomField, Guest
-from app.modules.stays.adapters import replacement
+from app.modules.stays.adapters import backups, replacement
 from app.modules.stays.adapters.orm import (
     CoverageLine,
     Escort,
@@ -54,7 +54,7 @@ def _restore(app_stack, tmp_path, monkeypatch):
     """Строки всех таблиц шахматки до теста → после теста ровно они (и in_production)."""
     from app.core.db import SessionLocal
 
-    monkeypatch.setattr(fr, "BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setattr(backups, "BACKUP_DIR", tmp_path / "backups")
     with SessionLocal() as s:
         saved = {m: _rows(s, m) for m in replacement.WIPE}
         in_prod = s.get(StaysSettings, 1).in_production
@@ -122,7 +122,7 @@ def _counts(db) -> dict:
 
 
 def _backups() -> list[str]:
-    d = fr.BACKUP_DIR
+    d = backups.BACKUP_DIR
     return sorted(os.listdir(d)) if d.exists() else []
 
 
@@ -308,8 +308,8 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
 
     def checked_wipe(s):
         names = _backups()
-        assert len(names) == 1 and fr.BACKUP_NAME.fullmatch(names[0]), names   # без «.part»
-        wb = load_workbook(fr.BACKUP_DIR / names[0])
+        assert len(names) == 1 and backups.BACKUP_NAME.fullmatch(names[0]), names   # без «.part»
+        wb = load_workbook(backups.BACKUP_DIR / names[0])
         assert wb.sheetnames == ["Категории", "Дерево", "Флаги", "Объекты", "Списки", "Брони", "Гости", "Связи задач",
                                  *[sheet_of[m.__tablename__] for m in replacement.WIPE]]
         seen["raw"] = {t: wb[sheet_of[t]].max_row - 1 for t in tables}
@@ -339,10 +339,10 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
     assert seen["db"] == before
     assert seen["reservations"] == before["reservations"] and seen["guests"] == before["guests"]
     assert seen["units"] == len(fx.parse_fund(data)[0].units)
-    assert body["deleted"] == before and fr.BACKUP_NAME.fullmatch(body["backup"])
+    assert body["deleted"] == before and backups.BACKUP_NAME.fullmatch(body["backup"])
     assert body["backup_url"] == f"{API}/fund/backups/{body['backup']}"
     got = c.get(body["backup_url"])
-    assert got.status_code == 200 and got.content == (fr.BACKUP_DIR / body["backup"]).read_bytes()
+    assert got.status_code == 200 and got.content == (backups.BACKUP_DIR / body["backup"]).read_bytes()
     log = db.scalars(select(AuditLog).where(AuditLog.action == "stays_reset", AuditLog.target == "stays")
                      .order_by(AuditLog.id.desc())).first()
     assert body["backup"] in json.dumps(log.payload, ensure_ascii=False) and "real-fund.xlsx" in json.dumps(log.payload, ensure_ascii=False)
@@ -360,7 +360,7 @@ def test_reset_preserves_task_links_in_backup(admin_client, create_linked_task, 
 
     def check_backup_before_wipe(session):
         filename, = _backups()
-        workbook = load_workbook(fr.BACKUP_DIR / filename)
+        workbook = load_workbook(backups.BACKUP_DIR / filename)
         try:
             assert list(workbook["Связи задач"].values) == [
                 ("ID задачи", "ID гостя", "ID брони"),
@@ -626,7 +626,7 @@ def test_reset_backup_failure_deletes_nothing(admin_client, db, monkeypatch):
 
     def broken(fd):
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(fr.os, "fsync", broken)
+    monkeypatch.setattr(backups.os, "fsync", broken)
     r = _reset(c, data, fp)
     assert r.status_code == 409
     assert "Не удалось сохранить копию — ничего не удалено" in r.json()["detail"]
@@ -669,12 +669,12 @@ def test_reset_ignores_ids_with_warning(admin_client, db):
 
 def test_backup_download_rejects_path_traversal(admin_client, tmp_path):
     c = admin_client
-    fr.BACKUP_DIR.mkdir(parents=True)
-    (fr.BACKUP_DIR / "stays-20261028-120000.xlsx").write_bytes(b"ok")
-    (fr.BACKUP_DIR / "stays-20261028-120000.xlsx.part").write_bytes(b"part")
+    backups.BACKUP_DIR.mkdir(parents=True)
+    (backups.BACKUP_DIR / "stays-20261028-120000.xlsx").write_bytes(b"ok")
+    (backups.BACKUP_DIR / "stays-20261028-120000.xlsx.part").write_bytes(b"part")
     secret = tmp_path / "secret.xlsx"
     secret.write_bytes(b"secret")
-    (fr.BACKUP_DIR / "stays-20261028-120001.xlsx").symlink_to(secret)
+    (backups.BACKUP_DIR / "stays-20261028-120001.xlsx").symlink_to(secret)
     assert c.get(f"{API}/fund/backups/stays-20261028-120000.xlsx").content == b"ok"
     for name in ("stays-20261028-120000.xlsx.part", "..%2Fsecret.xlsx", "%2e%2e%2fsecret.xlsx",
                  "stays-20261028-120001.xlsx", "stays-2026102-120000.xlsx",

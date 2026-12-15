@@ -14,7 +14,7 @@ from app.modules.fund.application.fund_xlsx import (
     ParsedGroup,
     ParsedUnit,
 )
-from app.modules.stays.adapters import replacement
+from app.modules.stays.adapters import backups, replacement
 from app.modules.stays.application import fund_reset as fr
 
 KINDS = [SimpleNamespace(id=1, title="Номер", archived=False)]
@@ -131,7 +131,7 @@ def test_raw_sheet_names_deduplicates(monkeypatch):
 
 
 def test_backup_name_conflict(db, tmp_path, monkeypatch, freeze):
-    monkeypatch.setattr(fr, "BACKUP_DIR", tmp_path)
+    monkeypatch.setattr(backups, "BACKUP_DIR", tmp_path)
     with freeze("2093-01-01 09:00:00"):                     # 12:00:00 по времени объекта (UTC+3)
         (tmp_path / "stays-20930101-120000.xlsx").write_bytes(b"old backup")
         with pytest.raises(FundConflict, match="уже есть — повторите через секунду"):
@@ -149,8 +149,8 @@ def test_backup_cleanup_keeps_write_error(db, tmp_path, monkeypatch):
         assert path.suffix == ".part"
         raise PermissionError("Очистка запрещена")
 
-    monkeypatch.setattr(fr, "BACKUP_DIR", tmp_path)
-    monkeypatch.setattr(fr.os, "fsync", no_space)
+    monkeypatch.setattr(backups, "BACKUP_DIR", tmp_path)
+    monkeypatch.setattr(backups.os, "fsync", no_space)
     monkeypatch.setattr(Path, "unlink", denied)
     with pytest.raises(fr.BackupError, match="Нет места") as error:
         fr.backup_module(db)

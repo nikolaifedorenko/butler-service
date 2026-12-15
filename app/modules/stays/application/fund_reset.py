@@ -11,15 +11,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
-import re
 from collections.abc import Callable, Iterable
 from decimal import Decimal
 from hashlib import sha256
-from pathlib import Path
 from typing import Any
 
-from app.core.media import BASE_DIR
 from app.core.time import local_date, local_now
 from app.modules.exchange.application.tables import Sheet, write_xlsx
 from app.modules.fund.application import fund_drafts
@@ -47,6 +43,7 @@ from app.modules.fund.ports.drafts import KindRow
 from app.modules.guests.application.guests import guest_dictionaries
 from app.modules.guests.ports.profiles import Guest
 
+from ..ports.backups import BackupExists, Backups
 from . import allocation
 from .context import allocation_store, booking_resources, catalog_store
 from .replacement_access import replacement
@@ -73,9 +70,13 @@ def _task_links(db: object) -> TaskLinks:
         raise RuntimeError("Чтение связей задач не подключено")
     return _task_links_provider(db)
 
-# рядом с data/uploads (Plan, Decision 4); имя копии — строго по шаблону: его же проверяет скачивание
-BACKUP_DIR = BASE_DIR / "data" / "backups" / "stays"
-BACKUP_NAME = re.compile(r"stays-\d{8}-\d{6}\.xlsx")
+
+_backups: Backups
+
+
+def set_backups(backups: Backups) -> None:
+    global _backups
+    _backups = backups
 
 
 def reset_counts(db: object) -> dict[str, int]:
@@ -320,36 +321,19 @@ class BackupError(FundConflict):
     """Копию записать не удалось (диск, права): замена не начиналась."""
 
 
-def backup_module(db: object) -> Path:
-    """Пишет копию в BACKUP_DIR: сначала во временный файл, fsync, затем переименование —
-    файл с именем по шаблону всегда полный. Имя уже занято (две замены в одну секунду) — 409."""
+def backup_module(db: object) -> str:
+    """До удаления данных получить имя полностью сохранённой копии."""
     data = backup_bytes(db)
-    final = BACKUP_DIR / f"stays-{local_now():%Y%m%d-%H%M%S}.xlsx"
-    tmp = final.with_name(final.name + ".part")
     try:
-        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-        if final.exists():
-            raise FundConflict("Копия с таким временем уже есть — повторите через секунду")
-        with open(tmp, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, final)
+        return _backups.save(local_now(), data)
+    except BackupExists as e:
+        raise FundConflict("Копия с таким временем уже есть — повторите через секунду") from e
     except OSError as e:
-        tmp.unlink(missing_ok=True)
         raise BackupError(f"Не удалось сохранить копию — ничего не удалено ({e.strerror or e})") from e
-    return final
 
 
-def backup_path(name: str) -> Path | None:
-    """Файл копии по имени: только имя по шаблону, без путей; иначе None."""
-    if not BACKUP_NAME.fullmatch(name):
-        return None
-    root = BACKUP_DIR.resolve()
-    path = (root / name).resolve()
-    if path.parent != root or not path.is_file():
-        return None
-    return path
+def backup_path(name: str) -> str | None:
+    return _backups.path(name)
 
 
 # ── замена ─────────────────────────────────────────────────────────────────
@@ -380,7 +364,7 @@ def initial_load(db: object, parsed: ParsedFund, principal, expected_state: dict
     if _confirmation_state(state, workbook_sha256, plan) != expected_state:
         raise FundConflict("Данные шахматки, файл или план изменились после предпросмотра — повторите предпросмотр")
     counts = state["counts"]
-    path = backup_module(db)
+    backup_name = backup_module(db)
     store = replacement(db)
     maxima = store.maxima()
     wipe(db)
@@ -395,7 +379,7 @@ def initial_load(db: object, parsed: ParsedFund, principal, expected_state: dict
     store.release(held)
     allocation.run_allocation(allocation_store(db))
     loaded = _will_load(plan)
-    result = {"deleted": counts, "loaded": loaded, "backup": path.name, "detached_tasks": state["detached_tasks"]}
+    result = {"deleted": counts, "loaded": loaded, "backup": backup_name, "detached_tasks": state["detached_tasks"]}
     booking_resources(db).store.audit(principal, "stays_reset", "stays", {**result, "filename": filename})
     return result
 
