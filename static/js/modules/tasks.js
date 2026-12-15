@@ -138,7 +138,7 @@ function loadTasks() {
       </details>` : nothing}
       ${data ? taskFilters(filters, people, team, update) : nothing}
       ${error ? dataState('error', 'Не удалось загрузить задачи.', html`<button type="button" class="btn btn-sm"
-        @click=${refresh}>Повторить</button>`) : nothing}
+        @click=${() => { heading().focus({ preventScroll: true }); refresh(); }}>Повторить</button>`) : nothing}
       ${data ? (rows.length ? html`<ul class="task-list" aria-label=${title}>
         ${rows.map(task => teamTaskRow(task, team, () => open(task.id)))}</ul>`
         : dataState('empty', Object.values(filters).some(Boolean) ? 'Задач по выбранным фильтрам нет' : 'Задач пока нет'))
@@ -249,7 +249,7 @@ export function createTodayTasks({ current, draw }) {
     return html`<section class="task-mine" id="today-my-tasks" aria-labelledby="today-my-tasks-title">
       <h3 class="today-h" id="today-my-tasks-title" tabindex="-1">Мои задачи</h3>
       ${error ? html`<div class="task-mine-error"><span role="status">${error}</span>
-        <button type="button" class="btn btn-sm btn-ghost" @click=${refresh}>Повторить загрузку задач</button></div>` : nothing}
+        <button type="button" class="btn btn-sm btn-ghost" @click=${() => { heading().focus({ preventScroll: true }); refresh(); }}>Повторить загрузку задач</button></div>` : nothing}
       ${!data && pending ? dataState('loading', 'Загружаем мои задачи…') : nothing}
       ${data ? html`${group('Просрочено', overdue)}${group('На сегодня', today)}
         ${!overdue.length && !today.length ? html`<p class="muted task-mine-empty">Срочных задач нет.</p>` : nothing}

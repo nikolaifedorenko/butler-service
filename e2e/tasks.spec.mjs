@@ -249,7 +249,8 @@ test('неполный ответ командного списка позвол
   await nav(page).click();
   const list = team(page);
   await expect(list).toContainText('Не удалось загрузить задачи');
-  await list.getByRole('button', { name: 'Повторить' }).click();
+  await list.getByRole('button', { name: 'Повторить' }).press('Enter');
+  await expect(list.locator('#tasks-heading')).toBeFocused();
   const due = list.getByRole('combobox', { name: 'Срок' });
   await due.selectOption('upcoming');
   await expect(list.locator('.task-row-title')).toHaveText(['Подготовить поздравление']);
@@ -262,7 +263,8 @@ test('после ошибки на экране «Сегодня» постан�
   await page.route('**/api/tasks?scope=mine&active_only=true', r => reject(r, 503, 'Нет связи'), { times: 1 });
   await login(page, 'ivanov');
   const own = page.locator('#today-my-tasks');
-  await own.getByRole('button', { name: 'Повторить загрузку задач' }).click();
+  await own.getByRole('button', { name: 'Повторить загрузку задач' }).press('Space');
+  await expect(own.locator('h3')).toBeFocused();
   await expect(own.locator('[data-my-task="31"]')).toBeVisible();
   await own.getByRole('button', { name: 'Все мои задачи' }).click();
   const list = team(page);
