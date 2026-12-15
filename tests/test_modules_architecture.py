@@ -113,8 +113,10 @@ def test_ports_import_only_stdlib_domain_core(mod):
     for path in _py_files(_mod_root(mod) / "ports"):
         for imp in _import_paths(path.read_text(encoding="utf-8"), _module_of(path)):
             root = imp.split(".")[0]
+            # Вес категории в изменяемой строке фонда передаётся без округления до float.
+            weight = imp == "decimal.Decimal" and path == _mod_root("fund") / "ports" / "drafts.py"
             # Порт описывает время жизни транзакции, не создавая её в домене.
-            ok = (root in STDLIB_OK or imp == "contextlib.AbstractContextManager" or imp.startswith("app.core")
+            ok = (weight or root in STDLIB_OK or imp == "contextlib.AbstractContextManager" or imp.startswith("app.core")
                   or imp.startswith(f"app.modules.{mod}.domain")
                   or imp.startswith(f"app.modules.{mod}.ports"))
             if not ok:
@@ -406,7 +408,7 @@ def read():
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
     "ORM": {
-        "fund": "catalog fund_drafts",
+        "fund": "catalog",
         "guests": "catalog family guests",
         "night": "catalog",
         "notify": "catalog",
@@ -423,7 +425,6 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "fund": "fund_drafts locking",
         "guests": "family guests",
         "settings": "rules",
         "stays": (
@@ -438,7 +439,7 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "fund": "fund fund_dictionaries fund_draft_edit fund_drafts fund_versions locking",
+        "fund": "fund fund_versions locking",
         "guests": "family guests",
         "night": "jobs night night_notify shift",
         "notify": "dispatch jobs settings",
@@ -649,6 +650,19 @@ def test_timesheet_read_operations_use_ports(screen):
                  "app.modules.timesheet.application.engine_common")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
+
+
+@pytest.mark.parametrize("module", ["fund_drafts", "fund_draft_edit", "fund_dictionaries"])
+def test_fund_writes_use_draft_store(module):
+    """Правила записи не получают сессию даже через фасады фонда и ядра."""
+    path = _mod_root("fund") / "application" / f"{module}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert "app.modules.fund.ports.drafts.DraftStore" in imports
+    forbidden = ("app.core.db", "app.core.audit", "app.modules.fund.adapters",
+                 "app.modules.fund.application.catalog", "app.modules.fund.application.locking",
+                 "app.modules.fund.application.fund.draft_store")
+    assert not _storage_imports(imports)
+    assert not [name for name in imports if name.startswith(forbidden)]
 
 
 @pytest.mark.parametrize("module", ["fund_screen", "fund_xlsx", "fund_versions"])
