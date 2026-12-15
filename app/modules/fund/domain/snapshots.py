@@ -130,3 +130,12 @@ def compare(base: FundSnapshot, other: FundSnapshot) -> FundDiff:
     flags = [{"id": i, "kind": "changed", "before": {"flags": bf[i]}, "after": {"flags": of[i]}}
              for i in sorted(bf.keys() & of.keys()) if bf[i] != of[i]]
     return FundDiff(units=units, categories=_entries(bc, oc), groups=_entries(bg, og), flags=flags)
+
+
+def group_depth(groups: dict[int, dict], gid: int | None) -> int:
+    """Глубина узла для переноса и записи снимка от корня к потомкам."""
+    n, seen = 0, set()
+    while gid is not None and gid in groups and gid not in seen:
+        seen.add(gid)
+        gid, n = groups[gid]["parent_id"], n + 1
+    return n
