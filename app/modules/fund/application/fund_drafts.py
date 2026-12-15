@@ -1,9 +1,9 @@
 """Черновик фонда и публикация версий (спецификация stays-fund-versions §4).
 
-Единственный писатель снимков (CategoryState / GroupState / UnitState / UnitStateFlag).
+Прикладные правила записи снимков фонда.
 Черновик — полная копия снимка базовой версии; действия правят копию, публикация делает её
-версией. Каждая запись начинается с lock_module и сверяет ID и rev черновика (409 при
-одновременной правке). Ничего не коммитит — commit в роутере.
+версией. Каждая запись начинается с блокировки модуля и сверяет ID и rev черновика (409 при
+одновременной правке). Транзакцией управляет вызывающая операция.
 
 Черновик на дату уже опубликованной версии (Plan, Decision 1) заменяет её снимок при публикации:
 valid_from уникален только среди опубликованных, у черновика остаётся его настоящая дата,
@@ -16,106 +16,67 @@ import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any
-
-from sqlalchemy import delete, func, insert, literal, select, update
-from sqlalchemy.orm import Session
 
 from app.core.time import local_date, local_now
 
-from ..adapters.orm import (
-    Category,
-    CategoryKind,
-    CategoryState,
-    FundGroup,
-    FundVersion,
-    GroupState,
-    Unit,
-    UnitFlag,
-    UnitLineage,
-    UnitState,
-    UnitStateFlag,
+from ..domain.snapshots import INITIAL_DATE, FundDiff, compare, group_depth
+from ..ports.drafts import (
+    STATE_FIELDS,
+    CategoryRow,
+    DraftStore,
+    FlagRow,
+    GroupRow,
+    KindRow,
+    MutableFund,
+    UnitRow,
+    VersionRow,
 )
-from ..domain.snapshots import FundDiff, compare
 from .fund import FundConflict, FundError, StaleFundDraft
-from .fund_versions import INITIAL_DATE, snapshot_of
 from .fund_xlsx import SHEET_CATEGORIES, SHEET_FLAGS, SHEET_TREE, SHEET_UNITS, FileError, ParsedFund
-from .locking import lock_module
 
 # ── черновик ───────────────────────────────────────────────────────────────
 
 
-def current_draft(db: Session) -> FundVersion | None:
-    return db.scalar(select(FundVersion).where(FundVersion.status == "draft"))
+def current_draft(db: DraftStore) -> VersionRow | None:
+    return db.current_draft()
 
 
-def bump(draft: FundVersion) -> None:
+def bump(draft: VersionRow) -> None:
     draft.rev += 1
 
 
-def _published_on(db: Session, day: dt.date) -> FundVersion | None:
-    return db.scalar(select(FundVersion).where(FundVersion.status == "published",
-                                               FundVersion.valid_from == day))
-
-
-def _copy_states(db: Session, src: int, dst: int) -> None:
-    """Полная копия снимка версии src в версию dst (порядок учитывает составные FK)."""
-    for model, cols in (
-        (CategoryState, ("category_id", "code", "title", "kind_id", "weight", "escorted", "sort_order")),
-        (GroupState, ("group_id", "parent_id", "title", "sort_order", "escorted")),
-        (UnitState, ("unit_id", "label", "category_id", "group_id", "floor")),
-        (UnitStateFlag, ("unit_id", "flag_id")),
-    ):
-        sel = select(literal(dst), *(getattr(model, c) for c in cols)).where(model.version_id == src)
-        db.execute(insert(model).from_select(["version_id", *cols], sel))
-
-
-def _drop_states(db: Session, version_id: int) -> None:
-    for model in (UnitStateFlag, UnitState, GroupState, CategoryState):
-        db.execute(delete(model).where(model.version_id == version_id))
-
-
-def open_draft(db: Session, valid_from: dt.date, author_id: int | None, note: str = "") -> FundVersion:
-    lock_module(db)
+def open_draft(db: DraftStore, valid_from: dt.date, author_id: int | None, note: str = "") -> VersionRow:
+    db.lock()
     if current_draft(db) is not None:
         raise FundConflict("черновик фонда уже существует — работайте в нём или дождитесь коллегу")
     if valid_from < local_date():
         raise FundError("дата версии не может быть в прошлом")
-    same = _published_on(db, valid_from)
-    base = same or db.scalar(select(FundVersion).where(
-        FundVersion.status == "published", FundVersion.valid_from <= valid_from)
-        .order_by(FundVersion.valid_from.desc()).limit(1)) or db.scalar(
-        select(FundVersion).where(FundVersion.status == "published").order_by(FundVersion.valid_from).limit(1))
+    same = db.published_on(valid_from)
+    base = same or db.latest(valid_from) or db.earliest()
     if base is None:
         raise FundError("в фонде нет ни одной версии")
-    draft = FundVersion(valid_from=valid_from, status="draft",
-                        base_version_id=base.id, rev=1, author_id=author_id, note=note)
-    db.add(draft)
-    db.flush()
-    _copy_states(db, base.id, draft.id)
+    draft = db.new_draft(valid_from, base.id, author_id, note)
+    db.copy_states(base.id, draft.id)
     db.flush()
     return draft
 
 
-def require_draft(db: Session, draft_id: int, rev: int) -> FundVersion:
+def require_draft(db: DraftStore, draft_id: int, rev: int) -> VersionRow:
     """Сверить ID и ревизию черновика после захвата замка, даже если его уже читали."""
-    lock_module(db)
-    draft = db.scalar(select(FundVersion).where(FundVersion.id == draft_id, FundVersion.status == "draft")
-                      .execution_options(populate_existing=True))
+    db.lock()
+    draft = db.refresh_draft(draft_id)
     if draft is None or draft.rev != rev:
         raise StaleFundDraft()
     return draft
 
 
-def move_draft_date(db: Session, draft_id: int, rev: int, valid_from: dt.date) -> None:
+def move_draft_date(db: DraftStore, draft_id: int, rev: int, valid_from: dt.date) -> None:
     draft = require_draft(db, draft_id, rev)
     if valid_from < local_date():
         raise FundError("дата версии не может быть в прошлом")
-    if _published_on(db, valid_from) is not None:
+    if db.published_on(valid_from) is not None:
         raise FundConflict("на эту дату уже есть версия — удалите черновик и откройте новый на эту дату")
-    on_new = db.scalar(select(FundVersion.id).where(
-        FundVersion.status == "published", FundVersion.valid_from <= valid_from)
-        .order_by(FundVersion.valid_from.desc()).limit(1))
+    on_new = db.latest_id(valid_from)
     if on_new != draft.base_version_id:    # другая база: снимок черновика не учёл бы её правки (§4.4)
         raise FundConflict("между датами есть другая версия фонда — удалите черновик и откройте новый "
                            "с нужной даты")
@@ -151,72 +112,59 @@ def _text(data: dict, key: str, current: str | None, limit: int, what: str) -> s
     return v
 
 
-def _cat(db: Session, vid: int, category_id: int | None) -> CategoryState:
-    row = db.get(CategoryState, (vid, category_id)) if category_id is not None else None
+def _cat(db: DraftStore, vid: int, category_id: int | None) -> CategoryRow:
+    row = db.category(vid, category_id) if category_id is not None else None
     if row is None:
         raise FundError("категории нет в черновике")
     return row
 
 
-def _grp(db: Session, vid: int, group_id: int | None) -> GroupState | None:
+def _grp(db: DraftStore, vid: int, group_id: int | None) -> GroupRow | None:
     if group_id is None:
         return None
-    row = db.get(GroupState, (vid, group_id))
+    row = db.group(vid, group_id)
     if row is None:
         raise FundError("узла дерева нет в черновике")
     return row
 
 
-def _unit(db: Session, vid: int, unit_id: int) -> UnitState:
-    row = db.get(UnitState, (vid, unit_id))
+def _unit(db: DraftStore, vid: int, unit_id: int) -> UnitRow:
+    row = db.unit(vid, unit_id)
     if row is None:
         raise FundError("объекта нет в черновике")
     return row
 
 
-def _unit_flags(db: Session, vid: int, unit_id: int) -> set[int]:
-    return set(db.scalars(select(UnitStateFlag.flag_id).where(
-        UnitStateFlag.version_id == vid, UnitStateFlag.unit_id == unit_id)))
-
-
-def _put_flags(db: Session, vid: int, unit_id: int, flags: list[int], inherited: frozenset[int] = frozenset()) -> None:
+def _put_flags(db: DraftStore, vid: int, unit_id: int, flags: list[int], inherited: frozenset[int] = frozenset()) -> None:
     """inherited — флаги, унаследованные от исходных объектов: им архивность не мешает."""
     want = set(flags)
-    have = _unit_flags(db, vid, unit_id)
-    known = {f.id: f for f in db.scalars(select(UnitFlag).where(UnitFlag.id.in_(want)))} if want else {}
+    have = db.unit_flags(vid, unit_id)
+    known = {f.id: f for f in db.known_flags(want)} if want else {}
     for fid in want - have:
         if fid not in known:
             raise FundError(f"флага {fid} нет в справочнике")
         if known[fid].archived and fid not in inherited:
             raise FundError(f"флаг «{known[fid].title}» в архиве")
     if have - want:
-        db.execute(delete(UnitStateFlag).where(
-            UnitStateFlag.version_id == vid, UnitStateFlag.unit_id == unit_id,
-            UnitStateFlag.flag_id.in_(have - want)))
-    db.add_all(UnitStateFlag(version_id=vid, unit_id=unit_id, flag_id=f) for f in want - have)
+        db.remove_flags(vid, unit_id, have - want)
+    db.add_flags(vid, ((unit_id, f) for f in want - have))
 
 
-def _free_label(db: Session, vid: int, label: str, own: int | None = None) -> None:
-    taken = db.scalar(select(UnitState.unit_id).where(UnitState.version_id == vid, UnitState.label == label))
+def _free_label(db: DraftStore, vid: int, label: str, own: int | None = None) -> None:
+    taken = db.label_owner(vid, label)
     if taken is not None and taken != own:
         raise FundConflict(f"обозначение «{label}» уже занято")
-
-
-def _remove_unit(db: Session, vid: int, unit_id: int) -> None:
-    db.execute(delete(UnitStateFlag).where(UnitStateFlag.version_id == vid, UnitStateFlag.unit_id == unit_id))
-    db.execute(delete(UnitState).where(UnitState.version_id == vid, UnitState.unit_id == unit_id))
-    db.flush()
 
 
 # ── категории ──────────────────────────────────────────────────────────────
 
 
-def _kind_for(db: Session, kind_id, current: int | None) -> int:
+def _kind_for(db: DraftStore, kind_id, current: int | None) -> int:
     """Вид категории из справочника: обязателен; архивный — только тот, что уже стоит у категории
     (новой категории и смене вида архивный вид не дают)."""
     if kind_id is None:
         raise FundError("вид категории: укажите значение")
-    kind = db.get(CategoryKind, kind_id) if isinstance(kind_id, int) and not isinstance(kind_id, bool) else None
+    kind = db.kind(kind_id) if isinstance(kind_id, int) and not isinstance(kind_id, bool) else None
     if kind is None:
         raise FundError("вида категории нет в справочнике")
     if kind.archived and kind.id != current:
@@ -224,7 +172,7 @@ def _kind_for(db: Session, kind_id, current: int | None) -> int:
     return kind.id
 
 
-def save_category(db: Session, draft_id: int, rev: int, data: dict, category_id: int | None) -> int:
+def save_category(db: DraftStore, draft_id: int, rev: int, data: dict, category_id: int | None) -> int:
     draft = require_draft(db, draft_id, rev)
     row = _cat(db, draft.id, category_id) if category_id is not None else None
     code = _text(data, "code", row.code if row else None, 16, "код категории")
@@ -236,17 +184,11 @@ def save_category(db: Session, draft_id: int, rev: int, data: dict, category_id:
         raise FundError("вес категории — число") from None
     if weight <= 0:
         raise FundError("вес категории должен быть больше нуля")
-    taken = db.scalar(select(CategoryState.category_id).where(
-        CategoryState.version_id == draft.id, CategoryState.code == code))
+    taken = db.code_owner(draft.id, code)
     if taken is not None and taken != category_id:
         raise FundConflict(f"код категории «{code}» уже занят")
     if row is None:
-        cat = Category()
-        db.add(cat)
-        db.flush()
-        category_id = cat.id
-        row = CategoryState(version_id=draft.id, category_id=category_id)
-        db.add(row)
+        row = db.new_category(draft.id, db.new_category_id())
     row.code, row.title, row.kind_id, row.weight = code, title, kind, weight
     row.escorted = bool(data.get("escorted", row.escorted if row.escorted is not None else False))
     row.sort_order = _sort_order(data, row.sort_order)
@@ -255,14 +197,12 @@ def save_category(db: Session, draft_id: int, rev: int, data: dict, category_id:
     return row.category_id
 
 
-def retire_category(db: Session, draft_id: int, rev: int, category_id: int) -> None:
+def retire_category(db: DraftStore, draft_id: int, rev: int, category_id: int) -> None:
     draft = require_draft(db, draft_id, rev)
     _cat(db, draft.id, category_id)
-    if db.scalar(select(func.count()).select_from(UnitState).where(
-            UnitState.version_id == draft.id, UnitState.category_id == category_id)):
+    if db.has_category_units(draft.id, category_id):
         raise FundConflict("в категории есть объекты — сначала переведите или выведите их")
-    db.execute(delete(CategoryState).where(CategoryState.version_id == draft.id,
-                                           CategoryState.category_id == category_id))
+    db.remove_category(draft.id, category_id)
     bump(draft)
     db.flush()
 
@@ -270,7 +210,7 @@ def retire_category(db: Session, draft_id: int, rev: int, category_id: int) -> N
 # ── дерево ─────────────────────────────────────────────────────────────────
 
 
-def save_group(db: Session, draft_id: int, rev: int, data: dict, group_id: int | None) -> int:
+def save_group(db: DraftStore, draft_id: int, rev: int, data: dict, group_id: int | None) -> int:
     draft = require_draft(db, draft_id, rev)
     row = _grp(db, draft.id, group_id)
     title = _text(data, "title", row.title if row else None, 120, "название узла")
@@ -278,8 +218,7 @@ def save_group(db: Session, draft_id: int, rev: int, data: dict, group_id: int |
     _grp(db, draft.id, parent_id)
     if "/" in title:
         raise FundError("в названии узла нельзя использовать «/»")
-    twin = db.scalar(select(GroupState.group_id).where(
-        GroupState.version_id == draft.id, GroupState.parent_id == parent_id, GroupState.title == title))
+    twin = db.group_owner(draft.id, parent_id, title)
     if twin is not None and twin != group_id:
         raise FundConflict("в этом узле уже есть подузел с таким названием")
     if group_id is not None:
@@ -288,15 +227,10 @@ def save_group(db: Session, draft_id: int, rev: int, data: dict, group_id: int |
             if cur == group_id or cur in seen:
                 raise FundError("узел нельзя вложить в самого себя или своего потомка")
             seen.add(cur)
-            node = db.get(GroupState, (draft.id, cur))
+            node = db.group(draft.id, cur)
             cur = node.parent_id if node is not None else None
     if row is None:
-        g = FundGroup()
-        db.add(g)
-        db.flush()
-        group_id = g.id
-        row = GroupState(version_id=draft.id, group_id=group_id)
-        db.add(row)
+        row = db.new_group(draft.id, db.new_group_id())
     row.title, row.parent_id = title, parent_id
     row.sort_order = _sort_order(data, row.sort_order)
     row.escorted = bool(data.get("escorted", row.escorted if row.escorted is not None else False))
@@ -305,16 +239,14 @@ def save_group(db: Session, draft_id: int, rev: int, data: dict, group_id: int |
     return row.group_id
 
 
-def retire_group(db: Session, draft_id: int, rev: int, group_id: int) -> None:
+def retire_group(db: DraftStore, draft_id: int, rev: int, group_id: int) -> None:
     draft = require_draft(db, draft_id, rev)
     _grp(db, draft.id, group_id)
-    if db.scalar(select(func.count()).select_from(UnitState).where(
-            UnitState.version_id == draft.id, UnitState.group_id == group_id)):
+    if db.has_group_units(draft.id, group_id):
         raise FundConflict("в узле есть объекты — сначала переместите или выведите их")
-    if db.scalar(select(func.count()).select_from(GroupState).where(
-            GroupState.version_id == draft.id, GroupState.parent_id == group_id)):
+    if db.has_children(draft.id, group_id):
         raise FundConflict("в узле есть подузлы — сначала переместите или выведите их")
-    db.execute(delete(GroupState).where(GroupState.version_id == draft.id, GroupState.group_id == group_id))
+    db.remove_group(draft.id, group_id)
     bump(draft)
     db.flush()
 
@@ -322,23 +254,20 @@ def retire_group(db: Session, draft_id: int, rev: int, group_id: int) -> None:
 # ── объекты ────────────────────────────────────────────────────────────────
 
 
-def _new_unit(db: Session, vid: int, label: str, category_id: int | None, group_id: int | None,
+def _new_unit(db: DraftStore, vid: int, label: str, category_id: int | None, group_id: int | None,
               floor: str, flags: list[int], inherited: frozenset[int] = frozenset()) -> int:
     label = _text({"label": label}, "label", None, 40, "обозначение объекта")
-    _cat(db, vid, category_id)
+    category = _cat(db, vid, category_id)
     _grp(db, vid, group_id)
     _free_label(db, vid, label)
-    u = Unit()
-    db.add(u)
+    uid = db.new_unit_id()
+    db.add_unit(vid, uid, label, category.category_id, group_id, str(floor or "")[:8])
     db.flush()
-    db.add(UnitState(version_id=vid, unit_id=u.id, label=label, category_id=category_id,
-                     group_id=group_id, floor=str(floor or "")[:8]))
-    db.flush()
-    _put_flags(db, vid, u.id, flags, inherited)
-    return u.id
+    _put_flags(db, vid, uid, flags, inherited)
+    return uid
 
 
-def save_unit(db: Session, draft_id: int, rev: int, data: dict, unit_id: int | None) -> int:
+def save_unit(db: DraftStore, draft_id: int, rev: int, data: dict, unit_id: int | None) -> int:
     draft = require_draft(db, draft_id, rev)
     if unit_id is None:
         uid = _new_unit(db, draft.id, data.get("label", ""), data.get("category_id"), data.get("group_id"),
@@ -361,35 +290,35 @@ def save_unit(db: Session, draft_id: int, rev: int, data: dict, unit_id: int | N
     return uid
 
 
-def retire_unit(db: Session, draft_id: int, rev: int, unit_id: int) -> None:
+def retire_unit(db: DraftStore, draft_id: int, rev: int, unit_id: int) -> None:
     draft = require_draft(db, draft_id, rev)
     _unit(db, draft.id, unit_id)
-    _remove_unit(db, draft.id, unit_id)
+    db.remove_unit(draft.id, unit_id)
     bump(draft)
     db.flush()
 
 
-def split_unit(db: Session, draft_id: int, rev: int, unit_id: int, parts: list[dict]) -> list[int]:
+def split_unit(db: DraftStore, draft_id: int, rev: int, unit_id: int, parts: list[dict]) -> list[int]:
     draft = require_draft(db, draft_id, rev)
     src = _unit(db, draft.id, unit_id)
     if len(parts) < 2:
         raise FundError("для деления нужно минимум две части")
-    flags = sorted(_unit_flags(db, draft.id, unit_id))
+    flags = sorted(db.unit_flags(draft.id, unit_id))
     base = (src.label, src.category_id, src.group_id, src.floor)
-    _remove_unit(db, draft.id, unit_id)
+    db.remove_unit(draft.id, unit_id)
     ids = []
     for p in parts:
         new_id = _new_unit(db, draft.id, p.get("label", ""), p.get("category_id", base[1]),
                            p.get("group_id", base[2]), p.get("floor", base[3]), flags,
                            frozenset(flags))
-        db.add(UnitLineage(unit_id=new_id, predecessor_id=unit_id, version_id=draft.id))
+        db.add_lineage(draft.id, [(new_id, unit_id)])
         ids.append(new_id)
     bump(draft)
     db.flush()
     return ids
 
 
-def merge_units(db: Session, draft_id: int, rev: int, unit_ids: list[int], data: dict) -> int:
+def merge_units(db: DraftStore, draft_id: int, rev: int, unit_ids: list[int], data: dict) -> int:
     draft = require_draft(db, draft_id, rev)
     unit_ids = list(dict.fromkeys(unit_ids))     # повтор id — одна строка происхождения
     if len(unit_ids) < 2:
@@ -400,36 +329,34 @@ def merge_units(db: Session, draft_id: int, rev: int, unit_ids: list[int], data:
         raise FundError("у объектов разные узлы — выберите узел результата")
     if len(cats) > 1 and "category_id" not in data:
         raise FundError("у объектов разные категории — выберите категорию результата")
-    flags = sorted(set().union(*(_unit_flags(db, draft.id, u) for u in unit_ids)))
+    flags = sorted(set().union(*(db.unit_flags(draft.id, u) for u in unit_ids)))
     floors = {r.floor for r in rows}
     for u in unit_ids:
-        _remove_unit(db, draft.id, u)
+        db.remove_unit(draft.id, u)
     new_id = _new_unit(db, draft.id, data.get("label", ""), data.get("category_id", rows[0].category_id),
                        data.get("group_id", rows[0].group_id),
                        data.get("floor", rows[0].floor if len(floors) == 1 else ""), flags,
                        frozenset(flags))
-    db.add_all(UnitLineage(unit_id=new_id, predecessor_id=u, version_id=draft.id) for u in unit_ids)
+    db.add_lineage(draft.id, ((new_id, u) for u in unit_ids))
     bump(draft)
     db.flush()
     return new_id
 
 
-def set_flag(db: Session, draft_id: int, rev: int, flag_id: int, unit_ids: list[int], value: bool) -> None:
+def set_flag(db: DraftStore, draft_id: int, rev: int, flag_id: int, unit_ids: list[int], value: bool) -> None:
     draft = require_draft(db, draft_id, rev)
-    flag = db.get(UnitFlag, flag_id)
+    flag = db.flag(flag_id)
     if flag is None:
         raise FundError("флага нет в справочнике")
     if value and flag.archived:
         raise FundError(f"флаг «{flag.title}» в архиве")
     for u in dict.fromkeys(unit_ids):             # повтор id — одна строка флага
         _unit(db, draft.id, u)
-        have = db.get(UnitStateFlag, (draft.id, u, flag_id)) is not None
+        have = db.has_flag(draft.id, u, flag_id)
         if value and not have:
-            db.add(UnitStateFlag(version_id=draft.id, unit_id=u, flag_id=flag_id))
+            db.add_flags(draft.id, [(u, flag_id)])
         elif not value and have:
-            db.execute(delete(UnitStateFlag).where(
-                UnitStateFlag.version_id == draft.id, UnitStateFlag.unit_id == u,
-                UnitStateFlag.flag_id == flag_id))
+            db.remove_flags(draft.id, u, {flag_id})
     bump(draft)
     db.flush()
 
@@ -437,68 +364,17 @@ def set_flag(db: Session, draft_id: int, rev: int, flag_id: int, unit_ids: list[
 # ── разница ────────────────────────────────────────────────────────────────
 
 
-def diff(db: Session, base_id: int, other_id: int) -> FundDiff:
-    return compare(snapshot_of(db, base_id), snapshot_of(db, other_id))
+def diff(db: DraftStore, base_id: int, other_id: int) -> FundDiff:
+    return compare(db.snapshot(base_id), db.snapshot(other_id))
 
 
 # ── перенос в поздние версии (§4.4) ────────────────────────────────────────
 
-# сущность → (модель, ключ, поля в версии); порядок — порядок составных FK
-# вид состояния → (модель, колонка-ключ, колонки значений)
-_STATE: dict[str, tuple[Any, str, tuple[str, ...]]] = {
-    "category": (CategoryState, "category_id", ("code", "title", "kind_id", "weight", "escorted", "sort_order")),
-    "group": (GroupState, "group_id", ("parent_id", "title", "sort_order", "escorted")),
-    "unit": (UnitState, "unit_id", ("label", "category_id", "group_id", "floor")),
-}
+
 _NAME = {"category": "code", "group": "title", "unit": "label"}
 
 
-@dataclass
-class _Fund:
-    """Снимок версии изменяемыми словарями: сущность → id → поля; флаги объектов — множества."""
-    rows: dict[str, dict[int, dict]]
-    flags: dict[int, set[int]]
-
-
-def _load_fund(db: Session, vid: int) -> _Fund:
-    rows = {}
-    for kind, (model, key, cols) in _STATE.items():
-        rows[kind] = {r[0]: dict(zip(cols, r[1:], strict=True)) for r in db.execute(
-            select(getattr(model, key), *(getattr(model, c) for c in cols)).where(model.version_id == vid))}
-    flags: dict[int, set[int]] = {u: set() for u in rows["unit"]}
-    for uid, fid in db.execute(select(UnitStateFlag.unit_id, UnitStateFlag.flag_id)
-                               .where(UnitStateFlag.version_id == vid)):
-        flags[uid].add(fid)
-    return _Fund(rows, flags)
-
-
-def _depth(groups: dict[int, dict], gid: int) -> int:
-    n, seen = 0, set()
-    while gid is not None and gid in groups and gid not in seen:
-        seen.add(gid)
-        gid, n = groups[gid]["parent_id"], n + 1
-    return n
-
-
-def _store_fund(db: Session, vid: int, f: _Fund) -> None:
-    """Переписать снимок версии целиком: удаление до вставки снимает конфликты UNIQUE при обмене
-    обозначениями, узлы вставляются от корня (FK на родителя в той же версии)."""
-    _drop_states(db, vid)
-    db.flush()
-    groups = f.rows["group"]
-    order = {"group": sorted(groups, key=lambda g: (_depth(groups, g), g))}
-    for kind, (model, key, _cols) in _STATE.items():
-        rows = f.rows[kind]
-        values = [{"version_id": vid, key: i, **rows[i]} for i in order.get(kind, sorted(rows))]
-        if values:
-            db.execute(insert(model), values)
-    pairs = [{"version_id": vid, "unit_id": u, "flag_id": fl} for u in sorted(f.flags) for fl in sorted(f.flags[u])]
-    if pairs:
-        db.execute(insert(UnitStateFlag), pairs)
-    db.flush()
-
-
-def _conflict(f: _Fund, kind: str, i: int, row: dict) -> str | None:
+def _conflict(f: MutableFund, kind: str, i: int, row: dict) -> str | None:
     """Что мешает записать строку row сущности i в снимок f (составные FK, UNIQUE, цикл дерева)."""
     if kind == "unit":
         if row["category_id"] not in f.rows["category"]:
@@ -522,7 +398,7 @@ def _conflict(f: _Fund, kind: str, i: int, row: dict) -> str | None:
     return None
 
 
-def _busy(f: _Fund, kind: str, i: int) -> str | None:
+def _busy(f: MutableFund, kind: str, i: int) -> str | None:
     """Что мешает вывести сущность i из снимка f."""
     if kind == "category" and any(u["category_id"] == i for u in f.rows["unit"].values()):
         return "в категории этой версии есть объекты"
@@ -538,7 +414,7 @@ def _plain_value(v):
     return float(v) if isinstance(v, Decimal) else v
 
 
-def _propagate(base: _Fund, draft: _Fund, later: _Fund, version: FundVersion, out: PublishResult) -> bool:
+def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, version: VersionRow, out: PublishResult) -> bool:
     """Правило §4.4 для одной поздней версии, поле за полем относительно базы черновика.
     Пишет строки отчёта в out; True — снимок поздней версии изменился."""
     b, d, v = base.rows, draft.rows, later.rows
@@ -550,8 +426,8 @@ def _propagate(base: _Fund, draft: _Fund, later: _Fund, version: FundVersion, ou
                        "id": i, "name": row.get(_NAME[kind]), "field": fld, **extra})
 
     # правки и добавления: категории, узлы (от корня), объекты — FK ссылаются на уже перенесённое
-    for kind, (_m, _k, cols) in _STATE.items():
-        ids = sorted(d[kind], key=lambda g: (_depth(d["group"], g), g)) if kind == "group" else sorted(d[kind])
+    for kind, cols in STATE_FIELDS.items():
+        ids = sorted(d[kind], key=lambda g: (group_depth(d["group"], g), g)) if kind == "group" else sorted(d[kind])
         for i in ids:
             if i not in b[kind]:                                         # добавлено в черновике
                 problem = _conflict(later, kind, i, d[kind][i])
@@ -596,7 +472,7 @@ def _propagate(base: _Fund, draft: _Fund, later: _Fund, version: FundVersion, ou
     # выведенное: объекты, узлы (от листьев), категории — только если поздняя версия их не меняла
     for kind in ("unit", "group", "category"):
         gone = sorted((i for i in b[kind] if i not in d[kind] and i in v[kind]),
-                      key=lambda i: (-_depth(b["group"], i) if kind == "group" else 0, i))
+                      key=lambda i: (-group_depth(b["group"], i) if kind == "group" else 0, i))
         for i in gone:
             if v[kind][i] != b[kind][i] or (kind == "unit" and later.flags[i] != base.flags[i]):
                 note(out.kept, kind, i, None, value=None, reason="версия меняла его сама")
@@ -613,19 +489,17 @@ def _propagate(base: _Fund, draft: _Fund, later: _Fund, version: FundVersion, ou
     return changed
 
 
-def _propagate_later(db: Session, draft: FundVersion, out: PublishResult) -> None:
-    later = list(db.scalars(select(FundVersion).where(FundVersion.status == "published",
-                                                      FundVersion.valid_from > draft.valid_from)
-                            .order_by(FundVersion.valid_from)))
+def _propagate_later(db: DraftStore, draft: VersionRow, out: PublishResult) -> None:
+    later = db.later(draft.valid_from)
     if not later or draft.base_version_id is None:
         return
     db.flush()
-    base, mine = _load_fund(db, draft.base_version_id), _load_fund(db, draft.id)
+    base, mine = db.load_fund(draft.base_version_id), db.load_fund(draft.id)
     for v in later:
-        snap = _load_fund(db, v.id)
+        snap = db.load_fund(v.id)
         if _propagate(base, mine, snap, v, out):
-            _store_fund(db, v.id, snap)
-    db.expire_all()
+            db.store_fund(v.id, snap)
+    db.invalidate()
 
 
 # ── публикация и удаление ──────────────────────────────────────────────────
@@ -633,7 +507,7 @@ def _propagate_later(db: Session, draft: FundVersion, out: PublishResult) -> Non
 
 @dataclass
 class PublishResult:
-    version: FundVersion
+    version: VersionRow
     propagated: list[dict] = field(default_factory=list)   # перенесено в поздние версии
     kept: list[dict] = field(default_factory=list)         # поздняя версия меняла сама — оставлено
     skipped: list[dict] = field(default_factory=list)      # конфликт — не перенесено
@@ -641,7 +515,7 @@ class PublishResult:
     transfers: list[dict] = field(default_factory=list)
 
 
-def publish_data(db: Session, draft_id: int, rev: int, propagate: bool = True) -> PublishResult:
+def publish_data(db: DraftStore, draft_id: int, rev: int, propagate: bool = True) -> PublishResult:
     """Данные публикации: черновик становится версией (или заменяет снимок версии на ту же дату),
     правки переносятся в поздние версии. Перевод броней, пересчёт размещения и журнал делает тот, кто
     знает о бронях (``fund_publish``). ID и ревизия сверяются под замком модуля."""
@@ -653,16 +527,14 @@ def publish_data(db: Session, draft_id: int, rev: int, propagate: bool = True) -
     out = PublishResult(version=draft, fund_diff=change)
     if propagate:
         _propagate_later(db, draft, out)   # до замены снимка: база — ещё прежний снимок
-    target = _published_on(db, day)
+    target = db.published_on(day)
     if target is not None:                              # замена снимка версии на ту же дату
-        _drop_states(db, target.id)
+        db.drop_states(target.id)
         db.flush()
-        _copy_states(db, draft.id, target.id)
-        db.execute(update(UnitLineage).where(UnitLineage.version_id == draft.id).values(version_id=target.id))
-        db.execute(update(FundVersion).where(FundVersion.base_version_id == draft.id)
-                   .values(base_version_id=target.id))
-        _drop_states(db, draft.id)
-        db.delete(draft)
+        db.copy_states(draft.id, target.id)
+        db.redirect_links(draft.id, target.id)
+        db.drop_states(draft.id)
+        db.delete_version(draft)
         target.author_id, target.note = draft.author_id, draft.note
         version = target
     else:
@@ -675,34 +547,31 @@ def publish_data(db: Session, draft_id: int, rev: int, propagate: bool = True) -
     return out
 
 
-def delete_version_data(db: Session, version_id: int, *, expected_draft_rev: int | None = None) -> bool:
+def delete_version_data(db: DraftStore, version_id: int, *, expected_draft_rev: int | None = None) -> bool:
     """Удалить версию или черновик. ``True`` — удалена опубликованная версия: размещение броней
     придётся пересчитать (это делает ``fund_publish``)."""
-    v: FundVersion | None
+    v: VersionRow | None
     if expected_draft_rev is not None:
         v = require_draft(db, version_id, expected_draft_rev)
     else:
-        lock_module(db)
-        v = db.get(FundVersion, version_id, populate_existing=True)
+        db.lock()
+        v = db.refresh_version(version_id)
         if v is None:
             raise FundError("версии фонда нет")
         if v.status == "draft":
             raise FundError("Для удаления черновика укажите его ревизию")
     if v.status == "published":
-        first = db.scalar(select(func.min(FundVersion.valid_from)).where(FundVersion.status == "published"))
+        first = db.first_day()
         if v.valid_from == first:
             raise FundConflict("исходную версию фонда удалить нельзя")
         if v.valid_from <= local_date():
             raise FundConflict("действующую и прошедшие версии удалить нельзя")
-    if db.scalar(select(func.count()).select_from(FundVersion).where(
-            FundVersion.status == "draft", FundVersion.base_version_id == v.id)) and v.status == "published":
+    if db.is_base(v.id) and v.status == "published":
         raise FundConflict("на эту версию опирается черновик — сначала удалите черновик")
-    _drop_states(db, v.id)
-    db.execute(delete(UnitLineage).where(UnitLineage.version_id == v.id))
-    db.execute(update(FundVersion).where(FundVersion.base_version_id == v.id).values(base_version_id=None))
-    db.flush()
+    db.drop_states(v.id)
+    db.unlink_version(v.id)
     was_published = v.status == "published"
-    db.delete(v)
+    db.delete_version(v)
     db.flush()
     return was_published
 
@@ -710,26 +579,27 @@ def delete_version_data(db: Session, version_id: int, *, expected_draft_rev: int
 # ── начальная загрузка ─────────────────────────────────────────────────────
 
 
-def seed_initial(db: Session, categories: list[dict], groups: list[dict], flags: list[dict],
+def seed_initial(db: DraftStore, categories: list[dict], groups: list[dict], flags: list[dict],
                  units: list[dict]) -> None:
     """Заполняет исходную версию (INITIAL_DATE) напрямую, минуя черновик. Только для демо-сида
     и начальной загрузки. Ключи — как в телах API: категория — code/title/kind_id/escorted/weight/
     sort_order; узел — path (названия от корня; недостающие предки заводятся сами), sort_order и escorted;
     флаг — title/color/sort_order; объект — label, category (код), path, floor, flags (названия).
     FundConflict, если в исходной версии уже есть объекты."""
-    lock_module(db)
-    vid = db.scalar(select(FundVersion.id).where(FundVersion.valid_from == INITIAL_DATE,
-                                                 FundVersion.status == "published"))
+    db.lock()
+    vid = db.published_id(INITIAL_DATE)
     if vid is None:
         raise FundError("исходной версии фонда нет")
-    if db.scalar(select(func.count()).select_from(UnitState).where(UnitState.version_id == vid)):
+    if db.has_units(vid):
         raise FundConflict("в исходной версии уже есть объекты")
     cats: dict[str, int] = {}
     for i, c in enumerate(categories):
-        cats[c["code"]] = cid = _add(db, Category())
-        db.add(CategoryState(version_id=vid, category_id=cid, code=c["code"], title=c["title"],
-                             kind_id=c["kind_id"], escorted=bool(c.get("escorted", False)),
-                             weight=Decimal(str(c.get("weight", 1))), sort_order=c.get("sort_order", i * 10)))
+        cats[c["code"]] = cid = db.new_category_id()
+        category = db.new_category(vid, cid)
+        category.code, category.title, category.kind_id = c["code"], c["title"], c["kind_id"]
+        category.escorted = bool(c.get("escorted", False))
+        category.weight = Decimal(str(c.get("weight", 1)))
+        category.sort_order = c.get("sort_order", i * 10)
     nodes: dict[tuple[str, ...], int] = {}
 
     def node(path: tuple[str, ...], sort_order: int | None = None, escorted: bool = False) -> int:
@@ -737,34 +607,29 @@ def seed_initial(db: Session, categories: list[dict], groups: list[dict], flags:
             if "/" in path[-1]:
                 raise FundError("в названии узла нельзя использовать «/»")
             parent = node(path[:-1]) if len(path) > 1 else None
-            nodes[path] = gid = _add(db, FundGroup())
-            db.add(GroupState(version_id=vid, group_id=gid, parent_id=parent, title=path[-1],
-                              sort_order=100 if sort_order is None else sort_order, escorted=escorted))
+            nodes[path] = gid = db.new_group_id()
+            row = db.new_group(vid, gid)
+            row.parent_id, row.title = parent, path[-1]
+            row.sort_order = 100 if sort_order is None else sort_order
+            row.escorted = escorted
         return nodes[path]
 
     for i, g in enumerate(groups):
         node(tuple(g["path"]), g.get("sort_order", i * 10), bool(g.get("escorted", False)))
-    flag_ids: dict[str, int] = {t: fid for fid, t in db.execute(select(UnitFlag.id, UnitFlag.title))}
+    flag_ids = db.flag_ids()
     for f in flags:
         if f["title"] not in flag_ids:
             flag_ids[f["title"]] = save_flag(db, f, None)
     db.flush()
     pending: list[tuple[int, int]] = []
     for u in units:
-        uid = _add(db, Unit())
+        uid = db.new_unit_id()
         group = node(tuple(u["path"])) if u.get("path") else None
-        db.add(UnitState(version_id=vid, unit_id=uid, label=u["label"], category_id=cats[u["category"]],
-                         group_id=group, floor=str(u.get("floor", ""))[:8]))
+        db.add_unit(vid, uid, u["label"], cats[u["category"]], group, str(u.get("floor", ""))[:8])
         pending.extend((uid, flag_ids[t]) for t in u.get("flags", ()))
     db.flush()
-    db.add_all(UnitStateFlag(version_id=vid, unit_id=uid, flag_id=fid) for uid, fid in pending)
+    db.add_flags(vid, pending)
     db.flush()
-
-
-def _add(db: Session, row) -> int:
-    db.add(row)
-    db.flush()
-    return row.id
 
 
 # ── файл фонда в черновик (§9.2) ───────────────────────────────────────────
@@ -784,12 +649,12 @@ class FundFileError(FundError):
         return {"errors": [{"sheet": e.sheet, "row": e.row, "message": e.message} for e in self.errors]}
 
 
-def kind_titles(kinds: Sequence[CategoryKind]) -> list[str]:
+def kind_titles(kinds: Sequence[KindRow]) -> list[str]:
     """Названия видов, которые можно указать в файле (без архивных) — для текста ошибки."""
     return [k.title for k in kinds if not k.archived]
 
 
-def unknown_kind_message(title: str, kinds: Sequence[CategoryKind]) -> str:
+def unknown_kind_message(title: str, kinds: Sequence[KindRow]) -> str:
     """Ошибка «вида нет в справочнике»; пустой справочник — подсказка, где его завести."""
     names = kind_titles(kinds)
     if not names:
@@ -818,7 +683,7 @@ class _FlagPlan:
     new_color: dict[str, str] = field(default_factory=dict)       # новый флаг → цвет с листа
 
 
-def _plan_flags(parsed: ParsedFund, dictionary: dict[int, UnitFlag], err) -> _FlagPlan:
+def _plan_flags(parsed: ParsedFund, dictionary: dict[int, FlagRow], err) -> _FlagPlan:
     """Флаги файла → флаги справочника. Строка листа «Флаги» с ID — тот флаг (новое название,
     цвет). Колонка «Объектов» без строки на листе: прежнее название флага, переименованного на
     листе, — этот флаг; название флага справочника, которого на листе нет, — он; иначе новый
@@ -881,7 +746,7 @@ def _plan_flags(parsed: ParsedFund, dictionary: dict[int, UnitFlag], err) -> _Fl
     return plan
 
 
-def apply_file(db: Session, draft_id: int, rev: int, parsed: ParsedFund) -> tuple[FundDiff, dict]:
+def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> tuple[FundDiff, dict]:
     """Разобранный файл фонда → снимок черновика (§9.2): строка с ID — та же сущность (меняется
     всё, что изменено), пустой ID — новая, сущность черновика без строки в файле выводится,
     «Из чего» у новой строки — lineage. ID, которого нет в черновике (на листе «Флаги» — в
@@ -891,7 +756,7 @@ def apply_file(db: Session, draft_id: int, rev: int, parsed: ParsedFund) -> tupl
     черновика не откатываются; флаг без строки в файле не удаляется. Возвращает разницу
     черновика с его базой и правки справочника {created, renamed, recoloured}."""
     draft = require_draft(db, draft_id, rev)
-    have = _load_fund(db, draft.id)
+    have = db.load_fund(draft.id)
     hc, hg, hu = have.rows["category"], have.rows["group"], have.rows["unit"]
     errors: list[FileError] = []
 
@@ -901,9 +766,9 @@ def apply_file(db: Session, draft_id: int, rev: int, parsed: ParsedFund) -> tupl
     def unknown(sheet: str, row: int, i: int) -> None:
         err(sheet, row, f"ID {i} нет в фонде на дату черновика — ID не меняют; новой записи оставьте ID пустым")
 
-    dictionary = {f.id: f for f in db.scalars(select(UnitFlag))}
+    dictionary = {f.id: f for f in db.flags()}
     plan = _plan_flags(parsed, dictionary, err)
-    kinds = list(db.scalars(select(CategoryKind).order_by(CategoryKind.sort_order, CategoryKind.id)))
+    kinds = db.kinds()
     kind_by_title = {k.title.casefold(): k for k in kinds}
 
     cats: dict[int, dict] = {}                   # ParsedCategory.row_no → поля
@@ -976,29 +841,28 @@ def apply_file(db: Session, draft_id: int, rev: int, parsed: ParsedFund) -> tupl
             flag_ids[title] = save_flag(db, {"title": title, **({"color": new_color} if new_color else {})}, None)
             changes["created"].append({"id": flag_ids[title], "title": title})
 
-    want = _Fund({"category": {}, "group": {}, "unit": {}}, {})
+    want = MutableFund({"category": {}, "group": {}, "unit": {}}, {})
     code_id: dict[str, int] = {}
     for c in parsed.categories:
-        cid = c.id if c.id is not None else _add(db, Category())
+        cid = c.id if c.id is not None else db.new_category_id()
         want.rows["category"][cid] = cats[c.row_no]
         code_id[c.code] = cid
     path_id: dict[tuple[str, ...], int] = {}
     for g in sorted(parsed.groups, key=lambda g: len(g.path)):         # родитель раньше потомка
-        gid = g.id if g.id is not None else _add(db, FundGroup())
+        gid = g.id if g.id is not None else db.new_group_id()
         path_id[g.path] = gid
         want.rows["group"][gid] = {"parent_id": path_id[g.path[:-1]] if len(g.path) > 1 else None,
                                    "title": g.path[-1], "sort_order": g.sort_order, "escorted": g.escorted}
-    lineage: list[UnitLineage] = []
+    lineage: list[tuple[int,int]] = []
     for u in parsed.units:
-        uid = u.id if u.id is not None else _add(db, Unit())
+        uid = u.id if u.id is not None else db.new_unit_id()
         want.rows["unit"][uid] = {"label": u.label, "category_id": code_id[u.category_code],
                                   "group_id": path_id[u.group_path] if u.group_path else None, "floor": u.floor}
         want.flags[uid] = {flag_ids[t] for t in u.flags}
-        lineage += [UnitLineage(unit_id=uid, predecessor_id=p, version_id=draft.id)
-                    for p in dict.fromkeys(u.predecessors)]
+        lineage += [(uid, p) for p in dict.fromkeys(u.predecessors)]
     if want != have:                     # без правок снимок не трогаем
-        _store_fund(db, draft.id, want)
-    db.add_all(lineage)
+        db.store_fund(draft.id, want)
+    db.add_lineage(draft.id, lineage)
     bump(draft)
     db.flush()
     change = diff(db, draft.base_version_id, draft.id) if draft.base_version_id is not None else FundDiff()
@@ -1008,18 +872,17 @@ def apply_file(db: Session, draft_id: int, rev: int, parsed: ParsedFund) -> tupl
 # ── справочник флагов (вне черновика) ──────────────────────────────────────
 
 
-def save_flag(db: Session, data: dict, flag_id: int | None) -> int:
-    lock_module(db)
-    row = db.get(UnitFlag, flag_id) if flag_id is not None else None
+def save_flag(db: DraftStore, data: dict, flag_id: int | None) -> int:
+    db.lock()
+    row = db.flag(flag_id) if flag_id is not None else None
     if flag_id is not None and row is None:
         raise FundError("флага нет в справочнике")
     title = _text(data, "title", row.title if row else None, 80, "название флага")
-    taken = db.scalar(select(UnitFlag.id).where(UnitFlag.title == title))
+    taken = db.flag_owner(title)
     if taken is not None and taken != flag_id:
         raise FundConflict(f"флаг «{title}» уже есть")
     if row is None:
-        row = UnitFlag()
-        db.add(row)
+        row = db.new_flag()
     row.title = title
     row.color = str(data.get("color", row.color or "#3b6fd8"))[:9]
     row.sort_order = _sort_order(data, row.sort_order)
@@ -1027,48 +890,46 @@ def save_flag(db: Session, data: dict, flag_id: int | None) -> int:
     return row.id
 
 
-def archive_flag(db: Session, flag_id: int, archived: bool) -> None:
-    lock_module(db)
-    row = db.get(UnitFlag, flag_id)
+def archive_flag(db: DraftStore, flag_id: int, archived: bool) -> None:
+    db.lock()
+    row = db.flag(flag_id)
     if row is None:
         raise FundError("флага нет в справочнике")
     row.archived = archived
     db.flush()
 
 
-def delete_flag(db: Session, flag_id: int) -> None:
-    lock_module(db)
-    row = db.get(UnitFlag, flag_id)
+def delete_flag(db: DraftStore, flag_id: int) -> None:
+    db.lock()
+    row = db.flag(flag_id)
     if row is None:
         raise FundError("флага нет в справочнике")
-    if db.scalar(select(func.count()).select_from(UnitStateFlag).where(UnitStateFlag.flag_id == flag_id)):
+    if db.flag_in_use(flag_id):
         raise FundConflict("флаг используется — отправьте его в архив")
-    db.delete(row)
+    db.delete_flag(row)
     db.flush()
-
 
 
 # ── справочник видов категорий (вне черновика) ─────────────────────────────
 
 
-def _kind_row(db: Session, kind_id: int) -> CategoryKind:
-    row = db.get(CategoryKind, kind_id)
+def _kind_row(db: DraftStore, kind_id: int) -> KindRow:
+    row = db.kind(kind_id)
     if row is None:
         raise FundError("вида нет в справочнике")
     return row
 
 
-def save_kind(db: Session, data: dict, kind_id: int | None) -> int:
-    lock_module(db)
+def save_kind(db: DraftStore, data: dict, kind_id: int | None) -> int:
+    db.lock()
     row = _kind_row(db, kind_id) if kind_id is not None else None
     title = _text(data, "title", row.title if row else None, 40, "название вида")
     folded = title.casefold()                     # как в файле: без учёта регистра
-    taken = next((k.id for k in db.scalars(select(CategoryKind)) if k.title.casefold() == folded), None)
+    taken = next((k.id for k in db.kinds() if k.title.casefold() == folded), None)
     if taken is not None and taken != kind_id:
         raise FundConflict(f"вид «{title}» уже есть")
     if row is None:
-        row = CategoryKind(archived=False)
-        db.add(row)
+        row = db.new_kind()
     row.title = title
     row.sort_order = _sort_order(data, row.sort_order)
     row.expanded = bool(data.get("expanded", row.expanded or False))
@@ -1076,17 +937,17 @@ def save_kind(db: Session, data: dict, kind_id: int | None) -> int:
     return row.id
 
 
-def archive_kind(db: Session, kind_id: int, archived: bool) -> None:
-    lock_module(db)
+def archive_kind(db: DraftStore, kind_id: int, archived: bool) -> None:
+    db.lock()
     _kind_row(db, kind_id).archived = archived
     db.flush()
 
 
-def delete_kind(db: Session, kind_id: int) -> None:
+def delete_kind(db: DraftStore, kind_id: int) -> None:
     """Вид, на который ссылается категория хоть одной версии фонда (и черновика), не удаляется — 409."""
-    lock_module(db)
+    db.lock()
     row = _kind_row(db, kind_id)
-    if db.scalar(select(func.count()).select_from(CategoryState).where(CategoryState.kind_id == kind_id)):
+    if db.kind_in_use(kind_id):
         raise FundConflict("вид используется — отправьте его в архив")
-    db.delete(row)
+    db.delete_kind(row)
     db.flush()

@@ -7,6 +7,7 @@ import datetime as dt
 import pytest
 from sqlalchemy import delete, select, update
 
+from app.modules.fund.adapters.orm import UnitStateFlag
 from app.modules.fund.application import fund_drafts as fd
 from app.modules.fund.application.catalog import (
     CategoryState,
@@ -16,7 +17,7 @@ from app.modules.fund.application.catalog import (
     UnitFlag,
     UnitState,
 )
-from app.modules.fund.application.fund import FundConflict, FundError
+from app.modules.fund.application.fund import FundConflict, FundError, draft_store
 from app.modules.fund.application.fund_versions import snapshot_of
 from app.modules.fund.application.fund_xlsx import (
     ParsedCategory,
@@ -25,6 +26,7 @@ from app.modules.fund.application.fund_xlsx import (
     ParsedGroup,
     ParsedUnit,
 )
+from app.modules.fund.ports.drafts import MutableFund
 from tests.fund.test_fund_drafts import NOW, V0, D, _open, world  # noqa: F401 — world это фикстура
 from tests.stays.helpers import kind_id
 
@@ -36,7 +38,7 @@ def _publish_later(db, day=D2) -> int:
     v = FundVersion(valid_from=day, status="published", rev=1)
     db.add(v)
     db.flush()
-    fd._copy_states(db, db.scalar(select(FundVersion.id).where(FundVersion.valid_from == V0)), v.id)
+    draft_store(db).copy_states(db.scalar(select(FundVersion.id).where(FundVersion.valid_from == V0)), v.id)
     db.flush()
     return v.id
 
@@ -46,14 +48,14 @@ def _publish_later(db, day=D2) -> int:
 def test_open_draft_without_any_version(db, monkeypatch):
     monkeypatch.setattr(db, "scalar", lambda *a, **k: None)
     with pytest.raises(FundError, match="нет ни одной версии"):
-        fd.open_draft(db, D, None)
+        fd.open_draft(draft_store(db), D, None)
 
 
 def test_move_draft_date_to_published_day(db, world):
     d = _open(db)
     _publish_later(db)
     with pytest.raises(FundConflict, match="на эту дату уже есть версия"):
-        fd.move_draft_date(db, d.id, d.rev, D2)
+        fd.move_draft_date(draft_store(db), d.id, d.rev, D2)
 
 
 # ── валидация полей и ссылок ─────────────────────────────────────────────────
@@ -61,74 +63,74 @@ def test_move_draft_date_to_published_day(db, world):
 def test_category_field_errors(db, world):
     d = _open(db)
     with pytest.raises(FundError, match="код категории: укажите"):
-        fd.save_category(db, d.id, d.rev, {"code": "  "}, None)
+        fd.save_category(draft_store(db), d.id, d.rev, {"code": "  "}, None)
     with pytest.raises(FundError, match="не длиннее 16"):
-        fd.save_category(db, d.id, d.rev, {"code": "X" * 17}, None)
+        fd.save_category(draft_store(db), d.id, d.rev, {"code": "X" * 17}, None)
     with pytest.raises(FundError, match="вид категории: укажите"):
-        fd.save_category(db, d.id, d.rev, {"code": "OK", "title": "Т", "kind_id": None}, None)
+        fd.save_category(draft_store(db), d.id, d.rev, {"code": "OK", "title": "Т", "kind_id": None}, None)
     with pytest.raises(FundError, match="вес категории — число"):
-        fd.save_category(db, d.id, d.rev, {"code": "OK", "title": "Т", "kind_id": kind_id("room"),
+        fd.save_category(draft_store(db), d.id, d.rev, {"code": "OK", "title": "Т", "kind_id": kind_id("room"),
                                            "weight": "много"}, None)
     with pytest.raises(FundError, match="больше нуля"):
-        fd.save_category(db, d.id, d.rev, {"code": "OK", "title": "Т", "kind_id": kind_id("room"),
+        fd.save_category(draft_store(db), d.id, d.rev, {"code": "OK", "title": "Т", "kind_id": kind_id("room"),
                                            "weight": 0}, None)
 
 
 def test_unknown_refs_in_units(db, world):
     d = _open(db)
     with pytest.raises(FundError, match="категории нет в черновике"):
-        fd.save_unit(db, d.id, d.rev, {"label": "Н1", "category_id": 10 ** 9}, None)
+        fd.save_unit(draft_store(db), d.id, d.rev, {"label": "Н1", "category_id": 10 ** 9}, None)
     with pytest.raises(FundError, match="узла дерева нет в черновике"):
-        fd.save_unit(db, d.id, d.rev, {"label": "Н1", "category_id": world["a"],
+        fd.save_unit(draft_store(db), d.id, d.rev, {"label": "Н1", "category_id": world["a"],
                                        "group_id": 10 ** 9}, None)
     with pytest.raises(FundError, match="объекта нет в черновике"):
-        fd.retire_unit(db, d.id, d.rev, 10 ** 9)
+        fd.retire_unit(draft_store(db), d.id, d.rev, 10 ** 9)
 
 
 def test_unit_flags_unknown_and_removal(db, world):
     d = _open(db)
     with pytest.raises(FundError, match="нет в справочнике"):
-        fd.save_unit(db, d.id, d.rev, {"flags": [10 ** 9]}, world["u1"])
-    fd.save_unit(db, d.id, d.rev, {"flags": []}, world["u1"])       # снять все флаги
+        fd.save_unit(draft_store(db), d.id, d.rev, {"flags": [10 ** 9]}, world["u1"])
+    fd.save_unit(draft_store(db), d.id, d.rev, {"flags": []}, world["u1"])       # снять все флаги
     assert snapshot_of(db, d.id).units[world["u1"]].flags == frozenset()
 
 
 def test_unit_label_taken(db, world):
     d = _open(db)
     with pytest.raises(FundConflict, match="уже занято"):
-        fd.save_unit(db, d.id, d.rev, {"label": "4003"}, world["u2"])
+        fd.save_unit(draft_store(db), d.id, d.rev, {"label": "4003"}, world["u2"])
 
 
 def test_retire_group_with_subgroups(db, world):
     d = _open(db)
-    parent = fd.save_group(db, d.id, d.rev, {"title": "Родитель"}, None)
-    fd.save_group(db, d.id, d.rev, {"title": "Ребёнок", "parent_id": parent}, None)
+    parent = fd.save_group(draft_store(db), d.id, d.rev, {"title": "Родитель"}, None)
+    fd.save_group(draft_store(db), d.id, d.rev, {"title": "Ребёнок", "parent_id": parent}, None)
     with pytest.raises(FundConflict, match="есть подузлы"):
-        fd.retire_group(db, d.id, d.rev, parent)
+        fd.retire_group(draft_store(db), d.id, d.rev, parent)
 
 
 def test_split_needs_two_parts(db, world):
     d = _open(db)
     with pytest.raises(FundError, match="минимум две части"):
-        fd.split_unit(db, d.id, d.rev, world["u1"], [{"label": "одна"}])
+        fd.split_unit(draft_store(db), d.id, d.rev, world["u1"], [{"label": "одна"}])
 
 
 def test_set_flag_unknown_flag(db, world):
     d = _open(db)
     with pytest.raises(FundError, match="флага нет в справочнике"):
-        fd.set_flag(db, d.id, d.rev, 10 ** 9, [world["u1"]], True)
-    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u2"]], False)   # снять флаг, которого нет
+        fd.set_flag(draft_store(db), d.id, d.rev, 10 ** 9, [world["u1"]], True)
+    fd.set_flag(draft_store(db), d.id, d.rev, world["flag"], [world["u2"]], False)   # снять флаг, которого нет
 
 
 def test_store_fund_with_empty_kinds(db, world):
     d = _open(db)
-    fd._store_fund(db, d.id, fd._Fund({"category": {}, "group": {}, "unit": {}}, {}))
+    draft_store(db).store_fund(d.id, MutableFund({"category": {}, "group": {}, "unit": {}}, {}))
     assert snapshot_of(db, d.id).units == {}
     db.rollback()
 
 
 def test_diff_empty(db, world):
-    assert fd.diff(db, world["v0"], world["v0"]).empty() is True
+    assert fd.diff(draft_store(db), world["v0"], world["v0"]).empty() is True
 
 
 # ── перенос в поздние версии (§4.4) ──────────────────────────────────────────
@@ -136,13 +138,13 @@ def test_diff_empty(db, world):
 def test_propagate_keeps_field_of_entity_absent_in_later(db, world):
     """Черновик меняет категорию, которой в поздней версии уже нет, — правка остаётся у черновика."""
     d = _open(db)
-    fd.save_category(db, d.id, d.rev, {"title": "Кат Б новая"}, world["b"])
+    fd.save_category(draft_store(db), d.id, d.rev, {"title": "Кат Б новая"}, world["b"])
     later = _publish_later(db)
     db.execute(delete(UnitState).where(UnitState.version_id == later, UnitState.unit_id == world["u2"]))
     db.execute(delete(CategoryState).where(CategoryState.version_id == later,
                                            CategoryState.category_id == world["b"]))
     db.commit()
-    out = fd.publish_data(db, d.id, d.rev)
+    out = fd.publish_data(draft_store(db), d.id, d.rev)
     assert any(r["entity"] == "category" and r["id"] == world["b"]
                and r["reason"] == "в этой версии этого нет" for r in out.kept)
 
@@ -150,23 +152,23 @@ def test_propagate_keeps_field_of_entity_absent_in_later(db, world):
 def test_propagate_skips_conflicting_label(db, world):
     """Черновик переименовывает объект в обозначение, которое поздняя версия уже заняла, — пропуск."""
     d = _open(db)
-    fd.save_unit(db, d.id, d.rev, {"label": "Х-1"}, world["u1"])
+    fd.save_unit(draft_store(db), d.id, d.rev, {"label": "Х-1"}, world["u1"])
     later = _publish_later(db)
     db.execute(update(UnitState).where(UnitState.version_id == later,
                                        UnitState.unit_id == world["u2"]).values(label="Х-1"))
     db.commit()
-    out = fd.publish_data(db, d.id, d.rev)
+    out = fd.publish_data(draft_store(db), d.id, d.rev)
     assert any(r["entity"] == "unit" and r["id"] == world["u1"] and "уже занято" in r["reason"]
                for r in out.skipped)
 
 
 def test_propagate_keeps_flags_of_unit_absent_in_later(db, world):
     d = _open(db)
-    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u1"]], False)
+    fd.set_flag(draft_store(db), d.id, d.rev, world["flag"], [world["u1"]], False)
     later = _publish_later(db)
     db.execute(delete(UnitState).where(UnitState.version_id == later, UnitState.unit_id == world["u1"]))
     db.commit()
-    out = fd.publish_data(db, d.id, d.rev)
+    out = fd.publish_data(draft_store(db), d.id, d.rev)
     assert any(r["entity"] == "unit" and r["id"] == world["u1"] and r["field"] == "flags"
                and r["reason"] == "в этой версии этого нет" for r in out.kept)
 
@@ -175,13 +177,13 @@ def test_propagate_retire_skipped_when_later_changed_entity(db, world):
     """Черновик выводит категорию Б и её объект; поздняя версия сама меняла объект — и объект,
     и категория остаются (категория занята объектом)."""
     d = _open(db)
-    fd.retire_unit(db, d.id, d.rev, world["u2"])
-    fd.retire_category(db, d.id, d.rev, world["b"])
+    fd.retire_unit(draft_store(db), d.id, d.rev, world["u2"])
+    fd.retire_category(draft_store(db), d.id, d.rev, world["b"])
     later = _publish_later(db)
     db.execute(update(UnitState).where(UnitState.version_id == later,
                                        UnitState.unit_id == world["u2"]).values(label="4004-Л"))
     db.commit()
-    out = fd.publish_data(db, d.id, d.rev)
+    out = fd.publish_data(draft_store(db), d.id, d.rev)
     assert any(r["entity"] == "unit" and r["id"] == world["u2"] and r["reason"] == "версия меняла его сама"
                for r in out.kept)
     assert any(r["entity"] == "category" and r["id"] == world["b"]
@@ -191,23 +193,23 @@ def test_propagate_retire_skipped_when_later_changed_entity(db, world):
 def test_propagate_flag_flip_already_matching_in_later(db, world):
     """Поздняя версия уже сама сняла тот же флаг — переносить нечего."""
     d = _open(db)
-    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u1"]], False)
+    fd.set_flag(draft_store(db), d.id, d.rev, world["flag"], [world["u1"]], False)
     later = _publish_later(db)
-    db.execute(delete(fd.UnitStateFlag).where(fd.UnitStateFlag.version_id == later,
-                                              fd.UnitStateFlag.unit_id == world["u1"]))
+    db.execute(delete(UnitStateFlag).where(UnitStateFlag.version_id == later,
+                                              UnitStateFlag.unit_id == world["u1"]))
     db.commit()
-    out = fd.publish_data(db, d.id, d.rev)
+    out = fd.publish_data(draft_store(db), d.id, d.rev)
     assert not [r for r in out.propagated if r["field"] == "flags"]
 
 
 def test_propagate_retires_unit_and_category_in_untouched_later(db, world):
     """Поздняя версия не трогала выведенные черновиком объект и категорию — оба выводятся."""
     d = _open(db)
-    fd.retire_unit(db, d.id, d.rev, world["u2"])
-    fd.retire_category(db, d.id, d.rev, world["b"])
+    fd.retire_unit(draft_store(db), d.id, d.rev, world["u2"])
+    fd.retire_category(draft_store(db), d.id, d.rev, world["b"])
     _publish_later(db)
     db.commit()
-    out = fd.publish_data(db, d.id, d.rev)
+    out = fd.publish_data(draft_store(db), d.id, d.rev)
     retired = {(r["entity"], r["id"]) for r in out.propagated if r["action"] == "retired"}
     assert ("unit", world["u2"]) in retired and ("category", world["b"]) in retired
 
@@ -215,8 +217,8 @@ def test_propagate_retires_unit_and_category_in_untouched_later(db, world):
 def test_propagate_group_cycle_skipped(db, world):
     """Поздняя версия сама перестроила дерево так, что перенос родителя из черновика дал бы цикл."""
     d = _open(db)
-    fd.save_group(db, d.id, d.rev, {"title": "Этаж", "parent_id": None}, world["g2"])
-    fd.save_group(db, d.id, d.rev, {"title": "Корпус", "parent_id": world["g2"]}, world["g1"])
+    fd.save_group(draft_store(db), d.id, d.rev, {"title": "Этаж", "parent_id": None}, world["g2"])
+    fd.save_group(draft_store(db), d.id, d.rev, {"title": "Корпус", "parent_id": world["g2"]}, world["g1"])
     later = _publish_later(db)
     g4 = FundGroup()
     db.add(g4)
@@ -226,15 +228,15 @@ def test_propagate_group_cycle_skipped(db, world):
     db.execute(update(GroupState).where(GroupState.version_id == later,
                                         GroupState.group_id == world["g2"]).values(parent_id=g4.id))
     db.commit()
-    out = fd.publish_data(db, d.id, d.rev)
+    out = fd.publish_data(draft_store(db), d.id, d.rev)
     assert any(r["entity"] == "group" and r["id"] == world["g1"] and "потомке" in r["reason"]
                for r in out.skipped)
 
 
 # ── конфликты и занятость снимка напрямую ────────────────────────────────────
 
-def _fund() -> fd._Fund:
-    return fd._Fund(
+def _fund() -> MutableFund:
+    return MutableFund(
         {"category": {1: {"code": "A", "title": "А", "kind_id": 1, "weight": 1, "escorted": False,
                           "sort_order": 0}},
          "group": {10: {"parent_id": None, "title": "К", "sort_order": 0, "escorted": False},
@@ -269,7 +271,7 @@ def test_busy_entities_of_snapshot():
 def test_seed_initial_requires_initial_version(db, monkeypatch):
     monkeypatch.setattr(db, "scalar", lambda *a, **k: None)
     with pytest.raises(FundError, match="исходной версии фонда нет"):
-        fd.seed_initial(db, [], [], [], [])
+        fd.seed_initial(draft_store(db), [], [], [], [])
 
 
 def test_seed_initial_rejects_slash_in_group_title(db, world):
@@ -279,7 +281,7 @@ def test_seed_initial_rejects_slash_in_group_title(db, world):
     db.flush()
     try:
         with pytest.raises(FundError, match="нельзя использовать «/»"):
-            fd.seed_initial(db, [], [{"path": ("Корпус/Этаж",)}], [], [])
+            fd.seed_initial(draft_store(db), [], [{"path": ("Корпус/Этаж",)}], [], [])
     finally:
         db.rollback()
 
@@ -288,11 +290,11 @@ def test_seed_initial_reuses_existing_flag_title(db, world):
     vid = db.scalar(select(FundVersion.id).where(FundVersion.valid_from == fd.INITIAL_DATE,
                                                  FundVersion.status == "published"))
     existing = db.scalar(select(UnitFlag.title))
-    db.execute(delete(fd.UnitStateFlag).where(fd.UnitStateFlag.version_id == vid))
+    db.execute(delete(UnitStateFlag).where(UnitStateFlag.version_id == vid))
     db.execute(delete(UnitState).where(UnitState.version_id == vid))
     db.flush()
     try:
-        fd.seed_initial(db, [], [], [{"title": existing, "color": "#112233"}], [])
+        fd.seed_initial(draft_store(db), [], [], [{"title": existing, "color": "#112233"}], [])
         assert db.scalar(select(UnitFlag.id).where(UnitFlag.title == existing,
                                                    UnitFlag.color == "#112233")) is None
     finally:
@@ -360,14 +362,14 @@ def test_file_validation_errors(db, world):
         for key, value in patch.items():        # строки патча уже несут нужные id
             setattr(parsed, key, value)
         with pytest.raises(fd.FundFileError, match=text):
-            fd.apply_file(db, d.id, d.rev, parsed)
+            fd.apply_file(draft_store(db), d.id, d.rev, parsed)
 
 
 def test_file_keeps_kind_of_existing_category(db, world):
     d = _open(db)
     parsed = _with_ids(_parsed(), world)
     parsed.categories[0].kind = ""                                  # пусто — вид не меняется
-    fd.apply_file(db, d.id, d.rev, parsed)
+    fd.apply_file(draft_store(db), d.id, d.rev, parsed)
     assert snapshot_of(db, d.id).categories[world["a"]].kind_id == kind_id("room")
 
 
@@ -381,7 +383,7 @@ def test_file_new_flag_with_color_and_recolour_by_column(db, world):
     parsed.flag_columns = ["Флаг из файла", existing.title]
     parsed.units[0].flags = frozenset({"Флаг из файла", existing.title})
     parsed.units[1].flags = frozenset({existing.title})
-    _, changes = fd.apply_file(db, d.id, d.rev, parsed)
+    _, changes = fd.apply_file(draft_store(db), d.id, d.rev, parsed)
     assert changes["created"] == [{"id": changes["created"][0]["id"], "title": "Флаг из файла"}]
     assert changes["recoloured"] == [{"id": world["flag"], "from": old_color, "to": "#654321"}]
     assert db.get(UnitFlag, world["flag"]).color == "#654321"
@@ -394,6 +396,6 @@ def test_file_weight_rejects_non_finite():
 
 def test_flag_dictionary_unknown_ids(db, world):
     with pytest.raises(FundError, match="флага нет в справочнике"):
-        fd.save_flag(db, {"title": "Новый"}, 10 ** 9)
+        fd.save_flag(draft_store(db), {"title": "Новый"}, 10 ** 9)
     with pytest.raises(FundError, match="флага нет в справочнике"):
-        fd.archive_flag(db, 10 ** 9, True)
+        fd.archive_flag(draft_store(db), 10 ** 9, True)

@@ -57,8 +57,10 @@ def wire() -> None:
     from app.modules.docs.ports.statements import StatementResources
     from app.modules.employees.adapters.store import SqlEmployeeStore
     from app.modules.employees.interface.employees import set_employee_store
+    from app.modules.fund.adapters.drafts import SqlDraftStore
     from app.modules.fund.adapters.read import SqlFundReader
     from app.modules.fund.application import fund_versions
+    from app.modules.fund.application.fund import set_draft_store
     from app.modules.fund.application.fund_versions import set_version_reader
     from app.modules.fund.interface.fund_api import set_fund_reader
     from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
@@ -115,6 +117,7 @@ def wire() -> None:
     from app.modules.timesheet.ports.calculations import PunchReaders
     set_version_reader(SqlFundReader)
     set_fund_reader(SqlFundReader)
+    set_draft_store(SqlDraftStore)
     access_readers.plan = SqlScreenReader
     time_readers.screens = SqlScreenReader
     time_readers.calendar = SqlScreenReader

@@ -40,7 +40,7 @@ from app.modules.fund.application.catalog import (
     UnitState,
     UnitStateFlag,
 )
-from app.modules.fund.application.fund import FundConflict, FundError
+from app.modules.fund.application.fund import FundConflict, FundError, draft_store
 from app.modules.fund.application.fund_drafts import (
     _COLOR,
     _WEIGHT_MAX,
@@ -490,7 +490,7 @@ def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dic
     db.add(FundVersion(valid_from=INITIAL_DATE, status="published", rev=1, note="Начальная загрузка",
                        author_id=principal.user.id if principal else None, created_at=now, published_at=now))
     db.flush()
-    fund_drafts.seed_initial(db, **plan)
+    fund_drafts.seed_initial(draft_store(db), **plan)
     _release_ids(db, held)
     allocation.run_allocation(allocation_store(db))
     loaded = _will_load(plan)

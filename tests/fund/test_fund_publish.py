@@ -23,7 +23,7 @@ from app.modules.fund.application.catalog import (
     UnitState,
     UnitStateFlag,
 )
-from app.modules.fund.application.fund import FundConflict
+from app.modules.fund.application.fund import FundConflict, draft_store
 from app.modules.fund.application.fund_versions import fund_on
 from app.modules.stays.adapters.orm import Move, Reservation
 from app.modules.stays.application import fund_publish as fp
@@ -80,7 +80,7 @@ def world(db, today):
 
 def _later(db, edit) -> int:
     """Опубликовать позднюю версию с L: edit(draft_id, rev) правит её черновик."""
-    d = fd.open_draft(db, L, None)
+    d = fd.open_draft(draft_store(db), L, None)
     edit(d.id, d.rev)
     return fp.publish(db, None, d.id, d.rev).version.id
 
@@ -90,9 +90,9 @@ def _unit(db, day, uid):
 
 
 def test_propagate_untouched_field(db, world):
-    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
-    d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.id, d.rev, {"floor": "7"}, world["u1"])
+    _later(db, lambda draft_id, rev: fd.save_unit(draft_store(db), draft_id, rev, {"floor": "5"}, world["u2"]))
+    d = fd.open_draft(draft_store(db), D, None)
+    fd.save_unit(draft_store(db), d.id, d.rev, {"floor": "7"}, world["u1"])
     res = fp.publish(db, None, d.id, d.rev)
     assert _unit(db, L, world["u1"]).floor == "7"               # поздняя версия поле не меняла
     assert _unit(db, L, world["u2"]).floor == "5"               # её собственная правка на месте
@@ -102,9 +102,9 @@ def test_propagate_untouched_field(db, world):
 
 
 def test_propagate_keeps_later_own_change(db, world):
-    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "9", "label": "4103"}, world["u1"]))
-    d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.id, d.rev, {"floor": "7", "category_id": world["b"]}, world["u1"])
+    _later(db, lambda draft_id, rev: fd.save_unit(draft_store(db), draft_id, rev, {"floor": "9", "label": "4103"}, world["u1"]))
+    d = fd.open_draft(draft_store(db), D, None)
+    fd.save_unit(draft_store(db), d.id, d.rev, {"floor": "7", "category_id": world["b"]}, world["u1"])
     res = fp.publish(db, None, d.id, d.rev)
     later = _unit(db, L, world["u1"])
     assert (later.floor, later.label, later.category_id) == ("9", "4103", world["b"])
@@ -114,10 +114,10 @@ def test_propagate_keeps_later_own_change(db, world):
 
 
 def test_propagate_label_conflict_skipped(db, world):
-    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"label": "5001", "category_id": world["a"]}, None))
-    d = fd.open_draft(db, D, None)
-    taken = fd.save_unit(db, d.id, d.rev, {"label": "5001", "category_id": world["a"]}, None)
-    free = fd.save_unit(db, d.id, d.rev, {"label": "5002", "category_id": world["a"], "flags": [world["flag"]]}, None)
+    _later(db, lambda draft_id, rev: fd.save_unit(draft_store(db), draft_id, rev, {"label": "5001", "category_id": world["a"]}, None))
+    d = fd.open_draft(draft_store(db), D, None)
+    taken = fd.save_unit(draft_store(db), d.id, d.rev, {"label": "5001", "category_id": world["a"]}, None)
+    free = fd.save_unit(draft_store(db), d.id, d.rev, {"label": "5002", "category_id": world["a"], "flags": [world["flag"]]}, None)
     res = fp.publish(db, None, d.id, d.rev)
     later = fund_on(db, L)
     assert taken not in later.units and free in later.units
@@ -131,25 +131,25 @@ def test_propagate_label_conflict_skipped(db, world):
 def test_propagate_retire_and_flag(db, world):
     """Выведенный в черновике объект выводится из поздней версии, если она его не меняла;
     снятый флаг снимается и там."""
-    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
-    d = fd.open_draft(db, D, None)
-    fd.set_flag(db, d.id, d.rev, world["flag"], [world["u1"]], False)
-    fd.retire_unit(db, d.id, d.rev, world["u2"])
+    _later(db, lambda draft_id, rev: fd.save_unit(draft_store(db), draft_id, rev, {"floor": "5"}, world["u2"]))
+    d = fd.open_draft(draft_store(db), D, None)
+    fd.set_flag(draft_store(db), d.id, d.rev, world["flag"], [world["u1"]], False)
+    fd.retire_unit(draft_store(db), d.id, d.rev, world["u2"])
     res = fp.publish(db, None, d.id, d.rev)
     assert _unit(db, L, world["u1"]).flags == set()
     assert _unit(db, L, world["u2"]) is not None                # поздняя версия меняла объект — оставлен
     assert [(k["id"], k["field"]) for k in res.kept] == [(world["u2"], None)]
 
-    d = fd.open_draft(db, D, None)                              # объект, который поздняя версия не меняла
-    fd.retire_unit(db, d.id, d.rev, world["u1"])
+    d = fd.open_draft(draft_store(db), D, None)                              # объект, который поздняя версия не меняла
+    fd.retire_unit(draft_store(db), d.id, d.rev, world["u1"])
     fp.publish(db, None, d.id, d.rev)
     assert _unit(db, L, world["u1"]) is None
 
 
 def test_propagate_false_leaves_later_versions(db, world):
-    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
-    d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.id, d.rev, {"floor": "7"}, world["u1"])
+    _later(db, lambda draft_id, rev: fd.save_unit(draft_store(db), draft_id, rev, {"floor": "5"}, world["u2"]))
+    d = fd.open_draft(draft_store(db), D, None)
+    fd.save_unit(draft_store(db), d.id, d.rev, {"floor": "7"}, world["u1"])
     res = fp.publish(db, None, d.id, d.rev, propagate=False)
     assert _unit(db, L, world["u1"]).floor == "4"
     assert _unit(db, D, world["u1"]).floor == "7"
@@ -158,22 +158,22 @@ def test_propagate_false_leaves_later_versions(db, world):
 
 def test_move_draft_across_later_version_409(db, world):
     """Сдвиг даты черновика за другую версию сменил бы базу — 409; внутри интервала базы — можно."""
-    _later(db, lambda draft_id, rev: fd.save_unit(db, draft_id, rev, {"floor": "5"}, world["u2"]))
-    d = fd.open_draft(db, D, None)
-    fd.save_unit(db, d.id, d.rev, {"floor": "7"}, world["u1"])
+    _later(db, lambda draft_id, rev: fd.save_unit(draft_store(db), draft_id, rev, {"floor": "5"}, world["u2"]))
+    d = fd.open_draft(draft_store(db), D, None)
+    fd.save_unit(draft_store(db), d.id, d.rev, {"floor": "7"}, world["u1"])
     with pytest.raises(FundConflict, match="между датами есть другая версия"):
-        fd.move_draft_date(db, d.id, d.rev, L + dt.timedelta(days=1))
-    fd.move_draft_date(db, d.id, d.rev, D + dt.timedelta(days=10))      # та же база V0
-    assert fd.current_draft(db).valid_from == D + dt.timedelta(days=10)
+        fd.move_draft_date(draft_store(db), d.id, d.rev, L + dt.timedelta(days=1))
+    fd.move_draft_date(draft_store(db), d.id, d.rev, D + dt.timedelta(days=10))      # та же база V0
+    assert fd.current_draft(draft_store(db)).valid_from == D + dt.timedelta(days=10)
 
 
 def test_move_same_date_draft_before_its_version_409(db, world):
     """Черновик на дату поздней версии (её замена) нельзя увести раньше неё: база стала бы другой."""
     _later(db, lambda draft_id, rev: None)
-    d = fd.open_draft(db, L, None)
+    d = fd.open_draft(draft_store(db), L, None)
     with pytest.raises(FundConflict, match="между датами"):
-        fd.move_draft_date(db, d.id, d.rev, D)
-    fd.move_draft_date(db, d.id, d.rev, L + dt.timedelta(days=3))
+        fd.move_draft_date(draft_store(db), d.id, d.rev, D)
+    fd.move_draft_date(draft_store(db), d.id, d.rev, L + dt.timedelta(days=3))
     fp.publish(db, None, d.id, d.rev)
 
 
@@ -230,7 +230,7 @@ def test_preview_lists_unassigned_after_connect_split(manager_role_client, manag
     assert any(m["to_unit"] is None and m["reservation_id"] == unassigned[0]["reservation_id"]
                for m in res["affected"]["moved"])
     assert res["affected"]["category_missing"] == [] and res["affected"]["pin_invalid"] == []
-    assert fd.current_draft(db) is not None                      # предпросмотр ничего не публикует
+    assert fd.current_draft(draft_store(db)) is not None                      # предпросмотр ничего не публикует
 
 
 def test_preview_equals_publish(manager_role_client, manager_client, today, db):
@@ -291,7 +291,7 @@ def test_publish_new_overbooking_without_perm(manager_role_client, manager_clien
     sv = setup_no_overbook_client.post(f"{API}/fund/draft/publish", json={"draft_id": draft_id, "rev": rev})
     assert sv.status_code == 409 and sv.json()["detail"]["message"] == out["overbook_refused"]
     db.expire_all()
-    assert fd.current_draft(db) is not None
+    assert fd.current_draft(draft_store(db)) is not None
 
 
 def _journal(db, rid: int) -> list[dict]:

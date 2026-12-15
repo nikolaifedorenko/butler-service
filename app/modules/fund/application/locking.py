@@ -3,11 +3,10 @@
 Транзакционный advisory-lock PostgreSQL: снимается с концом транзакции."""
 from __future__ import annotations
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-LOCK_KEY = 0x53544159          # «STAY»
+from .fund import draft_store
 
 
 def lock_module(db: Session) -> None:
-    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": LOCK_KEY})
+    draft_store(db).lock()
