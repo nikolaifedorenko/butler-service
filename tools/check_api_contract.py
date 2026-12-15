@@ -14,7 +14,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
@@ -40,9 +40,15 @@ OPENS = {"(": ")", "[": "]", "{": "}"}
 CLOSES = set(OPENS.values())
 
 
-def _scopes(source: str) -> list[list[str]]:
+@dataclass
+class Scope:
+    tokens: list[str] = field(default_factory=list)
+    offsets: list[int] = field(default_factory=list)
+
+
+def _scopes(source: str) -> list[Scope]:
     """Лексемы JS с отдельной областью для каждого выражения внутри шаблона."""
-    scopes: list[list[str]] = []
+    scopes: list[Scope] = []
 
     def template(start: int) -> tuple[str, int]:
         start += 1
@@ -63,8 +69,9 @@ def _scopes(source: str) -> list[list[str]]:
         return "".join(parts), start
 
     def code(start: int, *, interpolation: bool = False) -> int:
-        tokens: list[str] = []
-        scopes.append(tokens)
+        scope = Scope()
+        scopes.append(scope)
+        tokens = scope.tokens
         braces = 0
         while match := LEXEME.match(source, start):
             start = match.end()
@@ -84,6 +91,7 @@ def _scopes(source: str) -> list[list[str]]:
                     return start
                 braces -= 1
             tokens.append(token)
+            scope.offsets.append(match.start())
         return start
 
     code(0)
@@ -150,13 +158,17 @@ def _option(opts: list[str], key: str, default: list[str]) -> list[str]:
     return result
 
 
-def _request_choices(name: str, args: list[list[str]]) -> list[tuple[str, str]]:
-    if not args:
-        return []
+@dataclass
+class Request:
+    choices: list[tuple[str, str]] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+
+
+def _request_choices(name: str, args: list[list[str]]) -> Request:
     urls = args[0]
     if name == "fundWrite":  # fundWrite(draft, method, url, body)
         if len(args) < 3:
-            return []
+            return Request(reasons=["не хватает аргументов команды фонда"])
         methods, urls = args[1:3]
     elif name == "previewThenSave":  # сохранение формы, предпросмотр доступен не всегда
         urls = _option(args[0], "url", [])
@@ -170,7 +182,7 @@ def _request_choices(name: str, args: list[list[str]]) -> list[tuple[str, str]]:
     path_split, method_split = _ternary(urls), _ternary(methods)
     if path_split and method_split:
         if path_split[0] != method_split[0]:
-            return []
+            return Request(reasons=["условия выбора пути и метода различаются"])
         choices = zip(path_split[1:], method_split[1:], strict=True)
     elif path_split:
         choices = ((url, methods) for url in path_split[1:])
@@ -178,17 +190,25 @@ def _request_choices(name: str, args: list[list[str]]) -> list[tuple[str, str]]:
         choices = ((urls, method) for method in method_split[1:])
     else:
         choices = iter([(urls, methods)])
-    found = []
-    for url, method in choices:
+    result = Request()
+    for branch, (url, method) in enumerate(choices, start=1):
         path, verb = _url(url), _literal(method)
         if path is not None and verb is not None:
             if name == "staysConfirmDelete":
                 path += "/" + DYNAMIC
-            found.append((verb.upper(), path))
-    return found
+            result.choices.append((verb.upper(), path))
+        else:
+            missing = []
+            if path is None:
+                missing.append("путь API")
+            if verb is None:
+                missing.append("метод")
+            prefix = f"ветвь {branch} — " if path_split or method_split else ""
+            result.reasons.append(prefix + "не удалось определить " + " и ".join(missing))
+    return result
 
 
-def _calls_in(tokens: list[str]) -> Iterator[list[tuple[str, str]]]:
+def _calls_in(tokens: list[str]) -> Iterator[tuple[int, Request]]:
     for index, name in enumerate(tokens[:-1]):
         if (name not in CALL_METHOD and name not in CUSTOM_CALLS) or tokens[index + 1] != "(":
             continue
@@ -198,7 +218,7 @@ def _calls_in(tokens: list[str]) -> Iterator[list[tuple[str, str]]]:
             continue
         args = list(_split(tokens[index + 2:], ",", closing=")"))
         if args:
-            yield _request_choices(name, args)
+            yield index, _request_choices(name, args)
 
 
 @dataclass(frozen=True, order=True)
@@ -214,16 +234,20 @@ class Call:
         return cls(verb, path.rstrip("/"), tuple(sorted(key for key in keys if re.fullmatch(r"[\w-]+", key))))
 
 
-def frontend_calls() -> tuple[set[Call], set[str], int]:
+def frontend_calls() -> tuple[set[Call], set[str], list[str]]:
     calls = set()
     referenced = set()
-    unresolved = 0
+    unresolved = []
     for js in sorted(JS_DIR.rglob("*.js")):
-        for tokens in _scopes(js.read_text(encoding="utf-8")):
-            referenced.update(Call.parse("", url).path for token in tokens if (url := _url([token])))
-            for choices in _calls_in(tokens):
-                unresolved += not choices
-                calls.update(Call.parse(verb, path) for verb, path in choices)
+        source = js.read_text(encoding="utf-8")
+        for scope in _scopes(source):
+            referenced.update(Call.parse("", url).path for token in scope.tokens if (url := _url([token])))
+            for index, request in _calls_in(scope.tokens):
+                if request.reasons:
+                    line = source.count("\n", 0, scope.offsets[index]) + 1
+                    where = f"{js.relative_to(JS_DIR.parent)}:{line} {scope.tokens[index]}"
+                    unresolved.append(f"{where} — {'; '.join(request.reasons)}")
+                calls.update(Call.parse(verb, path) for verb, path in request.choices)
     return calls, referenced - {call.path for call in calls}, unresolved
 
 
@@ -295,7 +319,7 @@ def main() -> int:
     all_routes = {(verb, path) for path, verbs in routes.items() for verb in verbs}
     print(f"Операций в OpenAPI: {len(all_routes)}\nПроверяемых вызовов: {len(calls)}\n"
           f"Путей без определённого метода: {len(references)}\n"
-          f"Вызовов без определённого пути или метода: {unresolved}")
+          f"Вызовов без определённого пути или метода: {len(unresolved)}")
     if broken:
         print("\n✗ Расхождения между интерфейсом и OpenAPI:")
         for call, reason in broken:
@@ -304,6 +328,14 @@ def main() -> int:
         print("✓ Проверяемые вызовы соответствуют OpenAPI")
 
     if verbose:
+        if unresolved:
+            print("\nНепроверенные вызовы и альтернативы:")
+            for detail in unresolved:
+                print(f"   {detail}")
+        if references:
+            print("\nПути, для которых проверено только наличие маршрута:")
+            for path in sorted(references):
+                print(f"   {path}")
         unused = sorted(all_routes - used)
         print(f"\nОперации без обнаруженного вызова с известным методом ({len(unused)}):")
         for verb, path in unused:
