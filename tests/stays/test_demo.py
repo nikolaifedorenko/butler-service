@@ -6,6 +6,8 @@ import datetime as dt
 import pytest
 from sqlalchemy import func, select
 
+from app.modules.fund.application.fund import draft_store
+
 
 @pytest.fixture()
 def demo_db(fresh_database):
@@ -126,7 +128,7 @@ def test_seed_initial_refuses_filled_version(db):
     from app.modules.fund.application.fund import FundConflict
 
     with pytest.raises(FundConflict):
-        fund_drafts.seed_initial(db, [], [], [], [])
+        fund_drafts.seed_initial(draft_store(db), [], [], [], [])
 
 
 def test_demo_three_generation_family(db):

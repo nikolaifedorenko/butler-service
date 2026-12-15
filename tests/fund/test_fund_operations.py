@@ -9,7 +9,7 @@ from app.core.audit import AuditLog
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.modules.fund.application import fund_drafts as fd
 from app.modules.fund.application.catalog import FundVersion, UnitFlag
-from app.modules.fund.application.fund import FundConflict, FundError
+from app.modules.fund.application.fund import FundConflict, FundError, draft_store
 from app.modules.fund.application.fund_xlsx import FileError
 from app.modules.stays.application.blocks import BlockNotFound
 from app.modules.stays.application.context import booking_resources
@@ -60,7 +60,7 @@ def test_file_error_body_is_list_of_errors():
 
 def test_discarded_rolls_back_everything_it_wrote(db):
     title = "апи-флаг-" + uniq()
-    result = discarded(booking_resources(db), lambda: {"id": fd.save_flag(db, {"title": title, "color": "#112233",
+    result = discarded(booking_resources(db), lambda: {"id": fd.save_flag(draft_store(db), {"title": title, "color": "#112233",
                                                             "sort_order": 1}, None)})
     assert result["id"]
     assert db.scalar(select(UnitFlag).where(UnitFlag.title == title)) is None
@@ -68,11 +68,11 @@ def test_discarded_rolls_back_everything_it_wrote(db):
 
 def test_flag_write_and_audit_are_one_transaction(admin_client, db, monkeypatch):
     """Сбой журнала откатывает и запись флага: «записалось всё или ничего»."""
-    from app.modules.fund.application import fund_dictionaries
+    from app.modules.fund.adapters import drafts
 
     def broken(*_a, **_k):
         raise RuntimeError("журнал недоступен")
-    monkeypatch.setattr(fund_dictionaries, "audit", broken)
+    monkeypatch.setattr(drafts, "audit", broken)
     title = "апи-флаг-" + uniq()
     with pytest.raises(RuntimeError):
         admin_client.post(f"{API}/fund/flags", json={"title": title, "color": "#112233"})
@@ -88,7 +88,7 @@ def test_import_with_bad_file_leaves_no_draft_and_no_audit(admin_client, db):
     assert set(r.json()) == {"errors"}
     assert r.json()["errors"][0].keys() == {"sheet", "row", "message"}
     db.rollback()
-    assert fd.current_draft(db) is None
+    assert fd.current_draft(draft_store(db)) is None
     assert db.scalar(select(AuditLog.id).where(AuditLog.id > before, AuditLog.action == "stays_fund_import")) is None
 
 
@@ -111,3 +111,29 @@ def test_draft_write_returns_new_rev_and_stale_rev_is_409(admin_client):
     stale = admin_client.patch(f"{API}/fund/draft", json={"draft_id": d["id"], "rev": d["rev"], "valid_from": "2093-03-01"})
     assert stale.status_code == 409
     admin_client.delete(f"{API}/fund/versions/{d['id']}", params={"rev": moved["rev"]})
+
+
+def test_draft_move_and_revision_roll_back_on_audit_error(admin_client, db, monkeypatch):
+    """Запись в журнал идёт после синхронизации строк, но до фиксации новой ревизии."""
+    from app.modules.fund.adapters import drafts
+
+    path = f"{API}/fund/draft"
+    opened = admin_client.post(path, json={"valid_from": "2093-01-01"})
+    assert opened.status_code == 200, opened.text
+    draft = opened.json()
+    move = {"draft_id": draft["id"], "rev": draft["rev"], "valid_from": "2093-02-01"}
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("журнал недоступен")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(drafts, "audit", unavailable)
+        with pytest.raises(RuntimeError, match="журнал недоступен"):
+            admin_client.patch(path, json=move)
+    db.rollback()
+    stored = db.get(FundVersion, draft["id"])
+    assert stored.valid_from.isoformat() == draft["valid_from"]
+    assert stored.rev == draft["rev"]
+    retry = admin_client.patch(path, json=move)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["rev"] == draft["rev"] + 1
