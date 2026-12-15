@@ -6,7 +6,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from app.modules.guests.models import Guest
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.stays.application import mine
 
 from .helpers import API, uniq
