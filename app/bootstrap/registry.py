@@ -37,6 +37,8 @@ def wire() -> None:
 
     from app.core import media
     from app.core.operation import Commit
+    from app.modules.access.adapters.auth import SqlAuthStore
+    from app.modules.access.application.auth import set_auth_store
     from app.modules.access.interface import readers as access_readers
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
@@ -150,6 +152,7 @@ def wire() -> None:
         assert isinstance(operation, Session)
         return operation
 
+    set_auth_store(lambda db: SqlAuthStore(session_of(db)))
     set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
