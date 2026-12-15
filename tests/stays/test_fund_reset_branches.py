@@ -136,3 +136,23 @@ def test_backup_name_conflict(db, tmp_path, monkeypatch, freeze):
         (tmp_path / "stays-20930101-120000.xlsx").write_bytes(b"old backup")
         with pytest.raises(FundConflict, match="уже есть — повторите через секунду"):
             fr.backup_module(db)
+
+
+def test_backup_cleanup_keeps_write_error(db, tmp_path, monkeypatch):
+    """Сбой удаления .part не должен скрыть причину отказа в замене фонда."""
+    from pathlib import Path
+
+    def no_space(fd):
+        raise OSError(28, "Нет места")
+
+    def denied(path, *args, **kwargs):
+        assert path.suffix == ".part"
+        raise PermissionError("Очистка запрещена")
+
+    monkeypatch.setattr(fr, "BACKUP_DIR", tmp_path)
+    monkeypatch.setattr(fr.os, "fsync", no_space)
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(fr.BackupError, match="Нет места") as error:
+        fr.backup_module(db)
+    assert error.value.__cause__.errno == 28
+    assert not list(tmp_path.glob("*.xlsx"))
