@@ -11,6 +11,7 @@ from app.core.errors import Validation
 from app.core.identity import User
 from app.core.settings_store import Setting
 from app.modules.settings.application import rules
+from app.modules.settings.composition import rule_ports
 
 
 def _admin(db) -> Principal:
@@ -19,15 +20,15 @@ def _admin(db) -> Principal:
 
 def test_update_base_rejects_bad_anchor_and_bad_cycle(db):
     with pytest.raises(Validation, match="Опорная дата"):
-        rules.update_base(db, _admin(db), rules.BaseIn(cycle="2/2", anchor="не-дата"))
+        rules.update_base(rule_ports(db), _admin(db), rules.BaseIn(cycle="2/2", anchor="не-дата"))
     with pytest.raises(Validation, match="Блок «Смена 1»"):
-        rules.update_base(db, _admin(db), rules.BaseIn(cycle="ноль", anchor="2024-01-01",
+        rules.update_base(rule_ports(db), _admin(db), rules.BaseIn(cycle="ноль", anchor="2024-01-01",
                                                       groups={"Смена 1": {}}))
 
 
 def test_update_rules_rejects_unknown_key(db):
     with pytest.raises(Validation, match="Неизвестный параметр"):
-        rules.update_rules(db, _admin(db), [rules.RuleIn(key="no_such_key", value="1")])
+        rules.update_rules(rule_ports(db), _admin(db), [rules.RuleIn(key="no_such_key", value="1")])
 
 
 def test_update_rules_adds_missing_setting(db):
@@ -39,7 +40,7 @@ def test_update_rules_adds_missing_setting(db):
     db.execute(delete(Setting).where(Setting.key == key))
     db.commit()
     try:
-        rules.update_rules(db, principal, [rules.RuleIn(key=key, value=str(rules.DEFAULT_RULES[key]))])
+        rules.update_rules(rule_ports(db), principal, [rules.RuleIn(key=key, value=str(rules.DEFAULT_RULES[key]))])
         fresh = db.get(Setting, key)
         assert fresh is not None and fresh.value == str(rules.DEFAULT_RULES[key])
     finally:

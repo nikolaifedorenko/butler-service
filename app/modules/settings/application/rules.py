@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
 
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transactional
 from app.core.errors import Validation
+from app.core.operation import OperationStore
 from app.core.time import local_date
 from app.modules.docs.application.doc_templates import load_doc_templates, save_doc_templates
 from app.modules.docs.ports.statements import TemplateSettings
@@ -21,9 +21,16 @@ from app.modules.timesheet.application.base_schedule import (
     working_flag,
 )
 from app.modules.timesheet.application.schedule_helpers import DEFAULT_RULES, load_rules, rule_options
-from app.modules.timesheet.composition import schedule_config
+from app.modules.timesheet.ports.grid import ScheduleConfig
 
-from ..composition import rule_store
+from ..ports.rules import RuleStore
+
+
+@dataclass(frozen=True)
+class RulePorts:
+    rules: RuleStore
+    config: ScheduleConfig
+    operation: OperationStore
 
 
 class DocIn(BaseModel):
@@ -67,9 +74,9 @@ DEFAULT_HINTS = {
 }
 
 
-def defaults_of(db, on: dt.date) -> dict:
+def defaults_of(deps: RulePorts, on: dt.date) -> dict:
     """Глобальные значения модификаторов и лимиты из версии, действующей на дату `on`."""
-    ver = rule_store(db).current(on)
+    ver = deps.rules.current(on)
     payload = ver.payload if ver else {}
     gd = payload.get("global_defaults") or {}
     return {
@@ -84,64 +91,64 @@ def defaults_of(db, on: dt.date) -> dict:
     }
 
 
-def view(db, templates: TemplateSettings) -> dict:
+def view(deps: RulePorts, templates: TemplateSettings) -> dict:
     """Экран «Настройки»: правила, базовый цикл, реквизиты, счётчики данных и глобальные
     значения движка. Движок показан по версии, действующей сегодня; версии, которые вступят
     позже, перечислены отдельно — иначе завтрашние значения принимали бы за текущие."""
-    rules = load_rules(schedule_config(db))
+    rules = load_rules(deps.config)
     meta = {o["key"]: o for o in rule_options()}
     items = [{"key": k, "value": rules[k], "default": DEFAULT_RULES[k],
               "description": meta[k]["description"], "type": meta[k]["type"]} for k in DEFAULT_RULES]
     today = local_date()
-    defaults = defaults_of(db, today)
+    defaults = defaults_of(deps, today)
     defaults["upcoming_versions"] = [
         {"id": v.id, "valid_from": v.valid_from.isoformat(), "note": v.note or ""}
-        for v in rule_store(db).upcoming(today)]
-    counts = rule_store(db).counts()
-    return {"rules": rules, "items": items, "counts": counts, "base": load_base_config(schedule_config(db)),
+        for v in deps.rules.upcoming(today)]
+    counts = deps.rules.counts()
+    return {"rules": rules, "items": items, "counts": counts, "base": load_base_config(deps.config),
             "doc": load_doc_templates(templates), "engine_defaults": defaults}
 
 
-@transactional
-def update_doc(db, principal: Principal, data: DocIn, templates: TemplateSettings) -> dict:
+def update_doc(deps: RulePorts, principal: Principal, data: DocIn, templates: TemplateSettings) -> dict:
     """Сохранить реквизиты организации и тексты заявлений для печати документов."""
-    doc = save_doc_templates(templates, data.model_dump())
-    audit(db, principal, "doc_templates_update", "settings", {})
-    return doc
+    with deps.operation.transaction():
+        doc = save_doc_templates(templates, data.model_dump())
+        deps.operation.audit(principal, "doc_templates_update", "settings", {})
+        return doc
 
 
-@transactional
-def update_base(db, principal: Principal, data: BaseIn) -> dict:
+def update_base(deps: RulePorts, principal: Principal, data: BaseIn) -> dict:
     """Сохранить базовый цикл объекта — он действует на все месяцы."""
-    try:
-        dt.date.fromisoformat(data.anchor)
-    except ValueError:
-        raise Validation("Опорная дата должна быть в формате ГГГГ-ММ-ДД") from None
-    cfg: dict[str, Any] = {"cycle": data.cycle, "anchor": data.anchor,
-                           "groups": data.groups or DEFAULT_BASE["groups"]}
-    probe = local_date()
-    for name, group in cfg["groups"].items():
+    with deps.operation.transaction():
         try:
-            working_flag(cfg, group, probe)
-        except ValueError as exc:
-            raise Validation(f"Блок «{name}»: {exc}") from exc
-    save_base_config(schedule_config(db), cfg)
-    audit(db, principal, "base_cycle_update", "settings", cfg)
-    rule_store(db).flush()
-    return load_base_config(schedule_config(db))
+            dt.date.fromisoformat(data.anchor)
+        except ValueError:
+            raise Validation("Опорная дата должна быть в формате ГГГГ-ММ-ДД") from None
+        cfg: dict[str, Any] = {"cycle": data.cycle, "anchor": data.anchor,
+                               "groups": data.groups or DEFAULT_BASE["groups"]}
+        probe = local_date()
+        for name, group in cfg["groups"].items():
+            try:
+                working_flag(cfg, group, probe)
+            except ValueError as exc:
+                raise Validation(f"Блок «{name}»: {exc}") from exc
+        save_base_config(deps.config, cfg)
+        deps.operation.audit(principal, "base_cycle_update", "settings", cfg)
+        deps.rules.flush()
+        return load_base_config(deps.config)
 
 
-@transactional
-def update_rules(db, principal: Principal, items: list[RuleIn]) -> dict:
+def update_rules(deps: RulePorts, principal: Principal, items: list[RuleIn]) -> dict:
     """Сохранить правила; неизвестный параметр отклоняет всё сохранение."""
-    changed = {}
-    store = rule_store(db)
-    descriptions = {o["key"]: o["description"] for o in rule_options()}
-    for item in items:
-        if item.key not in DEFAULT_RULES:
-            raise Validation(f"Неизвестный параметр: {item.key}")
-        store.put(item.key, item.value, descriptions.get(item.key, ""))
-        changed[item.key] = item.value
-    audit(db, principal, "settings_update", "rules", changed)
-    store.flush()
-    return load_rules(schedule_config(db))
+    with deps.operation.transaction():
+        changed = {}
+        store = deps.rules
+        descriptions = {o["key"]: o["description"] for o in rule_options()}
+        for item in items:
+            if item.key not in DEFAULT_RULES:
+                raise Validation(f"Неизвестный параметр: {item.key}")
+            store.put(item.key, item.value, descriptions.get(item.key, ""))
+            changed[item.key] = item.value
+        deps.operation.audit(principal, "settings_update", "rules", changed)
+        store.flush()
+        return load_rules(deps.config)
