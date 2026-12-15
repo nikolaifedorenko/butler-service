@@ -61,4 +61,50 @@ if (process.env.SCREEN_PERF === '1') {
     }
     expect(errors).toEqual([]);
   });
+
+  test('время появления вариантов второго родителя у батлера', async ({ browser, page }) => {
+    const errors = watchErrors(page);
+    await login(page, 'ivanov');
+    await page.locator('[data-today-ready="mine"]').waitFor();
+    expect(await page.evaluate(() => !!window.__butlerCoverage || window.state.perms.includes('stays.edit'))).toBe(false);
+    const people = Array.from({ length: 7 }, (_, i) => ({
+      id: i + 1, name: 'Гость ' + i, editable: true, can_open_card: true,
+    }));
+    const links = people.slice(1).map(({ id }) => ({ a: 1, b: id, id, kind: 'partner', editable: true, former: false }));
+    await page.route('**/api/stays/guests/1/family', r => r.fulfill({ json: { people, links, parents: [], kin: [] } }));
+    let requests = 0;
+    await page.route(/\/api\/stays\/guests\/\d+$/, r => {
+      requests++;
+      return r.fulfill({ json: people.find(p => r.request().url().endsWith('/' + p.id)) });
+    });
+    await page.evaluate(async () => {
+      const { renderFamilyTree } = await import('/static/js/modules/stays_family.js');
+      const host = document.createElement('div');
+      host.className = 'ft';
+      document.querySelector('#view-today').prepend(host);
+      await renderFamilyTree(host, 1, { editable: true });
+    });
+    const times = [], counts = [];
+    for (let i = 0; i <= 11; i++) {
+      requests = 0;
+      const total = await page.evaluate(async () => {
+        const start = performance.now();
+        document.querySelector('[data-ft-add=child]').click();
+        document.querySelector('[data-ft-child-mode=new]').click();
+        const ready = () => document.querySelectorAll('[data-ft-second-pick]:enabled').length === 6 &&
+          document.querySelector('[data-ft-second-pick]').getClientRects().length;
+        if (!ready()) await new Promise(resolve => new MutationObserver((_, observer) => {
+          if (!ready()) return;
+          observer.disconnect();
+          resolve();
+        }).observe(document.querySelector('.ft'), { childList: true, subtree: true }));
+        const end = performance.now();
+        document.querySelector('[data-ft-cancel]').click();
+        return end - start;
+      });
+      if (i) { times.push(+total.toFixed(1)); counts.push(requests); }
+    }
+    console.log('Chromium', browser.version(), JSON.stringify({ total: times.sort((a, b) => a - b), counts }));
+    expect(errors).toEqual([]);
+  });
 }
