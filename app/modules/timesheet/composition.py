@@ -11,17 +11,31 @@ from app.modules.people.ports.employment import EmploymentStore
 
 from .adapters.block_assignments import BlockIndex
 from .adapters.factory import build_ports
+from .adapters.settings_codec import from_payload as from_payload
+from .adapters.settings_codec import to_payload as to_payload
+from .adapters.sql_absence_records import absence_records as absence_records
+from .adapters.sql_batch_transaction import batch_transaction as batch_transaction
+from .adapters.sql_calendar_store import calendar_store as calendar_store
+from .adapters.sql_card_history import card_history as card_history
+from .adapters.sql_closings import closed_periods as closed_periods
+from .adapters.sql_closings import lock_period_settings as lock_period_settings
 from .adapters.sql_cycles import SqlScheduleConfig, lock_employee_inputs
+from .adapters.sql_engine_records import engine_records as engine_records
 from .adapters.sql_entries import SqlBankEntries
+from .adapters.sql_mark_store import mark_store as mark_store
 from .adapters.sql_screens import (
     day_code_colors,
     day_code_rows,
     emp_brief,
     period_employees,
 )
+from .adapters.sql_settings import SCOPE_GROUPS as SCOPE_GROUPS
+from .adapters.sql_settings import SqlSettingsAdapter
+from .adapters.sql_settings import base_version as base_version
 from .application.engine_common import now_utc
 from .ports.engine import EnginePorts
 from .ports.grid import ScheduleConfig
+from .ports.settings import SettingsPort
 
 __all__ = [
     "SqlBankEntries", "day_code_colors", "day_code_rows",
@@ -50,3 +64,11 @@ def employment_store(db: Session) -> EmploymentStore:
 
 def schedule_config(db: Session, index: BlockIndex | None = None) -> ScheduleConfig:
     return SqlScheduleConfig(db, index)
+
+
+def settings_reader(db: Session) -> SettingsPort:
+    return SqlSettingsAdapter(db)
+
+
+def staff_config(db: Session, employee_ids: list[int]) -> ScheduleConfig:
+    return schedule_config(db, BlockIndex.load(db, employee_ids))
