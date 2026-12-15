@@ -80,7 +80,9 @@ def wire() -> None:
     from app.modules.settings.interface.settings_api import set_template_settings
     from app.modules.stays.adapters.allocation import SqlAllocationStore
     from app.modules.stays.adapters.availability import SqlAvailabilityStore
+    from app.modules.stays.adapters.coverage import SqlCoverageStore
     from app.modules.stays.adapters.dictionaries import SqlStayCatalog
+    from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
     from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
     from app.modules.stays.adapters.guest_history import SqlGuestHistory
     from app.modules.stays.adapters.guest_profile import SqlGuestProfile, link_guests
@@ -95,7 +97,6 @@ def wire() -> None:
         reservations,
     )
     from app.modules.stays.application.availability import Availability
-    from app.modules.stays.application.duty import timesheet_duty
     from app.modules.stays.application.fund_reset import set_task_links_provider
     from app.modules.stays.application.stays_directories import Directories
     from app.modules.stays.interface import _ops, directories_api
@@ -110,6 +111,7 @@ def wire() -> None:
     from app.modules.timesheet.adapters.sql_entries import SqlBankEntries
     from app.modules.timesheet.adapters.sql_grid import SqlGridStore
     from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
+    from app.modules.timesheet.adapters.sql_shift_dictionary import SqlShiftDictionary
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     from app.modules.timesheet.interface import readers as time_readers
     from app.modules.timesheet.ports.calculations import PunchReaders
@@ -119,6 +121,7 @@ def wire() -> None:
     access_readers.plan = SqlScreenReader
     time_readers.screens = SqlScreenReader
     time_readers.calendar = SqlScreenReader
+    time_readers.shift_dictionary = SqlShiftDictionary
     time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
     set_notify_store(SqlNotifyStore)
@@ -129,6 +132,19 @@ def wire() -> None:
     guests.set_guest_dictionaries(SqlGuestDictionaries)
     context.set_catalog_store(SqlStayCatalog)
     context.set_allocation_store(SqlAllocationStore[allocation.AllocationState])
+
+    def coverage_resources(db: Session) -> coverage.Resources:
+        store = context.allocation_store(db)
+        duty = TimesheetDuty(db)
+        return coverage.Resources(
+            store=SqlCoverageStore(db, store.invalidate),
+            state=lambda: allocation.current_state(store),
+            context=lambda first, last, duty: context.load_context(db, first, last, duty),
+            fund=lambda first, last: fund_versions.fund_for(db, first, last),
+            duty=duty, writer=duty,
+        )
+
+    _ops.set_coverage(coverage_resources)
 
     def booking_resources(db: Session) -> reservations.Resources:
         store = context.allocation_store(db)
@@ -147,7 +163,7 @@ def wire() -> None:
             searchable_codes=lambda: guests.searchable_codes(db, "reservation"),
             allocate=lambda: allocation.run_allocation(store),
             escort=lambda row: context.reservation_escort(db, row),
-            cleanup=lambda rid, group: coverage.cleanup_lines(db, rid, group),
+            cleanup=lambda rid, group: coverage.cleanup_lines(coverage_resources(db), rid, group),
             owns_reservation=lambda eid, rid: mine.owns_reservation(db, eid, rid),
             check_change=lambda current, doc: mine.check_reservation_change(db, current, doc),
             owned_among=lambda eid, ids: mine.owned_among(db, eid, ids),
@@ -180,18 +196,18 @@ def wire() -> None:
         )
 
     def view_reader(db: Session) -> SqlViewReader:
-        return SqlViewReader(db, timesheet_duty(db), guest_readers(db))
+        return SqlViewReader(db, TimesheetDuty(db), guest_readers(db))
 
     guest_edit.set_guest_readers(guest_readers)
     readers.calendar = SqlCalendarReader
     readers.views = view_reader
-    readers.butlers = lambda db: SqlButlerReader(db, timesheet_duty(db))
+    readers.butlers = lambda db: SqlButlerReader(db, TimesheetDuty(db))
     readers.bookings = SqlBookingReader
     readers.booking_export = lambda db: SqlExportOperation(db, readers.bookings(db))
     readers.view_export = lambda db: SqlExportOperation(db, readers.views(db))
     readers.export = lambda db: SqlExportOperation(db, SqlExportReader(db, view_reader(db)))
-    readers.guests = lambda db: SqlGuestReader(db, timesheet_duty(db), guest_readers(db))
-    set_day_reader(lambda db: SqlDayReader(db, timesheet_duty(db)))
+    readers.guests = lambda db: SqlGuestReader(db, TimesheetDuty(db), guest_readers(db))
+    set_day_reader(lambda db: SqlDayReader(db, coverage_resources(db)))
     cars_api.set_car_store(SqlCarStore)
     set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db), SqlBankEntries(db)))
     time_composition.set_employment_store(SqlEmploymentStore)

@@ -9,10 +9,9 @@ from sqlalchemy.orm import Session
 from app.modules.guests.application.family import kin_among
 from app.modules.guests.application.guests import text_search
 from app.modules.stays.application.catalog import Companion, Logistics, Ooo, Reservation
-from app.modules.stays.application.context import NO_GUESTS, StaysContext, load_context
-from app.modules.stays.application.coverage import _known, rank_in_ctx
+from app.modules.stays.application.context import NO_GUESTS, StaysContext
+from app.modules.stays.application.coverage import Resources, known_guests, rank_in_ctx
 from app.modules.stays.application.view_filters import fund_match
-from app.modules.stays.ports.duty import DutyPort
 
 from ..ports import day as port
 
@@ -82,12 +81,12 @@ class _Context:
 
 
 class SqlDayReader:
-    def __init__(self, db: Session, duty: DutyPort) -> None:
+    def __init__(self, db: Session, coverage: Resources) -> None:
         self._db = db
-        self._duty = duty
+        self._coverage = coverage
 
     def context(self, prev: dt.date, day: dt.date, filters: port.DayFilters, *, names: bool, full: bool) -> port.DayContext:
-        return _Context(load_context(self._db, prev, day, self._duty), filters, names=names, full=full)
+        return _Context(self._coverage.context(prev, day, self._coverage.duty), filters, names=names, full=full)
 
     def no_shows(self, day: dt.date) -> list[port.NoShow]:
         query = select(Reservation).where(Reservation.status == "no_show", Reservation.check_in == day)
@@ -110,7 +109,7 @@ class SqlDayReader:
         return result
 
     def known(self, guest_ids: set[int], day: dt.date) -> port.Known:
-        return _known(self._db, guest_ids, day)
+        return known_guests(self._coverage, guest_ids, day)
 
     def relatives(self, present: set[int]) -> dict[int, list[tuple[int, str]]]:
         return kin_among(self._db, present)

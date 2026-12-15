@@ -7,6 +7,7 @@ from fastapi import Query
 from sqlalchemy.orm import Session
 
 from ..application.availability import Availability
+from ..application.coverage import Resources
 
 PREVIEW = Query(False, alias="preview", description="Только показать, что изменится, без сохранения")
 
@@ -21,3 +22,15 @@ def set_availability(factory: Callable[[Session], Availability]) -> None:
 
 def availability(db: Session) -> Availability:
     return _availability(db)
+
+
+_coverage: Callable[[Session], Resources]
+
+
+def set_coverage(factory: Callable[[Session], Resources]) -> None:
+    global _coverage
+    _coverage = factory
+
+
+def coverage(db: Session) -> Resources:
+    return _coverage(db)
