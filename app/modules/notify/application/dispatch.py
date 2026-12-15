@@ -361,6 +361,11 @@ def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
     except (TransportError, ValueError) as e:
         status, error = "failed", str(e)
 
+    # claim уже перевёл строку в sending, но сохранил ошибку предыдущей попытки.
+    # Отказ повтора ничего не говорит о доставке до потери подтверждения.
+    if status == "failed" and row.error.startswith(UNKNOWN_PREFIX) and not error.startswith(UNKNOWN_PREFIX):
+        error = f"{UNKNOWN_PREFIX}. Проверьте у получателя, прежде чем повторять. Последний повтор: {error}"
+
     # Идентификатор первой принятой части остаётся доступен при повторе.
     external_id = row.external_id or external_id or ""
     attempts = (row.attempts or 0) + 1
