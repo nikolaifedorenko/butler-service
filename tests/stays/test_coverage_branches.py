@@ -10,8 +10,11 @@ from sqlalchemy import delete, select, update
 
 from app.modules.stays.adapters.orm import CoverageGuest, CoverageLine, Occupant, Reservation
 from app.modules.stays.application import coverage as cov
+from app.modules.stays.application import duty
 from app.modules.stays.application.coverage import Scope
 from app.modules.stays.application.reservations import ReservationInvalid
+from app.modules.stays.interface._ops import coverage
+from app.modules.timesheet.application import schedule_view
 from app.modules.timesheet.application.catalog import ShiftType, TabelDay
 
 from .helpers import API, create_res, make_category, make_guest
@@ -33,18 +36,18 @@ def _res(manager_role_client, manager_client, nights: int = 2, guests: int = 1,
 
 def test_validate_scope_errors(db, manager_role_client, manager_client):
     with pytest.raises(ReservationInvalid, match="Укажите бронь или группу"):
-        cov.validate_scope(db, Scope(None, None))
+        cov.validate_scope(coverage(db), Scope(None, None))
     with pytest.raises(ReservationInvalid, match="Бронь не найдена"):
-        cov.validate_scope(db, Scope(10 ** 9, None))
+        cov.validate_scope(coverage(db), Scope(10 ** 9, None))
     with pytest.raises(ReservationInvalid, match="Группа совместного проживания не найдена"):
-        cov.validate_scope(db, Scope(None, 10 ** 9))
+        cov.validate_scope(coverage(db), Scope(None, 10 ** 9))
     _d0, gs, res = _res(manager_role_client, manager_client)
     with pytest.raises(ReservationInvalid, match="Гость не из этой брони"):
-        cov.validate_scope(db, Scope(res["id"], None, frozenset({10 ** 9})))
+        cov.validate_scope(coverage(db), Scope(res["id"], None, frozenset({10 ** 9})))
     db.execute(update(Reservation).where(Reservation.id == res["id"]).values(status="cancelled"))
     db.commit()
     with pytest.raises(ReservationInvalid, match="назначать некого"):
-        cov.validate_scope(db, Scope(res["id"], None))
+        cov.validate_scope(coverage(db), Scope(res["id"], None))
 
 
 def test_scope_nights_respects_guest_dates(db, manager_role_client, manager_client):
@@ -55,36 +58,36 @@ def test_scope_nights_respects_guest_dates(db, manager_role_client, manager_clie
     res = create_res(manager_client, cat, d0.isoformat(), (d0 + dt.timedelta(days=3)).isoformat(),
                      [(g1["id"], "main", None, None),
                       (g2["id"], "guest", d0.isoformat(), (d0 + dt.timedelta(days=1)).isoformat())])
-    members = cov.validate_scope(db, Scope(res["id"], None, frozenset({g2["id"]})))
-    assert cov.scope_nights(db, Scope(res["id"], None, frozenset({g2["id"]})), members) == {d0}
+    members = cov.validate_scope(coverage(db), Scope(res["id"], None, frozenset({g2["id"]})))
+    assert cov.scope_nights(coverage(db), Scope(res["id"], None, frozenset({g2["id"]})), members) == {d0}
 
 
 # ── шаблон и правка по дням ──────────────────────────────────────────────────
 
 def test_apply_template_validation(db):
     with pytest.raises(ReservationInvalid, match="два батлера"):
-        cov.apply_template(db, Scope(1, None), "pair", [1], dt.date(2093, 1, 1), dt.date(2093, 1, 2),
-                           False, None)
+        cov.apply_template(coverage(db), Scope(1, None), "pair", [1], dt.date(2093, 1, 1), dt.date(2093, 1, 2),
+                           False)
     with pytest.raises(ReservationInvalid, match="раньше начала"):
-        cov.apply_template(db, Scope(1, None), "single", [1], dt.date(2093, 1, 2), dt.date(2093, 1, 1),
-                           False, None)
+        cov.apply_template(coverage(db), Scope(1, None), "single", [1], dt.date(2093, 1, 2), dt.date(2093, 1, 1),
+                           False)
 
 
 def test_set_day_outside_nights(db, manager_role_client, manager_client):
     d0, _gs, res = _res(manager_role_client, manager_client)
     with pytest.raises(ReservationInvalid, match="гостей брони нет"):
-        cov.set_day(db, Scope(res["id"], None), d0 + dt.timedelta(days=30), 1, False, "")
+        cov.set_day(coverage(db), Scope(res["id"], None), d0 + dt.timedelta(days=30), 1, False, "")
 
 
 def test_delete_line_not_found(db):
     with pytest.raises(ReservationInvalid, match="Строка покрытия не найдена"):
-        cov.delete_line(db, 10 ** 9)
+        cov.delete_line(coverage(db), 10 ** 9)
 
 
 # ── снятие строк, когда гостей уже нет ───────────────────────────────────────
 
 def test_cleanup_unknown_reservation(db):
-    assert cov.cleanup_lines(db, 10 ** 9) == []
+    assert cov.cleanup_lines(coverage(db), 10 ** 9) == []
 
 
 def test_cleanup_trims_departed_guests(db, manager_role_client, manager_client, butlers):
@@ -101,7 +104,7 @@ def test_cleanup_trims_departed_guests(db, manager_role_client, manager_client, 
     db.execute(delete(Occupant).where(Occupant.reservation_id == res["id"],
                                       Occupant.guest_id == gs[1]["id"]))
     db.commit()
-    assert cov.cleanup_lines(db, res["id"]) == []             # строка жива, уехавший гость снят
+    assert cov.cleanup_lines(coverage(db), res["id"]) == []             # строка жива, уехавший гость снят
     db.commit()
     db.expire_all()
     line = db.scalar(select(CoverageLine).where(CoverageLine.reservation_id == res["id"]))
@@ -125,7 +128,7 @@ def test_cleanup_group_trims_departed_guests(db, manager_role_client, manager_cl
     assert r.status_code == 200, r.text
     db.execute(delete(Occupant).where(Occupant.reservation_id == rb["id"]))
     db.commit()
-    cov.cleanup_lines(db, rb["id"])
+    cov.cleanup_lines(coverage(db), rb["id"])
     db.commit()
     db.expire_all()
     line = db.scalar(select(CoverageLine).where(CoverageLine.group_id == gid))
@@ -137,27 +140,27 @@ def test_cleanup_group_trims_departed_guests(db, manager_role_client, manager_cl
 # ── занятые дни и кандидаты ──────────────────────────────────────────────────
 
 def test_covered_days_edges(db, manager_role_client, manager_client, butlers):
-    assert cov._covered_days(db, [], Scope(1, None), []) == set()
+    assert cov._covered_days(coverage(db), [], Scope(1, None), []) == set()
     d0, gs, res = _res(manager_role_client, manager_client)
     member = db.get(Reservation, res["id"])
     far = d0 + dt.timedelta(days=30)
-    assert cov._covered_days(db, [member], Scope(res["id"], None), [far]) == set()
+    assert cov._covered_days(coverage(db), [member], Scope(res["id"], None), [far]) == set()
     r = manager_client.put(f"{API}/coverage/day", json={"day": d0.isoformat(), "reservation_id": res["id"],
                                                         "guest_ids": [gs[0]["id"]],
                                                         "employee_id": butlers["a"]})
     assert r.status_code == 200, r.text
     scope = Scope(res["id"], None, frozenset({gs[0]["id"]}))
-    assert cov._covered_days(db, [member], scope, [d0]) == {d0}   # гость уже ведётся явной строкой
+    assert cov._covered_days(coverage(db), [member], scope, [d0]) == {d0}   # гость уже ведётся явной строкой
 
 
 def test_candidates_without_stays(db, manager_role_client, manager_client):
     d0, _gs, res = _res(manager_role_client, manager_client)
     with pytest.raises(ReservationInvalid, match="гостей брони нет"):
-        cov.candidates(db, d0 + dt.timedelta(days=30), Scope(res["id"], None), None)
+        cov.candidates(coverage(db), d0 + dt.timedelta(days=30), Scope(res["id"], None))
 
 
 def test_known_guest_history(db, manager_role_client, manager_client, butlers):
-    assert cov._known(db, {10 ** 9}, dt.date(2093, 1, 1)) == {}
+    assert cov.known_guests(coverage(db), {10 ** 9}, dt.date(2093, 1, 1)) == {}
     from app.core.time import local_date
     past = local_date() - dt.timedelta(days=10)
     cat = make_category(manager_role_client)
@@ -165,11 +168,11 @@ def test_known_guest_history(db, manager_role_client, manager_client, butlers):
     res = create_res(manager_client, cat, past.isoformat(), (past + dt.timedelta(days=2)).isoformat(),
                      [(g["id"], "main", None, None)])
     # прошлых строк покрытия ещё нет — история пуста
-    assert cov._known(db, {g["id"]}, past) == {}
-    cov._add_line(db, Scope(res["id"], None, frozenset({g["id"]})), past + dt.timedelta(days=1),
+    assert cov.known_guests(coverage(db), {g["id"]}, past) == {}
+    cov._add_line(coverage(db), Scope(res["id"], None, frozenset({g["id"]})), past + dt.timedelta(days=1),
                   butlers["a"], "manual")
     db.commit()
-    known = cov._known(db, {g["id"]}, local_date())
+    known = cov.known_guests(coverage(db), {g["id"]}, local_date())
     assert known.get(butlers["a"]) == {g["id"]}
 
 
@@ -192,8 +195,7 @@ def test_replacement_list_deduplicates_group(db, manager_role_client, manager_cl
     try:
         row.code = "ОТ"
         db.commit()
-        from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
-        out = cov.replacement_list(db, d0, d0, TimesheetDuty(db))
+        out = cov.replacement_list(coverage(db), d0, d0)
         mine = [x for x in out if x["group_id"] == gid]
         assert len(mine) == 1 and mine[0]["employee_id"] == butlers["a"]
     finally:
@@ -207,12 +209,17 @@ def test_add_shift_guards(db, admin_client, butlers, monkeypatch):
     from app.core.auth import Principal
     from app.core.identity import User
     principal = Principal(db.scalar(select(User).where(User.username == "admin")), None)
-    day = butlers["days"][0]
+    day = next(d for d in butlers["days"] if not butlers["on"](butlers["a"], d))
     with pytest.raises(ReservationInvalid, match="Смена словаря не найдена"):
-        cov.add_shift(db, {"schedule.edit"}, butlers["a"], day, 10 ** 9, principal)
+        duty.add_shift(coverage(db).writer, {"schedule.edit"}, butlers["a"], day, 10 ** 9, principal)
     kind = db.scalar(select(ShiftType).where(ShiftType.kind == "work"))
-    monkeypatch.setattr(cov, "roster", lambda *a, **k: {})
-    monkeypatch.setattr(cov.schedule_view, "add_preset_shift",
-                        lambda *a, **k: (_ for _ in ()).throw(cov.ScheduleInputError("день не редактируем")))
+    on = next(d for d in butlers["days"] if butlers["on"](butlers["a"], d))
+    with pytest.raises(ReservationInvalid, match="уже есть смена"):
+        duty.add_shift(coverage(db).writer, {"schedule.edit"}, butlers["a"], on, kind.id, principal)
+    absence = db.scalars(select(ShiftType).where(ShiftType.kind == "absence")).first()
+    with pytest.raises(ReservationInvalid, match="Смена словаря не найдена"):
+        duty.add_shift(coverage(db).writer, {"schedule.edit"}, butlers["a"], day, absence.id, principal)
+    monkeypatch.setattr(schedule_view, "add_preset_shift",
+                        lambda *a, **k: (_ for _ in ()).throw(duty.ScheduleInputError("день не редактируем")))
     with pytest.raises(ReservationInvalid, match="день не редактируем"):
-        cov.add_shift(db, {"schedule.edit"}, butlers["a"], day, kind.id, principal)
+        duty.add_shift(coverage(db).writer, {"schedule.edit"}, butlers["a"], day, kind.id, principal)
