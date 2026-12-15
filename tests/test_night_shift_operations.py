@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from app.core import errors
 from app.core.audit import AuditLog
 from app.modules.night.application import shift
-from app.modules.night.application.catalog import NightAreaSection, NightInterception, NightReport
+from app.modules.night.models import NightAreaSection, NightInterception, NightReport
 
 SHIFT_DAY = dt.date(2026, 4, 20)
 

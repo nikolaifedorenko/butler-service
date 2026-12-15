@@ -49,7 +49,7 @@ def _smena(db, freeze, shift_d: dt.date = SHIFT_D):
     """
     from sqlalchemy import select
 
-    from app.modules.night.application.catalog import NightAreaSection, NightCheckItem, NightReport
+    from app.modules.night.models import NightAreaSection, NightCheckItem, NightReport
     from app.modules.night.application.night import ensure_report
 
     with freeze(f"{shift_d.isoformat()} 23:00:00"):      # 02:00 МСК следующих суток — смена идёт
@@ -119,7 +119,7 @@ def test_prava_na_spravochnik_zon(employee_client, manager_client):
         assert next(z for z in _zones(manager_client) if z["id"] == zone_id)["active"] is False
     finally:
         from app.core.db import SessionLocal
-        from app.modules.night.application.catalog import NightZone
+        from app.modules.night.models import NightZone
         db = SessionLocal()
         try:
             z = db.get(NightZone, zone_id)
@@ -328,7 +328,7 @@ def test_pereimenovanie_zony_ne_trogaet_zakrytuyu_smenu(manager_client, db, free
         manager_client.delete(f"/api/night/areas/{area_id}")
         manager_client.delete(f"/api/night/zones/{zone_id}")
         from app.core.db import SessionLocal
-        from app.modules.night.application.catalog import NightArea, NightZone
+        from app.modules.night.models import NightArea, NightZone
         dbx = SessionLocal()
         try:
             a = dbx.get(NightArea, area_id)
@@ -366,7 +366,7 @@ def test_seriya_obektov_poluchaet_shablon_zony(manager_client, db, freeze):
         for a in created:
             manager_client.delete(f"/api/night/areas/{a['id']}")
         from app.core.db import SessionLocal
-        from app.modules.night.application.catalog import NightArea
+        from app.modules.night.models import NightArea
         dbx = SessionLocal()
         try:
             for a in created:

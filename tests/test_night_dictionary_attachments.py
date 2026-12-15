@@ -8,7 +8,7 @@ from sqlalchemy import delete
 from app.core import media
 from app.modules.night.adapters.dictionaries import SqlDictionaryStore
 from app.modules.night.application import dictionaries, shift
-from app.modules.night.application.catalog import (
+from app.modules.night.models import (
     ChecklistItem,
     ChecklistOverride,
     NightArea,

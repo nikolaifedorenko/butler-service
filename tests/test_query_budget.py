@@ -145,7 +145,7 @@ def night_query_data(db, monkeypatch):
     """Изолированный отчёт с управляемым числом участков и закреплённых каров."""
     from app.modules.cars.adapters.orm import Car, CarNightCheck
     from app.modules.night.application import shift
-    from app.modules.night.application.catalog import NightAreaSection, NightCheckItem, NightReport
+    from app.modules.night.models import NightAreaSection, NightCheckItem, NightReport
     from app.modules.people.application.catalog import Employee
 
     shift_date = dt.date(2099, 5, 12)

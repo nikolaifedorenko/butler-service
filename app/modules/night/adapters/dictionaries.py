@@ -12,7 +12,7 @@ from app.core.auth import Principal
 from app.core.db import transaction
 from app.core.media import Photo, delete_photo_files
 from app.core.permissions import has_perm
-from app.modules.notify.application.catalog import ResponsibilityService
+from app.modules.notify.models import ResponsibilityService
 
 from ..ports.dictionaries import (
     Area,

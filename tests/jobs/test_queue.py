@@ -292,7 +292,7 @@ def test_worker_retries_if_commit_of_result_and_job_fails(db, caplog):
 
 def test_expired_night_sync_rolls_back_report_creation_and_closure(db, monkeypatch):
     from app.modules.night.application import jobs, night
-    from app.modules.night.application.catalog import NightReport
+    from app.modules.night.models import NightReport
 
     current = dt.date(2030, 1, 1)
     previous = current - dt.timedelta(days=1)

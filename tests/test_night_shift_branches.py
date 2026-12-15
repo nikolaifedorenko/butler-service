@@ -17,7 +17,7 @@ from app.core.identity import User
 from app.modules.cars.adapters.orm import Car
 from app.modules.cars.application.cars import CarOpError
 from app.modules.night.application import shift
-from app.modules.night.application.catalog import NightAreaSection
+from app.modules.night.models import NightAreaSection
 from app.modules.people.application import Employee
 
 

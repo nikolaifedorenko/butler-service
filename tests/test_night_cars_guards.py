@@ -59,7 +59,7 @@ def _utc_after_deadline(shift_d: dt.date) -> str:
 @contextlib.contextmanager
 def _smena(db, freeze, shift_d: dt.date):
     """Открытый отчёт за фиксированную прошлую смену + уборка за тестом."""
-    from app.modules.night.application.catalog import NightReport
+    from app.modules.night.models import NightReport
 
     with freeze(f"{shift_d.isoformat()} 23:00:00"):   # 02:00 МСК следующих суток — смена идёт
         rep = ensure_report(db, shift_d)
@@ -75,7 +75,7 @@ def _smena(db, freeze, shift_d: dt.date):
 
 
 def _dates(db) -> set[dt.date]:
-    from app.modules.night.application.catalog import NightReport
+    from app.modules.night.models import NightReport
 
     db.expire_all()
     return {d for (d,) in db.execute(select(NightReport.date))}
@@ -83,7 +83,7 @@ def _dates(db) -> set[dt.date]:
 
 def _cleanup_dates(db, dates: set[dt.date]) -> None:
     """Удалить отчёты, досозданные sync_reports (каскад убирает области и пункты)."""
-    from app.modules.night.application.catalog import NightReport
+    from app.modules.night.models import NightReport
 
     for rep in db.scalars(select(NightReport).where(NightReport.date.in_(dates))):
         db.delete(rep)
@@ -99,7 +99,7 @@ def _smena_rt(db, freeze, shift_d: dt.date):
     месте) и run_sync_once (закрывает отчёт по РЕАЛЬНО прошедшему дедлайну).
     Уборка: ночные отметки каров + сам отчёт (каскад)."""
     from app.modules.cars.adapters.orm import CarNightCheck
-    from app.modules.night.application.catalog import NightReport
+    from app.modules.night.models import NightReport
 
     with freeze(f"{shift_d.isoformat()} 23:00:00"):   # 02:00 МСК следующих суток — смена идёт
         rep = ensure_report(db, shift_d)

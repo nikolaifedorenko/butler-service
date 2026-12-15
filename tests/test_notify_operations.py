@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app.core import errors
 from app.core.audit import AuditLog
 from app.modules.notify.application import settings
-from app.modules.notify.application.catalog import NotifyDispatch
+from app.modules.notify.models import NotifyDispatch
 from app.modules.notify.ports.transports import TransportError
 
 
@@ -105,7 +105,7 @@ def test_public_config_uses_callers_transaction(db):
 def test_overview_only_reports_active_services_without_channels(db):
     from uuid import uuid4
 
-    from app.modules.notify.application.catalog import ResponsibilityService
+    from app.modules.notify.models import ResponsibilityService
     from app.modules.notify.interface.notify_api import overview_checks
 
     prefix = uuid4().hex

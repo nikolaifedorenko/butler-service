@@ -48,7 +48,7 @@ def _nochnaya_smena(db, freeze, shift_d: dt.date):
 
     from app.core.media import Photo, unlink_photo
     from app.modules.cars.adapters.orm import CarNightCheck
-    from app.modules.night.application.catalog import NightReport
+    from app.modules.night.models import NightReport
     from app.modules.night.application.night import ensure_report
 
     with freeze(f"{shift_d.isoformat()} 23:00:00"):      # 02:00 МСК следующих суток — смена идёт

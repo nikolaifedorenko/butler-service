@@ -15,7 +15,7 @@ from app.core.identity import User
 from app.core.security import hash_password
 from app.core.settings_store import Setting
 from app.modules.cars.adapters.orm import Car, CarHistory
-from app.modules.night.application.catalog import NightArea
+from app.modules.night.models import NightArea
 from app.modules.people.application import Employee
 
 
