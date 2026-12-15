@@ -386,9 +386,16 @@ def _storage_imports(names: list[str]) -> set[str]:
             found.add("Session")
         elif name.split(".")[0] == "sqlalchemy":
             found.add("SQLAlchemy")
-        elif ".adapters.orm." in f".{name}.":
+        elif ".adapters.orm." in f".{name}." or any(
+                f"{name}.".startswith(f"app.modules.{mod}.models.") for mod in MODULES):
             found.add("ORM")
     return found
+
+
+def test_storage_imports_detect_public_model_exports():
+    for mod in MODULES:
+        assert _storage_imports([f"app.modules.{mod}.models.Employee"]) == {"ORM"}
+        assert not _storage_imports([f"app.modules.{mod}.models_extra"])
 
 
 def test_import_paths_resolve_local_and_relative_aliases():
@@ -408,6 +415,7 @@ def read():
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
     "ORM": {
+        "access": "auth rights",
         "fund": "catalog",
         "guests": "catalog family guests",
         "night": "catalog",
