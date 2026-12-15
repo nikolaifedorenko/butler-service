@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Iterable
+from contextlib import AbstractContextManager
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.media import Photo, photos_of
+from app.core.audit import audit
+from app.core.auth import Principal
+from app.core.db import transaction
+from app.core.media import Photo, UploadRef, photos_of, save_photo_ref
+from app.core.permissions import has_perm
 from app.core.settings_store import Setting
 
 from ..ports.reports import NewItem, NewSection, ReportSection
@@ -115,3 +120,16 @@ class SqlReportStore:
     def company(self) -> str:
         setting = self.db.get(Setting, "doc_company")
         return setting.value if setting and setting.value else ""
+
+    def transaction(self) -> AbstractContextManager[None]:
+        return transaction(self.db)
+
+    def audit(self, principal: Principal, action: str, target: str, payload: dict | None = None) -> None:
+        audit(self.db, principal, action, target, payload)
+
+    def may_reopen_any(self, principal: Principal) -> bool:
+        return has_perm(self.db, principal, "night.reopen_any")
+
+    def save_item_photo(self, item_id: int, ref: UploadRef, user_id: int, name: str) -> tuple[int, str]:
+        photo = save_photo_ref(self.db, kind="night_item", ref_id=item_id, ref=ref, user_id=user_id, user_name=name)
+        return photo.id, photo.media_type

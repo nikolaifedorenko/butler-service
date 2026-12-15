@@ -328,13 +328,13 @@ def open_shift(db, freeze):
 
     from app.core.media import Photo, unlink_photo
     from app.modules.cars.adapters.orm import CarNightCheck
+    from app.modules.night.application.night import ensure_report
     from app.modules.night.models import (
         NightAreaSection,
         NightCheckItem,
         NightInterception,
         NightReport,
     )
-    from app.modules.night.application.night import ensure_report
 
     @_cm
     def _open():

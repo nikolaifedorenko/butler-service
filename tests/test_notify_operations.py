@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app.core import errors
 from app.core.audit import AuditLog
 from app.modules.notify.application import settings
-from app.modules.notify.models import NotifyDispatch
+from app.modules.notify.models import NotifyDispatch, NotifyTemplate
 from app.modules.notify.ports.transports import TransportError
 
 
@@ -105,8 +105,8 @@ def test_public_config_uses_callers_transaction(db):
 def test_overview_only_reports_active_services_without_channels(db):
     from uuid import uuid4
 
-    from app.modules.notify.models import ResponsibilityService
     from app.modules.notify.interface.notify_api import overview_checks
+    from app.modules.notify.models import ResponsibilityService
 
     prefix = uuid4().hex
     db.add_all([
@@ -173,7 +173,7 @@ def test_public_chat_catalog_uses_callers_session(db):
 def test_public_templates_use_callers_session(db):
     from uuid import uuid4
 
-    from app.modules.notify.application import NotifyTemplate, save_template, templates_payload
+    from app.modules.notify.application import save_template, templates_payload
 
     def night_template():
         return next(row for row in templates_payload(db=db) if row["domain"] == "night")

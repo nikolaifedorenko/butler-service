@@ -6,6 +6,10 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
+from app.core.auth import Principal
+from app.core.media import UploadRef
+from app.core.operation import OperationStore
+
 
 class CheckItem(Protocol):
     id: int
@@ -104,7 +108,9 @@ class ReportReader(Protocol):
     def company(self) -> str: ...
 
 
-class ReportStore(ReportReader, Protocol):
+class ReportStore(OperationStore, ReportReader, Protocol):
+    def may_reopen_any(self, principal: Principal) -> bool: ...
+    def save_item_photo(self, item_id: int, ref: UploadRef, user_id: int, name: str) -> tuple[int, str]: ...
     def add_report(self, day: dt.date) -> Report: ...
     def add_section(self, snapshot: NewSection) -> ReportSection: ...
     def add_item(self, snapshot: NewItem) -> None: ...

@@ -5,6 +5,8 @@ import datetime as dt
 from collections.abc import Iterable, Sequence
 from typing import Protocol
 
+from app.core.operation import OperationStore
+
 from .outbox import Delivery, Outbox
 
 
@@ -75,5 +77,5 @@ class Journal(Protocol):
     def by_domain(self, domain: str, ref_id: int | None, limit: int) -> Sequence[Delivery]: ...
 
 
-class NotifyStore(Services, Chats, Templates, Parameters, Journal, Outbox, Protocol):
+class NotifyStore(OperationStore, Services, Chats, Templates, Parameters, Journal, Outbox, Protocol):
     """Все операции используют одну сессию вызывающего сценария."""
