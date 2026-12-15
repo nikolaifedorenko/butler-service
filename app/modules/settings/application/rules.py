@@ -97,7 +97,7 @@ def view(db, templates: TemplateSettings) -> dict:
     defaults["upcoming_versions"] = [
         {"id": v.id, "valid_from": v.valid_from.isoformat(), "note": v.note or ""}
         for v in rule_store(db).upcoming(today)]
-    counts=rule_store(db).counts()
+    counts = rule_store(db).counts()
     return {"rules": rules, "items": items, "counts": counts, "base": load_base_config(schedule_config(db)),
             "doc": load_doc_templates(templates), "engine_defaults": defaults}
 
@@ -135,11 +135,13 @@ def update_base(db, principal: Principal, data: BaseIn) -> dict:
 def update_rules(db, principal: Principal, items: list[RuleIn]) -> dict:
     """Сохранить правила; неизвестный параметр отклоняет всё сохранение."""
     changed = {}
+    store = rule_store(db)
+    descriptions = {o["key"]: o["description"] for o in rule_options()}
     for item in items:
         if item.key not in DEFAULT_RULES:
             raise Validation(f"Неизвестный параметр: {item.key}")
-        rule_store(db).put(item.key,item.value,next((o["description"] for o in rule_options() if o["key"]==item.key),""))
+        store.put(item.key, item.value, descriptions.get(item.key, ""))
         changed[item.key] = item.value
     audit(db, principal, "settings_update", "rules", changed)
-    rule_store(db).flush()
+    store.flush()
     return load_rules(schedule_config(db))
