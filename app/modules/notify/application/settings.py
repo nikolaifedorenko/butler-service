@@ -10,12 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from sqlalchemy.orm import Session
-
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transaction, transactional
 from app.core.errors import Conflict, NotFound, Rejected, UpstreamError
+from app.core.operation import Commit, atomic
 from app.core.request_trace import trace_event
 from app.core.time import local_now
 from app.modules.exchange.application.tables import raw, write_csv
@@ -52,59 +49,59 @@ CSV_HEADER = ["Время", "Раздел", "Кто отправил", "Полу
 # ─────────────────────────── параметры доставки ───────────────────────────
 
 # Точки входа для потребителей, передающих открытую сессию.
-def load_config(db: Session) -> config.NotifyConfig:
+def load_config(db: Commit) -> config.NotifyConfig:
     return config.load_config(notify_store(db))
 
 
-def save_config(db: Session, values: dict, *, allow_secrets: bool = True) -> dict:
+def save_config(db: Commit, values: dict, *, allow_secrets: bool = True) -> dict:
     return config.save_config(notify_store(db), values, allow_secrets=allow_secrets)
 
 
-def group_by_service(db: Session, rows: list[dict]) -> list[dict]:
+def group_by_service(db: Commit, rows: list[dict]) -> list[dict]:
     return recipients.group_by_service(notify_store(db), rows)
 
 
-def list_chats(db: Session) -> list[dict]:
+def list_chats(db: Commit) -> list[dict]:
     return chats.list_chats(notify_store(db))
 
 
-def refresh_chats(db: Session, cfg: config.NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
+def refresh_chats(db: Commit, cfg: config.NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
     return chats.refresh_chats(notify_store(db), cfg, bot=bot)
 
 
-def save_template(db: Session, domain: str, text: str) -> Template:
+def save_template(db: Commit, domain: str, text: str) -> Template:
     return templates.save_template(notify_store(db), domain, text)
 
 
-def templates_payload(db: Session) -> list[dict]:
+def templates_payload(db: Commit) -> list[dict]:
     return templates.templates_payload(notify_store(db))
 
 
-def template_of(db: Session, domain: str) -> str:
+def template_of(db: Commit, domain: str) -> str:
     return templates.template_of(notify_store(db), domain)
 
 
-def config_view(db: Session) -> dict:
+def config_view(db: Commit) -> dict:
     """Параметры доставки с маскированными секретами, готовность каналов и каталог чатов."""
     return {"config": public_config(load_config(db)), "chats": list_chats(db),
             "domains": dict(DOMAIN_TITLES), "security_modes": list(SECURITY_MODES)}
 
 
-@transactional
-def save(db: Session, principal: Principal, values: dict) -> dict:
+@atomic(notify_store)
+def save(db: Commit, principal: Principal, values: dict) -> dict:
     """Сохранить параметры доставки; пустое значение секрета — «не менять»."""
     try:
         changed = save_config(db, values)["changed"]
     except ValueError as exc:
         raise Rejected(str(exc)) from exc
-    audit(db, principal, "notify_config_update", "notify", {"changed": changed})
+    notify_store(db).audit(principal, "notify_config_update", "notify", {"changed": changed})
     notify_store(db).flush()
     return {"changed": changed, "config": public_config(load_config(db))}
 
 
 # ─────────────────────────── проверки каналов ───────────────────────────
 
-def check_bot(db: Session, principal: Principal, token: str = "") -> dict:
+def check_bot(db: Commit, principal: Principal, token: str = "") -> dict:
     """Проверить токен бота — сохранённый или ещё не сохранённый. Запрос уходит только на
     настроенный адрес Bot API: адрес из запроса увёл бы токен на чужой сервер."""
     cfg = load_config(db)
@@ -112,24 +109,24 @@ def check_bot(db: Session, principal: Principal, token: str = "") -> dict:
         me = TelegramBot(token.strip() or cfg.telegram_token, cfg.telegram_api, cfg.timeout).get_me()
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
-    with transaction(db):
-        audit(db, principal, "notify_telegram_check", "notify", {"username": me.get("username", "")})
+    with notify_store(db).transaction():
+        notify_store(db).audit(principal, "notify_telegram_check", "notify", {"username": me.get("username", "")})
     return {"username": me.get("username", ""), "first_name": me.get("first_name", ""), "id": me.get("id")}
 
 
-@transactional
-def refresh_chat_catalog(db: Session, principal: Principal) -> dict:
+@atomic(notify_store)
+def refresh_chat_catalog(db: Commit, principal: Principal) -> dict:
     """Обновить каталог чатов из обновлений бота. Чат появляется, когда бота добавили в
     группу и в ней написали хотя бы одно сообщение."""
     try:
         result = refresh_chats(db, load_config(db))
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
-    audit(db, principal, "notify_chats_refresh", "notify", {"added": result["added"], "seen": result["seen"]})
+    notify_store(db).audit(principal, "notify_chats_refresh", "notify", {"added": result["added"], "seen": result["seen"]})
     return result
 
 
-def send_test_message(db: Session, principal: Principal, chat_id: int, text: str = "") -> int:
+def send_test_message(db: Commit, principal: Principal, chat_id: int, text: str = "") -> int:
     """Тестовое сообщение в чат: проверка, что бот добавлен и пишет. Возвращает id сообщения."""
     cfg = load_config(db)
     text = text.strip() or (f"Тестовое сообщение butler-service · {local_now():%d.%m.%Y %H:%M}\n"
@@ -142,12 +139,12 @@ def send_test_message(db: Session, principal: Principal, chat_id: int, text: str
             bot.send_message(chat_id, chunk)
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
-    with transaction(db):
-        audit(db, principal, "notify_telegram_test", f"chat:{chat_id}", {"ok": bool(message_id)})
+    with notify_store(db).transaction():
+        notify_store(db).audit(principal, "notify_telegram_test", f"chat:{chat_id}", {"ok": bool(message_id)})
     return message_id
 
 
-def send_test_email(db: Session, principal: Principal, to: str, subject: str = "") -> str:
+def send_test_email(db: Commit, principal: Principal, to: str, subject: str = "") -> str:
     """Тестовое письмо: проверка почтового сервера, отправителя и адреса. Возвращает Message-ID."""
     cfg = load_config(db)
     recipients = split_addresses(to)
@@ -162,8 +159,8 @@ def send_test_email(db: Session, principal: Principal, to: str, subject: str = "
                                body=body)
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
-    with transaction(db):
-        audit(db, principal, "notify_email_test", f"email:{to}", {"message_id": message_id})
+    with notify_store(db).transaction():
+        notify_store(db).audit(principal, "notify_email_test", f"email:{to}", {"message_id": message_id})
     return message_id
 
 
@@ -181,8 +178,8 @@ def unknown_placeholders(domain: str, text: str) -> list[str]:
     return sorted(set(re.findall(r"\{([a-z_]+)\}", text or "")) - known)
 
 
-@transactional
-def save_template_text(db: Session, principal: Principal, domain: str, text: str) -> dict:
+@atomic(notify_store)
+def save_template_text(db: Commit, principal: Principal, domain: str, text: str) -> dict:
     """Сохранить шаблон раздела; пустой текст возвращает вариант по умолчанию."""
     _domain(domain)
     unknown = unknown_placeholders(domain, text)
@@ -194,7 +191,7 @@ def save_template_text(db: Session, principal: Principal, domain: str, text: str
     except ValueError as exc:
         raise Rejected(str(exc)) from exc
     clean = text.strip()
-    audit(db, principal, "notify_template_update", f"domain:{domain}",
+    notify_store(db).audit(principal, "notify_template_update", f"domain:{domain}",
           {"chars": len(clean), "customized": bool(clean)})
     return {"domain": domain, "text": template_of(db, domain),
             "customized": bool(clean and clean != DEFAULT_TEMPLATES[domain])}
@@ -208,7 +205,7 @@ def preview_template(domain: str, text: str) -> str:
 
 # ─────────────────────────── журнал отправок ───────────────────────────
 
-def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
+def export_csv(db: Commit, domain: str = "", limit: int = 2000) -> bytes:
     """Общий журнал отправок в CSV — всех разделов или одного. Состав отправки хранится
     снимком, поэтому выгрузка прошлой смены со временем не меняется."""
     rows: Sequence[Delivery]
@@ -229,7 +226,7 @@ def export_csv(db: Session, domain: str = "", limit: int = 2000) -> bytes:
     return write_csv(CSV_HEADER, lines)
 
 
-def resend(db: Session, principal: Principal, dispatch_id: int) -> dict:
+def resend(db: Commit, principal: Principal, dispatch_id: int) -> dict:
     """Повторить неудачную доставку тем же текстом и составом. Строка журнала берётся в
     отправку до обращения к сети, поэтому двойной повтор второй раз не отправит."""
     row = notify_store(db).delivery(dispatch_id)
@@ -242,8 +239,8 @@ def resend(db: Session, principal: Principal, dispatch_id: int) -> dict:
         outcome = deliver_row(db, row, cfg=load_config(db))
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
-    with transaction(db):
-        audit(db, principal, "notify_dispatch_resend", f"dispatch:{row.id}",
+    with notify_store(db).transaction():
+        notify_store(db).audit(principal, "notify_dispatch_resend", f"dispatch:{row.id}",
               {"domain": row.domain, "channel": row.channel, "attempts": row.attempts, "status": row.status})
     if outcome is not None:
         trace_event("notification_finished", **outcome)
