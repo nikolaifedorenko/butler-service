@@ -36,7 +36,7 @@ from .schemas import (
 router = APIRouter(prefix="/api/stays", tags=["stays"])
 EDIT = require_perm("stays.edit")
 READ_OR_MINE = require_perm("stays.edit", "stays.mine", "stays.mine_res_edit")
-EDIT_OR_MINE = require_perm("stays.edit", "stays.mine_res_edit")
+EDIT_OR_MINE = require_perm(*reservation_edit.EDIT_PERMISSIONS)
 
 
 @router.post("/reservations", response_model=PreviewedOut[ReservationDocOut])

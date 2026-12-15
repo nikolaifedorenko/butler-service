@@ -6,18 +6,71 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal
+from typing import Literal, TypedDict
 
 from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound
 from app.modules.guests.application.family_view import FamilyView
 from app.modules.guests.application.guests import format_phone
+from app.modules.stays.application import reservation_edit
 from app.modules.stays.application.guests_list import GuestQuery
+from app.modules.stays.application.reservations import Resources
 from app.modules.stays.application.visibility import Level, at_least
 
 from ..ports.guests import GuestProfile, GuestReader
 
 type Guests = GuestReader[GuestQuery, FamilyView]
+
+
+CARD_PERMISSIONS = ("stays.guests", "stays.mine", "stays.mine_guest_edit")
+FAMILY_PERMISSIONS = ("stays.view", "stays.occupancy", *CARD_PERMISSIONS)
+
+
+class LinkedGuest(TypedDict):
+    guest_id: int
+    name: str
+    label: str
+
+
+class LinkedGuests(TypedDict):
+    guests: list[LinkedGuest]
+    partial: bool
+
+
+def linked_guests(resources: Resources, reader: Guests, principal: Principal, rid: int) -> LinkedGuests:
+    """Состав доступной для правки брони. Отказ на чтение источника не раскрываем."""
+    occupants = reservation_edit.editable_guest_ids(resources, principal, rid)
+    present = set(occupants)
+    perms = principal.gate_permissions
+    full = "stays.guests" in perms
+    # Та же принадлежность, что check_guest, сразу для всех проживающих.
+    owned = (reader.owned(principal.employee.id, present)
+             if not full and principal.employee is not None and not perms.isdisjoint(CARD_PERMISSIONS) else set())
+    cards = [gid for gid in occupants if full or gid in owned]
+    families: list[int] = []
+    if not perms.isdisjoint(FAMILY_PERMISSIONS):
+        if full or at_least(reader.level(principal), "names"):
+            families = occupants
+        elif "stays.mine_guest_edit" in perms:
+            families = cards
+
+    found: dict[int, LinkedGuest] = {}
+    partial = False
+    if cards:
+        try:
+            for gid, name, label in reader.direct_guests(cards):
+                if gid not in present:
+                    found[gid] = {"guest_id": gid, "name": name, "label": label}
+        except NotFound:
+            partial = True
+    if families:
+        try:
+            for gid, name, label in reader.related_guests(families, full=full):
+                if gid not in present and gid not in found:
+                    found[gid] = {"guest_id": gid, "name": name, "label": label}
+        except NotFound:
+            partial = True
+    return {"guests": list(found.values()), "partial": partial}
 
 
 def guest(reader: Guests, gid: int) -> GuestProfile:

@@ -23,6 +23,8 @@ from .previewed import run_previewed
 from .reservation_forms import GroupIn, JoinIn, LeaveIn, ReservationIn, StatusIn
 from .reservations import Resources
 
+EDIT_PERMISSIONS = ("stays.edit", "stays.mine_res_edit")
+
 
 def mine_mode(resources: Resources, principal: Principal, rid: int) -> bool:
     """Без ``stays.edit`` — батлер: только своя бронь (строка покрытия за всё время, часть 4 §4)."""
@@ -65,6 +67,12 @@ def _editable_reservation(resources: Resources, principal: Principal, rid: int) 
         raise NotFound("Бронь не найдена")
     mine_mode(resources, principal, rid)
     return r
+
+
+def editable_guest_ids(resources: Resources, principal: Principal, rid: int) -> list[int]:
+    """Все прежние проживающие в порядке документа, включая завершённые интервалы."""
+    row = _editable_reservation(resources, principal, rid)
+    return list(dict.fromkeys(o.guest_id for o in resources.store.occupants(row.id, by_date=True)))
 
 
 def get(resources: Resources, principal: Principal, rid: int) -> dict:
