@@ -10,8 +10,8 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.modules.fund.application.catalog import CategoryState
 from app.modules.fund.application.fund import FundConflict, FundError
+from app.modules.fund.models import CategoryState
 from app.modules.stays.adapters.dictionaries import SqlStayCatalog
 from app.modules.stays.adapters.orm import Label, Reservation, StaysSettings
 from app.modules.stays.application import stays_catalog

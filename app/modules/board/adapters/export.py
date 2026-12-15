@@ -12,8 +12,8 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
 from app.core.permissions import principal_permissions
-from app.modules.stays.application.catalog import Logistics, Reservation
 from app.modules.stays.application.context import load_context
+from app.modules.stays.models import Logistics, Reservation
 
 from ..ports import placement
 from ..ports.export import Details

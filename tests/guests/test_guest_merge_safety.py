@@ -10,7 +10,7 @@ from sqlalchemy import func, select, text
 
 from app.core.audit import AuditLog
 from app.modules.guests.application import guests
-from app.modules.guests.application.catalog import Guest, GuestLink, GuestPref
+from app.modules.guests.models import Guest, GuestLink, GuestPref
 from app.modules.stays.adapters.orm import Occupant
 from app.modules.stays.application import guest_merge
 from app.modules.tasks.adapters.orm import Task

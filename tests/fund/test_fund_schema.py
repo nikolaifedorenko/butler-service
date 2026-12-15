@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from app.modules.fund.application.catalog import (
+from app.modules.fund.models import (
     Category,
     CategoryState,
     FundGroup,

@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import AuditLog
 from app.modules.fund.application.fund_versions import fund_for_stays
-from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.guests import short_name
+from app.modules.guests.models import Guest
 from app.modules.people.models import Employee
 
 from ..ports.guest_reads import AuditEntry, Booking, Butler, Coverage, Visit

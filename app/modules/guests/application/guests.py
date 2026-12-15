@@ -10,19 +10,15 @@ from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
-
-from sqlalchemy import delete, or_, select, update
-from sqlalchemy.orm import Session
+from typing import Any
 
 from app.core.db import plain_json
-from app.core.external import ExternalRef, external_of, find_external, set_external
+from app.core.external import ExternalRef, external_of, set_external
 from app.core.time import local_date
-from app.modules.fund.application.catalog import FundGroup, Unit, UnitFlag
 from app.modules.fund.application.fund import FundConflict, FundError, as_dict, changes
 from app.modules.fund.application.fund_versions import fund_for
 from app.modules.fund.application.locking import lock_module
 
-from ..adapters.orm import CustomField, Guest, GuestLink, GuestPref
 from ..domain import merge as merge_domain
 from ..domain import profile
 from ..domain.contacts import format_phone as format_phone
@@ -36,20 +32,21 @@ from ..domain.kinship import (
     spouse_title,
 )
 from ..ports.dictionaries import GuestDictionaries
+from ..ports.profiles import Guest, GuestLink, GuestPref
+from .profiles_access import profiles
 from .vip_codes import check_selectable
 
-_guest_dictionaries: Callable[[Session], GuestDictionaries[Decimal]]
+_guest_dictionaries: Callable[[Any], GuestDictionaries[Decimal]]
 
 
-def set_guest_dictionaries(factory: Callable[[Session], GuestDictionaries[Decimal]]) -> None:
+def set_guest_dictionaries(factory: Callable[[Any], GuestDictionaries[Decimal]]) -> None:
     global _guest_dictionaries
     _guest_dictionaries = factory
 
 
-def guest_dictionaries(db: Session) -> GuestDictionaries[Decimal]:
+def guest_dictionaries(db: object) -> GuestDictionaries[Decimal]:
     """Запросы незавершённых сценариев профиля и брони в их собственной сессии."""
     return _guest_dictionaries(db)
-
 
 
 GENDERS = ("m", "f", "")
@@ -89,9 +86,9 @@ def short_name(g: Guest) -> str:
     return g.last_name + (f" {g.first_name[0]}." if g.first_name else "")
 
 
-def validate_fields(db: Session, target: str, values: dict) -> dict:
+def validate_fields(db: object, target: str, values: dict) -> dict:
     """Значения настраиваемых полей по их типу; неизвестный код — ошибка."""
-    defs = {f.code: f for f in db.scalars(select(CustomField).where(CustomField.target == target))}
+    defs = {f.code: f for f in profiles(db).fields(target)}
     out = {}
     for code, v in (values or {}).items():
         f = defs.get(code)
@@ -123,9 +120,8 @@ def ordered_preferences(preferences: dict) -> dict:
     return dict(sorted(preferences.items(), key=lambda kv: (rank.get(kv[0], len(rank)), kv[0])))
 
 
-def searchable_codes(db: Session, target: str) -> set[str]:
-    return set(db.scalars(select(CustomField.code).where(CustomField.target == target,
-                                                        CustomField.searchable.is_(True))))
+def searchable_codes(db: object, target: str) -> set[str]:
+    return profiles(db).codes(target)
 
 
 def guest_search_text(g: Guest, searchable: set[str]) -> str:
@@ -136,15 +132,15 @@ def guest_search_text(g: Guest, searchable: set[str]) -> str:
     return " ".join(p for p in parts if p).lower()[:1000]
 
 
-def reindex_search(db: Session) -> int:
+def reindex_search(db: object) -> int:
     """Пересчёт ``search_text`` гостей после изменения флага «искать по полю»; броней — там же,
     где они (``reservations.reindex_search``)."""
     codes = searchable_codes(db, "guest")
     n = 0
-    for g in db.scalars(select(Guest)):
+    for g in profiles(db).all_profiles():
         g.search_text = guest_search_text(g, codes)
         n += 1
-    db.flush()
+    profiles(db).flush()
     return n
 
 
@@ -162,18 +158,18 @@ def guest_dict(g: Guest, *, with_revision: bool = False) -> dict:
     return profile
 
 
-def save_guest(db: Session, data: dict, gid: int | None) -> tuple[Guest, dict]:
+def save_guest(db: object, data: dict, gid: int | None) -> tuple[Guest, dict]:
     lock_module(db)        # слияние удаляет гостей: правка профиля не должна идти параллельно с ним
     if not isinstance(data.get("special", False), bool):
         raise GuestError("«Особый гость» — да или нет")
     if data.get("gender", "") not in GENDERS:
         raise GuestError("Пол гостя: мужской, женский или не указан")
     if gid is None:
-        g = Guest()
-        db.add(g)
+        g = profiles(db).new()
+
         before: dict = {}
     else:
-        found = db.get(Guest, gid)
+        found = profiles(db).get(gid)
         if found is None:
             raise GuestError("Гость не найден")
         g = found
@@ -194,20 +190,20 @@ def save_guest(db: Session, data: dict, gid: int | None) -> tuple[Guest, dict]:
     if "fields" in data:
         g.fields = validate_fields(db, "guest", data["fields"])
     g.search_text = guest_search_text(g, searchable_codes(db, "guest"))
-    db.flush()
+    profiles(db).flush()
     return g, before
 
 
-def upsert_guest(db: Session, ref: ExternalRef, data: dict) -> tuple[Guest, dict, bool]:
+def upsert_guest(db: object, ref: ExternalRef, data: dict) -> tuple[Guest, dict, bool]:
     """Гость из внешней системы: найден по «система, экземпляр, id» — обновляется, иначе создаётся.
     Правила те же, что у ``save_guest``. Возвращает гостя, снимок «до» (пустой у нового) и признак
     «создан». Повторный импорт той же выгрузки дубликатов не рождает."""
     lock_module(db)            # поиск и запись — под одним замком: два импорта не создадут двух гостей
-    found = find_external(db, Guest, ref)
+    found = profiles(db).external(ref)
     g, before = save_guest(db, data, found.id if found else None)
     if found is None:
         set_external(g, ref)
-        db.flush()
+        profiles(db).flush()
     return g, before, found is None
 
 
@@ -215,12 +211,12 @@ def guest_changes(before: dict, g: Guest) -> dict:
     return changes(before, guest_dict(g))
 
 
-def links_of(db: Session, guest_id: int) -> list[dict]:
-    rows = db.scalars(select(GuestLink).where(or_(GuestLink.guest_a_id == guest_id,
-                                                  GuestLink.guest_b_id == guest_id))
-                      .order_by(GuestLink.id)).all()
+def links_of(db: object, guest_id: int) -> list[dict]:
+    rows = profiles(db).links(guest_id)
+
+
     other_ids = {r.guest_b_id if r.guest_a_id == guest_id else r.guest_a_id for r in rows}
-    names = {g.id: g for g in db.scalars(select(Guest).where(Guest.id.in_(other_ids)))} if other_ids else {}
+    names = {g.id: g for g in profiles(db).by_ids(other_ids)} if other_ids else {}
     texts = guest_dictionaries(db).code_texts() if any(g.vip_code_id for g in names.values()) else {}
     out = []
     for r in rows:
@@ -246,7 +242,7 @@ def _link_label(r: GuestLink, mine_is_a: bool, other_gender: str) -> str:
     return LINK_KINDS.get(r.kind, ("связь", "связь"))[0 if mine_is_a else 1]
 
 
-def add_link(db: Session, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
+def add_link(db: object, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
     """Связь guest_id → other_id; parent — guest_id родитель other_id. Семейные проверяются
     по всему графу семьи (§4): не больше двух родителей, не стать своим предком, супруг — не
     предок и не потомок; ошибка — 422 с объяснением."""
@@ -254,7 +250,7 @@ def add_link(db: Session, guest_id: int, other_id: int, kind: str, former: bool 
     return _add_link_locked(db, guest_id, other_id, kind, former)
 
 
-def add_links(db: Session, guest_id: int, kind: str, *, other_id: int | None = None, new_guest: dict | None = None,
+def add_links(db: object, guest_id: int, kind: str, *, other_id: int | None = None, new_guest: dict | None = None,
               former: bool = False, other_is_parent: bool = False, also_parent_id: int | None = None,
               also_former_id: int | None = None, created_by: int | None = None,
               expected_parent_ids: list[int] | None = None, marriage_start: dt.date | None = None,
@@ -279,15 +275,15 @@ def add_links(db: Session, guest_id: int, kind: str, *, other_id: int | None = N
     if expected_parent_ids is not None:
         if kind != "parent" or other_is_parent or other_id is None:
             raise GuestError("Ожидаемые родители указываются только для существующего ребёнка")
-        parents = list(db.scalars(select(GuestLink.guest_a_id).where(
-            GuestLink.kind == "parent", GuestLink.guest_b_id == other_id)))
+        parents = profiles(db).parents(other_id)
+
         if sorted(parents) != sorted(expected_parent_ids):
             raise FundConflict("Родительские связи изменились. Проверьте родителей и повторите сохранение")
     if also_parent_id is not None and also_parent_id == guest_id:
         raise GuestError("Второй родитель совпадает с первым")
     if also_former_id is not None and kind != "spouse":
         raise GuestError("«Бывшим» прежний брак может стать только у нового супруга")
-    if db.get(Guest, guest_id) is None:
+    if profiles(db).get(guest_id) is None:
         raise GuestError("Гость не найден")
     if new_guest is not None:
         g = save_guest(db, {"middle_name": "", "phone": "", "email": "", "note": "", **new_guest}, None)[0]
@@ -299,12 +295,12 @@ def add_links(db: Session, guest_id: int, kind: str, *, other_id: int | None = N
     if also_former_id is not None:
         # сначала прежний брак становится «бывшим» — тогда проверка «один действующий
         # супруг» у новой связи видит граф уже обновлённым и не отказывает
-        prev_former = db.get(GuestLink, also_former_id)
+        prev_former = profiles(db).link(also_former_id)
         if prev_former is None or prev_former.kind != "spouse" or prev_former.former is not False \
                 or guest_id not in (prev_former.guest_a_id, prev_former.guest_b_id):
             raise GuestError("Прежний брак не найден или не принадлежит гостю")
         prev_former.former = True
-        db.flush()
+        profiles(db).flush()
     link = _add_link_locked(db, a, b, kind, former)
     link.marriage_start, link.marriage_end = marriage_start, marriage_end
     rows = [link]
@@ -315,7 +311,7 @@ def add_links(db: Session, guest_id: int, kind: str, *, other_id: int | None = N
     return rows, other_id
 
 
-def _add_link_locked(db: Session, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
+def _add_link_locked(db: object, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
     """Проверки и вставка связи; замок модуля уже взят вызывающим."""
     from .family import family_graph
 
@@ -325,12 +321,11 @@ def _add_link_locked(db: Session, guest_id: int, other_id: int, kind: str, forme
         raise GuestError("«Бывшие» — только для супругов и партнёров")
     if guest_id == other_id:
         raise GuestError("Гость не может быть связан сам с собой")
-    if db.get(Guest, guest_id) is None or db.get(Guest, other_id) is None:
+    if profiles(db).get(guest_id) is None or profiles(db).get(other_id) is None:
         raise GuestError("Гость не найден")
-    pair = (GuestLink.guest_a_id == guest_id) & (GuestLink.guest_b_id == other_id)
-    if kind in ("spouse", "partner"):       # без направления
-        pair = pair | ((GuestLink.guest_a_id == other_id) & (GuestLink.guest_b_id == guest_id))
-    if db.scalar(select(GuestLink.id).where(pair, GuestLink.kind == kind)) is not None:
+    if profiles(db).linked(guest_id, other_id, kind, kind in ("spouse", "partner")):
+
+
         raise FundConflict("Такая связь уже есть")
     if kind in ("parent", "spouse", "partner"):
         graph = family_graph(db, {guest_id, other_id})
@@ -344,16 +339,11 @@ def _add_link_locked(db: Session, guest_id: int, other_id: int, kind: str, forme
                 err = "У гостя уже есть супруг(а)"
         if err:
             raise GuestError(err)
-    row = GuestLink(guest_a_id=guest_id, guest_b_id=other_id, kind=kind, former=former)
-    db.add(row)
-    db.flush()
-    return row
+    return profiles(db).new_link(guest_id, other_id, kind, former)
 
 
-def _has_current_spouse(db: Session, guest_id: int, except_link: int) -> bool:
-    return db.scalar(select(GuestLink.id).where(
-        GuestLink.kind == "spouse", GuestLink.former.is_(False), GuestLink.id != except_link,
-        or_(GuestLink.guest_a_id == guest_id, GuestLink.guest_b_id == guest_id))) is not None
+def _has_current_spouse(db: object, guest_id: int, except_link: int) -> bool:
+    return profiles(db).married(guest_id, except_link)
 
 
 def _validate_marriage_dates(kind: str, former: bool, start: dt.date | None, end: dt.date | None) -> None:
@@ -369,10 +359,10 @@ def link_state(row: GuestLink) -> dict:
     return {"former": row.former, "marriage_start": row.marriage_start, "marriage_end": row.marriage_end}
 
 
-def update_link(db: Session, link_id: int, patch: dict) -> tuple[GuestLink, dict]:
+def update_link(db: object, link_id: int, patch: dict) -> tuple[GuestLink, dict]:
     """Изменить статус и даты за одну операцию под замком проверки действующего супруга."""
     lock_module(db)
-    row = db.get(GuestLink, link_id, populate_existing=True)
+    row = profiles(db).link(link_id, refresh=True)
     if row is None:
         raise GuestError("Связь не найдена")
     if row.kind not in ("spouse", "partner"):
@@ -388,17 +378,17 @@ def update_link(db: Session, link_id: int, patch: dict) -> tuple[GuestLink, dict
             and any(_has_current_spouse(db, x, row.id) for x in (row.guest_a_id, row.guest_b_id)):
         raise GuestError("У гостя уже есть супруг(а)")
     row.former, row.marriage_start, row.marriage_end = former, start, end
-    db.flush()
+    profiles(db).flush()
     return row, before
 
 
-def delete_link(db: Session, link_id: int) -> GuestLink:
+def delete_link(db: object, link_id: int) -> GuestLink:
     lock_module(db)
-    row = db.get(GuestLink, link_id)
+    row = profiles(db).link(link_id)
     if row is None:
         raise GuestError("Связь не найдена")
-    db.delete(row)
-    db.flush()
+    profiles(db).delete_link(row)
+    profiles(db).flush()
     return row
 
 
@@ -437,29 +427,21 @@ def text_search(q: str, full: bool) -> TextSearch | None:
     return TextSearch(needle, full) if needle else None
 
 
-def guest_search_column(full: bool):
-    """Колонка поиска гостя в SQL: полный уровень — search_text, ниже — только ФИО."""
-    return Guest.search_text if full else Guest.name_text
-
-
-def search_guests(db: Session, q: str, limit: int = 30, within=None, full: bool = True) -> list[Guest]:
+def search_guests(db: object, q: str, limit: int = 30, within=None, full: bool = True) -> list[Guest]:
     """within — подзапрос id гостей, среди которых искать (свои гости батлера), или None — все;
     full=False — только по ФИО (ниже полного уровня, решение 8)."""
     ts = text_search(q, full)
     if ts is None:
         return []
-    match = guest_search_column(full).contains(ts.needle, autoescape=True)
+    birth = None
     date_text = q.strip()
     if full:
         if re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", date_text):
             date_text = "-".join(reversed(date_text.split(".")))
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_text):
             with suppress(ValueError):
-                match = or_(match, Guest.birth_date == dt.date.fromisoformat(date_text))
-    stmt = select(Guest).where(match)
-    if within is not None:
-        stmt = stmt.where(Guest.id.in_(within))
-    return list(db.scalars(stmt.order_by(Guest.last_name, Guest.first_name, Guest.id).limit(limit)))
+                birth = dt.date.fromisoformat(date_text)
+    return profiles(db).search(ts.needle, full, birth, within, limit)
 
 
 # ── Объединение дублей (addendum §3) ──────────────────────────────────────
@@ -468,7 +450,7 @@ def search_guests(db: Session, q: str, limit: int = 30, within=None, full: bool 
 Plan = list[tuple[GuestLink, str, int, int, GuestLink | None]]
 
 
-def plan_links(db: Session, keep_id: int, drop_id: int) -> Plan:
+def plan_links(db: object, keep_id: int, drop_id: int) -> Plan:
     """Что станет со связями дубля: (связь, итог, новая A, новая B, связь keep для «current»).
     Итог: moved — переносится; duplicate — такая уже есть у keep; removed — связь между ними;
     current — у keep с тем же человеком бывший брак, у дубля действующий: брак keep становится
@@ -477,10 +459,10 @@ def plan_links(db: Session, keep_id: int, drop_id: int) -> Plan:
     супруг) — FundConflict, до записи."""
     from .family import family_links
 
-    rows = list(db.scalars(select(GuestLink).where(or_(GuestLink.guest_a_id == drop_id,
-                                                       GuestLink.guest_b_id == drop_id)).order_by(GuestLink.id)))
-    keep_links = list(db.scalars(select(GuestLink).where(
-        or_(GuestLink.guest_a_id == keep_id, GuestLink.guest_b_id == keep_id))))
+    rows = profiles(db).links(drop_id)
+    keep_links = profiles(db).links(keep_id)
+
+
     existing = {(ln.guest_a_id, ln.guest_b_id, ln.kind): (ln.id, ln.former) for ln in keep_links}
     family = [(ln.guest_a_id, ln.guest_b_id, ln.kind, ln.former) for ln in family_links(db, {keep_id, drop_id})
               if drop_id not in (ln.guest_a_id, ln.guest_b_id)]
@@ -497,14 +479,14 @@ def plan_links(db: Session, keep_id: int, drop_id: int) -> Plan:
             for row_id, result, a, b, keep_link_id in decisions]
 
 
-def apply_links(db: Session, plan: Plan, keep_id: int) -> list[dict]:
+def apply_links(db: object, plan: Plan, keep_id: int) -> list[dict]:
     others = {a if b == keep_id else b for _, _, a, b, _ in plan}
-    names = {g.id: short_name(g) for g in db.scalars(select(Guest).where(Guest.id.in_(others)))} if others else {}
+    names = {g.id: short_name(g) for g in profiles(db).by_ids(others)} if others else {}
     out = [{"guest_id": (a if b == keep_id else b), "name": names.get(a if b == keep_id else b, ""),
             "kind": ln.kind, "former": ln.former, "result": result} for ln, result, a, b, _ in plan]
     for ln, result, _, _, mine in plan:      # сначала удаления: перенос не должен задеть уникальность
         if result != "moved":
-            db.delete(ln)
+            profiles(db).delete_link(ln)
         if mine is not None:
             if result == "current":
                 mine.former = False
@@ -515,15 +497,15 @@ def apply_links(db: Session, plan: Plan, keep_id: int) -> list[dict]:
                 end = mine.marriage_end or ln.marriage_end
                 if start is None or end is None or start <= end:
                     mine.marriage_start, mine.marriage_end = start, end
-    db.flush()
+    profiles(db).flush()
     for ln, result, a, b, _ in plan:
         if result == "moved":
             ln.guest_a_id, ln.guest_b_id = a, b
-    db.flush()
+    profiles(db).flush()
     return out
 
 
-def merge_profile(db: Session, keep: Guest, drop: Guest) -> dict:
+def merge_profile(db: object, keep: Guest, drop: Guest) -> dict:
     """Значения оставляемого побеждают; недостающее берётся у дубля (правила — domain/merge.py).
     Внешний идентификатор уникален: сначала он снимается с дубля (запись в базу), потом ставится
     оставляемому — этот двухшаговый перенос остаётся здесь, в слое хранилища."""
@@ -537,7 +519,7 @@ def merge_profile(db: Session, keep: Guest, drop: Guest) -> dict:
         external=ref is not None)
     if ref is not None:
         drop.ext_id = None
-        db.flush()
+        profiles(db).flush()
         set_external(keep, ref)
     for k, v in updates.items():
         setattr(keep, k, v)
@@ -552,21 +534,20 @@ def not_carried(dropped: dict, kept: dict) -> dict:
 
 MAX_PREFS = 20
 MAX_PRIORITY = 1000
-_PREF_REFS = {"group": FundGroup, "flag": UnitFlag, "unit": Unit}
 
 
-def prefs_of(db: Session, guest_id: int) -> list[dict]:
+def prefs_of(db: object, guest_id: int) -> list[dict]:
     """Пожелания гостя к объекту (часть 2 §5), главные — первыми; подписи — по фонду сегодня,
     выбывшее из фонда — «#id». priority: больше — важнее."""
-    rows = list(db.scalars(select(GuestPref).where(GuestPref.guest_id == guest_id)
-                           .order_by(GuestPref.priority.desc(), GuestPref.id)))
+    rows = profiles(db).preferences(guest_id)
+
     if not rows:
         return []
     today = local_date()
     timeline = fund_for(db, today, today)
     snap = timeline.on(today) if timeline.parts else None
-    flags = {f.id: f.title for f in db.scalars(select(UnitFlag).where(
-        UnitFlag.id.in_([r.ref_id for r in rows if r.kind == "flag"])))}
+    flags = profiles(db).flags([r.ref_id for r in rows if r.kind == "flag"])
+
 
     def title(r: GuestPref) -> str:
         if r.kind == "flag":
@@ -578,12 +559,12 @@ def prefs_of(db: Session, guest_id: int) -> list[dict]:
     return [{"kind": r.kind, "ref_id": r.ref_id, "priority": r.priority, "title": title(r)} for r in rows]
 
 
-def save_prefs(db: Session, guest_id: int, prefs: list[dict]) -> list[dict]:
+def save_prefs(db: object, guest_id: int, prefs: list[dict]) -> list[dict]:
     """Заменить пожелания гостя целиком: [{kind, ref_id, priority}]. Ввод — 422 (вид, повтор
     вида и объекта, несуществующий узел, флаг или объект), всё под замком модуля: пожелания
     читает распределение. Ничего не коммитит."""
     lock_module(db)
-    if db.get(Guest, guest_id) is None:
+    if profiles(db).get(guest_id) is None:
         raise GuestError("Гость не найден")
     if len(prefs) > MAX_PREFS:
         raise GuestError(f"Пожеланий не больше {MAX_PREFS}")
@@ -597,26 +578,26 @@ def save_prefs(db: Session, guest_id: int, prefs: list[dict]) -> list[dict]:
         if key in seen:
             raise GuestError("Одно и то же пожелание указано дважды")
         seen.add(key)
-        if db.get(_PREF_REFS[p["kind"]], p["ref_id"]) is None:
+        if not profiles(db).exists(p["kind"], p["ref_id"]):
             raise GuestError({"group": "Узла фонда нет", "flag": "Флага нет", "unit": "Объекта нет"}[p["kind"]])
-    db.execute(delete(GuestPref).where(GuestPref.guest_id == guest_id))
-    db.add_all(GuestPref(guest_id=guest_id, kind=p["kind"], ref_id=p["ref_id"], priority=p["priority"]) for p in prefs)
-    db.flush()
+    profiles(db).replace(guest_id, prefs)
+
+
     return prefs_of(db, guest_id)
 
 
-def merge_prefs(db: Session, keep_id: int, drop_id: int) -> int:
+def merge_prefs(db: object, keep_id: int, drop_id: int) -> int:
     """Пожелания дубля — оставляемому без повторов: тот же вид и объект — приоритет keep.
     Массовыми запросами, как покрытие: без связи в ORM порядок с удалением гостя не определён."""
-    mine = {(p.kind, p.ref_id) for p in db.scalars(select(GuestPref).where(GuestPref.guest_id == keep_id))}
-    theirs = list(db.scalars(select(GuestPref).where(GuestPref.guest_id == drop_id)))
+    mine = {(p.kind, p.ref_id) for p in profiles(db).preferences(keep_id)}
+    theirs = profiles(db).preferences(drop_id)
+
     dup = [p.id for p in theirs if (p.kind, p.ref_id) in mine]
     if dup:
-        db.execute(delete(GuestPref).where(GuestPref.id.in_(dup)))
-    db.execute(update(GuestPref).where(GuestPref.guest_id == drop_id).values(guest_id=keep_id))
-    # не больше MAX_PREFS (иначе карточку нельзя сохранить): остаются самые важные
-    ids = list(db.scalars(select(GuestPref.id).where(GuestPref.guest_id == keep_id)
-                          .order_by(GuestPref.priority.desc(), GuestPref.id)))
+        profiles(db).remove(dup)
+    ids = profiles(db).transfer(keep_id, drop_id)
+
+
     if len(ids) > MAX_PREFS:
-        db.execute(delete(GuestPref).where(GuestPref.id.in_(ids[MAX_PREFS:])))
+        profiles(db).remove(ids[MAX_PREFS:])
     return len(theirs) - len(dup)

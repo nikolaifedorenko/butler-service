@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from typing import Protocol
+
 from sqlalchemy import String, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -32,7 +34,13 @@ class ExternalRef(ApiModel):
     id: str
 
 
-def external_of(row: ExternalRefColumns) -> dict | None:
+class ExternalFields(Protocol):
+    ext_system: str
+    ext_instance: str
+    ext_id: str | None
+
+
+def external_of(row: ExternalFields) -> dict | None:
     """Идентификатор записи для ответа API; ``None``, если запись заведена не из внешней системы."""
     if row.ext_id is None:
         return None
@@ -45,5 +53,5 @@ def find_external[T: ExternalRefColumns](db: Session, model: type[T], ref: Exter
                                          model.ext_id == ref.id))
 
 
-def set_external(row: ExternalRefColumns, ref: ExternalRef) -> None:
+def set_external(row: ExternalFields, ref: ExternalRef) -> None:
     row.ext_system, row.ext_instance, row.ext_id = ref.system, ref.instance, ref.id

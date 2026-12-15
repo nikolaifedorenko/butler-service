@@ -6,11 +6,12 @@ import datetime as dt
 from sqlalchemy import extract, or_, select
 from sqlalchemy.orm import Session, load_only
 
-from app.modules.guests.application.catalog import Guest, GuestLink, VipCode
 from app.modules.guests.application.guests import short_name
+from app.modules.guests.models import Guest, GuestLink, VipCode
 from app.modules.stays.application import mine
 from app.modules.stays.application.context import load_context
 from app.modules.stays.ports.guest_calendar import EventCode, EventGuest, EventOccupant, EventWindow
+from app.modules.stays.queries import guest_ids_query
 
 
 class SqlCalendarReader:
@@ -23,7 +24,7 @@ class SqlCalendarReader:
             Guest.special, Guest.vip_code_id,
         ))
         if scope is not None:
-            selected = selected.where(Guest.id.in_(mine.guest_ids_query(scope)))
+            selected = selected.where(Guest.id.in_(guest_ids_query(scope)))
         return {g.id: EventGuest(short_name(g), g.birth_date, g.special_dates, g.special, g.vip_code_id)
                 for g in self.db.scalars(selected)}
 
@@ -37,7 +38,7 @@ class SqlCalendarReader:
             date < first.replace(month=1), extract("month", date) == first.month,
         ).order_by(GuestLink.id)
         if scope is not None:
-            owned = select(mine.guest_ids_query(scope).cte("event_guest_ids").c.guest_id)
+            owned = select(guest_ids_query(scope).cte("event_guest_ids").c.guest_id)
             query = query.where(or_(GuestLink.guest_a_id.in_(owned), GuestLink.guest_b_id.in_(owned)))
         return [(a, b, start) for a, b, start in self.db.execute(query)]
 

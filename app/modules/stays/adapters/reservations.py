@@ -14,8 +14,8 @@ from app.core.auth import Principal
 from app.core.db import transaction
 from app.core.external import ExternalRef, external_of, find_external, set_external
 from app.modules.fund.application.locking import lock_module
-from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.guests import short_name
+from app.modules.guests.models import Guest
 
 from ..domain.reservation_document import ReservationDocument
 from ..domain.reservation_placement import PinChanges

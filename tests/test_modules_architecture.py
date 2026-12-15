@@ -414,37 +414,12 @@ def read():
 # Действующие прямые зависимости application. При переносе за порт удаляем файл из
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
-    "ORM": {
-        "access": "auth rights",
-        "fund": "catalog",
-        "guests": "catalog family guests",
-        "night": "catalog",
-        "notify": "catalog",
-        "stays": (
-            "catalog context demo fund_publish "
-            "fund_reset guest_merge mine"
-        ),
-    },
-    "SQLAlchemy": {
-        "access": "auth rights",
-        "guests": "family guests",
-        "stays": (
-            "context demo fund_publish fund_reset guest_merge "
-            "mine"
-        ),
-    },
+    "ORM": {"access": "auth rights", "night": "catalog", "notify": "catalog"},
+    "SQLAlchemy": {"access": "auth rights"},
     "Session": {
         "access": "auth rights",
-        "fund": "fund fund_versions locking",
-        "guests": "family guests",
         "night": "jobs night night_notify shift",
         "notify": "dispatch jobs settings",
-        "stays": (
-            "context demo fund_admin fund_publish "
-            "fund_reset guest_edit guest_merge "
-            "mine "
-            "visibility"
-        ),
     },
 }
 
@@ -529,7 +504,7 @@ def test_employee_operations_use_ports(module, scenario):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     models = ("Department", "EmergencyContact", "Employee", "EmploymentPeriod", "PositionHistory", "Subdivision")
     forbidden = ("app.core.db", "app.core.identity", "app.core.sessions", "app.core.audit", "app.core.auth_guards",
-                 "app.modules.people.application.catalog", "app.modules.timesheet.application.catalog",
+                 "app.modules.people.models", "app.modules.timesheet.models",
                  *(f"app.modules.people.application.{model}" for model in models))
     assert not _storage_imports(imports)
     assert not [name for name in imports if name.startswith(forbidden) or ".adapters." in name]
@@ -541,8 +516,8 @@ def test_document_operations_use_ports():
     imports = {name for path in _py_files(_mod_root("docs") / "application")
                for name in _import_paths(path.read_text(encoding="utf-8"), _module_of(path))}
     forbidden = ("app.core.db", "app.core.settings_store", "app.core.audit", "app.modules.docs.adapters",
-                 "app.modules.people.application.Employee", "app.modules.people.application.catalog",
-                 "app.modules.timesheet.application.catalog", "pathlib")
+                 "app.modules.people.application.Employee", "app.modules.people.models",
+                 "app.modules.timesheet.models", "pathlib")
     assert not [name for name in imports if name.startswith(forbidden)]
     exchange = "app.modules.exchange.application.documents"
     allowed = {"Document", "text", "write_docx", "pdf_error", "pdf_mode", "DOCX_MEDIA_TYPE", "docx_to_pdf"}
@@ -596,8 +571,8 @@ def test_board_exports_use_operation_port():
 @pytest.mark.parametrize("module", ["tasks", "task_push"])
 def test_task_operations_use_storage_ports(module):
     forbidden = ("app.core.db", "app.core.identity", "app.core.audit", "app.core.permissions.effective_permissions",
-                 "app.modules.guests.application.catalog", "app.modules.stays.application.catalog",
-                 "app.modules.people.application.Employee", "app.modules.people.application.catalog",
+                 "app.modules.guests.models", "app.modules.stays.models",
+                 "app.modules.people.application.Employee", "app.modules.people.models",
                  "app.modules.fund.application.locking", "app.modules.stays.application.mine")
     for path in _py_files(_mod_root(module) / "application"):
         imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
@@ -636,7 +611,7 @@ def test_timesheet_read_operations_use_ports(screen):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     assert not _storage_imports(imports)
     forbidden = ("app.core.db", "app.core.permissions", "app.modules.people.application",
-                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.adapters",
+                 "app.modules.timesheet.models", "app.modules.timesheet.adapters",
                  "app.modules.timesheet.application.engine_common")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
@@ -649,7 +624,7 @@ def test_fund_writes_use_draft_store(module):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     assert "app.modules.fund.ports.drafts.DraftStore" in imports
     forbidden = ("app.core.db", "app.core.audit", "app.modules.fund.adapters",
-                 "app.modules.fund.application.catalog", "app.modules.fund.application.locking",
+                 "app.modules.fund.models", "app.modules.fund.application.locking",
                  "app.modules.fund.application.fund.draft_store")
     assert not _storage_imports(imports)
     assert not [name for name in imports if name.startswith(forbidden)]
@@ -657,10 +632,10 @@ def test_fund_writes_use_draft_store(module):
 
 @pytest.mark.parametrize("module", ["fund_screen", "fund_xlsx", "fund_versions"])
 def test_fund_readers_use_ports(module):
-    """Экран и выгрузка читают снимки без моделей. Фасад прежних вызовов получает только Session."""
+    """Экран и выгрузка читают снимки без моделей."""
     path = _mod_root("fund") / "application" / f"{module}.py"
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
-    assert _storage_imports(imports) <= ({"Session"} if module == "fund_versions" else set())
+    assert not _storage_imports(imports)
     forbidden = ("app.core.db", "app.core.identity", "app.modules.fund.application.fund_drafts")
     assert not [name for name in imports if name.startswith(forbidden) or ".adapters." in name or ".catalog." in name]
     assert any(name.startswith("app.modules.fund.ports.") for name in imports)
@@ -689,7 +664,7 @@ def test_tabel_writes_own_transaction_without_sql(scenario):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     assert not _storage_imports(imports)
     forbidden = ("app.core.db", "app.core.audit", "app.modules.people.application",
-                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.application.engine_common",
+                 "app.modules.timesheet.models", "app.modules.timesheet.application.engine_common",
                  "app.modules.timesheet.adapters")
     assert not [name for name in imports if name.startswith(forbidden)]
 
@@ -709,7 +684,7 @@ def test_calculation_inputs_use_ports(scenario):
     path = _mod_root("timesheet") / "application" / f"{scenario}.py"
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     forbidden = ("app.core.db", "app.core.audit", "app.modules.people.application",
-                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.application.employee_card",
+                 "app.modules.timesheet.models", "app.modules.timesheet.application.employee_card",
                  "app.modules.timesheet.adapters", "app.modules.timesheet.composition")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert not _storage_imports(imports)
@@ -769,7 +744,7 @@ def test_schedule_uses_storage_ports(scenario):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     assert not _storage_imports(imports)
     forbidden = ("app.core.db", "app.core.audit", "app.core.settings_store", "app.core.permissions",
-                 "app.modules.timesheet.application.catalog", "app.modules.timesheet.adapters",
+                 "app.modules.timesheet.models", "app.modules.timesheet.adapters",
                  "app.modules.timesheet.composition", "app.modules.timesheet.bootstrap",
                  "app.modules.people.application.Employee", "app.modules.people.application.EmploymentPeriod")
     assert not [name for name in imports if name.startswith(forbidden)]
@@ -796,6 +771,6 @@ def test_shift_dictionary_uses_ports(scenario):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     assert not _storage_imports(imports)
     forbidden = ("app.core.db", "app.core.audit", "app.modules.timesheet.composition",
-                 "app.modules.timesheet.adapters", "app.modules.timesheet.application.catalog")
+                 "app.modules.timesheet.adapters", "app.modules.timesheet.models")
     assert not [name for name in imports if name.startswith(forbidden)]
     assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)

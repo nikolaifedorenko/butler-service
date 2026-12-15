@@ -430,8 +430,8 @@ def history_of():
     """Батлер (новый, неактивный сотрудник) с n своими броннями в прошлом (2001–2005) и одной
     сегодня; общий гость — во всех. Без API: так быстрее. Удаляется после теста."""
     from app.core.db import SessionLocal
-    from app.modules.fund.application.catalog import CategoryState
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.fund.models import CategoryState
+    from app.modules.guests.models import Guest
     from app.modules.people.models import Employee
     from app.modules.stays.adapters.orm import CoverageLine, Occupant, Reservation
 
@@ -476,7 +476,7 @@ def history_of():
 
 def test_mine_budget_independent_of_history(history_of, sql_counter, on_day, db):
     """Каждый из четырёх ответов — одно и то же число SQL-операторов при 5 и 500 своих бронях."""
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
     from app.modules.stays.application import guest_card, guest_edit
 

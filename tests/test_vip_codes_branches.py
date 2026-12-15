@@ -46,7 +46,7 @@ def test_save_code_conflict_on_taken_code(db):
     finally:
         from sqlalchemy import delete
 
-        from app.modules.guests.application.catalog import VipCode
+        from app.modules.guests.models import VipCode
 
         db.execute(delete(VipCode).where(VipCode.id == existing))
         db.commit()

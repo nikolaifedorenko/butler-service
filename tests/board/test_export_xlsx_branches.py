@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 from sqlalchemy import update
 
 from app.modules.board.adapters import export as be
-from app.modules.stays.application.catalog import Reservation
+from app.modules.stays.models import Reservation
 from tests.stays.helpers import API, create_res, make_category, make_guest
 
 Q = {"first": "2037-02-01", "last": "2037-02-07"}

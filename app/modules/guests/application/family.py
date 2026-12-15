@@ -5,28 +5,25 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session, aliased
-
-from ..adapters.family_read import SqlFamilyReader, links_touching
-from ..adapters.orm import Guest, GuestLink
 from ..domain.contacts import format_full_name
-from ..domain.family_tree import FAMILY_KINDS, FamilyRelation, build_graph
+from ..domain.family_tree import FamilyRelation, build_graph
 from ..domain.kinship import FamilyGraph, Person, children_of, kin_of
+from ..ports.profiles import Guest, GuestLink
 from .family_view import FamilyView, read_family, tree_people
+from .profiles_access import profiles
 
 
 def graph_of(links: Iterable[GuestLink | FamilyRelation]) -> FamilyGraph:
-    return build_graph((ln.guest_a_id, ln.guest_b_id, ln.kind, ln.former) if isinstance(ln, GuestLink)
+    return build_graph((ln.guest_a_id, ln.guest_b_id, ln.kind, ln.former) if not isinstance(ln, tuple)
                        else ln for ln in links)
 
 
-def family_links(db: Session, seeds: set[int]) -> list[GuestLink]:
+def family_links(db: object, seeds: set[int]) -> list[GuestLink]:
     """Семейные связи всего связного графа семьи seeds, по id."""
     seen, frontier, links = set(seeds), set(seeds), {}
     while frontier:
         nxt = set()
-        for ln in links_touching(db, frontier):
+        for ln in profiles(db).touching(frontier):
             links[ln.id] = ln
             nxt |= {ln.guest_a_id, ln.guest_b_id} - seen
         seen |= nxt
@@ -34,7 +31,7 @@ def family_links(db: Session, seeds: set[int]) -> list[GuestLink]:
     return [links[k] for k in sorted(links)]
 
 
-def family_graph(db: Session, seeds: set[int]) -> FamilyGraph:
+def family_graph(db: object, seeds: set[int]) -> FamilyGraph:
     """Связный граф семьи seeds целиком — для проверок «не стать своим предком» и т. п."""
     return graph_of(family_links(db, seeds))
 
@@ -43,11 +40,11 @@ def full_name(g: Guest) -> str:
     return format_full_name(g.last_name, g.first_name, g.middle_name)
 
 
-def family(db: Session, gid: int, *, full: bool, focus_id: int | None = None) -> FamilyView:
-    return read_family(SqlFamilyReader(db), gid, full=full, focus_id=focus_id)
+def family(db: object, gid: int, *, full: bool, focus_id: int | None = None) -> FamilyView:
+    return read_family(profiles(db).family(), gid, full=full, focus_id=focus_id)
 
 
-def kin_among(db: Session, present: set[int], seeds: set[int] | None = None) -> dict[int, list[tuple[int, str]]]:
+def kin_among(db: object, present: set[int], seeds: set[int] | None = None) -> dict[int, list[tuple[int, str]]]:
     """Родственники среди проживающих present (табло дня, карточка брони, §4): гость из seeds
     (по умолчанию — все present) → [(родственник из present, кем он приходится гостю)].
     Один запрос: все семейные связи с полом обеих сторон (бюджет SQL табло, §10) — первичных
@@ -55,11 +52,9 @@ def kin_among(db: Session, present: set[int], seeds: set[int] | None = None) -> 
     seeds = present if seeds is None else seeds
     if not seeds:
         return {}
-    ga, gb = aliased(Guest), aliased(Guest)
-    rows = db.execute(select(GuestLink.guest_a_id, GuestLink.guest_b_id, GuestLink.kind, GuestLink.former,
-                             ga.gender, gb.gender)
-                      .join(ga, ga.id == GuestLink.guest_a_id).join(gb, gb.id == GuestLink.guest_b_id)
-                      .where(GuestLink.kind.in_(FAMILY_KINDS))).all()
+    rows = profiles(db).relations()
+
+
     graph = graph_of((a, b, kind, former) for a, b, kind, former, _, _ in rows)
     people = {i: Person(i, g) for a, b, _, _, g_a, g_b in rows for i, g in ((a, g_a), (b, g_b))}
     children = children_of(graph.parents)
@@ -75,7 +70,7 @@ def kin_among(db: Session, present: set[int], seeds: set[int] | None = None) -> 
     return out
 
 
-def relatives_among(db: Session, present: set[int], candidates: set[int]) -> set[int]:
+def relatives_among(db: object, present: set[int], candidates: set[int]) -> set[int]:
     """Кто из candidates — родня кого-то из present по семейному дереву (часть 4 §3, состав
     брони): в дереве его карточки (до GENERATIONS поколений, через браки — как видит батлер) или
     вычисленный родственник по domain/kinship (в любую сторону: «бабушка жены», «внук»).

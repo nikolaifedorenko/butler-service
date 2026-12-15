@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.modules.guests.application.family import kin_among
 from app.modules.guests.application.guests import text_search
-from app.modules.stays.application.catalog import Companion, Logistics, Ooo, Reservation
 from app.modules.stays.application.context import NO_GUESTS, StaysContext
 from app.modules.stays.application.coverage import Resources, known_guests, rank_in_ctx
 from app.modules.stays.application.view_filters import fund_match
+from app.modules.stays.models import Companion, Logistics, Ooo, Reservation
 
 from ..ports import day as port
 
