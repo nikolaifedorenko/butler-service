@@ -16,6 +16,7 @@ from app.core.time import local_now
 from app.modules.people.models import Employee
 from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.adapters.orm import Punch, ScheduleAbsence, ScheduleShift, TabelDay
+from app.modules.timesheet.adapters.sql_batch_transaction import SqlBatchTransaction
 from app.modules.timesheet.adapters.sql_grid import SqlGridStore
 from app.modules.timesheet.application import (
     absence_statement,
@@ -26,7 +27,14 @@ from app.modules.timesheet.application import (
 )
 from app.modules.timesheet.application.errors import TimesheetLockedError
 from app.modules.timesheet.application.period_params import ensure_period
-from app.modules.timesheet.composition import SqlBankEntries
+from app.modules.timesheet.composition import (
+    SqlBankEntries,
+    absence_ports,
+    calendar_ports,
+    management_ports,
+    punch_ports,
+    settings_ports,
+)
 from app.modules.timesheet.interface import readers
 
 from .conftest import isolated_employee
@@ -218,9 +226,9 @@ def test_period_is_checked_once_for_every_screen(db, admin):
 
 def test_statement_hours_need_an_employee(db):
     with pytest.raises(errors.NotFound):
-        absence_statement.timeoff_hours(db, 10 ** 9, FAR)
+        absence_statement.timeoff_hours(absence_ports(db), 10 ** 9, FAR)
     with pytest.raises(errors.NotFound):
-        absence_statement.absence_period(db, 10 ** 9, FAR)
+        absence_statement.absence_period(absence_ports(db), 10 ** 9, FAR)
 
 
 def test_grid_without_full_rights_keeps_keys_and_hides_values(admin_client, employee_client):
@@ -281,13 +289,13 @@ def test_punch_refusals_write_nothing(app_stack, db, admin, staff):
     emp = staff[0]
     before = _count(app_stack, Punch, Punch.employee_id == emp)
     with pytest.raises(errors.Forbidden):                       # у администратора нет своего сотрудника
-        punches.punch(db, readers.punches(db), admin, punches.PunchIn())
+        punches.punch(punch_ports(db), readers.punches(db), admin, punches.PunchIn())
     with pytest.raises(errors.NotFound):
-        punches.punch(db, readers.punches(db), admin, punches.PunchIn(employee_id=10 ** 9))
+        punches.punch(punch_ports(db), readers.punches(db), admin, punches.PunchIn(employee_id=10 ** 9))
     with pytest.raises(errors.Validation):
-        punches.punch(db, readers.punches(db), admin, punches.PunchIn(employee_id=emp, kind="sideways"))
+        punches.punch(punch_ports(db), readers.punches(db), admin, punches.PunchIn(employee_id=emp, kind="sideways"))
     with pytest.raises(errors.Validation):
-        punches.punch(db, readers.punches(db), admin, punches.PunchIn(employee_id=emp, ts="вчера"))
+        punches.punch(punch_ports(db), readers.punches(db), admin, punches.PunchIn(employee_id=emp, ts="вчера"))
     db.rollback()
     assert _count(app_stack, Punch, Punch.employee_id == emp) == before
 
@@ -302,21 +310,21 @@ def test_backfilled_punch_is_all_or_nothing(app_stack, db, admin, monkeypatch):
         db.commit()
         same = (Punch.employee_id == emp, Punch.note == "проверка операций")
         payload = punches.PunchIn(employee_id=emp, ts=ts.isoformat(timespec="minutes"), note="проверка операций")
-        monkeypatch.setattr(punches, "audit", broken_audit)
+        monkeypatch.setattr(SqlBatchTransaction, "audit", broken_audit)
         with pytest.raises(RuntimeError):
-            punches.punch(db, readers.punches(db), admin, payload)
+            punches.punch(punch_ports(db), readers.punches(db), admin, payload)
         monkeypatch.undo()
         assert _count(app_stack, Punch, *same) == 0
 
-        done = punches.punch(db, readers.punches(db), admin, payload)
+        done = punches.punch(punch_ports(db), readers.punches(db), admin, payload)
         assert done["backfill"] is True and done["punch"]["source"] == "manual"
         assert _count(app_stack, Punch, *same) == 1
-        assert punches.set_punch_note(db, admin, done["punch"]["id"], punches.NoteIn(note="  проверка операций  ")) \
+        assert punches.set_punch_note(punch_ports(db), admin, done["punch"]["id"], punches.NoteIn(note="  проверка операций  ")) \
             == "проверка операций"
-        assert punches.delete_punch(db, admin, done["punch"]["id"]) is None
+        assert punches.delete_punch(punch_ports(db), admin, done["punch"]["id"]) is None
         assert _count(app_stack, Punch, *same) == 0
         with pytest.raises(errors.NotFound):
-            punches.delete_punch(db, admin, done["punch"]["id"])
+            punches.delete_punch(punch_ports(db), admin, done["punch"]["id"])
 
 
 # ── банк часов ───────────────────────────────────────────────────────────────
@@ -379,16 +387,16 @@ def test_double_pay_days_are_all_or_nothing(app_stack, db, admin, monkeypatch):
     def broken_audit(*args, **kwargs):
         raise RuntimeError("журнал недоступен")
 
-    monkeypatch.setattr(doublepay_edit, "audit", broken_audit)
+    monkeypatch.setattr(SqlBatchTransaction, "audit", broken_audit)
     with pytest.raises(RuntimeError):
-        doublepay_edit.add_days(db, admin, payload)
+        doublepay_edit.add_days(calendar_ports(db), admin, payload)
     monkeypatch.undo()
     assert _count(app_stack, DoublePayDay, mine) == 0
 
-    added = doublepay_edit.add_days(db, admin, payload)
+    added = doublepay_edit.add_days(calendar_ports(db), admin, payload)
     assert (added["added"], added["updated"]) == (1, 0) and _count(app_stack, DoublePayDay, mine) == 1
-    assert doublepay_edit.add_days(db, admin, payload)["updated"] == 1
-    removed = doublepay_edit.delete_day(db, admin, added["days"][0]["id"])
+    assert doublepay_edit.add_days(calendar_ports(db), admin, payload)["updated"] == 1
+    removed = doublepay_edit.delete_day(calendar_ports(db), admin, added["days"][0]["id"])
     assert removed["date"] == day and _count(app_stack, DoublePayDay, mine) == 0
 
 
@@ -397,7 +405,7 @@ def test_double_pay_refusals(db, admin, staff):
 
     def refuse(cls, call, **fields):
         with pytest.raises(cls) as refusal:
-            call(db, admin, **fields)
+            call(calendar_ports(db), admin, **fields)
         return str(refusal.value)
 
     days = doublepay_edit.add_days
@@ -480,7 +488,7 @@ def test_settings_publication_is_all_or_nothing(app_stack, db, admin, monkeypatc
     from app.modules.timesheet.adapters.orm import EngineSettingsVersion
     from app.modules.timesheet.application import engine_settings
 
-    current = engine_settings.current(db)
+    current = engine_settings.current(settings_ports(db))
     payload = current["active"]["payload"]
     valid_from = (FAR + dt.timedelta(days=400)).replace(day=1)
     mine = EngineSettingsVersion.note == "проверка операций"
@@ -489,18 +497,18 @@ def test_settings_publication_is_all_or_nothing(app_stack, db, admin, monkeypatc
     def broken_audit(*args, **kwargs):
         raise RuntimeError("журнал недоступен")
 
-    monkeypatch.setattr(engine_settings, "audit", broken_audit)
+    monkeypatch.setattr(SqlBatchTransaction, "audit", broken_audit)
     with pytest.raises(RuntimeError):
-        engine_settings.publish(db, admin, data)
+        engine_settings.publish(settings_ports(db), admin, data)
     monkeypatch.undo()
     assert _count(app_stack, EngineSettingsVersion, mine) == 0
 
     stale = data.model_copy(update={"base_version_id": (current["latest_id"] or 0) - 1})
     with pytest.raises(errors.Conflict) as refusal:
-        engine_settings.publish(db, admin, stale)
+        engine_settings.publish(settings_ports(db), admin, stale)
     assert "Настройки изменились" in str(refusal.value) and _count(app_stack, EngineSettingsVersion, mine) == 0
     try:
-        published = engine_settings.publish(db, admin, data.model_copy(update={"base_version_id": current["latest_id"]}))
+        published = engine_settings.publish(settings_ports(db), admin, data.model_copy(update={"base_version_id": current["latest_id"]}))
         assert published["applies_from"] == valid_from.isoformat() and _count(app_stack, EngineSettingsVersion, mine) == 1
     finally:
         db.rollback()
@@ -515,13 +523,13 @@ def test_settings_document_keeps_display_order(app_stack, db, admin):
     from app.modules.timesheet.adapters.orm import EngineSettingsVersion
     from app.modules.timesheet.application import engine_settings
 
-    payload = engine_settings.current(db)["active"]["payload"]
+    payload = engine_settings.current(settings_ports(db))["active"]["payload"]
     payload["day_code_policy"] = dict(reversed(list(payload["day_code_policy"].items())))
     payload["weights"] = dict(reversed(list(payload["weights"].items())))
     valid_from = (FAR + dt.timedelta(days=800)).replace(day=1)
     note = "проверка порядка"
     try:
-        engine_settings.publish(db, admin, engine_settings.SettingsIn(valid_from=valid_from, payload=payload, note=note))
+        engine_settings.publish(settings_ports(db), admin, engine_settings.SettingsIn(valid_from=valid_from, payload=payload, note=note))
         with app_stack["SessionLocal"]() as other:
             stored = other.scalar(select(EngineSettingsVersion).where(EngineSettingsVersion.note == note)).payload
         assert list(stored["day_code_policy"]) == list(payload["day_code_policy"])
@@ -537,7 +545,7 @@ def test_settings_document_keeps_display_order(app_stack, db, admin):
 def test_settings_publication_refuses_bad_input(db, admin):
     from app.modules.timesheet.application import engine_settings
 
-    payload = engine_settings.current(db)["active"]["payload"]
+    payload = engine_settings.current(settings_ports(db))["active"]["payload"]
 
     def refuse(change, valid_from=(FAR + dt.timedelta(days=500)).replace(day=1)) -> str:
         import copy
@@ -545,7 +553,7 @@ def test_settings_publication_refuses_bad_input(db, admin):
         body = copy.deepcopy(payload)
         change(body)
         with pytest.raises(errors.Validation) as refusal:
-            engine_settings.publish(db, admin, engine_settings.SettingsIn(valid_from=valid_from, payload=body))
+            engine_settings.publish(settings_ports(db), admin, engine_settings.SettingsIn(valid_from=valid_from, payload=body))
         return str(refusal.value)
 
     assert refuse(lambda p: p.update(step_minutes=7)).startswith("Ошибка настроек")
@@ -562,31 +570,31 @@ def test_modifier_conflict_carries_the_existing_record(app_stack, db, admin):
 
     day = FAR + dt.timedelta(days=3)
     rule = engine_settings.ModifierIn(name="double_overtime", value="1", date=day, note="проверка операций")
-    first = engine_settings.add_modifier(db, admin, rule)
+    first = engine_settings.add_modifier(settings_ports(db), admin, rule)
     try:
         with pytest.raises(engine_settings.ModifierConflict) as refusal:
-            engine_settings.add_modifier(db, admin, rule.model_copy(update={"value": "0"}))
+            engine_settings.add_modifier(settings_ports(db), admin, rule.model_copy(update={"value": "0"}))
         detail = refusal.value.detail
         assert refusal.value.status_code == 409 and detail["conflict_with"]["id"] == first
         assert "уже задано" in detail["message"] and "Удалите прежнее правило" in detail["message"]
         with pytest.raises(errors.Validation):
-            engine_settings.add_modifier(db, admin, rule.model_copy(update={"name": "magic"}))
+            engine_settings.add_modifier(settings_ports(db), admin, rule.model_copy(update={"name": "magic"}))
         with pytest.raises(errors.Validation):
-            engine_settings.add_modifier(db, admin, rule.model_copy(update={"date": None}))
+            engine_settings.add_modifier(settings_ports(db), admin, rule.model_copy(update={"date": None}))
     finally:
-        engine_settings.delete_modifier(db, admin, first)
+        engine_settings.delete_modifier(settings_ports(db), admin, first)
     assert _count(app_stack, DayModifier, DayModifier.id == first) == 0
     with pytest.raises(errors.NotFound):
-        engine_settings.delete_modifier(db, admin, first)
+        engine_settings.delete_modifier(settings_ports(db), admin, first)
 
 
 def test_rules_resolve_needs_known_employee_and_modifier(db, staff):
     from app.modules.timesheet.application import engine_settings
 
     with pytest.raises(errors.NotFound):
-        engine_settings.resolve_rules(db, 10 ** 9, FAR)
+        engine_settings.resolve_rules(settings_ports(db), 10 ** 9, FAR)
     with pytest.raises(errors.Validation):
-        engine_settings.resolve_rules(db, staff[0], FAR, "magic")
+        engine_settings.resolve_rules(settings_ports(db), staff[0], FAR, "magic")
 
 
 # ── управленческий табель ────────────────────────────────────────────────────
@@ -599,7 +607,7 @@ def test_period_refusal_is_journaled_once(app_stack, db, admin):
     target = f"{far.year}-{far.month:02d}"
     rows = (AuditLog.action == "period_close", AuditLog.target == target)
     before = _count(app_stack, AuditLog, *rows)
-    out = mgmt_screen.close(db, admin, mgmt_screen.PeriodAction(year=far.year, month=far.month))
+    out = mgmt_screen.close(management_ports(db), admin, mgmt_screen.PeriodAction(year=far.year, month=far.month))
     assert out["ok"] is False and out["stage"] == "check" and out["done"] == [] and out["errors"]
     assert _count(app_stack, AuditLog, *rows) == before + 1
 
@@ -610,6 +618,6 @@ def test_period_actions_reject_extra_fields_and_bad_period(db, admin):
     with pytest.raises(Exception, match="employee_ids"):
         mgmt_screen.PeriodAction(year=2026, month=11, employee_ids=[1])
     with pytest.raises(errors.Validation):
-        mgmt_screen.close(db, admin, mgmt_screen.PeriodAction(year=2026, month=13))
+        mgmt_screen.close(management_ports(db), admin, mgmt_screen.PeriodAction(year=2026, month=13))
     with pytest.raises(errors.NotFound):
-        mgmt_screen.table(db, admin, 2026, 11, employee_id=10 ** 9)
+        mgmt_screen.table(management_ports(db), admin, 2026, 11, employee_id=10 ** 9)

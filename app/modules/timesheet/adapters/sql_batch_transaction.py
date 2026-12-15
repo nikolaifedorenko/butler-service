@@ -6,6 +6,8 @@ from contextlib import AbstractContextManager
 
 from sqlalchemy.orm import Session
 
+from app.core.audit import audit
+from app.core.auth import Principal
 from app.core.db import transaction
 
 from ..ports.batch_transaction import BatchTransaction
@@ -14,6 +16,9 @@ from ..ports.batch_transaction import BatchTransaction
 class SqlBatchTransaction:
     def __init__(self, db: Session) -> None:
         self.db = db
+
+    def audit(self, principal: Principal, action: str, target: str, payload: dict | None = None) -> None:
+        audit(self.db, principal, action, target, payload)
 
     def rollback(self) -> None:
         self.db.rollback()

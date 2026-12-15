@@ -14,6 +14,7 @@ from app.modules.people.models import Employee, EmploymentPeriod
 
 from ..domain.types.entities import Period
 from ..ports.engine import EnginePorts
+from ..ports.records import Employee as EmployeeRecord
 from ..ports.screens import Absence, Cell, Colors, Contact, EmployeeBrief, Kind, Shift
 from .factory import build_ports
 from .orm import DoublePayDay, ScheduleAbsence, ScheduleShift, ShiftType, TabelDay
@@ -51,7 +52,7 @@ def period_employees(db: Session, first: dt.date, last: dt.date,
     return out
 
 
-def emp_brief(e: Employee) -> EmployeeBrief:
+def emp_brief(e: EmployeeRecord) -> EmployeeBrief:
     return {"id": e.id, "full_name": e.full_name, "short_name": e.display_name,
             "position": e.position or "", "group": normalize_group(e.schedule_group) or "Другие смены",
             "color": e.group_color, "tab_number": e.tab_number or ""}

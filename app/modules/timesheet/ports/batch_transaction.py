@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
 from typing import Protocol
 
+from app.core.operation import OperationStore
 
-class BatchTransaction(Protocol):
+
+class BatchTransaction(OperationStore, Protocol):
     def rollback(self) -> None: ...
-    def transaction(self) -> AbstractContextManager[None]: ...

@@ -663,7 +663,7 @@ def test_partial_smtp_retries_only_refused_cc(employee_client, admin_client, ope
 
 
 def test_smtp_disconnect_with_uncertain_receipt_does_not_release_night_items(
-        employee_client, open_shift, channels, app_stack, monkeypatch):
+        employee_client, admin_client, open_shift, channels, app_stack, monkeypatch):
     from smtplib import SMTPServerDisconnected
 
     from app.modules.notify.application.dispatch import run_outbox
@@ -697,6 +697,18 @@ def test_smtp_disconnect_with_uncertain_receipt_does_not_release_night_items(
             assert not run_outbox(db, ids=[failed["id"]])
         assert employee_client.post(url, json=payload).status_code == 422
         assert calls == [channels["hoz"]]
+
+        def refused(config, msg):
+            return {address: (550, b"refused") for address in (channels["hoz"], "night@resort.example")}
+
+        monkeypatch.setattr("app.modules.notify.adapters.transports.email.smtp_mailer", refused)
+        retry = admin_client.post(f"/api/notify/dispatches/{failed['id']}/resend")
+        assert retry.status_code == 200, retry.text
+        assert employee_client.post(url, json=payload).status_code == 422
+        result = retry.json()["dispatch"]
+        assert result["status_title"] == "итог неизвестен"
+        assert "Сервер не принял получателей" in result["error"]
+
 
 
 def test_duplicate_chat_receives_once_per_service(employee_client, admin_client, open_shift, channels,

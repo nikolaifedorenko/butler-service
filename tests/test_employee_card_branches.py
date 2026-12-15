@@ -7,6 +7,7 @@ import datetime as dt
 from types import SimpleNamespace
 
 from app.modules.timesheet.application import employee_card as ec
+from app.modules.timesheet.composition import card_ports
 from app.modules.timesheet.models import BlockAssignment
 
 DAY = dt.date(2029, 3, 1)
@@ -29,4 +30,4 @@ def test_current_value_empty_on_read_failure(db, monkeypatch):
         raise RuntimeError("настройки сломаны")
 
     monkeypatch.setattr(ec, "pattern_for_date", boom)
-    assert ec.current_value(db, SimpleNamespace(id=1)) == ""
+    assert ec.current_value(card_ports(db), SimpleNamespace(id=1)) == ""

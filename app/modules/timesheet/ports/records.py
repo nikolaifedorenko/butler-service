@@ -19,6 +19,7 @@ class Employee(Protocol):
     nationality: str
     subdivision: str
     schedule_group: str
+    group_color: str
     deleted_at: dt.date | None
     active: bool
     hired_at: dt.date | None

@@ -149,17 +149,18 @@ class TestCodePunchFlags(unittest.TestCase):
     def test_07_publish_guard_removal(self):
         """Публикация версии: код из Табеля / от живой смены удалить нельзя."""
         from app.modules.timesheet.application.engine_settings import guard_removed_day_codes
+        from app.modules.timesheet.composition import settings_ports
 
         base = client.get("/api/engine-settings").json()["active"]["payload"]
         db = SessionLocal()
         try:
             # без изъятий — проходит
-            guard_removed_day_codes(copy.deepcopy(base), db, local_date())
+            guard_removed_day_codes(copy.deepcopy(base), settings_ports(db), local_date())
             # «Я» стоит в Табеле демо-сотрудников
             p = copy.deepcopy(base)
             p["day_code_policy"].pop("Я")
             with self.assertRaises(Validation) as ctx:
-                guard_removed_day_codes(p, db, local_date())
+                guard_removed_day_codes(p, settings_ports(db), local_date())
             self.assertEqual(ctx.exception.status_code, 422)
             self.assertIn("«Я»", ctx.exception.message)
             self.assertIn("Табел", ctx.exception.message)

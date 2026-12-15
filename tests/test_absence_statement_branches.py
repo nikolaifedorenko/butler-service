@@ -14,6 +14,7 @@ from sqlalchemy import delete
 from app.core.errors import NotFound
 from app.modules.people.models import Employee
 from app.modules.timesheet.application import absence_statement
+from app.modules.timesheet.composition import absence_ports
 from app.modules.timesheet.models import ScheduleAbsence, ShiftType, TabelDay
 
 DAY = dt.date(2029, 3, 10)
@@ -39,7 +40,7 @@ def test_standard_hours_fall_back_to_default_rule(db):
     emp = _emp(db)
     try:
         value, source = absence_statement.standard_day_hours(
-            db, absence_statement.st_day(db, DAY), emp, DAY)
+            absence_ports(db), absence_statement.st_day(absence_ports(db), DAY), emp, DAY)
         assert source == "default" and value > 0
     finally:
         _drop(db, emp)
@@ -52,7 +53,7 @@ def test_standard_hours_default_rule_corrupt(db, monkeypatch):
         monkeypatch.setattr(absence_statement, "load_rules",
                             lambda db_: {"timeoff_default_hours": "много"})
         value, source = absence_statement.standard_day_hours(
-            db, absence_statement.st_day(db, DAY), emp, DAY)
+            absence_ports(db), absence_statement.st_day(absence_ports(db), DAY), emp, DAY)
         assert source == "default" and value > 0
     finally:
         _drop(db, emp)
@@ -68,7 +69,7 @@ def test_standard_hours_skip_rows_without_windows(db):
         ])
         db.commit()
         value, source = absence_statement.standard_day_hours(
-            db, absence_statement.st_day(db, DAY), emp, DAY)
+            absence_ports(db), absence_statement.st_day(absence_ports(db), DAY), emp, DAY)
         assert source == "default"
     finally:
         _drop(db, emp)
@@ -81,7 +82,7 @@ def test_standard_hours_from_day_window(db):
         db.add(TabelDay(employee_id=emp.id, date=DAY, code="Я", plan_minutes=720))
         db.commit()
         value, source = absence_statement.standard_day_hours(
-            db, absence_statement.st_day(db, DAY), emp, DAY)
+            absence_ports(db), absence_statement.st_day(absence_ports(db), DAY), emp, DAY)
         assert (value, source) == (12.0, "window_of_day")
     finally:
         _drop(db, emp)
@@ -89,7 +90,7 @@ def test_standard_hours_from_day_window(db):
 
 def test_timeoff_hours_unknown_employee(db):
     with pytest.raises(NotFound, match="Сотрудник не найден"):
-        absence_statement.timeoff_hours(db, BAD_ID, DAY)
+        absence_statement.timeoff_hours(absence_ports(db), BAD_ID, DAY)
 
 
 def test_interval_info_without_kind_or_document(db, monkeypatch):
@@ -102,14 +103,14 @@ def test_interval_info_without_kind_or_document(db, monkeypatch):
     try:
         no_kind_id = ScheduleAbsence(employee_id=emp.id, kind_id=None,
                                      start_utc=at.astimezone(dt.UTC), end_utc=(at + dt.timedelta(hours=2)).astimezone(dt.UTC))
-        assert absence_statement._interval_info(db, emp, no_kind_id) is None
+        assert absence_statement._interval_info(absence_ports(db), emp, no_kind_id) is None
         no_kind = ScheduleAbsence(employee_id=emp.id, kind_id=BAD_ID,
                                   start_utc=at.astimezone(dt.UTC), end_utc=(at + dt.timedelta(hours=2)).astimezone(dt.UTC))
-        assert absence_statement._interval_info(db, emp, no_kind) is None
+        assert absence_statement._interval_info(absence_ports(db), emp, no_kind) is None
         no_doc = ScheduleAbsence(employee_id=emp.id, kind_id=kind.id,
                                  start_utc=at.astimezone(dt.UTC), end_utc=(at + dt.timedelta(hours=2)).astimezone(dt.UTC))
         monkeypatch.setattr(absence_statement, "doc_type_of_absence", lambda *a: "")
-        assert absence_statement._interval_info(db, emp, no_doc) is None
+        assert absence_statement._interval_info(absence_ports(db), emp, no_doc) is None
     finally:
         db.rollback()
         db.execute(delete(ShiftType).where(ShiftType.id == kind.id))
@@ -136,8 +137,8 @@ def test_absence_period_mixed_doc_types_falls_back(db, monkeypatch):
 
     try:
         monkeypatch.setattr(absence_statement, "_interval_info", iv)
-        monkeypatch.setattr(absence_statement, "statement_kind_exists", lambda db_, code: False)
-        out = absence_statement.absence_period(db, emp.id, DAY)
+        monkeypatch.setattr("app.modules.timesheet.composition.statement_kind_exists", lambda db_, code: False)
+        out = absence_statement.absence_period(absence_ports(db), emp.id, DAY)
         assert out["doc_type"] == "aaa"
     finally:
         _drop(db, emp)
@@ -150,7 +151,7 @@ def test_absence_period_code_without_statement(db):
         db.add(TabelDay(employee_id=emp.id, date=DAY, code="В", plan_minutes=0))
         db.commit()
         with pytest.raises(NotFound, match="не настроен тип заявления"):
-            absence_statement.absence_period(db, emp.id, DAY)
+            absence_statement.absence_period(absence_ports(db), emp.id, DAY)
     finally:
         _drop(db, emp)
 
@@ -171,7 +172,7 @@ def test_standard_day_hours_prefers_timesheet_mode(db):
     db.add(TabelDay(employee_id=emp.id, date=dt.date(2029, 2, 10), code="Я", plan_minutes=720))
     db.flush()
     try:
-        hours, source = standard_day_hours(db, default_settings(), emp, dt.date(2029, 3, 1))
+        hours, source = standard_day_hours(absence_ports(db), default_settings(), emp, dt.date(2029, 3, 1))
         assert source == "timesheet_mode" and hours == 12.0
     finally:
         db.rollback()

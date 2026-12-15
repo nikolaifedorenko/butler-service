@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
 from app.core.time import local_date
+from app.modules.timesheet.composition import settings_ports
 
 NOTE = "P3 гигиена"
 
@@ -173,7 +174,7 @@ def test_concurrent_publish_waits_and_gets_409(app_stack, admin_client, cleanup_
     def second():
         with SessionLocal() as s:
             try:
-                lock_and_check_base_version(s, base)
+                lock_and_check_base_version(settings_ports(s), base)
                 outcome.append("passed")
             except Conflict as exc:
                 outcome.append(exc.status_code)
@@ -182,7 +183,7 @@ def test_concurrent_publish_waits_and_gets_409(app_stack, admin_client, cleanup_
                 done.set()
 
     with SessionLocal() as first:
-        lock_and_check_base_version(first, base)              # первая взяла замок
+        lock_and_check_base_version(settings_ports(first), base)              # первая взяла замок
         first.add(EngineSettingsVersion(valid_from=dt.date(2031, 1, 1), payload={}, note=NOTE,
                                         created_by_name="тест"))
         first.flush()

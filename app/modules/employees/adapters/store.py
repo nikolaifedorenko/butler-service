@@ -19,6 +19,7 @@ from app.modules.cars.ports.store import CarAssignments
 from app.modules.people.models import Department, EmergencyContact, Employee, PositionHistory, Subdivision
 from app.modules.people.ports.employment import EmploymentStore
 from app.modules.timesheet.application import employee_card
+from app.modules.timesheet.composition import card_ports
 from app.modules.timesheet.models import BlockAssignment
 from app.modules.timesheet.ports.calculations import ClosingReader
 
@@ -86,7 +87,7 @@ class SqlEmployeeStore:
             emp.contacts.append(obj)
 
     def timesheet_history(self, employee: store.Employee) -> dict:
-        return employee_card.history(self.db, employee, self.closing)
+        return employee_card.history(card_ports(self.db), employee, self.closing)
 
     def positions(self, employee_id: int) -> Sequence[PositionHistory]:
         return self.db.scalars(select(PositionHistory).where(PositionHistory.employee_id == employee_id)

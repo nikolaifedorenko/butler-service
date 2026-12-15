@@ -20,22 +20,28 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transactional
 from app.core.errors import NotFound, Validation
+from app.core.operation import OperationStore
 from app.core.time import WD_SHORT, now
 
-from ..composition import calendar_store
+from ..ports.calendar_store import CalendarStore
 from ..ports.records import (
     DoublePayDay,
     Employee,
     VipDoublePay,
 )
 from .doublepay import REASON_TITLES, SCOPE_ALL, SCOPE_TITLES, SCOPES
+
+
+@dataclass(frozen=True)
+class CalendarPorts:
+    calendar: CalendarStore
+    operation: OperationStore
 
 
 def _author_name(principal: Principal) -> str:
@@ -89,9 +95,9 @@ def _vip_dict(v: VipDoublePay, emp: Employee | None) -> dict:
             "days": days, "note": v.note or "", "author": v.created_by_name or ""}
 
 
-def calendar(db, year: int | None = None) -> dict:
+def calendar(deps: CalendarPorts, year: int | None = None) -> dict:
     """Календарь двойных дней (за год или весь) + ВИП-периоды."""
-    store = calendar_store(db)
+    store = deps.calendar
     days = [_day_dict(d) for d in store.days(year)]
     vips = [_vip_dict(v, store.employee(v.employee_id)) for v in store.vips(year)]
     return {"days": days, "vip": vips, "year": year,
@@ -108,70 +114,70 @@ class DaysIn(BaseModel):
     note: str = ""
 
 
-@transactional
-def add_days(db, principal: Principal, payload: DaysIn) -> dict:
+def add_days(deps: CalendarPorts, principal: Principal, payload: DaysIn) -> dict:
     """Добавить дни двойной оплаты: списком дат или периодом (можно с фильтром
     по дням недели — например все субботы года для пятидневки).
     Существующие даты обновляются (scope/примечание)."""
-    store = calendar_store(db)
-    if payload.scope not in SCOPES:
-        raise Validation("scope должен быть одним из: " + ", ".join(SCOPES))
-    dates = _parse_dates_list(payload.dates)
-    if payload.start or payload.end:
-        start = _parse_date(payload.start or "")
-        end = _parse_date(payload.end or "")
-        if not start or not end:
-            raise Validation("Период задаётся двумя датами (формат: 2026-01-01)")
-        if end < start:
-            raise Validation("Конец периода раньше начала")
-        if (end - start).days > 1200:
-            raise Validation("Слишком большой период (максимум ~3 года)")
-        wd = set(payload.weekdays or [])
-        d = start
-        while d <= end:
-            if not wd or d.weekday() in wd:
-                if d not in dates:
-                    dates.append(d)
-            d += dt.timedelta(days=1)
-        dates.sort()
-    if not dates:
-        raise Validation("Не указано ни одной даты: список дат или период")
-    note = (payload.note or "").strip()[:255]
+    with deps.operation.transaction():
+        store = deps.calendar
+        if payload.scope not in SCOPES:
+            raise Validation("scope должен быть одним из: " + ", ".join(SCOPES))
+        dates = _parse_dates_list(payload.dates)
+        if payload.start or payload.end:
+            start = _parse_date(payload.start or "")
+            end = _parse_date(payload.end or "")
+            if not start or not end:
+                raise Validation("Период задаётся двумя датами (формат: 2026-01-01)")
+            if end < start:
+                raise Validation("Конец периода раньше начала")
+            if (end - start).days > 1200:
+                raise Validation("Слишком большой период (максимум ~3 года)")
+            wd = set(payload.weekdays or [])
+            d = start
+            while d <= end:
+                if not wd or d.weekday() in wd:
+                    if d not in dates:
+                        dates.append(d)
+                d += dt.timedelta(days=1)
+            dates.sort()
+        if not dates:
+            raise Validation("Не указано ни одной даты: список дат или период")
+        note = (payload.note or "").strip()[:255]
 
-    added, updated = 0, 0
-    existing = {d.date: d for d in store.selected(dates)}
+        added, updated = 0, 0
+        existing = {d.date: d for d in store.selected(dates)}
 
-    for d in dates:
-        row = existing.get(d)
-        if row is None:
-            store.add_day(d, payload.scope, note, principal.user.id, now())
+        for d in dates:
+            row = existing.get(d)
+            if row is None:
+                store.add_day(d, payload.scope, note, principal.user.id, now())
 
-            added += 1
-        else:
-            row.scope = payload.scope
-            row.note = note
-            updated += 1
-    audit(db, principal, "doublepay_days_add", f"{dates[0]}..{dates[-1]}",
-          {"count": len(dates), "added": added, "updated": updated,
-           "scope": payload.scope, "note": note,
-           "dates": [d.isoformat() for d in dates[:80]]})
-    store.flush()
-    return {"ok": True, "added": added, "updated": updated,
-            "days": [_day_dict(d) for d in store.selected(dates)]}
+                added += 1
+            else:
+                row.scope = payload.scope
+                row.note = note
+                updated += 1
+        deps.operation.audit(principal, "doublepay_days_add", f"{dates[0]}..{dates[-1]}",
+              {"count": len(dates), "added": added, "updated": updated,
+               "scope": payload.scope, "note": note,
+               "dates": [d.isoformat() for d in dates[:80]]})
+        store.flush()
+        return {"ok": True, "added": added, "updated": updated,
+                "days": [_day_dict(d) for d in store.selected(dates)]}
 
 
-@transactional
-def delete_day(db, principal: Principal, day_id: int) -> dict:
+def delete_day(deps: CalendarPorts, principal: Principal, day_id: int) -> dict:
     """Убрать день из календаря. Возвращает удалённую запись."""
-    store = calendar_store(db)
-    row = store.day(day_id)
-    if row is None:
-        raise NotFound("День не найден")
-    data = _day_dict(row)
-    date = row.date
-    store.delete_day(row)
-    audit(db, principal, "doublepay_day_delete", date.isoformat(), data)
-    return data
+    with deps.operation.transaction():
+        store = deps.calendar
+        row = store.day(day_id)
+        if row is None:
+            raise NotFound("День не найден")
+        data = _day_dict(row)
+        date = row.date
+        store.delete_day(row)
+        deps.operation.audit(principal, "doublepay_day_delete", date.isoformat(), data)
+        return data
 
 
 class VipIn(BaseModel):
@@ -181,40 +187,40 @@ class VipIn(BaseModel):
     note: str = ""
 
 
-@transactional
-def add_vip(db, principal: Principal, payload: VipIn) -> dict:
+def add_vip(deps: CalendarPorts, principal: Principal, payload: VipIn) -> dict:
     """Назначить сотруднику период двойных переработок (работа с ВИП-гостем)."""
-    store = calendar_store(db)
-    emp = store.employee(payload.employee_id)
-    if emp is None or emp.deleted_at is not None:
-        raise NotFound("Сотрудник не найден")
-    start = _parse_date(payload.start_date)
-    end = _parse_date(payload.end_date)
-    if not start or not end:
-        raise Validation("Даты задаются в формате 2026-01-01 или 01.01.2026")
-    if end < start:
-        raise Validation("Конец периода раньше начала")
-    if (end - start).days > 366:
-        raise Validation("Слишком длинный период (максимум год)")
-    vip = store.add_vip(
-        emp.id, start, end, (payload.note or "").strip()[:255], principal.user.id, _author_name(principal), now()
-    )
-    audit(db, principal, "vip_doublepay_add", f"employee:{emp.id}",
-          {"start": start.isoformat(), "end": end.isoformat(), "note": vip.note,
-           "employee": emp.full_name})
-    store.flush()
-    return _vip_dict(vip, emp)
+    with deps.operation.transaction():
+        store = deps.calendar
+        emp = store.employee(payload.employee_id)
+        if emp is None or emp.deleted_at is not None:
+            raise NotFound("Сотрудник не найден")
+        start = _parse_date(payload.start_date)
+        end = _parse_date(payload.end_date)
+        if not start or not end:
+            raise Validation("Даты задаются в формате 2026-01-01 или 01.01.2026")
+        if end < start:
+            raise Validation("Конец периода раньше начала")
+        if (end - start).days > 366:
+            raise Validation("Слишком длинный период (максимум год)")
+        vip = store.add_vip(
+            emp.id, start, end, (payload.note or "").strip()[:255], principal.user.id, _author_name(principal), now()
+        )
+        deps.operation.audit(principal, "vip_doublepay_add", f"employee:{emp.id}",
+              {"start": start.isoformat(), "end": end.isoformat(), "note": vip.note,
+               "employee": emp.full_name})
+        store.flush()
+        return _vip_dict(vip, emp)
 
 
-@transactional
-def delete_vip(db, principal: Principal, vip_id: int) -> dict:
+def delete_vip(deps: CalendarPorts, principal: Principal, vip_id: int) -> dict:
     """Убрать ВИП-период. Возвращает удалённую запись."""
-    store = calendar_store(db)
-    vip = store.vip(vip_id)
-    if vip is None:
-        raise NotFound("Период не найден")
-    data = _vip_dict(vip, store.employee(vip.employee_id))
-    emp_id = vip.employee_id
-    store.delete_vip(vip)
-    audit(db, principal, "vip_doublepay_delete", f"employee:{emp_id}", data)
-    return data
+    with deps.operation.transaction():
+        store = deps.calendar
+        vip = store.vip(vip_id)
+        if vip is None:
+            raise NotFound("Период не найден")
+        data = _vip_dict(vip, store.employee(vip.employee_id))
+        emp_id = vip.employee_id
+        store.delete_vip(vip)
+        deps.operation.audit(principal, "vip_doublepay_delete", f"employee:{emp_id}", data)
+        return data
