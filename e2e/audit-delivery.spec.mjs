@@ -78,3 +78,19 @@ test('пока идёт повтор, второй запрос заблокир
   await expect(page.locator('#modal-backdrop')).toBeHidden();
   expect(calls).toBe(1);
 });
+
+test('после отказа повтора журнал показывает неопределённость и последнюю причину', async ({ page }) => {
+  const row = { ...failed, status_title: 'итог неизвестен', error: 'Нет подтверждения' };
+  await show(page, row);
+  await page.route(repeat, route => {
+    row.error = 'Статус доставки неизвестен. Проверьте у получателя, прежде чем повторять. Последний повтор: Чат недоступен';
+    row.attempts++;
+    return route.fulfill({ json: { dispatch: row } });
+  });
+  await page.locator(retry).click();
+  const journalRow = page.locator('#modal tbody');
+  await expect(journalRow).toContainText('Последний повтор: Чат недоступен');
+  await expect(journalRow).toContainText('итог неизвестен');
+  await expect(journalRow).toContainText('Проверьте у получателя');
+  await expect(page.locator(retry)).toBeEnabled();
+});
