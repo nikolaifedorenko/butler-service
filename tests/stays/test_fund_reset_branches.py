@@ -14,6 +14,7 @@ from app.modules.fund.application.fund_xlsx import (
     ParsedGroup,
     ParsedUnit,
 )
+from app.modules.stays.adapters import replacement
 from app.modules.stays.application import fund_reset as fr
 
 KINDS = [SimpleNamespace(id=1, title="Номер", archived=False)]
@@ -123,8 +124,8 @@ def test_raw_sheet_names_deduplicates(monkeypatch):
     # разные таблицы, чьи имена совпадают после обрезки до 31 символа
     fake = (SimpleNamespace(__tablename__="а" * 31 + "_первая"),
             SimpleNamespace(__tablename__="а" * 31 + "_вторая"))
-    monkeypatch.setattr(fr, "WIPE", fake)
-    names = fr.raw_sheet_names()
+    monkeypatch.setattr(replacement, "WIPE", fake)
+    names = replacement.raw_sheet_names()
     assert len(set(names.values())) == 2
     assert all(len(v) <= 31 for v in names.values())
 

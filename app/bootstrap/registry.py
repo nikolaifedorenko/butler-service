@@ -132,6 +132,10 @@ def wire() -> None:
     from app.modules.stays.application.merges_access import configure as configure_merges
 
     configure_merges(SqlMergeStore)
+    from app.modules.stays.adapters.replacement import SqlReplacement
+    from app.modules.stays.application.replacement_access import configure as configure_replacement
+
+    configure_replacement(SqlReplacement)
     set_fund_reader(SqlFundReader)
     set_draft_store(SqlDraftStore)
     access_readers.plan = SqlScreenReader

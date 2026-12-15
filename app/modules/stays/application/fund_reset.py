@@ -19,10 +19,6 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.orm import Session
-
-from app.core.audit import audit
 from app.core.media import BASE_DIR
 from app.core.time import local_date, local_now
 from app.modules.exchange.application.tables import Sheet, write_xlsx
@@ -47,42 +43,13 @@ from app.modules.fund.application.fund_xlsx import (
     fund_sheets,
 )
 from app.modules.fund.application.locking import lock_module
-from app.modules.fund.models import (
-    Category,
-    CategoryKind,
-    CategoryState,
-    FundGroup,
-    FundVersion,
-    GroupState,
-    Unit,
-    UnitFlag,
-    UnitLineage,
-    UnitState,
-    UnitStateFlag,
-)
+from app.modules.fund.ports.drafts import KindRow
 from app.modules.guests.application.guests import guest_dictionaries
-from app.modules.guests.models import CustomField, Guest, GuestLink, GuestPref, VipCode
+from app.modules.guests.ports.profiles import Guest
 
-from ..adapters.orm import (
-    Assignment,
-    Block,
-    BlockNight,
-    Companion,
-    CoverageGuest,
-    CoverageLine,
-    Escort,
-    Label,
-    Logistics,
-    Move,
-    Occupant,
-    Ooo,
-    Reservation,
-    ReservationEditLease,
-    StayGroup,
-    StaysSettings,
-)
 from . import allocation
-from .context import allocation_store, catalog_store
+from .context import allocation_store, booking_resources, catalog_store
+from .replacement_access import replacement
 from .stays_catalog import get_settings
 
 CONFIRM_WORD = "ЗАМЕНИТЬ"
@@ -92,16 +59,16 @@ SHEET_GUESTS = "Гости"
 SHEET_TASK_LINKS = "Связи задач"
 
 type TaskLinks = Iterable[tuple[int, int | None, int | None]]
-_task_links_provider: Callable[[Session], TaskLinks] | None = None
+_task_links_provider: Callable[[Any], TaskLinks] | None = None
 
 
-def set_task_links_provider(provider: Callable[[Session], TaskLinks]) -> None:
+def set_task_links_provider(provider: Callable[[Any], TaskLinks]) -> None:
     """Подключить чтение связей из модуля задач при сборке приложения."""
     global _task_links_provider
     _task_links_provider = provider
 
 
-def _task_links(db: Session) -> TaskLinks:
+def _task_links(db: object) -> TaskLinks:
     if _task_links_provider is None:
         raise RuntimeError("Чтение связей задач не подключено")
     return _task_links_provider(db)
@@ -110,36 +77,18 @@ def _task_links(db: Session) -> TaskLinks:
 BACKUP_DIR = BASE_DIR / "data" / "backups" / "stays"
 BACKUP_NAME = re.compile(r"stays-\d{8}-\d{6}\.xlsx")
 
-# Таблицы stays_*, fund_* и guests*: каждая — либо данные шахматки (удаляются, в порядке внешних ключей: сначала
-# ссылающиеся), либо настройки модуля (остаются). Тест сверяет списки со всей схемой модуля.
-# модели разных таблиц: общего типа с id и __table__ у них нет — Any
-WIPE: tuple[Any, ...] = (CoverageGuest, CoverageLine, Occupant, Companion, Logistics, Move, Assignment, Reservation,
-        StayGroup, GuestLink, GuestPref, Guest, BlockNight, Block, Ooo, UnitLineage, UnitStateFlag, UnitState, GroupState,
-        CategoryState, FundVersion, UnitFlag, Unit, Category, FundGroup)
-KEEP = (StaysSettings, Label, CustomField, Escort, CategoryKind, VipCode)
-# Временные права вкладок удаляются каскадом с бронями. Их токены не входят
-# в копию Excel, а продление права не отменяет предпросмотр замены фонда.
-DELETE_WITH_BOOKINGS = (ReservationEditLease,)
 
-# Счётчики удаляемых записей для предпросмотра и результата замены.
-COUNTED: dict[str, Any] = {"units": Unit, "categories": Category, "groups": FundGroup, "flags": UnitFlag,
-           "versions": FundVersion, "reservations": Reservation, "guests": Guest,
-           "coverage": CoverageLine, "ooo": Ooo, "blocks": Block}
+def reset_counts(db: object) -> dict[str, int]:
+    return replacement(db).counts()
 
 
-def reset_counts(db: Session) -> dict[str, int]:
-    return {k: int(db.scalar(select(func.count()).select_from(m)) or 0) for k, m in COUNTED.items()}
-
-
-def reset_state(db: Session) -> dict:
+def reset_state(db: object) -> dict:
     """Отпечаток удаляемых строк и связей, а также справочника для плана загрузки."""
     digest = sha256()
-    for model in (*WIPE, CategoryKind):
-        table = model.__table__
-        digest.update(_canonical_json([table.name, list(table.columns.keys())]) + b"\n")
-        rows = select(*table.columns).order_by(*table.primary_key.columns)
-        for row in db.execute(rows.execution_options(yield_per=1000)):
-            digest.update(_canonical_json(list(row)) + b"\n")
+    for row in replacement(db).fingerprint_rows():
+        digest.update(_canonical_json(row) + b"\n")
+
+
     digest.update(b"task_links\n")
     detached_tasks = 0
     for link in _task_links(db):
@@ -174,7 +123,7 @@ def parse_fingerprint(s: str) -> dict:
 # ── файл → данные исходной версии ──────────────────────────────────────────
 
 
-def plan_load(parsed: ParsedFund, kinds: list[CategoryKind]) -> tuple[dict, list[FileError]]:
+def plan_load(parsed: ParsedFund, kinds: list[KindRow]) -> tuple[dict, list[FileError]]:
     """Разобранный файл → аргументы fund_drafts.seed_initial. ID и «Из чего» игнорируются.
     seed_initial не проверяет входные данные (демо-сид), поэтому всё, что упало бы на
     KeyError или ограничении БД, — здесь ошибкой файла с листом и строкой."""
@@ -272,16 +221,16 @@ def _warnings(parsed: ParsedFund) -> list[str]:
     return []
 
 
-def _not_in_production(db: Session) -> None:
+def _not_in_production(db: object) -> None:
     if get_settings(catalog_store(db)).in_production:
         raise FundConflict("Шахматка в эксплуатации — начальная загрузка недоступна")
 
 
-def preview(db: Session, parsed: ParsedFund, workbook: bytes) -> dict:
+def preview(db: object, parsed: ParsedFund, workbook: bytes) -> dict:
     """Что удалит и загрузит начальная загрузка; fingerprint — для подтверждения."""
     lock_module(db)
     _not_in_production(db)
-    plan, errors = plan_load(parsed, list(db.scalars(select(CategoryKind))))
+    plan, errors = plan_load(parsed, replacement(db).kinds())
     if errors:
         raise FundFileError(errors)
     state = reset_state(db)
@@ -293,16 +242,6 @@ def preview(db: Session, parsed: ParsedFund, workbook: bytes) -> dict:
 # ── копия ──────────────────────────────────────────────────────────────────
 
 
-def _latest(db: Session, col, key, value) -> dict:
-    """id → значение из последней (по дате) опубликованной версии, где оно есть."""
-    out: dict = {}
-    rows = db.execute(select(key, value).join(FundVersion, FundVersion.id == col)
-                      .where(FundVersion.status == "published").order_by(FundVersion.valid_from))
-    for k, v in rows:
-        out[k] = v
-    return out
-
-
 def _sheet(title: str, head: list[str], rows) -> Sheet:
     return Sheet(title, header=head, rows=list(rows), freeze="A2")
 
@@ -311,25 +250,28 @@ def _guest_name(g: Guest) -> str:
     return " ".join(x for x in (g.last_name, g.first_name, g.middle_name) if x)
 
 
-def backup_bytes(db: Session) -> bytes:
+def backup_bytes(db: object) -> bytes:
     """Копия данных модуля: фонд на сегодня листами файла фонда (их же принимает загрузка),
     брони и гости — листами «Брони», «Гости». Лист «Связи задач» содержит прежние привязки.
     Затем по листу на каждую таблицу WIPE со всеми удаляемыми строками."""
-    sheets = fund_sheets(fund_on(db, local_date()), list(db.scalars(select(UnitFlag))))
-    code = _latest(db, CategoryState.version_id, CategoryState.category_id, CategoryState.code)
-    label = _latest(db, UnitState.version_id, UnitState.unit_id, UnitState.label)
-    labels = dict(db.execute(select(Label.id, Label.title)).all())
-    guests = {g.id: g for g in db.scalars(select(Guest).order_by(Guest.id))}
+    sheets = fund_sheets(fund_on(db, local_date()), draft_store(db).flags())
+    store = replacement(db)
+    code = store.codes()
+    label = store.units()
+    labels = store.labels()
+    guests = store.profiles()
+
+
     units: dict[int, list[str]] = {}
-    for rid, uid in db.execute(select(Assignment.reservation_id, Assignment.unit_id)
-                               .order_by(Assignment.reservation_id, Assignment.seg_index)):
+    for rid, uid in store.assignments():
+
         if uid is not None:
             units.setdefault(rid, [])
             if (lb := label.get(uid, f"#{uid}")) not in units[rid]:
                 units[rid].append(lb)
     occ: dict[int, list[str]] = {}
-    for rid, gid, role in db.execute(select(Occupant.reservation_id, Occupant.guest_id, Occupant.role)
-                                     .order_by(Occupant.reservation_id, Occupant.id)):
+    for rid, gid, role in store.occupants():
+
         name = _guest_name(guests[gid]) if gid in guests else f"#{gid}"
         occ.setdefault(rid, []).append(f"{name} (главный)" if role == "main" else name)
     yn = {True: "да", False: ""}
@@ -342,7 +284,7 @@ def backup_bytes(db: Session) -> bytes:
              code.get(r.category_id, f"#{r.category_id}"), ", ".join(units.get(r.id, [])),
              "; ".join(occ.get(r.id, [])), labels.get(r.label_id or 0, ""), r.customer, code.get(r.paid_category_id or r.category_id, ""),
              r.note, vip.get(r.vip_code_id or 0, ("", False))[0], r.escort_mode, r.ext_system, r.ext_instance, r.ext_id or "", _raw(r.fields)]
-            for r in db.scalars(select(Reservation).order_by(Reservation.check_in, Reservation.id)))))
+            for r in store.bookings())))
     sheets.append(_sheet(SHEET_GUESTS,
            ["ID", "фамилия", "имя", "отчество", "телефон", "email", "дата рождения", "особый", "код",
             "предпочтения", "особые даты", "поля", "примечание", "система", "экземпляр", "внешний ID"],
@@ -366,38 +308,19 @@ def _raw(v):
     return v
 
 
-def raw_sheet_names() -> dict[str, str]:
-    """Таблица → имя листа сырой копии: имя таблицы, не длиннее 31 символа (предел Excel), без повторов."""
-    out: dict[str, str] = {}
-    for m in WIPE:
-        name, n = m.__tablename__[:31], 1
-        while name in out.values():
-            n += 1
-            name = f"{m.__tablename__[:31 - len(str(n)) - 1]}~{n}"
-        out[m.__tablename__] = name
-    return out
-
-
-def _raw_sheets(db: Session) -> list[Sheet]:
+def _raw_sheets(db: object) -> list[Sheet]:
     """По листу на каждую удаляемую таблицу (WIPE): заголовок — колонки, строка — запись БД.
     Человекочитаемые листы выше — для просмотра; эти — полная копия всего, что удаляется
     (будущие версии и черновик фонда, блоки и OOO, покрытие, переезды, логистика…)."""
-    names = raw_sheet_names()
-    out = []
-    for m in WIPE:
-        t = m.__table__
-        cols = [c.name for c in t.columns]
-        order = list(t.primary_key.columns)
-        out.append(_sheet(names[t.name], cols,
-                          ([_raw(v) for v in row] for row in db.execute(select(*t.columns).order_by(*order)))))
-    return out
+    return [_sheet(name, cols, ([_raw(v) for v in row] for row in rows))
+            for name, cols, rows in replacement(db).raw_tables()]
 
 
 class BackupError(FundConflict):
     """Копию записать не удалось (диск, права): замена не начиналась."""
 
 
-def backup_module(db: Session) -> Path:
+def backup_module(db: object) -> Path:
     """Пишет копию в BACKUP_DIR: сначала во временный файл, fsync, затем переименование —
     файл с именем по шаблону всегда полный. Имя уже занято (две замены в одну секунду) — 409."""
     data = backup_bytes(db)
@@ -432,37 +355,12 @@ def backup_path(name: str) -> Path | None:
 # ── замена ─────────────────────────────────────────────────────────────────
 
 
-def wipe(db: Session) -> None:
+def wipe(db: object) -> None:
     """Удаляет данные шахматки (WIPE) в порядке внешних ключей; KEEP не трогает."""
-    db.execute(update(GroupState).values(parent_id=None))           # ссылки внутри таблицы
-    db.execute(update(FundVersion).values(base_version_id=None))
-    for model in WIPE:
-        db.execute(delete(model))
-    db.flush()
-    db.expire_all()
+    replacement(db).wipe()
 
 
-# Сущности, чьи ID пишутся в файл фонда. SQLite (без AUTOINCREMENT) после удаления всех строк
-# начал бы id заново с 1, и старый файл, загруженный потом черновиком, совпал бы ID с чужими
-# объектами. Заглушка с прежним наибольшим id на время загрузки — новые id идут после старых.
-_FILE_IDS = (Unit, Category, FundGroup, UnitFlag)
-_PLACEHOLDER = "\u2063начальная загрузка"
-
-
-def _hold_ids(db: Session, maxima: dict) -> list:
-    rows = [m(id=n, title=_PLACEHOLDER) if m is UnitFlag else m(id=n) for m, n in maxima.items() if n]
-    db.add_all(rows)
-    db.flush()
-    return rows
-
-
-def _release_ids(db: Session, rows: list) -> None:
-    for r in rows:
-        db.delete(r)
-    db.flush()
-
-
-def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dict, *,
+def initial_load(db: object, parsed: ParsedFund, principal, expected_state: dict, *,
                  confirm: str, workbook: bytes, filename: str = "") -> dict:
     """«Начальная загрузка (заменить всё)». Под замком модуля: 409 — в эксплуатации или
     данные, файл либо план изменились после предпросмотра; 422 — нет слова подтверждения
@@ -472,7 +370,7 @@ def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dic
     if confirm != CONFIRM_WORD:
         raise FundError(f"Для замены введите слово «{CONFIRM_WORD}»")
     workbook_sha256 = sha256(workbook).hexdigest()
-    plan, errors = plan_load(parsed, list(db.scalars(select(CategoryKind))))
+    plan, errors = plan_load(parsed, replacement(db).kinds())
     if errors:
         if expected_state.get("workbook_sha256") == workbook_sha256:
             # Тот же файл успешно прошёл проверку, но план больше не применим.
@@ -483,27 +381,30 @@ def initial_load(db: Session, parsed: ParsedFund, principal, expected_state: dic
         raise FundConflict("Данные шахматки, файл или план изменились после предпросмотра — повторите предпросмотр")
     counts = state["counts"]
     path = backup_module(db)
-    maxima = {m: db.scalar(select(func.max(m.id))) for m in _FILE_IDS}
+    store = replacement(db)
+    maxima = store.maxima()
     wipe(db)
-    held = _hold_ids(db, maxima)
+    held = store.hold(maxima)
+
+
     now = local_now()
-    db.add(FundVersion(valid_from=INITIAL_DATE, status="published", rev=1, note="Начальная загрузка",
-                       author_id=principal.user.id if principal else None, created_at=now, published_at=now))
-    db.flush()
+    store.publish(INITIAL_DATE, principal.user.id if principal else None, now)
+
+
     fund_drafts.seed_initial(draft_store(db), **plan)
-    _release_ids(db, held)
+    store.release(held)
     allocation.run_allocation(allocation_store(db))
     loaded = _will_load(plan)
     result = {"deleted": counts, "loaded": loaded, "backup": path.name, "detached_tasks": state["detached_tasks"]}
-    audit(db, principal, "stays_reset", "stays", {**result, "filename": filename})
+    booking_resources(db).store.audit(principal, "stays_reset", "stays", {**result, "filename": filename})
     return result
 
 
-def set_in_production(db: Session, principal, value: bool) -> bool:
+def set_in_production(db: object, principal, value: bool) -> bool:
     lock_module(db)
     row = get_settings(catalog_store(db))
     before = bool(row.in_production)
     row.in_production = value
-    db.flush()
-    audit(db, principal, "stays_in_production", "stays_settings:in_production", {"from": before, "to": value})
+    draft_store(db).flush()
+    booking_resources(db).store.audit(principal, "stays_in_production", "stays_settings:in_production", {"from": before, "to": value})
     return value

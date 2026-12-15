@@ -24,6 +24,7 @@ from app.modules.fund.application.fund_drafts import FundFileError
 from app.modules.fund.application.fund_versions import INITIAL_DATE
 from app.modules.fund.models import FundVersion, GroupState, UnitState
 from app.modules.guests.models import CustomField, Guest
+from app.modules.stays.adapters import replacement
 from app.modules.stays.adapters.orm import (
     CoverageLine,
     Escort,
@@ -55,12 +56,12 @@ def _restore(app_stack, tmp_path, monkeypatch):
 
     monkeypatch.setattr(fr, "BACKUP_DIR", tmp_path / "backups")
     with SessionLocal() as s:
-        saved = {m: _rows(s, m) for m in fr.WIPE}
+        saved = {m: _rows(s, m) for m in replacement.WIPE}
         in_prod = s.get(StaysSettings, 1).in_production
     yield
     with SessionLocal() as s:
         fr.wipe(s)
-        for m in reversed(fr.WIPE):          # сначала те, на кого ссылаются
+        for m in reversed(replacement.WIPE):          # сначала те, на кого ссылаются
             rows = saved[m]
             if not rows:
                 continue
@@ -159,9 +160,9 @@ def _stays_table(name: str) -> bool:
 def test_reset_tables_cover_whole_stays_schema():
     """Для каждой таблицы явно указано, что с ней делает замена фонда."""
     stays = {t for t in Base.metadata.tables if _stays_table(t)}
-    wipe = {m.__tablename__ for m in fr.WIPE}
-    keep = {m.__tablename__ for m in fr.KEEP}
-    ephemeral = {m.__tablename__ for m in fr.DELETE_WITH_BOOKINGS}
+    wipe = {m.__tablename__ for m in replacement.WIPE}
+    keep = {m.__tablename__ for m in replacement.KEEP}
+    ephemeral = {m.__tablename__ for m in replacement.DELETE_WITH_BOOKINGS}
     assert not (wipe & keep or wipe & ephemeral or keep & ephemeral)
     assert wipe | keep | ephemeral == stays, stays ^ (wipe | keep | ephemeral)
     assert keep == {"stays_settings", "stays_labels", "guests_fields", "stays_escorts", "fund_category_kinds",
@@ -293,8 +294,8 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
     future = db.scalar(select(FundVersion).where(FundVersion.valid_from > today, FundVersion.status == "published"))
     assert future is not None, "в демо есть будущая версия фонда"
     future_label = db.scalar(select(UnitState.label).where(UnitState.version_id == future.id).limit(1))
-    tables = {m.__tablename__: len(_rows(db, m)) for m in fr.WIPE}
-    names = fr.raw_sheet_names()
+    tables = {m.__tablename__: len(_rows(db, m)) for m in replacement.WIPE}
+    names = replacement.raw_sheet_names()
     before = _counts(db)
     assert before["reservations"] and before["guests"]
     fp = _preview(c, data).json()["fingerprint"]
@@ -310,7 +311,7 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
         assert len(names) == 1 and fr.BACKUP_NAME.fullmatch(names[0]), names   # без «.part»
         wb = load_workbook(fr.BACKUP_DIR / names[0])
         assert wb.sheetnames == ["Категории", "Дерево", "Флаги", "Объекты", "Списки", "Брони", "Гости", "Связи задач",
-                                 *[sheet_of[m.__tablename__] for m in fr.WIPE]]
+                                 *[sheet_of[m.__tablename__] for m in replacement.WIPE]]
         seen["raw"] = {t: wb[sheet_of[t]].max_row - 1 for t in tables}
         rows = {t: [[x.value for x in r] for r in wb[sheet_of[t]].iter_rows()] for t in
                 ("stays_ooo", "stays_coverage", "fund_unit_states")}
@@ -443,8 +444,8 @@ def test_reset_keeps_vip_codes(admin_client, db):
     db.scalar(select(Guest).limit(1)).vip_code_id = code_id
     db.commit()
     codes = _rows(db, VipCode)
-    assert VipCode not in fr.WIPE and VipCode in fr.KEEP
-    assert "guests_vip_codes" not in fr.raw_sheet_names()
+    assert VipCode not in replacement.WIPE and VipCode in replacement.KEEP
+    assert "guests_vip_codes" not in replacement.raw_sheet_names()
     try:
         data = _no_ids(_export(admin_client))
         r = _reset(admin_client, data, _preview(admin_client, data).json()["fingerprint"])
@@ -509,8 +510,8 @@ def test_reset_keeps_employees_schedule_tabel_audit_and_module_settings(admin_cl
 
 
 @pytest.mark.parametrize("model,column,value", [
-    (fr.Guest, "note", "правка гостя после проверки"),
-    (fr.Reservation, "note", "правка брони после проверки"),
+    (replacement.Guest, "note", "правка гостя после проверки"),
+    (replacement.Reservation, "note", "правка брони после проверки"),
     (UnitState, "floor", "2026"),
 ])
 def test_reset_rejects_in_place_edits_after_preview(admin_client, db, model, column, value):
@@ -537,7 +538,7 @@ def test_reset_rejects_preview_when_category_kind_is_archived(admin_client, db):
     assert preview.status_code == 200, preview.text
     parsed, errors = fx.parse_fund(data)
     assert not errors
-    kind = db.scalars(select(fr.CategoryKind).where(fr.CategoryKind.title == parsed.categories[0].kind)).one()
+    kind = db.scalars(select(replacement.CategoryKind).where(replacement.CategoryKind.title == parsed.categories[0].kind)).one()
     assert not kind.archived
     before = _counts(db)
     kind.archived = True

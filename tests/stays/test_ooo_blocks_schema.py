@@ -56,6 +56,7 @@ def test_overbook_perm_registered(db):
 
 
 def test_reset_wipes_and_backs_up_new_tables(db):
+    from app.modules.stays.adapters import replacement
     from app.modules.stays.application import fund_reset as fr
     cat, unit = _cat_unit(db)
     g = db.scalar(select(Guest).limit(1))
@@ -64,9 +65,9 @@ def test_reset_wipes_and_backs_up_new_tables(db):
     db.flush()
     db.add(BlockNight(block_id=blk.id, category_id=cat, night=D, quantity=1))
     db.flush()
-    names = fr.raw_sheet_names()
+    names = replacement.raw_sheet_names()
     for m in (Ooo, Block, BlockNight, GuestPref):
-        assert m in fr.WIPE and m.__tablename__ in names
+        assert m in replacement.WIPE and m.__tablename__ in names
     assert {"ooo", "blocks"} <= set(fr.reset_counts(db))
     fr.wipe(db)
     for m in (Ooo, Block, BlockNight, GuestPref):
