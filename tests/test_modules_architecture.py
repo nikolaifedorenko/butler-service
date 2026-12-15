@@ -412,27 +412,17 @@ _STORAGE_IMPORTS = {
         "guests": "catalog family guests",
         "night": "catalog",
         "notify": "catalog",
-        "people": "catalog",
         "stays": (
             "catalog context demo fund_publish "
             "fund_reset guest_merge mine"
-        ),
-        "timesheet": (
-            "absence_statement catalog doublepay_edit "
-            "engine_settings punches"
         ),
     },
     "SQLAlchemy": {
         "access": "auth rights",
         "guests": "family guests",
-        "settings": "rules",
         "stays": (
             "context demo fund_publish fund_reset guest_merge "
             "mine"
-        ),
-        "timesheet": (
-            "absence_statement doublepay_edit employee_card engine_settings "
-            "punches"
         ),
     },
     "Session": {
@@ -441,16 +431,11 @@ _STORAGE_IMPORTS = {
         "guests": "family guests",
         "night": "jobs night night_notify shift",
         "notify": "dispatch jobs settings",
-        "settings": "rules",
         "stays": (
             "context demo fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
             "mine "
             "visibility"
-        ),
-        "timesheet": (
-            "absence_statement doublepay_edit employee_card "
-            "engine_settings mgmt_screen punches"
         ),
     },
 }
