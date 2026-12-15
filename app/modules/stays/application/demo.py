@@ -20,6 +20,7 @@ from app.core.security import hash_password
 from app.core.time import local_date
 from app.modules.fund.application import fund_drafts, fund_versions
 from app.modules.fund.application.catalog import CategoryKind, CategoryState
+from app.modules.fund.application.fund import draft_store
 from app.modules.fund.application.fund_versions import INITIAL_DATE
 from app.modules.guests.application import vip_codes
 from app.modules.guests.application.catalog import Guest, GuestLink, VipCode
@@ -150,7 +151,7 @@ def _seed_kinds(db: Session) -> dict[str, int]:
     out = {}
     for i, (code, (title, expanded)) in enumerate(KINDS.items()):
         out[code] = have.get(title) or fund_drafts.save_kind(
-            db, {"title": title, "sort_order": i * 10, "expanded": expanded}, None)
+            draft_store(db), {"title": title, "sort_order": i * 10, "expanded": expanded}, None)
     return out
 
 
@@ -159,7 +160,7 @@ def _seed_fund(db: Session) -> tuple[dict, dict]:
     specs = _unit_specs()
     kind_ids = _seed_kinds(db)
     fund_drafts.seed_initial(
-        db,
+        draft_store(db),
         categories=[{"code": c, "title": t, "kind_id": kind_ids[k], "escorted": e, "weight": w}
                     for c, t, k, e, w, _n in [*CATEGORIES, CONNECT]],
         groups=[{"path": list(p)} for p in _tree()],
@@ -181,8 +182,8 @@ def seed_connect_split(db: Session) -> None:
     snap = fund_versions.fund_on(db, local_date())
     connect = next(u.id for u in snap.units.values() if u.label == "12134")
     dlx_id = next(c.id for c in snap.categories.values() if c.code == "DLX")
-    draft = fund_drafts.open_draft(db, local_date() + dt.timedelta(days=14), None, "Деление коннекта 12134")
-    fund_drafts.split_unit(db, draft.id, draft.rev, connect, [{"label": "1213", "category_id": dlx_id},
+    draft = fund_drafts.open_draft(draft_store(db), local_date() + dt.timedelta(days=14), None, "Деление коннекта 12134")
+    fund_drafts.split_unit(draft_store(db), draft.id, draft.rev, connect, [{"label": "1213", "category_id": dlx_id},
                                                      {"label": "1214", "category_id": dlx_id}])
     fund_publish.publish(db, None, draft.id, draft.rev)
 

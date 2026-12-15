@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.modules.fund.application import fund_drafts as fd
-from app.modules.fund.application.catalog import FundVersion
-from app.modules.fund.application.fund import FundError
+from app.modules.fund.application.fund import FundError, draft_store
 from app.modules.fund.application.fund_forms import PublishIn
 from app.modules.fund.application.fund_versions import fund_on
+from app.modules.fund.ports.drafts import VersionRow
 
 from ..adapters.orm import Reservation
 from . import allocation, reservations
@@ -29,7 +29,7 @@ class Transfer:
     category_id: int
 
 
-def _transfer(db: Session, principal, version: FundVersion, t: Transfer, categories: set[int]) -> dict:
+def _transfer(db: Session, principal, version: VersionRow, t: Transfer, categories: set[int]) -> dict:
     """Заезд с D и позже — бронь целиком в категорию; бронь, живущая на D, — переезд с D.
     Записывается тем же путём, что и правка формы: журнал брони «было → стало»."""
     day = version.valid_from
@@ -68,7 +68,7 @@ def publish(db: Session, principal, draft_id: int, rev: int, propagate: bool = T
     """ID и ревизия, которые видел автор, сверяются под замком модуля, как в каждой записи.
     ``propagate`` — перенести правки в опубликованные версии после даты черновика (§4.4);
     ``transfers`` — перевод броней на категорию с даты версии (§4.3). Всё — одной транзакцией."""
-    out = fd.publish_data(db, draft_id, rev, propagate)
+    out = fd.publish_data(draft_store(db), draft_id, rev, propagate)
     version = out.version
     day = version.valid_from
     allocation_store(db).invalidate()             # фонд другой — прежнее состояние распределения не годится
@@ -84,7 +84,7 @@ def publish(db: Session, principal, draft_id: int, rev: int, propagate: bool = T
 
 def delete_version(db: Session, version_id: int, *, expected_draft_rev: int | None = None) -> None:
     """Удалить версию или черновик; удаление опубликованной версии перераспределяет брони."""
-    if fd.delete_version_data(db, version_id, expected_draft_rev=expected_draft_rev):
+    if fd.delete_version_data(draft_store(db), version_id, expected_draft_rev=expected_draft_rev):
         allocation.run_allocation(allocation_store(db))
 
 
