@@ -33,6 +33,7 @@ from app.modules.timesheet.composition import (
     calendar_ports,
     management_ports,
     punch_ports,
+    settings_ports,
 )
 from app.modules.timesheet.interface import readers
 
@@ -487,7 +488,7 @@ def test_settings_publication_is_all_or_nothing(app_stack, db, admin, monkeypatc
     from app.modules.timesheet.adapters.orm import EngineSettingsVersion
     from app.modules.timesheet.application import engine_settings
 
-    current = engine_settings.current(db)
+    current = engine_settings.current(settings_ports(db))
     payload = current["active"]["payload"]
     valid_from = (FAR + dt.timedelta(days=400)).replace(day=1)
     mine = EngineSettingsVersion.note == "проверка операций"
@@ -496,18 +497,18 @@ def test_settings_publication_is_all_or_nothing(app_stack, db, admin, monkeypatc
     def broken_audit(*args, **kwargs):
         raise RuntimeError("журнал недоступен")
 
-    monkeypatch.setattr(engine_settings, "audit", broken_audit)
+    monkeypatch.setattr(SqlBatchTransaction, "audit", broken_audit)
     with pytest.raises(RuntimeError):
-        engine_settings.publish(db, admin, data)
+        engine_settings.publish(settings_ports(db), admin, data)
     monkeypatch.undo()
     assert _count(app_stack, EngineSettingsVersion, mine) == 0
 
     stale = data.model_copy(update={"base_version_id": (current["latest_id"] or 0) - 1})
     with pytest.raises(errors.Conflict) as refusal:
-        engine_settings.publish(db, admin, stale)
+        engine_settings.publish(settings_ports(db), admin, stale)
     assert "Настройки изменились" in str(refusal.value) and _count(app_stack, EngineSettingsVersion, mine) == 0
     try:
-        published = engine_settings.publish(db, admin, data.model_copy(update={"base_version_id": current["latest_id"]}))
+        published = engine_settings.publish(settings_ports(db), admin, data.model_copy(update={"base_version_id": current["latest_id"]}))
         assert published["applies_from"] == valid_from.isoformat() and _count(app_stack, EngineSettingsVersion, mine) == 1
     finally:
         db.rollback()
@@ -522,13 +523,13 @@ def test_settings_document_keeps_display_order(app_stack, db, admin):
     from app.modules.timesheet.adapters.orm import EngineSettingsVersion
     from app.modules.timesheet.application import engine_settings
 
-    payload = engine_settings.current(db)["active"]["payload"]
+    payload = engine_settings.current(settings_ports(db))["active"]["payload"]
     payload["day_code_policy"] = dict(reversed(list(payload["day_code_policy"].items())))
     payload["weights"] = dict(reversed(list(payload["weights"].items())))
     valid_from = (FAR + dt.timedelta(days=800)).replace(day=1)
     note = "проверка порядка"
     try:
-        engine_settings.publish(db, admin, engine_settings.SettingsIn(valid_from=valid_from, payload=payload, note=note))
+        engine_settings.publish(settings_ports(db), admin, engine_settings.SettingsIn(valid_from=valid_from, payload=payload, note=note))
         with app_stack["SessionLocal"]() as other:
             stored = other.scalar(select(EngineSettingsVersion).where(EngineSettingsVersion.note == note)).payload
         assert list(stored["day_code_policy"]) == list(payload["day_code_policy"])
@@ -544,7 +545,7 @@ def test_settings_document_keeps_display_order(app_stack, db, admin):
 def test_settings_publication_refuses_bad_input(db, admin):
     from app.modules.timesheet.application import engine_settings
 
-    payload = engine_settings.current(db)["active"]["payload"]
+    payload = engine_settings.current(settings_ports(db))["active"]["payload"]
 
     def refuse(change, valid_from=(FAR + dt.timedelta(days=500)).replace(day=1)) -> str:
         import copy
@@ -552,7 +553,7 @@ def test_settings_publication_refuses_bad_input(db, admin):
         body = copy.deepcopy(payload)
         change(body)
         with pytest.raises(errors.Validation) as refusal:
-            engine_settings.publish(db, admin, engine_settings.SettingsIn(valid_from=valid_from, payload=body))
+            engine_settings.publish(settings_ports(db), admin, engine_settings.SettingsIn(valid_from=valid_from, payload=body))
         return str(refusal.value)
 
     assert refuse(lambda p: p.update(step_minutes=7)).startswith("Ошибка настроек")
@@ -569,31 +570,31 @@ def test_modifier_conflict_carries_the_existing_record(app_stack, db, admin):
 
     day = FAR + dt.timedelta(days=3)
     rule = engine_settings.ModifierIn(name="double_overtime", value="1", date=day, note="проверка операций")
-    first = engine_settings.add_modifier(db, admin, rule)
+    first = engine_settings.add_modifier(settings_ports(db), admin, rule)
     try:
         with pytest.raises(engine_settings.ModifierConflict) as refusal:
-            engine_settings.add_modifier(db, admin, rule.model_copy(update={"value": "0"}))
+            engine_settings.add_modifier(settings_ports(db), admin, rule.model_copy(update={"value": "0"}))
         detail = refusal.value.detail
         assert refusal.value.status_code == 409 and detail["conflict_with"]["id"] == first
         assert "уже задано" in detail["message"] and "Удалите прежнее правило" in detail["message"]
         with pytest.raises(errors.Validation):
-            engine_settings.add_modifier(db, admin, rule.model_copy(update={"name": "magic"}))
+            engine_settings.add_modifier(settings_ports(db), admin, rule.model_copy(update={"name": "magic"}))
         with pytest.raises(errors.Validation):
-            engine_settings.add_modifier(db, admin, rule.model_copy(update={"date": None}))
+            engine_settings.add_modifier(settings_ports(db), admin, rule.model_copy(update={"date": None}))
     finally:
-        engine_settings.delete_modifier(db, admin, first)
+        engine_settings.delete_modifier(settings_ports(db), admin, first)
     assert _count(app_stack, DayModifier, DayModifier.id == first) == 0
     with pytest.raises(errors.NotFound):
-        engine_settings.delete_modifier(db, admin, first)
+        engine_settings.delete_modifier(settings_ports(db), admin, first)
 
 
 def test_rules_resolve_needs_known_employee_and_modifier(db, staff):
     from app.modules.timesheet.application import engine_settings
 
     with pytest.raises(errors.NotFound):
-        engine_settings.resolve_rules(db, 10 ** 9, FAR)
+        engine_settings.resolve_rules(settings_ports(db), 10 ** 9, FAR)
     with pytest.raises(errors.Validation):
-        engine_settings.resolve_rules(db, staff[0], FAR, "magic")
+        engine_settings.resolve_rules(settings_ports(db), staff[0], FAR, "magic")
 
 
 # ── управленческий табель ────────────────────────────────────────────────────

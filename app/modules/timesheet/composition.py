@@ -7,6 +7,7 @@ from collections.abc import Callable
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
+from app.core.manifest import overview_checks
 from app.core.permissions import has_perm, principal_permissions
 from app.modules.people.ports.employment import EmploymentStore
 
@@ -37,6 +38,7 @@ from .application.absence_statement import AbsencePorts
 from .application.doublepay_edit import CalendarPorts
 from .application.employee_card import CardPorts
 from .application.engine_common import now_utc
+from .application.engine_settings import SettingsPorts
 from .application.mgmt_screen import ManagementPorts
 from .application.punches import PunchPorts
 from .application.statement_kinds import statement_kind_exists
@@ -112,4 +114,16 @@ def management_ports(db: Session) -> ManagementPorts:
         employees=lambda start, end, ids: period_employees(db, start, end, ids), brief=emp_brief,
         permissions=lambda principal: principal_permissions(db, principal),
         lock_inputs=lambda ids: lock_employee_inputs(db, ids),
+    )
+
+
+def settings_ports(db: Session) -> SettingsPorts:
+    return SettingsPorts(
+        operation=batch_transaction(db), records=engine_records(db), config=schedule_config(db),
+        settings=settings_reader(db), base_version=lambda day: base_version(db, day),
+        staff_config=lambda ids: staff_config(db, ids), employees=lambda start, end: period_employees(db, start, end),
+        closed_periods=lambda period: closed_periods(db, period),
+        lock_settings=lambda: lock_period_settings(db, exclusive=True), overview_checks=lambda: overview_checks(db),
+        scope_groups=SCOPE_GROUPS, decode=lambda payload, strict: from_payload(payload, strict_step=strict),
+        encode=to_payload,
     )
