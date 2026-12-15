@@ -373,3 +373,32 @@ def test_each_claim_and_result_are_visible_before_next_delivery(db, rows, monkey
     assert observed == [("-101", "sending", "queued"), ("-102", "sent", "sending")]
     with SessionLocal() as observer:
         assert _row(observer, second).status == "sent"
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_email_journal_counts_only_readable_parts(db, rows, tmp_path, monkeypatch, partial):
+    """Между выборкой вложений и чтением исчез один файл. Счётчик берётся из самого письма."""
+    from app.modules.notify.application import dispatch
+    from app.modules.notify.application.config import NotifyConfig
+
+    real = tmp_path / "ok.png"
+    real.write_bytes(b"picture")
+    files = [dispatch.Attachment(path.name, path, "image/png", i)
+             for i, path in enumerate((real, tmp_path / "missing.png"))]
+    monkeypatch.setattr(dispatch, "attachments_of", lambda db, ids: files)
+    rid = rows("queued", target="one@example.invalid,two@example.invalid", media=[0, 1], media_count=2)
+    row = _row(db, rid)
+    row.channel = "email"
+    db.commit()
+    cfg = NotifyConfig(smtp_host="smtp.example.invalid", email_from="sender@example.invalid")
+    sent = []
+
+    def mailer(config, message):
+        sent.append([part.get_filename() for part in message.iter_attachments()])
+        return {"two@example.invalid": (450, b"busy")} if partial else {}
+
+    dispatch.run_outbox(db, ids=[rid], cfg=cfg, mailer=mailer)
+    assert sent == [["ok.png"]]
+    saved = _row(db, rid)
+    assert saved.status == ("failed" if partial else "sent")
+    assert dispatch.dispatch_dict(saved)["media_count"] == len(sent[0])
