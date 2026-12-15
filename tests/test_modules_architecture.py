@@ -387,9 +387,15 @@ def _storage_imports(names: list[str]) -> set[str]:
         elif name.split(".")[0] == "sqlalchemy":
             found.add("SQLAlchemy")
         elif ".adapters.orm." in f".{name}." or any(
-                name.startswith(f"app.modules.{mod}.models") for mod in ("fund", "guests", "stays")):
+                f"{name}.".startswith(f"app.modules.{mod}.models.") for mod in MODULES):
             found.add("ORM")
     return found
+
+
+def test_storage_imports_detect_public_model_exports():
+    for mod in MODULES:
+        assert _storage_imports([f"app.modules.{mod}.models.Employee"]) == {"ORM"}
+        assert not _storage_imports([f"app.modules.{mod}.models_extra"])
 
 
 def test_import_paths_resolve_local_and_relative_aliases():
@@ -408,7 +414,7 @@ def read():
 # Действующие прямые зависимости application. При переносе за порт удаляем файл из
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
-    "ORM": {},
+    "ORM": {"access": "auth rights"},
     "SQLAlchemy": {"access": "auth rights"},
     "Session": {"access": "auth rights"},
 }
