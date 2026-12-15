@@ -2,7 +2,7 @@
 """Сверка литеральных вызовов интерфейса с OpenAPI.
 
 Поддерживаются прямые вызовы, формы шахматки, команды фонда и карточки задач,
-шаблонные строки и простые тернарные выражения.
+шаблонные строки, простые тернарные выражения, константы адресов и HTML-формы.
 Для прочих литеральных путей проверяется наличие маршрута без проверки метода.
 
     python tools/check_api_contract.py             # ненулевой код при расхождении
@@ -101,7 +101,7 @@ def _scopes(source: str) -> list[Scope]:
 
 def _split(tokens: list[str], separator: str, *, closing: str | None = None) -> Iterator[list[str]]:
     """Части аргументов, свойств объекта или тернарного выражения на текущем уровне."""
-    expected = []
+    expected: list[str] = []
     start = 0
     for index, token in enumerate(tokens):
         if not expected and token in (separator, closing):
@@ -181,6 +181,7 @@ def _request_choices(name: str, args: list[list[str]]) -> Request:
         if name in {"api", "fetch"} and len(args) > 1:
             methods = _option(args[1], "method", methods)
     path_split, method_split = _ternary(urls), _ternary(methods)
+    choices: Iterator[tuple[list[str], list[str]]]
     if path_split and method_split:
         if path_split[0] != method_split[0]:
             return Request(reasons=["условия выбора пути и метода различаются"])
@@ -224,7 +225,9 @@ def _literal_arguments(tokens: list[str]) -> dict[int, str]:
             blocks.append({})
         elif token == "}" and len(blocks) > 1:
             blocks.pop()
+        # Только самостоятельное объявление. У const в заголовке for другая область видимости.
         elif (i >= 1 and tokens[i - 1] == "const" and i + 3 < len(tokens)
+              and (i == 1 or tokens[i - 2] in {";", "{", "}", "export"})
               and tokens[i + 1] == "=" and tokens[i + 3] == ";"
               and _url([tokens[i + 2]]) is not None):
             if token in declarations:
@@ -300,8 +303,9 @@ def frontend_calls() -> tuple[set[Call], set[str], list[str]]:
         forms.feed(index_html.read_text(encoding="utf-8"))
         forms.close()
     calls = forms.calls
-    referenced = set()
+    referenced: set[str] = set()
     unresolved = []
+    root = BASE if JS_DIR.is_relative_to(BASE) else JS_DIR.parent
     for js in sorted(JS_DIR.rglob("*.js")):
         source = js.read_text(encoding="utf-8")
         for scope in _scopes(source):
@@ -309,7 +313,7 @@ def frontend_calls() -> tuple[set[Call], set[str], list[str]]:
             for index, request in _calls_in(scope.tokens):
                 if request.reasons:
                     line = source.count("\n", 0, scope.offsets[index]) + 1
-                    where = f"{js.relative_to(JS_DIR.parent)}:{line} {scope.tokens[index]}"
+                    where = f"{js.relative_to(root)}:{line} {scope.tokens[index]}"
                     unresolved.append(f"{where} — {'; '.join(request.reasons)}")
                 calls.update(Call.parse(verb, path) for verb, path in request.choices)
     return calls, referenced - {call.path for call in calls}, unresolved

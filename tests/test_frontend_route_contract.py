@@ -233,3 +233,25 @@ def test_native_forms_check_action_and_default_get(monkeypatch, tmp_path, capsys
     assert "POST   /api/auth/login-form" in output
     assert "GET    /api/search" in output
     assert "Проверяемых вызовов: 2" in output
+
+
+def test_for_initializer_does_not_escape_loop(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        for (const target = '/api/loop'; running; ) { break; }
+        api(target);
+    """, {"/api/loop": {"post": {}}})
+    assert status == 0
+    assert "Вызовов без определённого пути или метода: 1" in output
+
+
+def test_native_form_preserves_query_only_on_post(monkeypatch, tmp_path, capsys):
+    (tmp_path / "index.html").write_text("""
+        <form action="/api/search?replaced=1"></form>
+        <form action="/api/save?kept=1" method="post"></form>
+    """, encoding="utf-8")
+    status, output = _check(monkeypatch, tmp_path, capsys, "", {
+        "/api/search": {"get": {}}, "/api/save": {"post": {}},
+    })
+    assert status == 1
+    assert "replaced" not in output
+    assert "неизвестные параметры: kept" in output
