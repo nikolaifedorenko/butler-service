@@ -7,6 +7,7 @@ from collections.abc import Callable
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
+from app.core.permissions import has_perm, principal_permissions
 from app.modules.people.ports.employment import EmploymentStore
 
 from .adapters.block_assignments import BlockIndex
@@ -36,6 +37,7 @@ from .application.absence_statement import AbsencePorts
 from .application.doublepay_edit import CalendarPorts
 from .application.employee_card import CardPorts
 from .application.engine_common import now_utc
+from .application.punches import PunchPorts
 from .application.statement_kinds import statement_kind_exists
 from .ports.engine import EnginePorts
 from .ports.grid import ScheduleConfig
@@ -91,4 +93,13 @@ def absence_ports(db: Session) -> AbsencePorts:
         records=absence_records(db), config=schedule_config(db),
         statement_exists=lambda code: statement_kind_exists(db, code),
         code_rows=lambda day: day_code_rows(db, day), code_colors=lambda: day_code_colors(db),
+    )
+
+
+def punch_ports(db: Session) -> PunchPorts:
+    return PunchPorts(
+        marks=mark_store(db), employment=lambda: employment_store(db), settings=settings_reader(db),
+        engine=lambda principal: engine_ports(db, principal), code_rows=lambda day: day_code_rows(db, day),
+        has_perm=lambda principal, key: has_perm(db, principal, key),
+        permissions=lambda principal: principal_permissions(db, principal), operation=batch_transaction(db),
     )

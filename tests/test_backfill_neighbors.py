@@ -12,6 +12,7 @@ from app.core.audit import AuditLog
 from app.core.time import from_local, local_date, now
 from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import PeriodClosing, Punch
+from app.modules.timesheet.adapters.sql_batch_transaction import SqlBatchTransaction
 from app.modules.timesheet.adapters.sql_punch import SqlPunchAdapter
 from app.modules.timesheet.application import punches
 
@@ -152,14 +153,14 @@ def test_missed_shift_needs_backfill_permissions(employee_client, history, db):
 
 
 def test_missed_shift_rolls_back_both_marks_when_second_audit_fails(manager_client, history, db, monkeypatch):
-    original_audit = punches.audit
+    original_audit = SqlBatchTransaction.audit
 
     def reject_departure(db, principal, action, *args):
         if action == "punch_out_backfill":
             raise RuntimeError("Журнал аудита недоступен")
         original_audit(db, principal, action, *args)
 
-    monkeypatch.setattr(punches, "audit", reject_departure)
+    monkeypatch.setattr(SqlBatchTransaction, "audit", reject_departure)
     with pytest.raises(RuntimeError, match="Журнал аудита недоступен"):
         _submit_session(manager_client, history, _at(history, 13), _at(history, 15))
     assert _journal(db, history) == []
