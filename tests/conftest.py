@@ -400,6 +400,9 @@ def open_shift(db, freeze):
                 db.flush()
                 fresh = db.get(NightReport, rep.id)
                 if fresh is not None:
+                    # В сессии могли остаться уже удалённые секции. Перед каскадным
+                    # удалением отчёта перечитываем их, чтобы не удалять дважды.
+                    db.expire(fresh, ["areas"])
                     db.delete(fresh)
             else:
                 (rep.status, rep.closed_at, rep.close_reason,
