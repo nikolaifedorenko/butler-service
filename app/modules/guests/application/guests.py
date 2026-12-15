@@ -13,6 +13,7 @@ from hashlib import sha256
 from typing import Any
 
 from app.core.db import plain_json
+from app.core.errors import NotFound
 from app.core.external import ExternalRef, external_of, set_external
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundConflict, FundError, as_dict, changes
@@ -209,6 +210,24 @@ def upsert_guest(db: object, ref: ExternalRef, data: dict) -> tuple[Guest, dict,
 
 def guest_changes(before: dict, g: Guest) -> dict:
     return changes(before, guest_dict(g))
+
+
+def direct_guests(db: object, sources: list[int]) -> list[tuple[int, str, str]]:
+    """Действующие связи в порядке карточек. Подпись зависит от направления связи."""
+    store = profiles(db)
+    by_source: dict[int, list[tuple[int, GuestLink, bool]]] = {gid: [] for gid in sources}
+    for link in store.active_links(set(sources)):
+        a, b = link.guest_a_id, link.guest_b_id
+        if a in by_source:
+            by_source[a].append((b, link, True))
+        if b in by_source:
+            by_source[b].append((a, link, False))
+    ids = set(sources) | {other for rows in by_source.values() for other, _, _ in rows}
+    people = {g.id: g for g in store.by_ids(ids)}
+    if people.keys() != ids:
+        raise NotFound("Состав связей изменился во время чтения")
+    return [(gid, short_name(people[gid]), _link_label(row, forward, people[gid].gender))
+            for rows in by_source.values() for gid, row, forward in rows]
 
 
 def links_of(db: object, guest_id: int) -> list[dict]:

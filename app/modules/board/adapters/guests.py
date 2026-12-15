@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.modules.guests.application import family, guests
-from app.modules.guests.application.family_view import FamilyView
+from app.modules.guests.application.family_view import FamilyView, related_guests
+from app.modules.guests.application.profiles_access import profiles
 from app.modules.guests.models import Guest
 from app.modules.stays.application import guest_access, guests_list, history, mine
 from app.modules.stays.application.guest_card import card, mine_guest_card
@@ -70,6 +71,12 @@ class SqlGuestReader:
 
     def family(self, gid: int, full: bool, focus_id: int | None) -> FamilyView:
         return family.family(self._db, gid, full=full, focus_id=focus_id)
+
+    def direct_guests(self, sources: list[int]) -> list[tuple[int, str, str]]:
+        return guests.direct_guests(self._db, sources)
+
+    def related_guests(self, sources: list[int], *, full: bool) -> list[tuple[int, str, str]]:
+        return related_guests(profiles(self._db).family(), sources, full=full)
 
     def owned(self, employee_id: int, ids: set[int]) -> set[int]:
         return mine.owned_among(self._db, employee_id, ids)

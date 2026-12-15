@@ -17,13 +17,25 @@ from app.core.db import get_db
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut
 from app.modules.guests.application.guest_schemas import GuestCardOut, GuestPrefOut  # noqa: F401
-from app.modules.stays.application import guests_list
+from app.modules.stays.application import guests_list, reservation_edit
+from app.modules.stays.application.context import booking_resources
 
 from ..application import guest_screen
 from . import readers
-from .schemas import FamilyOut, GuestPickOut, GuestStayOut, GuestTabOut
+from .schemas import FamilyOut, GuestPickOut, GuestStayOut, GuestTabOut, LinkedGuestsOut
 
 router = APIRouter(prefix="/api/stays", tags=["stays"])
+
+
+@router.get("/reservations/{rid}/linked-guests", response_model=LinkedGuestsOut)
+def linked_guests(rid: int, principal: Principal = Depends(require_perm(*reservation_edit.EDIT_PERMISSIONS)),
+                  db: Session = Depends(get_db)):
+    """Действующие связи и родня для добавления в бронь. Прямая связь имеет приоритет.
+
+    partial означает неполный результат из-за изменения данных при чтении.
+    Недоступные по правам источники не влияют на этот признак.
+    """
+    return guest_screen.linked_guests(booking_resources(db), readers.guests(db), principal, rid)
 
 
 @router.get("/guests", response_model=list[GuestPickOut], response_model_exclude_unset=True)
@@ -50,7 +62,7 @@ def guests_tab(q: str = "", special: bool = False, vip_code_id: int | None = Non
 
 
 @router.get("/guests/{gid}", response_model=GuestCardOut)
-def get_guest(gid: int, principal: Principal = Depends(require_perm("stays.guests", "stays.mine", "stays.mine_guest_edit")),
+def get_guest(gid: int, principal: Principal = Depends(require_perm(*guest_screen.CARD_PERMISSIONS)),
               db: Session = Depends(get_db)):
     return guest_screen.get_card(readers.guests(db), principal, gid)
 
@@ -74,7 +86,7 @@ def guest_prefs(gid: int, principal: Principal = Depends(require_perm("stays.gue
 
 
 @router.get("/guests/{gid}/family", response_model=FamilyOut)
-def guest_family(gid: int, principal: Principal = Depends(require_perm("stays.view", "stays.occupancy", "stays.guests", "stays.mine", "stays.mine_guest_edit")),
+def guest_family(gid: int, principal: Principal = Depends(require_perm(*guest_screen.FAMILY_PERMISSIONS)),
                  db: Session = Depends(get_db), focus_id: int | None = None):
     """Семейное дерево (§4): уровень «с фамилиями» и выше."""
     return guest_screen.family(readers.guests(db), principal, gid, focus_id=focus_id)

@@ -317,9 +317,9 @@ test('смена дат сдвигает только полное прожив�
 
 test('среди связанных гостей нет уже проживающего, объект прежней версии показан по номеру', async ({ page }) => {
   await existingBooking(page);
-  await page.route(guestUrl, r => r.fulfill({ json: { links: [{ guest_id: 730, name: 'Яров' }, { guest_id: 731, name: 'Громов' }] } }));
-  await page.route('**/api/stays/guests/730', r => r.fulfill({ json: { links: [] } }));
-  await page.route('**/api/stays/guests/*/family', r => r.fulfill({ json: { people: [], kin: [{ person_id: 733, title: 'Внук' }] } }));
+  await page.route(url + '/linked-guests', r => r.fulfill({ json: { partial: false, guests: [
+    { guest_id: 731, name: 'Громов', label: 'отец' }, { guest_id: 733, name: '#733', label: 'внук' },
+  ] } }));
   await page.evaluate(async () => { await (await import('/static/js/modules/stays_forms.js')).openReservationForm(804, { mine: true }); });
   await expect(page.locator('#rf-pins')).toContainText('Объект #91');
   await expect(page.locator('#rf-linked option')).toHaveCount(2);

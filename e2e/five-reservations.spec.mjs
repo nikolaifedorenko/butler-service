@@ -186,9 +186,9 @@ test('перенос не отправляет отображаемое имя �
 
 test('батлер добавляет родственника в свою бронь без повторения прямых связей', async ({ page }) => {
   await mockBooking(page);
-  await page.route('**/api/stays/guests/312', route => route.fulfill({ json: { links: [{ guest_id: 313, name: 'Супруга' }] } }));
-  await page.route('**/api/stays/guests/312/family', route => route.fulfill({ json: {
-    people: [{ id: 314, name: 'Внук' }], kin: [{ person_id: 313 }, { person_id: 314, title: 'внук' }] } }));
+  await page.route(bookingPath + '/linked-guests', route => route.fulfill({ json: { partial: false, guests: [
+    { guest_id: 313, name: 'Супруга', label: 'жена' }, { guest_id: 314, name: 'Внук', label: 'внук' },
+  ] } }));
   await page.evaluate(async () => (await import('/static/js/modules/stays_forms.js')).openReservationForm(874, { mine: true }));
   await expect(page.locator('[data-lg-desc]')).toHaveValue('SU52');
   await expect(page.locator('[data-cp-desc]')).toHaveValue('Водитель');
@@ -273,14 +273,95 @@ test('ошибки поиска, добавления и удаления свя
 
 test('при неполном ответе семейных связей редакторы показывают ошибку', async ({ page }) => {
   await mockBooking(page);
-  await page.route('**/api/stays/guests/312', r => r.fulfill({ json: { links: [] } }));
-  await page.route('**/api/stays/guests/312/family', r => r.fulfill({ json: {} }));
-  await page.evaluate(async () => (await import('/static/js/modules/stays_forms.js')).openReservationForm(874, { mine: true }));
-  await toast(page, 'Не удалось прочитать связи гостей');
+  await page.route(bookingPath + '/linked-guests', r => r.fulfill({ json: {} }));
+  await openMine(page);
+  await expect(page.locator('#rf-linked-box')).toContainText('Не удалось прочитать связи гостей');
   await page.locator('#modal [data-close]').click();
   const guest = (await (await page.request.get('/api/stays/guests/list?limit=1')).json()).rows[0];
   await page.route('**/api/stays/guests/' + guest.id + '/family', r => r.fulfill({ json: {} }));
   await page.evaluate(async id => (await import('/static/js/modules/stays_forms.js')).openGuestCard(id, null, { fromFamily: true }), guest.id);
   await page.locator('[data-gc-family-edit]').click();
   await expect(page.locator('[data-family-editor]')).toContainText('Не удалось прочитать семейное дерево');
+});
+
+const openMine = page => page.evaluate(async () => {
+  const { openReservationForm } = await import('/static/js/modules/stays_forms.js');
+  await openReservationForm(874, { mine: true });
+});
+const linkedPath = bookingPath + '/linked-guests';
+const colleague = { guest_id: 910, name: 'Андрей', label: 'коллега' };
+
+for (const count of [1, 5, 10]) {
+  test(`связанные гости одним запросом для ${count} проживающих`, async ({ page }) => {
+    await mockBooking(page);
+    const occupants = Array.from({ length: count }, (_, i) => ({
+      ...booking.occupants[0], id: i + 1, guest_id: 500 + i, role: i ? 'guest' : 'main',
+    }));
+    await page.route(bookingPath, route => route.fulfill({ json: { ...booking, occupants } }));
+    const paths = [];
+    await page.route(/\/api\/stays\/(guests\/\d+(\/family)?|reservations\/874\/linked-guests)$/, route => {
+      const path = new URL(route.request().url()).pathname;
+      paths.push(path);
+      return route.fulfill({ json: { guests: [colleague], partial: false } });
+    });
+    await openMine(page);
+    await expect(page.locator('#rf-linked option')).toHaveText(['Андрей · коллега']);
+    expect(paths).toEqual(['/api/stays/reservations/874/linked-guests']);
+  });
+}
+
+test('неполные связи и ошибка повтора сохраняют выбор и примечание батлера', async ({ page }) => {
+  await mockBooking(page);
+  let attempts = 0;
+  await page.route(linkedPath, route => {
+    attempts++;
+    if (attempts === 2) return fail(route, 'Временно недоступно');
+    return route.fulfill({ json: { guests: [colleague], partial: attempts === 1 } });
+  });
+  await openMine(page);
+  const box = page.locator('#rf-linked-box');
+  await expect(box).toContainText('Список связанных гостей неполный');
+  await page.locator('#rf-note').fill('Встреча у входа');
+  await page.locator('#rf-linked-add').click();
+  await expect(page.locator('#rf-occupants')).toContainText('Андрей');
+  const retry = box.getByRole('button', { name: 'Повторить загрузку' });
+  await retry.click();
+  await expect(box).toContainText('Не удалось прочитать связи гостей');
+  await retry.click();
+  await expect(box).toContainText('Нет доступных гостей для добавления');
+  await expect(page.locator('#rf-note')).toHaveValue('Встреча у входа');
+  await expect(page.locator('#rf-linked-add')).toHaveCount(0);
+  await page.locator('[data-occ-del="1"]').click();
+  await expect(page.locator('#rf-linked option')).toHaveText(['Андрей · коллега']);
+  expect(attempts).toBe(3);
+});
+
+test('пустой список связей отличается от ошибки', async ({ page }) => {
+  await mockBooking(page);
+  await page.route(linkedPath, r => r.fulfill({ json: { guests: [], partial: false } }));
+  await openMine(page);
+  await expect(page.locator('#rf-linked-box')).toHaveText('Нет доступных гостей для добавления');
+  await expect(page.locator('#rf-linked-box button')).toHaveCount(0);
+});
+
+test('во время повтора связей удаление добавленного гостя не возвращает старый список', async ({ page }) => {
+  await mockBooking(page);
+  const release = Promise.withResolvers();
+  await page.route(linkedPath, async route => {
+    await release.promise;
+    await route.fulfill({ json: { guests: [], partial: false } });
+  });
+  await page.route(linkedPath, route => route.fulfill({ json: { guests: [colleague], partial: true } }), { times: 1 });
+  await openMine(page);
+  await page.locator('#rf-linked-add').click();
+  const box = page.locator('#rf-linked-box');
+  try {
+    await box.getByRole('button', { name: 'Повторить загрузку' }).click();
+    await page.locator('[data-occ-del="1"]').click();
+    await expect(box).toContainText('Загрузка связей гостей');
+    await expect(box.locator('select')).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(box).toHaveText('Нет доступных гостей для добавления');
 });

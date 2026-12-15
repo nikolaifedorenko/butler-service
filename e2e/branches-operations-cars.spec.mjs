@@ -56,6 +56,7 @@ test('меню операций поддерживает переходы по �
   await page.keyboard.press('a');
   await expect(items.first()).toBeFocused();
   await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#cars-list [data-act="return"]')).toBeFocused();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await trigger.click();
   await page.locator('#cars-list .who').click();
@@ -289,4 +290,22 @@ test('ответ без списка стоянок не мешает повто
     return [await ensureCarLocations(), await ensureCarLocations()];
   });
   expect(places).toEqual([[], locations]);
+});
+
+test('изменение ширины закрывает меню без перехвата фокуса у поиска', async ({ page }) => {
+  await setup(page);
+  await go(page);
+  const trigger = page.locator(menu);
+  const search = page.locator('#cars-q');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await search.focus();
+  await expect(search).toBeFocused();
+  await page.setViewportSize({ width: 1230, height: 720 });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(search).toBeFocused();
+  await trigger.press('Enter');
+  await expect(page.locator('#cars-list [role=menuitem]').first()).toBeFocused();
+  await page.setViewportSize({ width: 1250, height: 720 });
+  await expect(trigger).toBeFocused();
 });

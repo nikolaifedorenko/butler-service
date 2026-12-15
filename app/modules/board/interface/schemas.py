@@ -403,6 +403,17 @@ class BookingListOut(ApiModel):
     rows: list[BookingRowOut]
 
 
+class LinkedGuestOut(ApiModel):
+    guest_id: int
+    name: str
+    label: str
+
+
+class LinkedGuestsOut(ApiModel):
+    guests: list[LinkedGuestOut]
+    partial: bool
+
+
 class GuestPickOut(ApiModel):
     """Гость в подборе. Телефон и дата рождения доступны с полным профилем."""
 
