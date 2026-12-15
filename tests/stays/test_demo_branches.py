@@ -1,4 +1,4 @@
-"""Ветви демо-покрытия (stays/application/demo.py): ранний возход без батлеров,
+"""Ветви демо-покрытия (bootstrap/stays_demo.py): ранний возход без батлеров,
 выбор «нужна подмена» — основной поиск пуст, запасной находит день (со строкой
 Табеля и без), «Мои гости» Иванова на сегодня. Швы: _butlers и roster."""
 from __future__ import annotations
@@ -39,8 +39,8 @@ def _made(db):
 
 
 def test_coverage_early_return_without_butlers(demo_db, monkeypatch):
+    from app.bootstrap import stays_demo as demo_mod
     from app.modules.stays.adapters.orm import CoverageLine
-    from app.modules.stays.application import demo as demo_mod
 
     before = demo_db.scalar(select(func.count(CoverageLine.id)))
     monkeypatch.setattr(demo_mod, "_butlers", lambda db: {"Один": 1})
@@ -59,7 +59,7 @@ def _four_butlers(db) -> dict:
 def test_coverage_fallback_target_with_and_without_tabel_row(demo_db, monkeypatch):
     """Запасной поиск «нужна подмена»: день со строкой Табеля (код меняем на ОТ)
     и день без строки (пропускаем)."""
-    from app.modules.stays.application import demo as demo_mod
+    from app.bootstrap import stays_demo as demo_mod
     from app.modules.timesheet.application.catalog import TabelDay
 
     b = _four_butlers(demo_db)
@@ -81,11 +81,11 @@ def test_coverage_fallback_target_with_and_without_tabel_row(demo_db, monkeypatc
 
 def test_coverage_ivanov_tonight_line(demo_db, monkeypatch):
     """«Мои гости» Иванова: бронь, живущая сегодня, получает строку покрытия."""
+    from app.bootstrap import stays_demo as demo_mod
     from app.core.time import local_date
-    from app.modules.fund.application.catalog import CategoryState
+    from app.modules.fund.models import CategoryState
     from app.modules.people.application.catalog import Employee
     from app.modules.stays.adapters.orm import CoverageLine
-    from app.modules.stays.application import demo as demo_mod
 
     today = local_date()
     escorted = set(demo_db.scalars(select(CategoryState.category_id).where(CategoryState.escorted.is_(True))))
@@ -108,9 +108,9 @@ def test_coverage_ivanov_tonight_line(demo_db, monkeypatch):
 def test_demo_reseed_keeps_users_and_covers_again(demo_db, monkeypatch):
     """Повторное наполнение: входы уже есть — пропуск без дублей; покрытие досевается
     по реальному дежурству (другие ветки поиска подмены, чем при первом севе)."""
+    from app.bootstrap import stays_demo as demo_mod
     from app.core.identity import User
     from app.core.time import local_date
-    from app.modules.stays.application import demo as demo_mod
 
     demo_mod._demo_users(demo_db)
     assert demo_db.scalar(select(User.id).where(User.username == "rukovod")) is not None
@@ -123,8 +123,8 @@ def test_demo_coverage_fallback_and_empty_made(demo_db, monkeypatch):
     ветка выбора подмены по выходному без строки Табеля — день без назначения."""
     from types import SimpleNamespace
 
+    from app.bootstrap import stays_demo as demo_mod
     from app.core.time import local_date
-    from app.modules.stays.application import demo as demo_mod
 
     butlers = _four_butlers(demo_db)
     employee = next(iter(butlers.values()))

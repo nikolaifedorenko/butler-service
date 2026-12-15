@@ -7,9 +7,9 @@ from collections.abc import Iterable, Sequence
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session, SessionTransaction
 
-from app.modules.fund.application.catalog import UnitLineage
 from app.modules.fund.application.fund_versions import FundTimeline, fund_for
-from app.modules.guests.application.catalog import GuestPref
+from app.modules.fund.models import UnitLineage
+from app.modules.guests.models import GuestPref
 
 from ..domain.prefs import Pref
 from ..ports.allocation import BlockDemand

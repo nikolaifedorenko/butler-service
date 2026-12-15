@@ -65,7 +65,7 @@ def wire() -> None:
     from app.modules.fund.interface.fund_api import set_fund_reader
     from app.modules.guests.adapters.dictionaries import SqlGuestDictionaries
     from app.modules.guests.application import guests
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.jobs.adapters.queue import SqlQueueStore
     from app.modules.night.adapters.dictionaries import SqlDictionaryStore
     from app.modules.night.adapters.reports import SqlReportStore

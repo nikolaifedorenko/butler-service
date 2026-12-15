@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.core.auth import Principal
 from app.core.errors import Forbidden
 from app.core.identity import User
-from app.modules.guests.application.catalog import Guest, GuestLink
+from app.modules.guests.models import Guest, GuestLink
 from app.modules.stays.application import guest_access as ga
 from app.modules.stays.application import guest_edit, mine
 

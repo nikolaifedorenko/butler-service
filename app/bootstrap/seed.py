@@ -432,7 +432,7 @@ def _fill_empty(db: Session) -> None:
     # ───────────────────── ночной отчёт и электрокары (вне движка) ─────────────────────
     _seed_night_dirs(db)
     _seed_cars(db, {e.full_name.split()[0]: e for e, _, _ in employees})
-    from ..modules.stays.application.demo import seed_stays_demo
+    from .stays_demo import seed_stays_demo
     seed_stays_demo(db)                                   # «Шахматка»: фонд, гости, брони, батлеры
 
 

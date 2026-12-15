@@ -7,11 +7,11 @@ from typing import Any
 from sqlalchemy import ColumnElement, Date, cast, literal, null, or_, select, union_all
 
 from app.core.time import local_midnight
-from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.guests import TextSearch
+from app.modules.guests.models import Guest
 from app.modules.people.application.catalog import Employee
-from app.modules.stays.application.catalog import Assignment, CoverageLine, Label, Move, Occupant, Reservation
 from app.modules.stays.application.context import load_context
+from app.modules.stays.models import Assignment, CoverageLine, Label, Move, Occupant, Reservation
 
 from ..ports import bookings as port
 from ..ports import placement as data

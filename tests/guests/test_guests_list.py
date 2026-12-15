@@ -123,7 +123,7 @@ def test_guests_list_phone_only_full_level(manager_client, names_client, mgmt_cl
 
 def test_guests_list_reads_only_the_requested_page_from_database(db):
     from app.core.db import engine
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.stays.application.guests_list import GuestQuery, list_guests
 
     marker = uniq()
@@ -147,8 +147,8 @@ def test_guests_list_reads_only_the_requested_page_from_database(db):
 
 
 def test_guests_list_counts_distinct_stays_and_searches_cancelled_booking_numbers(db):
-    from app.modules.fund.application.catalog import Category
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.fund.models import Category
+    from app.modules.guests.models import Guest
     from app.modules.stays.adapters.orm import Occupant, Reservation
     from app.modules.stays.application.guests_list import GuestQuery, list_guests
 
@@ -184,7 +184,7 @@ def test_guests_list_counts_distinct_stays_and_searches_cancelled_booking_number
 
 
 def test_guests_list_birthday_filter_on_leap_day_and_year_boundary(db, monkeypatch):
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.stays.application import guests_list
 
     marker = uniq().lower()
@@ -215,7 +215,7 @@ def test_guests_tab_occupancy_403(occupancy_client, mgmt_client, manager_client)
 
 
 def test_merge_guests_moves_everything(manager_role_client, manager_client, db):
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.people.application.catalog import Employee
     from app.modules.stays.adapters.orm import CoverageGuest, CoverageLine, Occupant
 
@@ -305,7 +305,7 @@ def test_merge_guests_in_same_reservation(manager_role_client, manager_client):
 
 
 def test_merge_preview_equals_save(manager_role_client, manager_client, db):
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.stays.adapters.orm import Occupant
 
     u = uniq()
@@ -334,7 +334,7 @@ def test_merge_preview_equals_save(manager_role_client, manager_client, db):
 
 
 def test_merge_keeps_family_links_without_duplicates(manager_client, db):
-    from app.modules.guests.application.catalog import Guest, GuestLink
+    from app.modules.guests.models import Guest, GuestLink
 
     u = uniq()
     keep, drop, child, wife, mom = (_guest(manager_client, f"{n}{u}", gender=g) for n, g in
@@ -382,7 +382,7 @@ def test_merge_keeps_family_links_without_duplicates(manager_client, db):
 def test_merge_spouse_current_beats_former(manager_client, db):
     """У keep с W бывший брак, у дубля с W — действующий: остаётся действующий брак keep–W,
     связь дубля удаляется; если у keep уже есть другой действующий супруг — 409."""
-    from app.modules.guests.application.catalog import Guest, GuestLink
+    from app.modules.guests.models import Guest, GuestLink
 
     u = uniq()
     keep, drop, w = (_guest(manager_client, f"{n}{u}") for n in ("Оставить", "Дубль", "Жена"))

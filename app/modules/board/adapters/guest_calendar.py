@@ -6,8 +6,8 @@ import datetime as dt
 from sqlalchemy import extract, or_, select
 from sqlalchemy.orm import Session, load_only
 
-from app.modules.guests.application.catalog import Guest, GuestLink, VipCode
 from app.modules.guests.application.guests import short_name
+from app.modules.guests.models import Guest, GuestLink, VipCode
 from app.modules.stays.application import mine
 from app.modules.stays.application.context import load_context
 from app.modules.stays.ports.guest_calendar import EventCode, EventGuest, EventOccupant, EventWindow

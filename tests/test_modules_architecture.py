@@ -585,7 +585,7 @@ def test_board_exports_use_operation_port():
 @pytest.mark.parametrize("module", ["tasks", "task_push"])
 def test_task_operations_use_storage_ports(module):
     forbidden = ("app.core.db", "app.core.identity", "app.core.audit", "app.core.permissions.effective_permissions",
-                 "app.modules.guests.application.catalog", "app.modules.stays.application.catalog",
+                 "app.modules.guests.models", "app.modules.stays.models",
                  "app.modules.people.application.Employee", "app.modules.people.application.catalog",
                  "app.modules.fund.application.locking", "app.modules.stays.application.mine")
     for path in _py_files(_mod_root(module) / "application"):
@@ -638,7 +638,7 @@ def test_fund_writes_use_draft_store(module):
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
     assert "app.modules.fund.ports.drafts.DraftStore" in imports
     forbidden = ("app.core.db", "app.core.audit", "app.modules.fund.adapters",
-                 "app.modules.fund.application.catalog", "app.modules.fund.application.locking",
+                 "app.modules.fund.models", "app.modules.fund.application.locking",
                  "app.modules.fund.application.fund.draft_store")
     assert not _storage_imports(imports)
     assert not [name for name in imports if name.startswith(forbidden)]

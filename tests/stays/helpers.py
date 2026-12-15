@@ -20,7 +20,7 @@ def kind_id(code: str) -> int:
     from sqlalchemy import select
 
     from app.core.db import SessionLocal
-    from app.modules.fund.application.catalog import CategoryKind
+    from app.modules.fund.models import CategoryKind
 
     with SessionLocal() as s:
         kid = s.scalar(select(CategoryKind.id).where(CategoryKind.title == KIND_TITLES[code]))
@@ -137,7 +137,7 @@ def make_code(setup_client, escorted: bool = True, factor: float = 1, title: str
 def set_guest(guest_id: int, **cols) -> None:
     """Поля профиля гостя напрямую в БД — когда нужен обход API (архивный код, особый гость)."""
     from app.core.db import SessionLocal
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
 
     with SessionLocal() as s:
         g = s.get(Guest, guest_id)

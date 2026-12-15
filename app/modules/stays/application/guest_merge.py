@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application import guests
-from app.modules.guests.application.catalog import Guest
+from app.modules.guests.models import Guest
 
 from ..adapters.orm import CoverageGuest, Occupant, Reservation
 from . import allocation

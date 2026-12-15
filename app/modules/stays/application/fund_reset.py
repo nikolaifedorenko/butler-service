@@ -27,19 +27,6 @@ from app.core.media import BASE_DIR
 from app.core.time import local_date, local_now
 from app.modules.exchange.application.tables import Sheet, write_xlsx
 from app.modules.fund.application import fund_drafts
-from app.modules.fund.application.catalog import (
-    Category,
-    CategoryKind,
-    CategoryState,
-    FundGroup,
-    FundVersion,
-    GroupState,
-    Unit,
-    UnitFlag,
-    UnitLineage,
-    UnitState,
-    UnitStateFlag,
-)
 from app.modules.fund.application.fund import FundConflict, FundError, draft_store
 from app.modules.fund.application.fund_drafts import (
     _COLOR,
@@ -60,8 +47,21 @@ from app.modules.fund.application.fund_xlsx import (
     fund_sheets,
 )
 from app.modules.fund.application.locking import lock_module
-from app.modules.guests.application.catalog import CustomField, Guest, GuestLink, GuestPref, VipCode
+from app.modules.fund.models import (
+    Category,
+    CategoryKind,
+    CategoryState,
+    FundGroup,
+    FundVersion,
+    GroupState,
+    Unit,
+    UnitFlag,
+    UnitLineage,
+    UnitState,
+    UnitStateFlag,
+)
 from app.modules.guests.application.guests import guest_dictionaries
+from app.modules.guests.models import CustomField, Guest, GuestLink, GuestPref, VipCode
 
 from ..adapters.orm import (
     Assignment,

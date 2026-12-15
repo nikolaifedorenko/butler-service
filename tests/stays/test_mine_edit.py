@@ -8,7 +8,7 @@ import datetime as dt
 
 from sqlalchemy import func, select
 
-from app.modules.guests.application.catalog import Guest
+from app.modules.guests.models import Guest
 from app.modules.stays.application import mine
 from tests.board.test_occupancy_and_mine import _body, _doc
 

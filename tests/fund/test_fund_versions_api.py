@@ -11,7 +11,7 @@ from sqlalchemy import delete, func, select, update
 
 from app.modules.fund.application import fund_drafts as fd
 from app.modules.fund.application import fund_screen
-from app.modules.fund.application.catalog import (
+from app.modules.fund.models import (
     Category,
     CategoryState,
     FundGroup,

@@ -11,7 +11,7 @@ from sqlalchemy import event, func, select, update
 
 from app.core.audit import AuditLog
 from app.modules.board.application import export
-from app.modules.fund.application.catalog import FundVersion
+from app.modules.fund.models import FundVersion
 from app.modules.stays.adapters.coverage import SqlCoverageStore
 from app.modules.stays.adapters.orm import Assignment, CoverageLine
 from app.modules.stays.interface._ops import coverage

@@ -20,8 +20,8 @@ from app.modules.fund.application.fund_versions import (
     fund_for,
     version_cuts,
 )
-from app.modules.guests.application.catalog import Guest, VipCode
 from app.modules.guests.application.guests import short_name
+from app.modules.guests.models import Guest, VipCode
 from app.modules.people.application.catalog import Employee
 
 from ..adapters.orm import Assignment, CoverageGuest, CoverageLine, Escort, Move, Occupant, Reservation

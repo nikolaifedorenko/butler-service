@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 
 from app.core.audit import AuditLog
 from app.core.identity import AccessGrant, User
-from app.modules.guests.application.catalog import Guest
+from app.modules.guests.models import Guest
 from tests.conftest import isolated_employee
 from tests.stays.conftest import _role_user
 

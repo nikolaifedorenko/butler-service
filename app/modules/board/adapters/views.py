@@ -7,24 +7,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
-from app.modules.fund.application.catalog import UnitFlag
 from app.modules.fund.application.fund_versions import FundTimeline, fund_for, version_cuts
+from app.modules.fund.models import UnitFlag
 from app.modules.guests.application import family
-from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.guests import TextSearch, guest_dictionaries, short_name
+from app.modules.guests.models import Guest
 from app.modules.stays.application import allocation, history
-from app.modules.stays.application.catalog import (
-    Assignment,
-    Block,
-    BlockNight,
-    Companion,
-    Label,
-    Logistics,
-    Move,
-    Occupant,
-    Ooo,
-    Reservation,
-)
 from app.modules.stays.application.context import (
     StaysContext,
     allocation_store,
@@ -36,6 +24,18 @@ from app.modules.stays.application.guest_access import my_reservations
 from app.modules.stays.application.reservations import vip_code_of
 from app.modules.stays.application.rules import PIECE_BASE, Piece, pieces, scorer, segments
 from app.modules.stays.application.visibility import Level, required_level
+from app.modules.stays.models import (
+    Assignment,
+    Block,
+    BlockNight,
+    Companion,
+    Label,
+    Logistics,
+    Move,
+    Occupant,
+    Ooo,
+    Reservation,
+)
 from app.modules.stays.ports.duty import DutyPort
 from app.modules.stays.ports.guest_reads import GuestReaders
 

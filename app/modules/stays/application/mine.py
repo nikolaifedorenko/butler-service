@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session, aliased
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundError
 from app.modules.guests.application import family
-from app.modules.guests.application.catalog import Guest, GuestLink
 from app.modules.guests.application.family import full_name
 from app.modules.guests.application.guests import (
     format_phone,
@@ -31,6 +30,7 @@ from app.modules.guests.application.guests import (
     short_name,
     text_search,
 )
+from app.modules.guests.models import Guest, GuestLink
 
 from ..adapters.orm import CoverageGuest, CoverageLine, Logistics, Occupant, Reservation
 from ..domain.allocate import natural_key

@@ -19,8 +19,8 @@ from app.core.permissions import has_perm
 from app.core.time import local_date
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application import guests
-from app.modules.guests.application.catalog import Guest
 from app.modules.guests.application.guest_forms import FormerIn, GuestIn, GuestUpdateIn, LinkIn, MergeIn, PrefsIn
+from app.modules.guests.models import Guest
 
 from ..ports.duty import DutyPort
 from ..ports.guest_reads import GuestReaders

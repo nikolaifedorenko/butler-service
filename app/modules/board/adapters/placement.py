@@ -8,12 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.modules.fund.application.fund_versions import FundTimeline, fund_for_stays
-from app.modules.guests.application.catalog import Guest, VipCode
 from app.modules.guests.application.guests import TextSearch, short_name
+from app.modules.guests.models import Guest, VipCode
 from app.modules.stays.application import allocation
-from app.modules.stays.application.catalog import Occupant, Reservation
 from app.modules.stays.application.context import allocation_store
 from app.modules.stays.application.visibility import Level, level_for
+from app.modules.stays.models import Occupant, Reservation
 
 from ..ports import placement as port
 

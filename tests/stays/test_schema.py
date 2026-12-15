@@ -36,7 +36,7 @@ def test_escort_rules_columns_and_defaults(db):
     """Ревизия 0017: справочник VIP-кодов и новые поля модели; значения по умолчанию из модели."""
     from decimal import Decimal
 
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
     from app.modules.stays.adapters.orm import Reservation, StaysSettings
     insp = inspect(db.get_bind())
     assert {"guests_vip_codes"} <= set(insp.get_table_names())

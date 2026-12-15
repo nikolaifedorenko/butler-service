@@ -17,10 +17,10 @@ from sqlalchemy.orm import Session
 from app.core.db import plain_json
 from app.core.external import ExternalRef, external_of, find_external, set_external
 from app.core.time import local_date
-from app.modules.fund.application.catalog import FundGroup, Unit, UnitFlag
 from app.modules.fund.application.fund import FundConflict, FundError, as_dict, changes
 from app.modules.fund.application.fund_versions import fund_for
 from app.modules.fund.application.locking import lock_module
+from app.modules.fund.models import FundGroup, Unit, UnitFlag
 
 from ..adapters.orm import CustomField, Guest, GuestLink, GuestPref
 from ..domain import merge as merge_domain

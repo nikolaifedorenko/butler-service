@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from app.modules.guests.application.catalog import Guest, GuestLink
 from app.modules.guests.application.guests import guest_dict, links_of
+from app.modules.guests.models import Guest, GuestLink
 
 
 def link_guests(db: Session, link_id: int) -> tuple[int, int] | None:

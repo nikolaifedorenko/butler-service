@@ -20,10 +20,10 @@ from app.core.audit import AuditLog
 from app.core.db import Base
 from app.core.identity import User
 from app.modules.fund.application import fund_xlsx as fx
-from app.modules.fund.application.catalog import FundVersion, GroupState, UnitState
 from app.modules.fund.application.fund_drafts import FundFileError
 from app.modules.fund.application.fund_versions import INITIAL_DATE
-from app.modules.guests.application.catalog import CustomField, Guest
+from app.modules.fund.models import FundVersion, GroupState, UnitState
+from app.modules.guests.models import CustomField, Guest
 from app.modules.stays.adapters.orm import (
     CoverageLine,
     Escort,
@@ -434,7 +434,7 @@ def test_new_task_link_waits_for_fund_writer(create_linked_task, db, monkeypatch
 def test_reset_keeps_vip_codes(admin_client, db):
     """Справочник VIP-кодов — настройка модуля: переживает «заменить всё» (как виды категорий),
     хотя гости и брони, ссылавшиеся на коды, удалены; в сырую копию он не входит."""
-    from app.modules.guests.application.catalog import Guest, VipCode
+    from app.modules.guests.models import Guest, VipCode
 
     code = VipCode(code="9777", title="Остаётся", escorted=True, factor=1.5)
     db.add(code)

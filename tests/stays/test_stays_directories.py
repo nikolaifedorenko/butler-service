@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.audit import AuditLog
-from app.modules.guests.application.catalog import CustomField, VipCode
+from app.modules.guests.models import CustomField, VipCode
 from app.modules.stays.adapters import dictionaries
 from app.modules.stays.adapters.orm import Label
 from app.modules.stays.interface import directories_api
@@ -53,7 +53,7 @@ def test_field_create_update_delete_and_audit(admin_client, db):
 def test_field_delete_rebuilds_guest_search_text(admin_client, manager_client, db, monkeypatch):
     """L4 (аудит 25.10.2026): удаление настраиваемого поля пересобирает search_text —
     иначе поиск находит гостя по значению уже удалённого поля."""
-    from app.modules.guests.application.catalog import Guest
+    from app.modules.guests.models import Guest
 
     code = "s" + uniq().lower()
     fid = admin_client.post(f"{API}/fields", json={"target": "guest", "code": code,
@@ -124,7 +124,7 @@ def test_update_label_route(manager_role_client, db):
     assert updated.status_code == 200, updated.text
     from sqlalchemy import select as sel
 
-    from app.modules.stays.application.catalog import Label
+    from app.modules.stays.models import Label
 
     row = db.scalar(sel(Label).where(Label.id == lid))
     assert row.title == "Метка Переименована" and row.color == "#223344"

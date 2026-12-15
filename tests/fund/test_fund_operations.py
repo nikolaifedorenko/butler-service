@@ -8,9 +8,9 @@ from sqlalchemy import select
 from app.core.audit import AuditLog
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.modules.fund.application import fund_drafts as fd
-from app.modules.fund.application.catalog import FundVersion, UnitFlag
 from app.modules.fund.application.fund import FundConflict, FundError, draft_store
 from app.modules.fund.application.fund_xlsx import FileError
+from app.modules.fund.models import FundVersion, UnitFlag
 from app.modules.stays.application.blocks import BlockNotFound
 from app.modules.stays.application.context import booking_resources
 from app.modules.stays.application.coverage import CoverageForbidden

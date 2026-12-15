@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session, load_only
 from sqlalchemy.sql import ColumnElement, Select, SQLColumnExpression
 from sqlalchemy.sql.selectable import CTE, FromClause
 
-from app.modules.guests.application.catalog import Guest, VipCode
 from app.modules.guests.application.family import full_name
 from app.modules.guests.application.guests import search_query
+from app.modules.guests.models import Guest, VipCode
 
 from ..ports.guest_reads import DirectoryEntry, PageParams
 from .orm import Occupant, Reservation
