@@ -250,15 +250,40 @@ class Block:
     parent: Block | None
     bindings: dict[str, tuple[int, list[str]]] = field(default_factory=dict)
     function: str = ""
+    function_scope: bool = False
+
+    def owner(self, name: str) -> Block:
+        block = self
+        while name not in block.bindings and block.parent:
+            block = block.parent
+        return block
 
     def lookup(self, name: str, index: int) -> list[str]:
-        block: Block | None = self
-        while block:
-            if name in block.bindings:
-                start, value = block.bindings[name]
-                return value if start < index else []
+        start, value = self.owner(name).bindings.get(name, (index, []))
+        return value if start < index else []
+
+
+def _declare(block: Block, tokens: list[str], i: int) -> None:
+    kind = tokens[i]
+    if kind == "var":
+        while block.parent and not block.function_scope:
             block = block.parent
-        return []
+    # Декларации в заголовке цикла и без явного завершения только затеняют имя.
+    statement = next(_split(tokens[i + 1:], ";", closing="}"), [])
+    end = i + 1 + len(statement)
+    simple = (kind == "const" and tokens[end:end + 1] == [";"]
+              and (not i or tokens[i - 1] in {";", "{", "}", "export"}))
+    for declaration in _split(statement or tokens[i + 1:i + 2], ","):
+        if not declaration:
+            continue
+        name = declaration[0]
+        if name in {"[", "{"}:
+            for parts in _split(declaration[1:], ",", closing=OPENS[name]):
+                for part in parts:
+                    block.bindings[part] = (i, [])
+        else:
+            value = declaration[2:] if simple and declaration[1:2] == ["="] else []
+            block.bindings[name] = (i, value)
 
 
 def _blocks(tokens: list[str]) -> list[Block]:
@@ -287,24 +312,19 @@ def _blocks(tokens: list[str]) -> list[Block]:
                     block.function = "col"
                 if first >= 2 and tokens[first - 2] == "function":
                     block.function = tokens[first - 1]
-                if arrow or (first and tokens[first - 1] not in {"if", "while", "switch", "with"}):
+                block.function_scope = arrow or (first > 0 and tokens[first - 1] not in {
+                    "if", "while", "for", "switch", "with", "catch",
+                })
+                if block.function_scope or (first and tokens[first - 1] == "catch"):
                     for param in tokens[first + 1:last]:
                         block.bindings[param] = (i, [])
             elif arrow and last >= 0:
+                block.function_scope = True
                 block.bindings[tokens[last]] = (i, [])
         elif token == "}" and block.parent:
             block = block.parent
         elif token in {"let", "const", "var"} and i + 1 < len(tokens):
-            name = tokens[i + 1]
-            value = []
-            if name in {"[", "{"}:
-                for parts in _split(tokens[i + 2:], ",", closing=OPENS[name]):
-                    for part in parts:
-                        block.bindings[part] = (i, [])
-            elif (token == "const" and (not i or tokens[i - 1] in {";", "{", "}", "export"})
-                  and tokens[i + 2:i + 3] == ["="]):
-                value = next(_split(tokens[i + 3:], ";", closing=";"), [])
-            block.bindings[name] = (i, value)
+            _declare(block, tokens, i)
         elif tokens[i:i + 2] == ["=", ">"] and tokens[i + 2:i + 3] != ["{"] and i:
             arrows.append((len(opens), block))
             block = Block(block, function=block.function)
@@ -346,9 +366,7 @@ def _resolve(expr: list[str], block: Block, index: int) -> list[str]:
     if len(expr) == 1:
         if len(value) == 4 and value[1] == "(" and value[-1] == ")":
             # Привязка к объявлению строителя в месте создания константы.
-            owner = block
-            while first not in owner.bindings and owner.parent:
-                owner = owner.parent
+            owner = block.owner(first)
             return _resolve(value, owner, owner.bindings[first][0])
         return value
     if expr[1:] == ["(", ")"] and value[:4] == ["(", ")", "=", ">"]:
@@ -398,6 +416,16 @@ def _lease_import(tokens: list[str], js: Path, root: Block) -> None:
                 return
 
 
+def _condition_scope(expr: list[str], block: Block) -> Block:
+    if _ternary(expr) or not expr:
+        return block
+    if isinstance(expr[0], Template) and expr[0].prefix:
+        return _condition_scope(expr[0].prefix, block)
+    if len(expr) == 1 or expr[1:2] == ["("]:
+        return block.owner(expr[0])
+    return block
+
+
 def _calls_in(tokens: list[str], js: Path, dictionary: bool) -> Iterator[tuple[int, Request]]:
     if not any(token in CALL_METHOD or token in CUSTOM_CALLS for token in tokens):
         return
@@ -419,7 +447,15 @@ def _calls_in(tokens: list[str], js: Path, dictionary: bool) -> Iterator[tuple[i
             args[0] = _resolve(original, block, index)
             if name in {"api", "fetch"} and len(args) > 1 and args[1][:1] == ["{"]:
                 method = _option(args[1], "method", [repr("GET")])
-                args[1] = ["{", "method", ":", *_resolve(method, block, index), "}"]
+                resolved = _resolve(method, block, index)
+                path_split, method_split = _ternary(args[0]), _ternary(resolved)
+                if path_split and method_split and path_split[0] == method_split[0]:
+                    path_scope = _condition_scope(original, block)
+                    method_scope = _condition_scope(method, block)
+                    if any(path_scope.owner(key) is not method_scope.owner(key) for key in path_split[0]):
+                        yield index, Request(reasons=["условия выбора пути и метода используют разные переменные"])
+                        continue
+                args[1] = ["{", "method", ":", *resolved, "}"]
             if name == "api" and len(original) == 4 and original[1] == "[" and original[3] == "]":
                 mapping = block.lookup(original[0], index)
                 if mapping[:1] == ["{"] and mapping[-1:] == ["}"]:

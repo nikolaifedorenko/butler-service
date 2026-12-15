@@ -440,3 +440,33 @@ def test_import_does_not_truncate_dynamic_suffix(monkeypatch, tmp_path, capsys):
     """, {"/api/lease/{id}": {"post": {}}}, verbose=True)
     assert status == 0
     assert "app.js:3 api — не удалось" in output
+
+
+def test_secondary_declarations_and_function_scoped_var_hide_outer_url(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const url = '/api/a';
+        function f() { const x = make(1, 2), url = dynamic(); api(url); }
+        function g() { if (enabled) { var url = dynamic(); } api(url); }
+        function h() { let x, {url} = opts; api(url); }
+        function k() { const id = 1, url = dynamic()
+            api(url); }
+        function j() { api(url); const {url} = opts }
+        api(url, {method: 'POST'});
+    """, {"/api/a": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 1" in output
+    assert "Вызовов без определённого пути или метода: 5" in output
+    for line in (3, 4, 5, 7, 8):
+        assert f"app.js:{line} api — не удалось определить путь" in output
+
+
+def test_shadowed_condition_does_not_pair_unrelated_path_and_method(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const u = flag ? '/api/a' : '/api/b';
+        function f(flag) { api(u, {method: flag ? 'GET' : 'POST'}); }
+        function g(flag) { const verb = flag ? 'GET' : 'POST'; api(u, {method: verb}); }
+    """, {"/api/a": {"get": {}}, "/api/b": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 0" in output
+    for line in (3, 4):
+        assert f"app.js:{line} api — условия" in output
