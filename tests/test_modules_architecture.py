@@ -412,7 +412,7 @@ _STORAGE_IMPORTS = {
         "notify": "catalog",
         "people": "catalog",
         "stays": (
-            "catalog context coverage coverage_edit demo fund_publish "
+            "catalog context demo fund_publish "
             "fund_reset guest_merge mine"
         ),
         "timesheet": (
@@ -427,7 +427,7 @@ _STORAGE_IMPORTS = {
         "guests": "family guests",
         "settings": "rules",
         "stays": (
-            "context coverage demo fund_publish fund_reset guest_merge "
+            "context demo fund_publish fund_reset guest_merge "
             "mine"
         ),
         "timesheet": (
@@ -444,7 +444,7 @@ _STORAGE_IMPORTS = {
         "notify": "dispatch jobs settings",
         "settings": "rules",
         "stays": (
-            "context coverage coverage_edit demo duty fund_admin fund_publish "
+            "context demo fund_admin fund_publish "
             "fund_reset guest_edit guest_merge "
             "mine "
             "visibility"
