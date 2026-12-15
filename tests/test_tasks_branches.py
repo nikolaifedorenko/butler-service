@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from app.core.auth import Principal
 from app.core.errors import Forbidden, Validation
 from app.core.identity import User
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.tasks.adapters.orm import Task, TaskEvent
 from app.modules.tasks.application import tasks
 from app.modules.tasks.application.schemas import (

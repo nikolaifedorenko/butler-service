@@ -16,7 +16,7 @@ from app.core.identity import User
 from app.modules.cars.adapters.orm import Car, CarHistory, CarLocation
 from app.modules.cars.adapters.store import SqlCarStore
 from app.modules.cars.application import cars
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 
 @pytest.fixture()

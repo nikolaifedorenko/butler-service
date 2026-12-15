@@ -9,7 +9,8 @@ import datetime as dt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.people.application import GROUP_OTHER, Employee, normalize_group
+from app.modules.people.application import GROUP_OTHER, normalize_group
+from app.modules.people.models import Employee
 
 from ..domain.types.entities import Day, Period
 from ._db import emp_pk

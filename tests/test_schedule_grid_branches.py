@@ -8,10 +8,10 @@ from sqlalchemy import select
 
 from app.core.auth import Principal
 from app.core.identity import User
-from app.modules.people.application import Employee, EmploymentPeriod
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet.application import schedule_grid
-from app.modules.timesheet.application.catalog import BlockAssignment, ScheduleAbsence, ScheduleShift, ShiftType
 from app.modules.timesheet.interface import readers
+from app.modules.timesheet.models import BlockAssignment, ScheduleAbsence, ScheduleShift, ShiftType
 
 
 def test_grid_skips_shift_and_absence_started_before_window(db):

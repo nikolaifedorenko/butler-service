@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.identity import User
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import (
     DayModifier,
     DoublePayDay,
@@ -244,6 +244,7 @@ def test_health_with_broken_payload(db):
         _drop(db, ver)
 
 
+@pytest.mark.filterwarnings("error::sqlalchemy.exc.SADeprecationWarning")
 def test_health_with_config_error_and_upcoming_rules(db):
     emp_id = db.scalar(select(Employee.id).limit(1))
     payload = to_payload(default_settings())

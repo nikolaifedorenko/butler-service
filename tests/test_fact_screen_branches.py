@@ -19,11 +19,13 @@ from app.core.auth import Principal
 from app.core.errors import Conflict, Validation
 from app.core.identity import User
 from app.modules.people.adapters.employment import SqlEmploymentStore
-from app.modules.people.application import Employee, EmploymentPeriod, open_period
+from app.modules.people.application import open_period
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet.adapters.settings_codec import to_payload
 from app.modules.timesheet.adapters.sql_screens import SqlScreenReader
 from app.modules.timesheet.application import fact_screen as fs
-from app.modules.timesheet.application.catalog import (
+from app.modules.timesheet.domain.settings.defaults import default_settings
+from app.modules.timesheet.models import (
     BlockAssignment,
     EngineSettingsVersion,
     Punch,
@@ -32,7 +34,6 @@ from app.modules.timesheet.application.catalog import (
     ShiftType,
     TabelDay,
 )
-from app.modules.timesheet.domain.settings.defaults import default_settings
 
 DAY = dt.date.today() - dt.timedelta(days=40)          # прошедший день, тот же месяц что у FIRST
 FIRST = DAY.replace(day=1)

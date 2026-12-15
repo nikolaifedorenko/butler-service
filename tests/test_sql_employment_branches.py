@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from app.modules.people.application import Employee, EmploymentPeriod
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet.adapters.sql_employment import SqlEmploymentAdapter
 from app.modules.timesheet.domain.types.entities import Period
 

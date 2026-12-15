@@ -8,10 +8,10 @@ import uuid
 import pytest
 from sqlalchemy import delete
 
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.application import base_schedule as bs
-from app.modules.timesheet.application.catalog import BlockAssignment
 from app.modules.timesheet.composition import schedule_config
+from app.modules.timesheet.models import BlockAssignment
 
 
 def test_load_base_config_defaults_and_overrides(db):

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.identity import User
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 
 from ..ports import availability as records
 from .orm import Block, BlockNight, Ooo

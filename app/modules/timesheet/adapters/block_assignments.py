@@ -7,7 +7,8 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.people.application import Employee, normalize_group
+from app.modules.people.application import normalize_group
+from app.modules.people.models import Employee
 
 from ..ports.grid import PatternWorker
 from .orm import BlockAssignment

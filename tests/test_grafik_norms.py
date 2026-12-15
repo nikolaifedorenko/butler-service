@@ -47,7 +47,7 @@ from sqlalchemy import select  # noqa: E402
 from app.core.db import SessionLocal  # noqa: E402
 from app.core.time import local_date  # noqa: E402
 from app.main import app, init_db  # noqa: E402
-from app.modules.timesheet.application.catalog import (  # noqa: E402
+from app.modules.timesheet.models import (  # noqa: E402
     TabelDay,
 )
 
@@ -70,7 +70,7 @@ def _remove_created_employees():
     База у потока тестов общая: новый сотрудник без закрытых прошлых периодов иначе
     остаётся в «Переработках» и Табеле и ломает тесты других файлов.
     """
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
 
     with SessionLocal() as db:
         before = set(db.scalars(select(Employee.id)))

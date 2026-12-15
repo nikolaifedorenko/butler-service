@@ -10,8 +10,8 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
 from app.core.settings_store import Setting
-from app.modules.people.application import Employee
-from app.modules.timesheet.application.catalog import ShiftType
+from app.modules.people.models import Employee
+from app.modules.timesheet.models import ShiftType
 
 from ..ports.statements import EmployeeDetails, Kind
 from .orm import StatementKind

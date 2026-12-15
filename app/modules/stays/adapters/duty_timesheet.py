@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.permissions import principal_permissions
 from app.modules.timesheet.application import schedule_view
-from app.modules.timesheet.application.catalog import ShiftType
 from app.modules.timesheet.application.roster import roster
 from app.modules.timesheet.composition import engine_ports
+from app.modules.timesheet.models import ShiftType
 from app.modules.timesheet.ports.engine import EnginePorts
 
 from ..ports.duty import DutyDay

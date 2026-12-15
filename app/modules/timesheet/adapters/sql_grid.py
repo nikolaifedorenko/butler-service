@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core.auth import Principal
 from app.core.db import lock_employee
 from app.core.permissions import principal_permissions
-from app.modules.people.application import Employee, EmploymentPeriod
+from app.modules.people.models import Employee, EmploymentPeriod
 
 from ..ports import grid
 from ..ports.screens import Colors

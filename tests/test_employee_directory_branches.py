@@ -14,13 +14,8 @@ from app.core.security import hash_password
 from app.modules.employees.application import directory as dr
 from app.modules.employees.interface.employees import employee_store
 from app.modules.people.adapters.orm import Department, Subdivision
-from app.modules.people.application import (
-    EmergencyContact,
-    Employee,
-    EmploymentPeriod,
-    PositionHistory,
-)
-from app.modules.timesheet.application.catalog import BlockAssignment
+from app.modules.people.models import EmergencyContact, Employee, EmploymentPeriod, PositionHistory
+from app.modules.timesheet.models import BlockAssignment
 
 
 @pytest.fixture()

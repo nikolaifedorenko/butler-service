@@ -7,7 +7,7 @@ import datetime as dt
 from types import SimpleNamespace
 
 from app.modules.timesheet.application import employee_card as ec
-from app.modules.timesheet.application.catalog import BlockAssignment
+from app.modules.timesheet.models import BlockAssignment
 
 DAY = dt.date(2029, 3, 1)
 

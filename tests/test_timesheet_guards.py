@@ -50,7 +50,7 @@ from openpyxl import load_workbook
 from sqlalchemy import delete, event, select
 
 from app.core.db import engine as db_engine
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import (
     EngineSettingsVersion,
     PeriodClosing,

@@ -7,9 +7,9 @@ import datetime as dt
 from sqlalchemy import delete, select
 
 from app.core.time import TZ
-from app.modules.timesheet.application.catalog import ScheduleAbsence, ScheduleShift, TabelDay
 from app.modules.timesheet.application.roster import RosterDay, roster
 from app.modules.timesheet.composition import engine_ports
+from app.modules.timesheet.models import ScheduleAbsence, ScheduleShift, TabelDay
 
 D0 = dt.date(2033, 3, 1)
 
@@ -19,7 +19,7 @@ def _utc(day: dt.date, hh: int, mm: int = 0) -> dt.datetime:
 
 
 def _staff(db, n=3):
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     return [e.id for e in db.scalars(select(Employee).where(Employee.active.is_(True)).order_by(Employee.id).limit(n))]
 
 

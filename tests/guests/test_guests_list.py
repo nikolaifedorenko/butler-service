@@ -216,7 +216,7 @@ def test_guests_tab_occupancy_403(occupancy_client, mgmt_client, manager_client)
 
 def test_merge_guests_moves_everything(manager_role_client, manager_client, db):
     from app.modules.guests.application.catalog import Guest
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     from app.modules.stays.adapters.orm import CoverageGuest, CoverageLine, Occupant
 
     u = uniq()

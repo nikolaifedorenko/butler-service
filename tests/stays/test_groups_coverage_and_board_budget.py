@@ -124,7 +124,7 @@ def test_replacements_constant_queries(manager_role_client, manager_client, butl
     """I4: список «нужна подмена» не растёт по запросам с числом предупреждений."""
     from sqlalchemy import select
 
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
     a = butlers["a"]
     days = butlers["days"][8:12]
     cat = make_category(manager_role_client, n_units=4)
@@ -156,7 +156,7 @@ def test_add_shift_refuses_when_shift_exists(manager_client, butlers, db):
     """M7→Important: «Добавить смену» не затирает существующую смену дня."""
     from sqlalchemy import select
 
-    from app.modules.timesheet.application.catalog import ShiftType
+    from app.modules.timesheet.models import ShiftType
     a = butlers["a"]
     on = next(d for d in butlers["days"] if butlers["on"](a, d))
     kind = db.scalar(select(ShiftType).where(ShiftType.kind == "work").order_by(ShiftType.id))

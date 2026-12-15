@@ -34,7 +34,7 @@ from app.core.db import SessionLocal  # noqa: E402
 from app.core.errors import Validation  # noqa: E402
 from app.core.time import local_date, local_iso, local_now  # noqa: E402
 from app.main import app, init_db  # noqa: E402
-from app.modules.timesheet.application.catalog import EngineSettingsVersion  # noqa: E402
+from app.modules.timesheet.models import EngineSettingsVersion  # noqa: E402
 
 init_db()
 client = TestClient(app)          # администратор

@@ -1,6 +1,6 @@
 """Application-слой people — публичная граница модуля (R3/R4).
 
-Ре-экспорт: модели справочника (catalog), группы графика и имена (domain), функции
+Ре-экспорт: группы графика и имена (domain), функции
 трудоустройства (employment).
 """
 from ..domain.groups import (  # noqa: F401
@@ -17,14 +17,6 @@ from ..domain.groups import (  # noqa: F401
     sorted_groups,
 )
 from ..domain.names import TRANSLIT, slugify_username, suggest_genitive  # noqa: F401
-from .catalog import (  # noqa: F401
-    Department,
-    EmergencyContact,
-    Employee,
-    EmploymentPeriod,
-    PositionHistory,
-    Subdivision,
-)
 from .employment import (  # noqa: F401
     close_period,
     employed_on,

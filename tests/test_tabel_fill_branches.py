@@ -12,13 +12,14 @@ from sqlalchemy import delete, select
 
 from app.core.identity import User
 from app.modules.people.adapters.employment import SqlEmploymentStore
-from app.modules.people.application import Employee, EmploymentPeriod, open_period
+from app.modules.people.application import open_period
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.adapters.sql_tabel import worker
 from app.modules.timesheet.application import tabel_fill as tf
-from app.modules.timesheet.application.catalog import BlockAssignment, TabelDay
 from app.modules.timesheet.domain.settings.defaults import default_settings
 from app.modules.timesheet.domain.settings.types import Window
+from app.modules.timesheet.models import BlockAssignment, TabelDay
 
 DAY = dt.date(2029, 3, 10)
 

@@ -7,7 +7,7 @@ import datetime as dt
 from sqlalchemy import select
 
 from app.modules.guests.application.catalog import Guest
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.stays.adapters.orm import CoverageGuest, CoverageLine, Reservation
 from app.modules.stays.application import guest_merge
 

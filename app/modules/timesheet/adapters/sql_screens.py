@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.permissions import principal_permissions
 from app.core.time import local_date
-from app.modules.people.application import Employee, EmploymentPeriod, employed_on, group_index, normalize_group
+from app.modules.people.application import employed_on, group_index, normalize_group
+from app.modules.people.models import Employee, EmploymentPeriod
 
 from ..domain.types.entities import Period
 from ..ports.engine import EnginePorts
