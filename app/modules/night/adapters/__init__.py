@@ -1,1 +1,1 @@
-"""Адаптеры night: ORM-модели (orm.py). Публичная поверхность — application/catalog.py."""
+"""Адаптеры night: ORM-модели (orm.py). Публичная поверхность — night/models.py."""
