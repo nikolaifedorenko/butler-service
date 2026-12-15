@@ -2,7 +2,7 @@
 
 Employee, Department, Subdivision, EmergencyContact, PositionHistory, EmploymentPeriod.
 Связь с core: Employee.user → User (core.identity). Публичная поверхность для других
-модулей — application/catalog.py (R3).
+модулей — models.py (R3).
 """
 from __future__ import annotations
 

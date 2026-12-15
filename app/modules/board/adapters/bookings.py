@@ -9,7 +9,7 @@ from sqlalchemy import ColumnElement, Date, cast, literal, null, or_, select, un
 from app.core.time import local_midnight
 from app.modules.guests.application.guests import TextSearch
 from app.modules.guests.models import Guest
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 from app.modules.stays.application.context import load_context
 from app.modules.stays.models import Assignment, CoverageLine, Label, Move, Occupant, Reservation
 

@@ -13,17 +13,18 @@ from app.core.auth import Principal
 from app.core.errors import Validation
 from app.core.identity import User
 from app.modules.people.adapters.employment import SqlEmploymentStore
-from app.modules.people.application import Employee, EmploymentPeriod, open_period
+from app.modules.people.application import open_period
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet.application import schedule_edit as se
-from app.modules.timesheet.application.catalog import (
+from app.modules.timesheet.application.schedule_grid import month_period, period_settings
+from app.modules.timesheet.interface import readers
+from app.modules.timesheet.models import (
     BlockAssignment,
     ScheduleAbsence,
     ScheduleShift,
     ShiftType,
     TabelDay,
 )
-from app.modules.timesheet.application.schedule_grid import month_period, period_settings
-from app.modules.timesheet.interface import readers
 
 HIRE = dt.date(2093, 1, 1)
 DAY = dt.date(2093, 2, 10)

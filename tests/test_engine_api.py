@@ -118,7 +118,7 @@ def test_first_period_requires_opening_balance_instead_of_another_period(admin):
 
 
 def test_employment_gap_after_closing_has_its_own_error(admin, db):
-    from app.modules.people.application import EmploymentPeriod
+    from app.modules.people.models import EmploymentPeriod
     from app.modules.timesheet.adapters.orm import PeriodClosing
 
     earlier_end = PREV - dt.timedelta(days=1)

@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
-from app.modules.people.application import Employee, employed_on, periods_of
+from app.modules.people.application import employed_on, periods_of
+from app.modules.people.models import Employee
 from app.modules.people.ports.employment import EmploymentStore
 
 from ..domain.settings.types import Settings

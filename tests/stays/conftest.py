@@ -185,7 +185,7 @@ def butlers(app_stack, manager_role_client):
 
     from app.core.db import SessionLocal
     from app.core.time import local_date
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.application.roster import roster
     from app.modules.timesheet.composition import engine_ports
 

@@ -54,7 +54,7 @@ def test_migrate_command_prepares_empty_base(fresh_database):
 
 def test_deferred_carry_rejects_exact_duplicate(db):
     """База запрещает хранить один и тот же блок переноса дважды."""
-    from app.modules.people.application import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.adapters.orm import DeferredCarry
 
     period = dt.date(2030, 1, 1)          # за пределами демо-периодов: никто не читает
@@ -72,7 +72,7 @@ def test_deferred_carry_rejects_exact_duplicate(db):
 
 def test_migrate_preserves_distinct_deferred_carry_blocks(fresh_database):
     """Обновление с 0001 сохраняет разные блоки и удаляет только точные дубли."""
-    from app.modules.people.application import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.adapters.orm import DeferredCarry
 
     upgrade = ("from alembic import command; from app.bootstrap.schema_version import config; "

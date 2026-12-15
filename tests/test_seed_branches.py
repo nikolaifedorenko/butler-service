@@ -16,7 +16,7 @@ from app.core.security import hash_password
 from app.core.settings_store import Setting
 from app.modules.cars.adapters.orm import Car, CarHistory
 from app.modules.night.application.catalog import NightArea
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 
 def test_short_name():

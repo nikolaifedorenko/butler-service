@@ -74,7 +74,7 @@ def test_month_grid_does_not_scale_with_headcount(admin_client, db, sql_counter,
     допустим небольшой рост (пакетные запросы те же), но не пропорциональный штату.
     """
     budget = GRID_BUDGETS[path]
-    from app.modules.people.application.catalog import Employee, EmploymentPeriod
+    from app.modules.people.models import Employee, EmploymentPeriod
 
     with sql_counter() as before:
         r1 = admin_client.get(path, params=_month(admin_client))
@@ -146,7 +146,7 @@ def night_query_data(db, monkeypatch):
     from app.modules.cars.adapters.orm import Car, CarNightCheck
     from app.modules.night.application import shift
     from app.modules.night.application.catalog import NightAreaSection, NightCheckItem, NightReport
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
 
     shift_date = dt.date(2099, 5, 12)
     report = NightReport(date=shift_date)

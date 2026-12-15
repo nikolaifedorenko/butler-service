@@ -26,7 +26,7 @@ def test_family_mine_edit_levels_own_guest(db, manager_role_client, manager_clie
     from sqlalchemy import select as sel
 
     from app.core.identity import User
-    from app.modules.people.application import Employee
+    from app.modules.people.models import Employee
     from tests.stays.helpers import create_res, make_category, make_guest
 
     user = db.scalar(sel(User).where(User.username == "ivanov"))

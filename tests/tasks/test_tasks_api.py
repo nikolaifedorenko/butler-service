@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from app.core.identity import AccessGrant, User
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 from tests.conftest import _login
 from tests.stays.helpers import make_guest
 

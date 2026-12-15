@@ -16,7 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column, object_session, relationship
 
 from app.core.db import Base, Json
 from app.core.time import Moment, now
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 
 class CarLocation(Base):

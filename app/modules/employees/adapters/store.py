@@ -16,10 +16,10 @@ from app.core.db import transaction
 from app.core.identity import User
 from app.core.sessions import revoke_user_sessions
 from app.modules.cars.ports.store import CarAssignments
-from app.modules.people.application import Department, EmergencyContact, Employee, PositionHistory, Subdivision
+from app.modules.people.models import Department, EmergencyContact, Employee, PositionHistory, Subdivision
 from app.modules.people.ports.employment import EmploymentStore
 from app.modules.timesheet.application import employee_card
-from app.modules.timesheet.application.catalog import BlockAssignment
+from app.modules.timesheet.models import BlockAssignment
 from app.modules.timesheet.ports.calculations import ClosingReader
 
 from ..ports import store

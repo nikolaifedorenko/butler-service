@@ -50,7 +50,7 @@ def test_template_preview_saves_nothing(manager_role_client, manager_client, but
 
 def test_add_shift_audit_is_all_or_nothing(manager_role_client, manager_client, butlers, db, monkeypatch):
     """Вторая запись журнала не удалась — не остаётся ни первой, ни самой смены."""
-    from app.modules.timesheet.application.catalog import ShiftType
+    from app.modules.timesheet.models import ShiftType
     a = butlers["a"]
     off = next(d for d in butlers["days"][:6] if not butlers["on"](a, d))
     kind = db.scalar(select(ShiftType).where(ShiftType.kind == "work").order_by(ShiftType.id))

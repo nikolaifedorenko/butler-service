@@ -8,8 +8,8 @@ import datetime as dt
 
 from app.modules.timesheet.adapters import sql_screens
 from app.modules.timesheet.application import screen_values as ec
-from app.modules.timesheet.application.catalog import TabelDay
 from app.modules.timesheet.domain.settings.defaults import default_settings
+from app.modules.timesheet.models import TabelDay
 
 DAY = dt.date(2029, 3, 10)
 ST = default_settings()

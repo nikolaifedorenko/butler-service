@@ -15,7 +15,7 @@ from app.modules.stays.application.coverage import Scope
 from app.modules.stays.application.reservations import ReservationInvalid
 from app.modules.stays.interface._ops import coverage
 from app.modules.timesheet.application import schedule_view
-from app.modules.timesheet.application.catalog import ShiftType, TabelDay
+from app.modules.timesheet.models import ShiftType, TabelDay
 
 from .helpers import API, create_res, make_category, make_guest
 

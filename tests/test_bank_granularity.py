@@ -21,7 +21,7 @@ import datetime as dt
 import pytest
 from sqlalchemy import delete, select
 
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import EngineSettingsVersion, PeriodClosing, TabelDay
 from app.modules.timesheet.adapters.settings_codec import to_payload
 from app.modules.timesheet.adapters.sql_bank import SqlBankAdapter
@@ -118,7 +118,7 @@ def test_open_second_half_blocks_october(db, emp):
 
 
 def test_granularity_change_only_from_first_of_month(admin_client, db):
-    from app.modules.timesheet.application.catalog import EngineSettingsVersion
+    from app.modules.timesheet.models import EngineSettingsVersion
 
     got = admin_client.get("/api/engine-settings").json()
     payload = got["active"]["payload"]
@@ -143,7 +143,7 @@ def test_granularity_change_only_from_first_of_month(admin_client, db):
 
 @pytest.mark.parametrize(("day", "status"), [(16, 422), (20, 200)])
 def test_publication_preserves_mode_across_planned_midmonth_version(admin_client, db, day, status):
-    from app.modules.timesheet.application.catalog import EngineSettingsVersion
+    from app.modules.timesheet.models import EngineSettingsVersion
 
     first = (dt.date.today().replace(day=1) + dt.timedelta(days=500)).replace(day=1)
     midmonth = first.replace(day=day)

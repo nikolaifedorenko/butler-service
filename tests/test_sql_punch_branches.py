@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import Punch
 from app.modules.timesheet.adapters.sql_punch import SqlPunchAdapter, sanitize
 from app.modules.timesheet.domain.types.entities import Mark

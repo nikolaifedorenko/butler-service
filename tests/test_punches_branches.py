@@ -14,15 +14,16 @@ from app.core.identity import User
 from app.core.security import hash_password
 from app.core.time import local_midnight, local_now
 from app.modules.people.adapters.employment import SqlEmploymentStore
-from app.modules.people.application import Employee, EmploymentPeriod, open_period
+from app.modules.people.application import open_period
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet.application import punches
-from app.modules.timesheet.application.catalog import (
+from app.modules.timesheet.interface import readers
+from app.modules.timesheet.models import (
     Punch,
     ScheduleAbsence,
     ShiftType,
     TabelDay,
 )
-from app.modules.timesheet.interface import readers
 
 
 @pytest.fixture()
@@ -65,7 +66,8 @@ def test_today_hours_skip_previous_night_checkout(db):
 
 
 def test_load_rules_falls_back_on_broken_settings(db, monkeypatch):
-    monkeypatch.setattr(punches.SqlSettingsAdapter, "load",
+    from app.modules.timesheet.adapters.sql_settings import SqlSettingsAdapter
+    monkeypatch.setattr(SqlSettingsAdapter, "load",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("настройки повреждены")))
     assert punches.load_rules(db) == {"grace_minutes": punches.GRACE_MINUTES}
 

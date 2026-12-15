@@ -223,7 +223,7 @@ def isolated_employee(full_name: str):
     from app.core.db import SessionLocal
     from app.core.identity import UserSession
     from app.core.time import local_date
-    from app.modules.people.application.catalog import Employee, EmploymentPeriod
+    from app.modules.people.models import Employee, EmploymentPeriod
     from app.modules.timesheet.adapters.orm import Punch, ScheduleShift, TabelDay
 
     with SessionLocal.begin() as session:

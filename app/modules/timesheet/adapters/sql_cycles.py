@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.settings_store import Setting
-from app.modules.people.application import GROUP_META, Employee, normalize_group
+from app.modules.people.application import GROUP_META, normalize_group
+from app.modules.people.models import Employee
 
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Period

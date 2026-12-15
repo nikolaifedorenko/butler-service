@@ -14,7 +14,7 @@ from app.core.auth import Principal
 from app.core.db import affected_rows, plain_json, transaction
 from app.core.media import UploadRef, photos_of, save_photo_ref
 from app.core.permissions import has_perm, principal_permissions
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 from ..ports import store
 from .orm import Car, CarHistory, CarLocation, CarNightCheck

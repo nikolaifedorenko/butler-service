@@ -9,7 +9,7 @@ from sqlalchemy import Integer, any_, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 
 from ..domain.reservation_status import OCCUPYING
 from ..domain.types import Line

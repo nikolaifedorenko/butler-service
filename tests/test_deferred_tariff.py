@@ -17,7 +17,7 @@ import datetime as dt
 import pytest
 from sqlalchemy import delete, select
 
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.adapters.orm import DeferredCarry
 from app.modules.timesheet.adapters.sql_closings import SqlCarryOver
 from app.modules.timesheet.adapters.sql_uow import SqlUnitOfWork
@@ -114,7 +114,7 @@ def test_close_with_unknown_deferred_tariff_is_input_error():
 
 
 def test_publish_cannot_drop_tariff_of_open_carry(admin_client, db):
-    from app.modules.timesheet.application.catalog import EngineSettingsVersion
+    from app.modules.timesheet.models import EngineSettingsVersion
 
     emp = next(e for e in db.scalars(select(Employee)) if "Иванов" in e.display_name)
     got = admin_client.get("/api/engine-settings").json()
