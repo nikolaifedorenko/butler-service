@@ -3,12 +3,15 @@
 через fund_versions, пишутся через fund_drafts."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.core.errors import Validation
+
+from ..ports.drafts import DraftStore
 
 
 class FundError(Validation):
@@ -62,3 +65,16 @@ def upsert_row(db: Session, model, rid: int | None, data: dict, fields, not_foun
     apply_fields(row, data, fields)
     db.flush()
     return row, before
+
+
+_draft_store: Callable[[Session], DraftStore]
+
+
+def set_draft_store(factory: Callable[[Session], DraftStore]) -> None:
+    global _draft_store
+    _draft_store = factory
+
+
+def draft_store(db: Session) -> DraftStore:
+    """Тот же контекст записи для фонда, бронирований и демо-загрузки."""
+    return _draft_store(db)
