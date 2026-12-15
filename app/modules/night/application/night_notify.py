@@ -19,11 +19,9 @@ Use-case'ы экрана «Недостатки смены»: собрать п�
 """
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
-
-from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.errors import Conflict, Validation
+from app.core.operation import Commit
 from app.core.startup_lock import try_lock
 from app.core.time import local_now
 from app.modules.notify.application.dispatch import (
@@ -48,16 +46,16 @@ from .shift import get_report
 DOMAIN = "night"
 
 
-def _lock_items(db: Session, ids: list[int]) -> dict[int, CheckItem]:
+def _lock_items(db: Commit, ids: list[int]) -> dict[int, CheckItem]:
     items = report_store(db).lock_items(ids)
     return {item.id: item for item in items}
 
 
-def _release_group(db: Session, group_id: int) -> None:
+def _release_group(db: Commit, group_id: int) -> None:
     report_store(db).release_group(group_id)
 
 
-def _retry_group(db: Session, group_id: int, ids: list[int]) -> None:
+def _retry_group(db: Commit, group_id: int, ids: list[int]) -> None:
     items = _lock_items(db, ids)
     if any(item.dispatch_id != group_id and (item.dispatch_id is not None or item.dispatched_at is not None)
            for item in items.values()):
@@ -78,7 +76,7 @@ def _report_brief(rep: Report) -> dict:
             "status": rep.status, "readonly": rep.status == "closed"}
 
 
-def defects_payload(db: Session, report_id: int) -> dict:
+def defects_payload(db: Commit, report_id: int) -> dict:
     """Данные экрана «Недостатки смены»: позиции, группы по службам, журнал, шаблон."""
     rep = get_report(db, report_id)
     data = defects_of(db, rep)
@@ -95,7 +93,7 @@ def defects_payload(db: Session, report_id: int) -> dict:
     }
 
 
-def preview_message(db: Session, rep: Report, group: dict,
+def preview_message(db: Commit, rep: Report, group: dict,
                     author: str = "") -> str:
     """Текст сообщения службе — тот же рендер, что при отправке (предпросмотр)."""
     ctx = message_context(_report_brief(rep) | {"sent_time": f"{local_now():%H:%M}"},
@@ -116,7 +114,7 @@ def _selected(data: dict, mode: str, item_ids: list[int] | None, service_ids: li
     return rows
 
 
-def preview_messages(db: Session, principal: Principal, report_id: int, *, mode: str = "all",
+def preview_messages(db: Commit, principal: Principal, report_id: int, *, mode: str = "all",
                      item_ids: list[int] | None = None, service_ids: list[int] | None = None) -> list[dict]:
     """Что именно уйдёт каждой службе — без отправки."""
     rep = get_report(db, report_id)
@@ -129,7 +127,7 @@ def preview_messages(db: Session, principal: Principal, report_id: int, *, mode:
     return out
 
 
-def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
+def dispatch_defects(db: Commit, principal: Principal, report_id: int, *,
                      mode: str = "all", item_ids: list[int] | None = None,
                      service_ids: list[int] | None = None,
                      bot=None, mailer=None) -> dict:
@@ -168,7 +166,7 @@ def dispatch_defects(db: Session, principal: Principal, report_id: int, *,
             "dispatches": dispatches, "skipped": skipped}
 
 
-def _queue_defects(db: Session, rep: Report, principal: Principal, *, mode: str,
+def _queue_defects(db: Commit, rep: Report, principal: Principal, *, mode: str,
                    item_ids: list[int] | None, service_ids: list[int] | None):
     """Очередь отправки и пометки позиций одним commit; сети здесь нет.
     Возвращает (cfg, [(id позиций, строки журнала группы)], skipped)."""
@@ -212,7 +210,7 @@ def _queue_defects(db: Session, rep: Report, principal: Principal, *, mode: str,
             ni.dispatch_id = journal[0].id
             ni.dispatched_at = ts
         plan.append((ids, journal))
-    audit(db, principal, "night_dispatch", f"report:{rep.id}",
+    report_store(db).audit(principal, "night_dispatch", f"report:{rep.id}",
           {"mode": mode, "queued": sum(len(j) for _, j in plan),
            "items": sum(len(i) for i, _ in plan),
            "skipped": [s["service_name"] for s in skipped]})
@@ -220,7 +218,7 @@ def _queue_defects(db: Session, rep: Report, principal: Principal, *, mode: str,
     return cfg, plan, skipped
 
 
-def report_journal(db: Session, report_id: int, limit: int = 50) -> list[dict]:
+def report_journal(db: Commit, report_id: int, limit: int = 50) -> list[dict]:
     """Журнал отправок смены — строки общего журнала доставки."""
     rep = get_report(db, report_id)
     return [dispatch_dict(d) for d in journal_of(db, DOMAIN, rep.id, limit=limit)]

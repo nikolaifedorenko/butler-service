@@ -7,14 +7,10 @@
 """
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
-
-from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import transactional
 from app.core.errors import ConfirmationRequired, Conflict, NotFound, Rejected, Validation
-from app.core.media import UploadRef, save_photo_ref
-from app.core.permissions import has_perm
+from app.core.media import UploadRef
+from app.core.operation import Commit, atomic
 from app.core.time import local_now, to_local
 from app.modules.cars.application.cars import CarOpError, check_car_night, finish_cars_step, night_cars_state
 from app.modules.exchange.application.documents import docx_to_pdf
@@ -42,7 +38,7 @@ def actor_name(principal: Principal) -> str:
     return f"{principal.user.username} → как {name}" if principal.impersonated else name
 
 
-def get_report(db: Session, report_id: int, *, for_write: bool = False,
+def get_report(db: Commit, report_id: int, *, for_write: bool = False,
                with_areas: bool = False) -> Report:
     if for_write:
         rep = lock_report(db, report_id, with_areas=with_areas)
@@ -53,14 +49,14 @@ def get_report(db: Session, report_id: int, *, for_write: bool = False,
     return rep
 
 
-def _open_report(db: Session, report_id: int) -> Report:
+def _open_report(db: Commit, report_id: int) -> Report:
     rep = get_report(db, report_id, for_write=True)
     if rep.status == "closed":
         raise Conflict(f"Смена {rep.date.strftime('%d.%m.%Y')} закрыта — правки недоступны")
     return rep
 
 
-def _open_section(db: Session, section_id: int) -> ReportSection:
+def _open_section(db: Commit, section_id: int) -> ReportSection:
     """Проверить состояние объекта только после взятия замка смены."""
     report_id = report_store(db).section_report_id(section_id)
     if report_id is None:
@@ -72,7 +68,7 @@ def _open_section(db: Session, section_id: int) -> ReportSection:
     return sec
 
 
-def _item_for_marks(db: Session, item_id: int) -> tuple[CheckItem, ReportSection]:
+def _item_for_marks(db: Commit, item_id: int) -> tuple[CheckItem, ReportSection]:
     """Пункт, который можно менять: смена открыта и объект не закрыт."""
     section_id = report_store(db).item_section_id(item_id)
     if section_id is None:
@@ -87,7 +83,7 @@ def _item_for_marks(db: Session, item_id: int) -> tuple[CheckItem, ReportSection
     return item, sec
 
 
-def _cars_section(db: Session, report_id: int) -> ReportSection:
+def _cars_section(db: Commit, report_id: int) -> ReportSection:
     sec = report_store(db).cars_section(report_id)
     if sec is None:
         raise NotFound("Шаг «Проверка электрокаров» не найден в отчёте")
@@ -103,7 +99,7 @@ def _take(sec: ReportSection, principal: Principal) -> None:
 
 # ─────────────────────────── чтение ───────────────────────────
 
-def report_payload(db: Session, rep: Report) -> dict:
+def report_payload(db: Commit, rep: Report) -> dict:
     """Отчёт для экрана хода смены: объекты с пунктами и фото, обход каров, перехваты."""
     data = report_dict(rep, db=db)
     item_ids = [i["id"] for s in data["areas"] for i in s.get("items", [])]
@@ -114,7 +110,7 @@ def report_payload(db: Session, rep: Report) -> dict:
     return data
 
 
-def current_report(db: Session) -> dict:
+def current_report(db: Commit) -> dict:
     """Отчёт текущей ночной смены. Чтение без записи: отчёт создаёт и закрывает фоновая
     синхронизация. Пока отчёта нет — пояснение, почему."""
     shift_d = current_shift_date()
@@ -130,25 +126,25 @@ def current_report(db: Session) -> dict:
     return {"available": False, "shift_date": shift_d.isoformat(), "note": note}
 
 
-def list_reports(db: Session, limit: int = 60) -> list[dict]:
+def list_reports(db: Commit, limit: int = 60) -> list[dict]:
     """Архив отчётов с итогами, новые первыми; пункты объектов в список не входят."""
     reports = report_store(db).archive(max(1, min(limit, 365)))
     return [report_dict(rep, with_items=False) for rep in reports]
 
 
-def report(db: Session, report_id: int) -> dict:
+def report(db: Commit, report_id: int) -> dict:
     return report_payload(db, get_report(db, report_id, with_areas=True))
 
 
-def cars_state(db: Session, report_id: int) -> dict:
+def cars_state(db: Commit, report_id: int) -> dict:
     """Обход электрокаров за смену: кары и отметки."""
     return night_cars_state(car_store(db), get_report(db, report_id))
 
 
 # ─────────────────────────── объекты обхода ───────────────────────────
 
-@transactional
-def take_section(db: Session, principal: Principal, section_id: int, *, ack: bool = False) -> dict:
+@atomic(report_store)
+def take_section(db: Commit, principal: Principal, section_id: int, *, ack: bool = False) -> dict:
     """Взять объект в работу. Объект, который ведёт другой, перехватывается после
     подтверждения (``ack``). Закрытый объект переоткрывает тот, кто его закрыл, или
     сотрудник с правом night.reopen_any."""
@@ -165,19 +161,19 @@ def take_section(db: Session, principal: Principal, section_id: int, *, ack: boo
         report_store(db).intercept(sec, me, actor_name(principal))
         warning = f"Вы перехватили область у {sec.taken_by_name}"
     if sec.status == "done":
-        if me != sec.closed_by and not has_perm(db, principal, "night.reopen_any"):
+        if me != sec.closed_by and not report_store(db).may_reopen_any(principal):
             raise Conflict(f"Область закрыта в {to_local(sec.closed_at):%H:%M} — переоткрыть может "
                            f"тот, кто её закрыл, или супервайзер")
         sec.closed_at = None
         warning = "Область переоткрыта"
     _take(sec, principal)
-    audit(db, principal, "night_section_take", f"section:{sec.id}",
+    report_store(db).audit(principal, "night_section_take", f"section:{sec.id}",
           {"area": sec.name, "intercepted": bool(warning and "перехват" in warning)})
     return {"section": section_dict(sec), "warning": warning, "already": False}
 
 
-@transactional
-def close_section(db: Session, principal: Principal, section_id: int, *, force_unanswered: bool = False) -> dict:
+@atomic(report_store)
+def close_section(db: Commit, principal: Principal, section_id: int, *, force_unanswered: bool = False) -> dict:
     """Завершить проверку объекта. С неотмеченными пунктами — только после подтверждения
     (``force_unanswered``): они останутся «не отмечено»."""
     sec = _open_section(db, section_id)
@@ -189,23 +185,23 @@ def close_section(db: Session, principal: Principal, section_id: int, *, force_u
     sec.status = "done"
     sec.closed_at = local_now()
     sec.closed_by = principal.user.id
-    audit(db, principal, "night_section_close", f"section:{sec.id}", {"area": sec.name, "unanswered": unanswered})
+    report_store(db).audit(principal, "night_section_close", f"section:{sec.id}", {"area": sec.name, "unanswered": unanswered})
     return section_dict(sec)
 
 
-@transactional
-def reopen_section(db: Session, principal: Principal, section_id: int) -> dict:
+@atomic(report_store)
+def reopen_section(db: Commit, principal: Principal, section_id: int) -> dict:
     sec = _open_section(db, section_id)
     sec.status = "taken"
     sec.closed_at = None
-    audit(db, principal, "night_section_reopen", f"section:{section_id}")
+    report_store(db).audit(principal, "night_section_reopen", f"section:{section_id}")
     return section_dict(sec)
 
 
 # ─────────────────────────── пункты ───────────────────────────
 
-@transactional
-def answer_item(db: Session, principal: Principal, item_id: int, answer: str, comment: str = "") -> dict:
+@atomic(report_store)
+def answer_item(db: Commit, principal: Principal, item_id: int, answer: str, comment: str = "") -> dict:
     """Отметить пункт: ``ok``, ``bad`` или пусто (снять отметку). Действует последняя отметка.
     Отметка в свободном объекте берёт его в работу."""
     item, sec = _item_for_marks(db, item_id)
@@ -218,26 +214,25 @@ def answer_item(db: Session, principal: Principal, item_id: int, answer: str, co
     item.answered_at = local_now()
     if sec.status == "free":
         _take(sec, principal)
-    audit(db, principal, "night_item_answer", f"item:{item_id}", {"answer": item.answer, "section_id": sec.id})
+    report_store(db).audit(principal, "night_item_answer", f"item:{item_id}", {"answer": item.answer, "section_id": sec.id})
     return {"id": item.id, "answer": item.answer, "comment": item.comment}
 
 
-@transactional
-def add_item_photo(db: Session, principal: Principal, item_id: int, ref: UploadRef) -> dict:
+@atomic(report_store)
+def add_item_photo(db: Commit, principal: Principal, item_id: int, ref: UploadRef) -> dict:
     """Приложить к пункту фото или видео; файл уже лежит во временном каталоге."""
     item, _ = _item_for_marks(db, item_id)
     try:
-        photo = save_photo_ref(db, kind="night_item", ref_id=item.id, ref=ref,
-                               user_id=principal.user.id, user_name=actor_name(principal))
+        photo_id, media_type = report_store(db).save_item_photo(item.id, ref, principal.user.id, actor_name(principal))
     except ValueError as exc:                    # файл — не изображение и не видео
         raise Rejected(str(exc)) from exc
-    return {"id": photo.id, "url": f"/api/photos/{photo.id}/file", "media_type": photo.media_type or "photo"}
+    return {"id": photo_id, "url": f"/api/photos/{photo_id}/file", "media_type": media_type or "photo"}
 
 
 # ─────────────────────────── обход электрокаров ───────────────────────────
 
-@transactional
-def check_car(db: Session, principal: Principal, report_id: int, car_id: int, *, found: bool,
+@atomic(report_store)
+def check_car(db: Commit, principal: Principal, report_id: int, car_id: int, *, found: bool,
               found_location: str, moved: bool, location: str, canopy: bool, charge: str, on_charge: bool,
               condition: str, trash: bool, clean: bool, comment: str, photo_refs: list[UploadRef]) -> dict:
     """Отметить кар в обходе; действует последняя отметка. ``found_location`` — где кар найден,
@@ -263,8 +258,8 @@ def check_car(db: Session, principal: Principal, report_id: int, car_id: int, *,
     return result
 
 
-@transactional
-def finish_cars(db: Session, principal: Principal, report_id: int, *, ack: bool = False) -> dict:
+@atomic(report_store)
+def finish_cars(db: Commit, principal: Principal, report_id: int, *, ack: bool = False) -> dict:
     """Завершить шаг «Проверка электрокаров». С непроверенными карами — только после
     подтверждения (``ack``)."""
     rep = _open_report(db, report_id)
@@ -282,15 +277,15 @@ def finish_cars(db: Session, principal: Principal, report_id: int, *, ack: bool 
         sec.status = "done"
         sec.closed_at = local_now()
         sec.closed_by = principal.user.id
-    audit(db, principal, "night_cars_finish", f"report:{rep.id}",
+    report_store(db).audit(principal, "night_cars_finish", f"report:{rep.id}",
           {"checked": state["checked"], "unchecked": state["unchecked"]})
     return result
 
 
 # ─────────────────────────── закрытие смены ───────────────────────────
 
-@transactional
-def close_report(db: Session, principal: Principal, report_id: int, *, force: bool = False) -> dict:
+@atomic(report_store)
+def close_report(db: Commit, principal: Principal, report_id: int, *, force: bool = False) -> dict:
     """Закрыть смену вручную. Незакрытые объекты или незавершённый обход каров — только
     после подтверждения (``force``): итог смены будет «неполный»."""
     rep = get_report(db, report_id, for_write=True, with_areas=True)
@@ -306,12 +301,12 @@ def close_report(db: Session, principal: Principal, report_id: int, *, force: bo
         raise ConfirmationRequired("Смена будет неполной (" + ", ".join(parts) + "). Закрыть всё равно?",
                                    unanswered=unfinished)
     finalize_report(rep, reason="manual")
-    audit(db, principal, "night_report_close", f"report:{rep.id}", {"result": rep.result})
+    report_store(db).audit(principal, "night_report_close", f"report:{rep.id}", {"result": rep.result})
     return report_payload(db, rep)
 
 
-@transactional
-def reopen_report(db: Session, principal: Principal, report_id: int) -> dict:
+@atomic(report_store)
+def reopen_report(db: Commit, principal: Principal, report_id: int) -> dict:
     """Переоткрыть закрытую смену для правок. Автозакрытие для неё выключается: повторно её
     закрывают вручную."""
     rep = get_report(db, report_id, for_write=True, with_areas=True)
@@ -322,13 +317,13 @@ def reopen_report(db: Session, principal: Principal, report_id: int) -> dict:
     rep.closed_at = None
     rep.close_reason = ""
     rep.reopened_at = local_now()
-    audit(db, principal, "night_report_reopen", f"report:{rep.id}", {})
+    report_store(db).audit(principal, "night_report_reopen", f"report:{rep.id}", {})
     return report_payload(db, rep)
 
 
 # ─────────────────────────── выгрузка ───────────────────────────
 
-def export_source(db: Session) -> ReportExport:
+def export_source(db: Commit) -> ReportExport:
     """Экспорт использует те же данные о карах и перехватах, что и экран смены."""
     return ReportExport(
         reader=report_store(db),
@@ -338,20 +333,20 @@ def export_source(db: Session) -> ReportExport:
     )
 
 
-def _docx(db: Session, rep: Report) -> bytes:
+def _docx(db: Commit, rep: Report) -> bytes:
     source = export_source(db)
     company = source.reader.company()
     photos = source.reader.photos("night_item", [i.id for s in rep.areas for i in s.items])
     return render_night_report_docx(source, rep.id, company=company, photos_map=photos)
 
 
-def export_docx(db: Session, report_id: int) -> tuple[bytes, str]:
+def export_docx(db: Commit, report_id: int) -> tuple[bytes, str]:
     """Отчёт смены в DOCX: содержимое и имя файла."""
     rep = get_report(db, report_id)
     return _docx(db, rep), f"night-{rep.date.isoformat()}.docx"
 
 
-def export_pdf(db: Session, report_id: int) -> tuple[bytes, str]:
+def export_pdf(db: Commit, report_id: int) -> tuple[bytes, str]:
     """Отчёт смены в PDF: содержимое и имя файла."""
     rep = get_report(db, report_id)
     name = f"night-{rep.date.isoformat()}.pdf"
