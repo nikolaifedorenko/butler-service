@@ -15,7 +15,7 @@ from app.core.db import affected_rows, transaction
 from app.core.identity import Role, User
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application.catalog import Guest
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 from app.modules.stays.application import mine
 from app.modules.stays.application.catalog import Reservation
 

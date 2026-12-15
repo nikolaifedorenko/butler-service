@@ -22,7 +22,7 @@ from app.modules.fund.application.fund_versions import (
 )
 from app.modules.guests.application.catalog import Guest, VipCode
 from app.modules.guests.application.guests import short_name
-from app.modules.people.application.catalog import Employee
+from app.modules.people.models import Employee
 
 from ..adapters.orm import Assignment, CoverageGuest, CoverageLine, Escort, Move, Occupant, Reservation
 from ..domain.coverage import resolve_day

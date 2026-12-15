@@ -66,9 +66,9 @@ interface  →  application  →  domain
 
 ### Прямые зависимости от базы данных
 
-Число файлов прикладного слоя (`application/`) с прямыми зависимостями от хранения — 37.
-Из них 19 импортируют модели из `adapters.orm`, 16 — средства SQLAlchemy помимо
-`Session`, 30 — сам `Session`. Эти группы пересекаются.
+Число файлов прикладного слоя (`application/`) с прямыми зависимостями от хранения — 28.
+Из них 15 импортируют модели через `adapters.orm` или `models`, 10 — средства SQLAlchemy помимо
+`Session`, 23 — сам `Session`. Эти группы пересекаются.
 [Архитектурные тесты](../tests/test_modules_architecture.py) сверяют пути файлов отдельно для
 каждой группы. При переносе последнего импорта соответствующего типа за порт удалите файл из
 списка `_STORAGE_IMPORTS`. Проверка видит обычные и относительные импорты, в том числе внутри функций.
@@ -314,9 +314,21 @@ Telegram и итог попытки. [SQL-адаптер](../app/modules/notify/
 [контракт](../app/modules/people/ports/employment.py). Исторический интервал для чтения
 старой карточки можно построить без добавления записи в базу.
 
-[Публичный каталог people](../app/modules/people/application/catalog.py) по-прежнему
-экспортирует модели SQLAlchemy для запросов других модулей. Он остаётся в списке
-`_STORAGE_IMPORTS` до переноса этих запросов за порты.
+Модели [кадрового справочника](../app/modules/people/models.py) и
+[табеля](../app/modules/timesheet/models.py) доступны адаптерам через `people.models`
+и `timesheet.models`. Импорты из прежних `application.catalog` и реэкспорт моделей
+из `people.application` заменены во всех потребителях репозитория.
+
+Для табеля [точка сборки](../app/modules/timesheet/composition.py) подключает порты
+[отметок](../app/modules/timesheet/ports/mark_store.py),
+[заявлений](../app/modules/timesheet/ports/absence_records.py),
+[календаря двойной оплаты](../app/modules/timesheet/ports/calendar_store.py),
+[истории сотрудника](../app/modules/timesheet/ports/card_history.py) и
+[версий и правил расчёта](../app/modules/timesheet/ports/engine_records.py).
+[Массовое закрытие](../app/modules/timesheet/ports/batch_transaction.py) отменяет
+предварительное чтение перед записью. [Правила объекта](../app/modules/settings/ports/rules.py)
+и табель сохраняют изменения в транзакции сценария. Публичные операции по-прежнему
+принимают общий контекст запроса для сборки портов, проверки прав и журнала.
 
 ### Задачи и уведомления о назначении
 

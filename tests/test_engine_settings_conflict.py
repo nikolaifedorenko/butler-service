@@ -15,7 +15,7 @@ NOTE = "CONC-03 guard"
 
 
 def test_second_publish_from_same_version_is_409(admin_client, db):
-    from app.modules.timesheet.application.catalog import EngineSettingsVersion
+    from app.modules.timesheet.models import EngineSettingsVersion
 
     got = admin_client.get("/api/engine-settings").json()
     body = {"valid_from": (dt.date.today() + dt.timedelta(days=400)).isoformat(),
@@ -40,7 +40,7 @@ def test_tz_other_than_app_tz_is_422(admin_client, db):
     """HARD-01 (В-10): пояс расчёта — только APP_TZ. Чужой пояс отклоняется, пустой
     заполняется поясом объекта."""
     from app.core.config import settings
-    from app.modules.timesheet.application.catalog import EngineSettingsVersion
+    from app.modules.timesheet.models import EngineSettingsVersion
 
     payload = admin_client.get("/api/engine-settings").json()["active"]["payload"]
     body = {"valid_from": (dt.date.today() + dt.timedelta(days=400)).isoformat(), "note": NOTE}

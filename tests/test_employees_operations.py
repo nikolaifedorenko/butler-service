@@ -14,7 +14,7 @@ from app.modules.docs.ports.statements import StatementResources
 from app.modules.employees.adapters.store import SqlEmployeeStore
 from app.modules.employees.application import directory, lifecycle
 from app.modules.employees.interface.employees import employee_store
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 NAME = "Проверкин Откат Транзакциевич"
 

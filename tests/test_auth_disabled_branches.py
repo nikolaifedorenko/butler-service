@@ -12,7 +12,7 @@ from app.core.errors import Forbidden
 from app.core.identity import User
 from app.core.security import hash_password
 from app.modules.access.application import auth
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 
 def test_login_disabled_account_is_forbidden(db):

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import lock_employee, transaction
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 from ..domain.types.entities import Period
 from ..ports.calculations import NewAdjustment

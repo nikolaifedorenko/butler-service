@@ -35,13 +35,13 @@ from sqlalchemy import select  # noqa: E402
 from app.core.db import SessionLocal  # noqa: E402
 from app.core.time import TZ, local_date, local_midnight  # noqa: E402
 from app.main import app, init_db  # noqa: E402
-from app.modules.timesheet.application.catalog import (  # noqa: E402
+from app.modules.timesheet.bootstrap import REMOVED_DAY_CODES, strip_removed_day_codes  # noqa: E402
+from app.modules.timesheet.models import (  # noqa: E402
     EngineSettingsVersion,
     ScheduleAbsence,
     ShiftType,
     TabelDay,  # noqa: E402,
 )
-from app.modules.timesheet.bootstrap import REMOVED_DAY_CODES, strip_removed_day_codes  # noqa: E402
 from tests.period_ops import period_action  # noqa: E402
 
 init_db()
@@ -109,7 +109,7 @@ class TestTimesheetCodeNorm(unittest.TestCase):
         db = SessionLocal()
         try:
             # сотрудник на суточных сменах (демо-сид: «Смена 2», цикл 1/3)
-            from app.modules.people.application.catalog import Employee
+            from app.modules.people.models import Employee
             emp = db.scalar(select(Employee).where(Employee.full_name.like("Петров%")))
             self.assertIsNotNone(emp)
             rows = {r.date: r for r in db.scalars(select(TabelDay).where(
@@ -172,7 +172,7 @@ class TestTimesheetCodeNorm(unittest.TestCase):
         """Пока код стоит в Табеле, справочник не трогается: иначе расчёт остановится."""
         db = SessionLocal()
         try:
-            from app.modules.people.application.catalog import Employee
+            from app.modules.people.models import Employee
             emp = db.scalars(select(Employee).where(Employee.deleted_at.is_(None))).first()
             day = dt.date(2001, 6, 1)
             db.add(TabelDay(employee_id=emp.id, date=day, code="С", plan_minutes=960,
@@ -303,7 +303,7 @@ class TestTimeoffHours(unittest.TestCase):
         assert r.status_code == 200, r.text
 
     def test_06_hours_from_employee_window(self):
-        from app.modules.people.application.catalog import Employee
+        from app.modules.people.models import Employee
         db = SessionLocal()
         try:
             emp = db.scalar(select(Employee).where(Employee.full_name.like("Иванов%")))
@@ -333,7 +333,7 @@ class TestTimeoffHours(unittest.TestCase):
 
     def test_07_day_off_statement_carries_hours(self):
         """Заявление «выходной за часы» печатается с часами, а не с нулём."""
-        from app.modules.people.application.catalog import Employee
+        from app.modules.people.models import Employee
         db = SessionLocal()
         try:
             emp = db.scalar(select(Employee).where(Employee.full_name.like("Иванов%")))
@@ -471,7 +471,7 @@ class TestPayRulesAndConflicts(unittest.TestCase):
 
     def test_10_config_error_is_409_not_500(self):
         """Повреждённая конфигурация — типизированный отказ 409 с человеческим текстом."""
-        from app.modules.timesheet.application.catalog import DayModifier
+        from app.modules.timesheet.models import DayModifier
         # день строго в текущем месяце: /api/presence/board читает настройки месяца «сегодня»
         today = local_date()
         day = today + dt.timedelta(days=2)

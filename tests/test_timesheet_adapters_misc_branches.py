@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from app.modules.people.application import Employee, EmploymentPeriod
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.timesheet.adapters import _db
 from app.modules.timesheet.adapters.orm import TabelDay
 from app.modules.timesheet.adapters.sql_timesheet_store import SqlTimesheetStore

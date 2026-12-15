@@ -49,7 +49,7 @@ def test_coverage_early_return_without_butlers(demo_db, monkeypatch):
 
 
 def _four_butlers(db) -> dict:
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
 
     rows = db.scalars(select(Employee).where(Employee.active.is_(True))).all()
     return {r.full_name.split()[0]: r.id for r in rows if r.full_name.split()[0] in
@@ -60,7 +60,7 @@ def test_coverage_fallback_target_with_and_without_tabel_row(demo_db, monkeypatc
     """Запасной поиск «нужна подмена»: день со строкой Табеля (код меняем на ОТ)
     и день без строки (пропускаем)."""
     from app.modules.stays.application import demo as demo_mod
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
 
     b = _four_butlers(demo_db)
     ids = list(b.values())
@@ -83,7 +83,7 @@ def test_coverage_ivanov_tonight_line(demo_db, monkeypatch):
     """«Мои гости» Иванова: бронь, живущая сегодня, получает строку покрытия."""
     from app.core.time import local_date
     from app.modules.fund.application.catalog import CategoryState
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     from app.modules.stays.adapters.orm import CoverageLine
     from app.modules.stays.application import demo as demo_mod
 

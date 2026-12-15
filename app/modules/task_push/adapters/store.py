@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.db import transaction
 from app.core.identity import User, UserSession
 from app.core.permissions import effective_permissions
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 from ..ports.store import Device, Recipient
 from .orm import PushSubscription

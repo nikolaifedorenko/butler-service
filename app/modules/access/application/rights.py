@@ -25,7 +25,7 @@ from app.core.permissions import (
     principal_permissions,
     role_permissions,
 )
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 
 EFFECTS = ("allow", "deny")
 

@@ -13,7 +13,7 @@ from app.core import errors
 from app.core.audit import AuditLog
 from app.core.identity import User
 from app.core.time import local_now
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet import bootstrap as time_bootstrap
 from app.modules.timesheet.adapters.orm import Punch, ScheduleAbsence, ScheduleShift, TabelDay
 from app.modules.timesheet.adapters.sql_grid import SqlGridStore

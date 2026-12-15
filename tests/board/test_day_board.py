@@ -70,7 +70,7 @@ def test_day_board_no_show_group(manager_role_client, manager_client, today):
 def test_day_board_covered_and_replacement(manager_role_client, manager_client, butlers, db):
     from sqlalchemy import select
 
-    from app.modules.timesheet.application.catalog import TabelDay
+    from app.modules.timesheet.models import TabelDay
     a = butlers["a"]
     day = butlers["days"][11]
     cat = make_category(manager_role_client)

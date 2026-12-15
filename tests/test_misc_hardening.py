@@ -58,7 +58,7 @@ def frozen_month(db):
     """У Иванова закрыты два прошлых месяца: позапрошлый «заморожен» (правки — 409),
     прошлый — последний закрытый (правки разрешены). Дни: [последний замороженного,
     1-е и 2-е прошлого]; снимок Табеля этих дней — до теста."""
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.adapters.orm import PeriodClosing, TabelDay
 
     emp = db.scalar(select(Employee).where(Employee.full_name.like("Иванов%")))
@@ -151,7 +151,7 @@ def test_session_requires_known_token(app_stack, db):
 @pytest.fixture()
 def cleanup_versions(db):
     yield
-    from app.modules.timesheet.application.catalog import EngineSettingsVersion
+    from app.modules.timesheet.models import EngineSettingsVersion
 
     db.rollback()
     db.execute(delete(EngineSettingsVersion).where(EngineSettingsVersion.note == NOTE))
@@ -162,8 +162,8 @@ def test_concurrent_publish_waits_and_gets_409(app_stack, admin_client, cleanup_
     """Первая публикация держит замок; вторая — от той же базовой версии — ждёт её и
     получает 409, а не проходит рядом (раньше сверка и вставка не были атомарны)."""
     from app.core.errors import Conflict
-    from app.modules.timesheet.application.catalog import EngineSettingsVersion
     from app.modules.timesheet.application.engine_settings import lock_and_check_base_version
+    from app.modules.timesheet.models import EngineSettingsVersion
 
     SessionLocal = app_stack["SessionLocal"]
     base = admin_client.get("/api/engine-settings").json()["latest_id"]
@@ -198,7 +198,7 @@ def test_concurrent_publish_waits_and_gets_409(app_stack, admin_client, cleanup_
 def test_removed_day_code_checked_against_version_on_its_date(admin_client, db, cleanup_versions):
     """Код, который есть только в будущей версии и уже стоит в Табеле: версия ещё позже
     без него — 422. Раньше сверка шла с версией «на сегодня», где кода нет, и проходила."""
-    from app.modules.people.application.catalog import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.adapters.orm import TabelDay
 
     got = admin_client.get("/api/engine-settings").json()

@@ -25,10 +25,10 @@ from app.modules.fund.application.fund_versions import INITIAL_DATE
 from app.modules.guests.application import vip_codes
 from app.modules.guests.application.catalog import Guest, GuestLink, VipCode
 from app.modules.guests.application.guests import guest_dictionaries, guest_search_text
-from app.modules.people.application.catalog import Employee
-from app.modules.timesheet.application.catalog import TabelDay
+from app.modules.people.models import Employee
 from app.modules.timesheet.application.roster import roster
 from app.modules.timesheet.composition import engine_ports
+from app.modules.timesheet.models import TabelDay
 
 from ..adapters.orm import (
     Assignment,

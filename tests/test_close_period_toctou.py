@@ -52,7 +52,7 @@ DAY = dt.date(2029, 4, 9)
 
 @pytest.fixture
 def emp_id(db):
-    from app.modules.people.application import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.adapters.orm import Punch, ScheduleAbsence, TabelDay
 
     emp = next(e for e in db.scalars(select(Employee)) if "Иванов" in e.display_name)
@@ -121,7 +121,7 @@ def closing_race_employee(db):
     from app.core.audit import AuditLog
     from app.core.auth import Principal
     from app.core.identity import User
-    from app.modules.people.application import Employee, EmploymentPeriod
+    from app.modules.people.models import Employee, EmploymentPeriod
     from app.modules.timesheet.adapters.orm import (
         BankAdjustment,
         DeferredCarry,

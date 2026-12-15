@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from types import SimpleNamespace
 
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.stays.adapters.orm import CoverageLine, Reservation
 from app.modules.stays.application import mine
 from app.modules.stays.domain.halfday import Piece

@@ -29,7 +29,7 @@ from app.core.security import (
 )
 from app.core.sessions import open_session, revoke_session, revoke_user_sessions
 from app.core.time import local_iso, local_now, now, to_local
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.timesheet.application.punch_plan import plan_for_date
 from app.modules.timesheet.ports.calculations import PlanReader
 

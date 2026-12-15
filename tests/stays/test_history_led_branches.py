@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 from app.modules.guests.application.catalog import Guest
-from app.modules.people.application import Employee
+from app.modules.people.models import Employee
 from app.modules.stays.adapters.guest_history import SqlGuestHistory
 from app.modules.stays.adapters.orm import Occupant, Reservation
 from app.modules.stays.application import history

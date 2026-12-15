@@ -59,7 +59,7 @@ def _fill(admin, eid: int) -> None:
 @pytest.fixture
 def staff(admin_client, db, monkeypatch):
     """Штат периода: Аккуратов и Порядков с Табелем, Пропусков — без Табеля."""
-    from app.modules.people.application import Employee
+    from app.modules.people.models import Employee
     from app.modules.timesheet.application import mgmt_screen
 
     ids = {"ok1": _hire(admin_client, "Аккуратов Тест Закрытия", True),
@@ -378,7 +378,7 @@ def test_close_skips_employee_closed_between_precheck_reads(admin_client, staff,
 
 
 def test_legacy_employment_dates_are_read_without_creating_history(admin_client, staff, db):
-    from app.modules.people.application import EmploymentPeriod
+    from app.modules.people.models import EmploymentPeriod
 
     _fill(admin_client, staff["bad"])
     ids = list(staff.values())

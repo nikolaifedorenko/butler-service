@@ -14,24 +14,23 @@ from __future__ import annotations
 import datetime as dt
 import threading
 from collections import defaultdict
-from typing import cast
 
 from pydantic import BaseModel
-from sqlalchemy import String, select
-from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.db import lock_employee, transactional
+from app.core.db import transactional
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.core.permissions import has_perm, principal_permissions
 from app.core.time import from_local, local_date, local_iso, local_midnight, local_now, to_local
-from app.modules.people.application import Employee, employed_on, ensure_periods, periods_of
+from app.modules.people.application import employed_on, ensure_periods, periods_of
 
-from ..adapters.orm import Punch, ScheduleAbsence, TabelDay
-from ..adapters.sql_settings import SqlSettingsAdapter
-from ..composition import day_code_rows, employment_store, engine_ports
+from ..composition import day_code_rows, employment_store, engine_ports, mark_store, settings_reader
 from ..ports.calculations import PlanReader, PunchReaders
+from ..ports.records import (
+    Employee,
+    Punch,
+)
 from . import timesheet_edit
 from .engine_common import last_closed_bank
 from .months import month_period
@@ -43,11 +42,11 @@ from .punch_plan import plan_for_date as _plan_for_date
 GRACE_MINUTES = 5
 
 
-def load_rules(db: Session) -> dict:
+def load_rules(db) -> dict:
     """Лимит опоздания для подсветки на экранах — из настроек движка (CFG-LIMITS)."""
     today = local_date()
     try:
-        st = SqlSettingsAdapter(db).load(month_period(today.year, today.month))
+        st = settings_reader(db).load(month_period(today.year, today.month))
         return {"grace_minutes": st.late_limit_minutes}
     except Exception:  # noqa: BLE001 — экран отметок не должен падать из-за настроек
         return {"grace_minutes": GRACE_MINUTES}
@@ -83,20 +82,20 @@ class BackfillSessionIn(BaseModel):
     note: str = ""
 
 
-def _employed_on(db: Session, emp: Employee, date: dt.date) -> bool:
+def _employed_on(db, emp: Employee, date: dt.date) -> bool:
     """Работал ли сотрудник в компании в эту дату (приём → увольнение → повторный приём)."""
     store = employment_store(db)
     periods = periods_of(store, emp.id) or ensure_periods(store, emp)
     return employed_on(periods, date)
 
 
-def _resolve_employee(principal: Principal, employee_id: int | None, db: Session) -> Employee:
+def _resolve_employee(principal: Principal, employee_id: int | None, db) -> Employee:
     # отметка за другого — по ключу punches.punch_for_others (бывш. is_manager, §5.2);
     # без права — 403, а не молча своя отметка
     if employee_id and employee_id != (principal.employee.id if principal.employee else None):
         if not has_perm(db, principal, "punches.punch_for_others"):
             raise Forbidden("Недостаточно прав: отметка за другого сотрудника")
-        emp = db.get(Employee, employee_id)
+        emp = mark_store(db).employee(employee_id)
         if not emp:
             raise NotFound("Сотрудник не найден")
         return emp
@@ -105,7 +104,7 @@ def _resolve_employee(principal: Principal, employee_id: int | None, db: Session
     raise Forbidden("К вашей учётной записи не привязан сотрудник")
 
 
-def _open_session(db: Session, emp_id: int) -> Punch | None:
+def _open_session(db, emp_id: int) -> Punch | None:
     """Открытая сессия = последняя по времени (ts, id) отметка является «пришёл».
 
     Окно — вся история, ровно как на доске «кто на работе» (last_marks):
@@ -114,20 +113,21 @@ def _open_session(db: Session, emp_id: int) -> Punch | None:
     всё равно склеивал сессии (sanitize адаптера отбрасывает повторный IN) —
     окно не защищало расчёт, а лишь разводило экраны.
     """
-    last = db.scalar(select(Punch).where(Punch.employee_id == emp_id)
-                     .order_by(Punch.ts.desc(), Punch.id.desc()).limit(1))
+    last = mark_store(db).latest(emp_id)
+
     return last if last is not None and last.kind == "IN" else None
 
 
-def _backfill_kind(db: Session, emp_id: int, ts: dt.datetime, kind: str,
+def _backfill_kind(db, emp_id: int, ts: dt.datetime, kind: str,
                    closing_at: dt.datetime | None) -> str:
     """Проверить обе границы вставки, уже под блокировкой сотрудника."""
-    marks = select(Punch).where(Punch.employee_id == emp_id)
-    following = db.scalar(marks.where(Punch.ts >= ts).order_by(Punch.ts, Punch.id).limit(1))
+    store = mark_store(db)
+    following = store.following(emp_id, ts)
+
     if following is not None and following.ts == ts.astimezone(dt.UTC):
         raise Conflict(f"На {ts:%d.%m %H:%M} уже есть отметка. Проверьте её в журнале.")
 
-    previous = db.scalar(marks.where(Punch.ts < ts).order_by(Punch.ts.desc(), Punch.id.desc()).limit(1))
+    previous = store.previous(emp_id, ts)
     on_shift = previous is not None and previous.kind == "IN"
     if kind == "auto":
         kind = "OUT" if on_shift else "IN"
@@ -150,7 +150,7 @@ def _backfill_kind(db: Session, emp_id: int, ts: dt.datetime, kind: str,
     return kind
 
 
-def _punch_permissions(db: Session, emp_id: int,
+def _punch_permissions(db, emp_id: int,
                        now: dt.datetime) -> tuple[bool, bool, str | None]:
     """Можно ли сейчас нажать «Пришёл»/«Ушёл» — и текст статуса для подсказки.
 
@@ -162,18 +162,17 @@ def _punch_permissions(db: Session, emp_id: int,
     * код Табеля сегодняшнего дня — режим из карточки кода (punch_in/punch_out):
       отпуск «ОТ» отмечается заявлением, а не отметками. Отсутствующий ключ
       в старой версии справочников — разрешение (RUL-ALL-MARKS-COUNTED)."""
+    store = mark_store(db)
     in_ok, out_ok, hint = True, True, None
-    row = db.scalar(select(ScheduleAbsence).where(
-        ScheduleAbsence.employee_id == emp_id, ScheduleAbsence.start_utc <= now,
-        ScheduleAbsence.end_utc > now, ScheduleAbsence.kind_id.is_not(None)).limit(1))
+    row = store.absence(emp_id, now)
     if row is not None and row.kind is not None:
         in_ok = bool(row.kind.punch_in_allowed)
         out_ok = bool(row.kind.punch_out_allowed)
         if not (in_ok and out_ok):
             hint = f"сейчас статус: {row.kind.name}"
     day = to_local(now).date()
-    trow = db.scalar(select(TabelDay).where(TabelDay.employee_id == emp_id,
-                                            TabelDay.date == day))
+    trow = store.day(emp_id, day)
+
     if trow is not None:
         crow = day_code_rows(db, day).get(trow.code)
         if crow is not None and not (crow["punch_in"] and crow["punch_out"]):
@@ -184,13 +183,11 @@ def _punch_permissions(db: Session, emp_id: int,
     return in_ok, out_ok, hint
 
 
-def _today_punched_hours(db: Session, emp_id: int, day: dt.date) -> float:
+def _today_punched_hours(db, emp_id: int, day: dt.date) -> float:
     """Часы «сегодня» по отметкам (спаренные IN/OUT внутри дня) — справочно для экрана;
     точный расчёт — в Управленческом табеле (16.1 п.2)."""
     lo = local_midnight(day)
-    rows = db.scalars(select(Punch).where(Punch.employee_id == emp_id, Punch.ts >= lo,
-                                          Punch.ts < local_midnight(day + dt.timedelta(days=1)))
-                      .order_by(Punch.ts, Punch.id)).all()
+    rows = mark_store(db).marks(emp_id, lo, local_midnight(day + dt.timedelta(days=1)))
     total, open_since = 0.0, None
     now = local_now()
     for p in rows:
@@ -204,14 +201,14 @@ def _today_punched_hours(db: Session, emp_id: int, day: dt.date) -> float:
     return round(total, 1)
 
 
-def _status_payload(db: Session, emp: Employee, readers: PunchReaders) -> dict:
+def _status_payload(db, emp: Employee, readers: PunchReaders) -> dict:
     rules = load_rules(db)
     today = local_date()
     shift, p_start, p_end, plan_date, subs = _plan_for_date(readers.plan, emp.id, today)
     open_in = _open_session(db, emp.id)
     now = local_now()
-    last_punch = db.scalar(select(Punch).where(Punch.employee_id == emp.id)
-                           .order_by(Punch.ts.desc()).limit(1))
+    last_punch = mark_store(db).recent(emp.id)
+
     elapsed = round((now - open_in.ts).total_seconds() / 3600.0, 1) if open_in else None
     first_expected = subs[0][0] if subs else None
     is_late = bool(first_expected and not open_in
@@ -246,18 +243,18 @@ def _status_payload(db: Session, emp: Employee, readers: PunchReaders) -> dict:
     }
 
 
-def my_status(db: Session, readers: PunchReaders, principal: Principal) -> dict:
+def my_status(db, readers: PunchReaders, principal: Principal) -> dict:
     """Состояние для личного кабинета: план на сегодня, на смене ли я, сколько отработал."""
     emp = _resolve_employee(principal, None, db)
     return _status_payload(db, emp, readers)
 
 
-def _need(principal: Principal, db: Session, key: str) -> None:
+def _need(principal: Principal, db, key: str) -> None:
     if not has_perm(db, principal, key):
         raise Forbidden(f"Недостаточно прав: {key}")
 
 
-def punch(db: Session, readers: PunchReaders, principal: Principal, payload: PunchIn, *, end_ts: str | None = None) -> dict:
+def punch(db, readers: PunchReaders, principal: Principal, payload: PunchIn, *, end_ts: str | None = None) -> dict:
     """Кнопки «Пришёл на работу» / «Ушёл с работы».
 
     Права: отметка за себя — me.punch; чужая отметка или отметка задним числом — punches.manage.
@@ -272,7 +269,7 @@ def punch(db: Session, readers: PunchReaders, principal: Principal, payload: Pun
         return _punch_locked(db, readers, principal, payload, emp, end_ts=end_ts)
 
 
-def backfill_session(db: Session, readers: PunchReaders, principal: Principal, payload: BackfillSessionIn) -> dict:
+def backfill_session(db, readers: PunchReaders, principal: Principal, payload: BackfillSessionIn) -> dict:
     """Сохранить обе забытые отметки одним действием."""
     if not payload.ts or not payload.end_ts:
         raise Validation("Укажите время прихода и ухода")
@@ -295,7 +292,7 @@ def _backfill_timestamp(value: str, now: dt.datetime) -> dt.datetime:
     return ts
 
 
-def _entry_plan(db: Session, plan: PlanReader, principal: Principal, emp: Employee, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
+def _entry_plan(db, plan: PlanReader, principal: Principal, emp: Employee, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
     date = ts.date()
     needs_recalculate = timesheet_edit.ensure_unlocked(str(emp.id), date, engine_ports(db, principal))
     shift, _p_start, _p_end, plan_date, _subs = _plan_for_date(plan, emp.id, date, at_ts=ts)
@@ -310,13 +307,14 @@ def _punch_summary(p: Punch) -> dict:
 
 
 @transactional
-def _punch_locked(db: Session, readers: PunchReaders, principal: Principal, payload: PunchIn, emp: Employee,
+def _punch_locked(db, readers: PunchReaders, principal: Principal, payload: PunchIn, emp: Employee,
                   *, end_ts: str | None = None) -> dict:
     # Межпроцессное взаимное исключение: threading.Lock в punch() защищает только внутри
     # процесса. При нескольких воркерах гонку «прочитал состояние — вставил отметку»
     # закрывает блокировка строки сотрудника (lock_employee); она же сериализует отметку
     # с закрытием периода (TOCTOU).
-    lock_employee(db, emp.id)
+    store = mark_store(db)
+    store.lock_employee(emp.id)
     now = local_now()
     backfill = bool(payload.ts)
     ts = now
@@ -365,8 +363,8 @@ def _punch_locked(db: Session, readers: PunchReaders, principal: Principal, payl
             raise Conflict(f"Вы уже на смене с {to_local(open_in.ts):%H:%M} — повторная отметка прихода не нужна")
         # «auto» сам выбирает направление, поэтому двойной тап превратился бы в IN+OUT за секунду;
         # явные in/out от дублей уже защищены проверками выше
-        last = db.scalar(select(Punch).where(Punch.employee_id == emp.id)
-                         .order_by(Punch.ts.desc()).limit(1)) if payload.kind == "auto" else None
+        last = store.recent(emp.id) if payload.kind == "auto" else None
+
         if last and abs(now - last.ts) < DUPLICATE_WINDOW:
             what = "приход" if last.kind == "IN" else "уход"
             raise Conflict(f"Отметка уже принята: {what} в {to_local(last.ts):%H:%M}. "
@@ -387,13 +385,11 @@ def _punch_locked(db: Session, readers: PunchReaders, principal: Principal, payl
         marks.append((closing_at, "OUT"))
     inserted = []
     for at, mark_kind in marks:
-        p = Punch(employee_id=emp.id, ts=at, kind=mark_kind, source=source,
-                  created_by=principal.user.id, note=note[:255])
-        db.add(p)
+        p = store.add(emp.id, at, mark_kind, source, principal.user.id, note[:255])
         inserted.append(p)
         audit(db, principal, "punch_" + mark_kind.lower() + ("_backfill" if backfill else ""),
               f"employee:{emp.id}", {"ts": local_iso(at, "minutes"), "source": source})
-    db.flush()      # номера отметок нужны ответу
+    store.flush()      # номера отметок нужны ответу
 
     warnings = []
     if backfill:
@@ -416,11 +412,12 @@ def _punch_locked(db: Session, readers: PunchReaders, principal: Principal, payl
     return result
 
 
-def list_punches(db: Session, principal: Principal, date: dt.date | None = None,
+def list_punches(db, principal: Principal, date: dt.date | None = None,
                  year: int | None = None, month: int | None = None,
                  employee_id: int | None = None) -> list[dict]:
     """Журнал отметок. Сотрудник видит только свои, менеджер — всех."""
-    stmt = select(Punch).order_by(Punch.ts.desc())
+    store = mark_store(db)
+    window = None
     # день или месяц сами ограничивают объём; раньше месяц обрезался на 2000 строк, и при
     # ~35 сотрудниках журнал молча терял начало месяца
     limit = None
@@ -428,25 +425,23 @@ def list_punches(db: Session, principal: Principal, date: dt.date | None = None,
     if "punches.view_all" not in principal_permissions(db, principal):
         if not principal.employee:
             raise Forbidden("Нет привязанного сотрудника")
-        stmt = stmt.where(Punch.employee_id == principal.employee.id)
-    elif employee_id:
-        stmt = stmt.where(Punch.employee_id == employee_id)
-
+        visible_employee = principal.employee.id
+    else:
+        visible_employee = employee_id or None
     if date:
-        stmt = stmt.where(Punch.ts >= local_midnight(date),
-                          Punch.ts < local_midnight(date + dt.timedelta(days=1)))
+        window = (local_midnight(date), local_midnight(date + dt.timedelta(days=1)))
     elif year and month:
         hi = dt.date(year + 1, 1, 1) if month == 12 else dt.date(year, month + 1, 1)
-        stmt = stmt.where(Punch.ts >= local_midnight(dt.date(year, month, 1)), Punch.ts < local_midnight(hi))
+        window = (local_midnight(dt.date(year, month, 1)), local_midnight(hi))
     else:
-        limit = 500   # без фильтра по дате — только последние отметки
+        limit = 500  # без фильтра по дате — только последние отметки
 
-    punches = db.scalars(stmt.limit(limit)).all()
+    punches = store.journal(visible_employee, window, limit)
     # R6: вместо relationship Punch.employee (lazy=joined) —
     # один батч-запрос сотрудников на страницу журнала.
     emp_ids = {p.employee_id for p in punches if p.employee_id}
-    emps = {e.id: e for e in db.scalars(select(Employee).where(Employee.id.in_(emp_ids)))} \
-        if emp_ids else {}
+    emps = {e.id: e for e in store.employees(emp_ids)} if emp_ids else {}
+
     return [{
         "id": p.id, "employee_id": p.employee_id,
         "employee": emps[p.employee_id].display_name if p.employee_id in emps else "",
@@ -458,19 +453,20 @@ def list_punches(db: Session, principal: Principal, date: dt.date | None = None,
 
 
 @transactional
-def delete_punch(db: Session, principal: Principal, punch_id: int) -> str | None:
+def delete_punch(db, principal: Principal, punch_id: int) -> str | None:
     """Отменить ошибочную отметку. Возвращает предупреждение, если период
     отметки закрыт и отмена попадёт в результат только через пересчёт."""
-    p = db.get(Punch, punch_id)
+    store = mark_store(db)
+    p = store.punch(punch_id)
     if not p:
         raise NotFound("Отметка не найдена")
     ts, emp_id = p.ts, p.employee_id
-    lock_employee(db, emp_id)            # отметка — вход закрытия периода (TOCTOU)
+    store.lock_employee(emp_id)            # отметка — вход закрытия периода (TOCTOU)
     needs_recalculate = timesheet_edit.ensure_unlocked(str(emp_id), to_local(ts).date(),
                                                        engine_ports(db, principal))
     audit(db, principal, "punch_delete", f"punch:{punch_id}",
           {"employee_id": emp_id, "ts": local_iso(ts, "minutes"), "kind": p.kind})
-    db.delete(p)
+    store.delete(p)
     # открытый период движок считает при чтении; закрытый результат отмену ещё учитывает
     return RECALC_WARNING if needs_recalculate else None
 
@@ -480,16 +476,17 @@ class NoteIn(BaseModel):
 
 
 @transactional
-def set_punch_note(db: Session, principal: Principal, punch_id: int, payload: NoteIn) -> str:
+def set_punch_note(db, principal: Principal, punch_id: int, payload: NoteIn) -> str:
     """Описание переработки: с кем работал и что делал (ставит сотрудник или менеджер).
     Возвращает сохранённый текст."""
-    p = db.get(Punch, punch_id)
+    store = mark_store(db)
+    p = store.punch(punch_id)
     if not p:
         raise NotFound("Отметка не найдена")
     if ("punches.view_all" not in principal_permissions(db, principal)
             and (not principal.employee or principal.employee.id != p.employee_id)):
         raise Forbidden("Можно комментировать только свои отметки")
-    note_max = cast(String, Punch.__table__.c.note.type).length   # String(255): на PG длиннее — 500
+    note_max = store.note_limit()
     p.note = payload.note.strip()[:note_max]
     audit(db, principal, "punch_note", f"punch:{punch_id}", {"note": p.note})
     return p.note

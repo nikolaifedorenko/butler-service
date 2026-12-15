@@ -12,7 +12,8 @@ from collections.abc import Sequence
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.modules.people.application import Employee, EmploymentPeriod, legacy_period
+from app.modules.people.application import legacy_period
+from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.people.ports.employment import Period as WorkPeriod
 
 from ..domain.types.entities import Employment, Period
