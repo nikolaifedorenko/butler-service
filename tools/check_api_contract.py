@@ -323,6 +323,10 @@ def _blocks(tokens: list[str]) -> list[Block]:
                 block.bindings[tokens[last]] = (i, [])
         elif token == "}" and block.parent:
             block = block.parent
+        elif token == "function" and tokens[i + 2:i + 3] == ["("]:
+            # Объявление функции затеняет внешний построитель даже до объявления.
+            if not i or tokens[i - 1] in {"{", "}", ";", "async", "export", "default"}:
+                block.bindings[tokens[i + 1]] = (i, [])
         elif token in {"let", "const", "var"} and i + 1 < len(tokens):
             _declare(block, tokens, i)
         elif tokens[i:i + 2] == ["=", ">"] and tokens[i + 2:i + 3] != ["{"] and i:
@@ -382,7 +386,17 @@ def _resolve(expr: list[str], block: Block, index: int) -> list[str]:
     return expr
 
 
-def _map_request(args: list[list[str]], value: list[str]) -> Request:
+def _scoped_request(name: str, args: list[list[str]], path_scope: Block, method_scope: Block) -> Request:
+    if name in {"api", "fetch"} and len(args) > 1:
+        path_split = _ternary(args[0])
+        method_split = _ternary(_option(args[1], "method", []))
+        if path_split and method_split and path_split[0] == method_split[0]:
+            if any(path_scope.owner(key) is not method_scope.owner(key) for key in path_split[0]):
+                return Request(reasons=["условия выбора пути и метода используют разные переменные"])
+    return _request_choices(name, args)
+
+
+def _map_request(args: list[list[str]], value: list[str], path_scope: Block, method_scope: Block) -> Request:
     """Чтение из объекта с полями вида key: условие && '/api/...'."""
     result = Request()
     for number, prop in enumerate(_split(value[1:-1], ","), 1):
@@ -391,7 +405,7 @@ def _map_request(args: list[list[str]], value: list[str]) -> Request:
         url = prop[2:] if prop[1:2] == [":"] else []
         if url[-3:-1] == ["&", "&"] and "?" not in url and "|" not in url:
             url = url[-1:]
-        branch = _request_choices("api", [url, *args[1:]])
+        branch = _scoped_request("api", [url, *args[1:]], path_scope, method_scope)
         result.choices.extend(branch.choices)
         result.reasons.extend(f"ветвь {number} — {reason}" for reason in branch.reasons)
     return result
@@ -416,13 +430,20 @@ def _lease_import(tokens: list[str], js: Path, root: Block) -> None:
                 return
 
 
-def _condition_scope(expr: list[str], block: Block) -> Block:
+def _condition_scope(expr: list[str], block: Block, index: int) -> Block:
     if _ternary(expr) or not expr:
         return block
     if isinstance(expr[0], Template) and expr[0].prefix:
-        return _condition_scope(expr[0].prefix, block)
+        return _condition_scope(expr[0].prefix, block, index)
     if len(expr) == 1 or expr[1:2] == ["("]:
-        return block.owner(expr[0])
+        owner = block.owner(expr[0])
+        value = block.lookup(expr[0], index)
+        if len(expr) == 1 and len(value) == 4 and value[1] == "(" and value[-1] == ")":
+            return _condition_scope(value, owner, owner.bindings[expr[0]][0])
+        if expr[1:2] == ["("] and value[1:3] == ["=", ">"]:
+            # У каждого вызова стрелочной функции своя привязка параметра.
+            return Block(owner, bindings={value[0]: (index, [])})
+        return owner
     return block
 
 
@@ -445,23 +466,18 @@ def _calls_in(tokens: list[str], js: Path, dictionary: bool) -> Iterator[tuple[i
             block = blocks[index]
             original = args[0]
             args[0] = _resolve(original, block, index)
+            method_scope = block
             if name in {"api", "fetch"} and len(args) > 1 and args[1][:1] == ["{"]:
                 method = _option(args[1], "method", [repr("GET")])
                 resolved = _resolve(method, block, index)
-                path_split, method_split = _ternary(args[0]), _ternary(resolved)
-                if path_split and method_split and path_split[0] == method_split[0]:
-                    path_scope = _condition_scope(original, block)
-                    method_scope = _condition_scope(method, block)
-                    if any(path_scope.owner(key) is not method_scope.owner(key) for key in path_split[0]):
-                        yield index, Request(reasons=["условия выбора пути и метода используют разные переменные"])
-                        continue
+                method_scope = _condition_scope(method, block, index)
                 args[1] = ["{", "method", ":", *resolved, "}"]
             if name == "api" and len(original) == 4 and original[1] == "[" and original[3] == "]":
                 mapping = block.lookup(original[0], index)
                 if mapping[:1] == ["{"] and mapping[-1:] == ["}"]:
-                    yield index, _map_request(args, mapping)
+                    yield index, _map_request(args, mapping, block.owner(original[0]), method_scope)
                     continue
-            request = _request_choices(name, args)
+            request = _scoped_request(name, args, _condition_scope(original, block, index), method_scope)
             if request.reasons and not request.choices:
                 if name == "open" and (_literal(args[0]) == "" or args[0][:4] == ["URL", ".", "createObjectURL", "("]):
                     request.category = "локальное окно"

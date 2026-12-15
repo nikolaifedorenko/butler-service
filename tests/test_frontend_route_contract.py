@@ -470,3 +470,43 @@ def test_shadowed_condition_does_not_pair_unrelated_path_and_method(monkeypatch,
     assert "Проверяемых вызовов: 0" in output
     for line in (3, 4):
         assert f"app.js:{line} api — условия" in output
+
+
+def test_map_condition_is_bound_where_object_was_created(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const u = {key: flag ? '/api/a' : '/api/b', fixed: '/api/c'};
+        function f(flag) { api(u[k], {method: flag ? 'GET' : 'POST'}); }
+    """, {"/api/a": {"get": {}}, "/api/b": {"post": {}},
+          "/api/c": {"get": {}, "post": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 2" in output
+    assert "app.js:3 api — ветвь 1 — условия" in output
+
+
+def test_arrow_parameter_is_distinct_from_caller_condition(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const u = flag => flag ? '/api/a' : '/api/b';
+        api(u(other), {method: flag ? 'GET' : 'POST'});
+        const path = u(other);
+        api(path, {method: flag ? 'GET' : 'POST'});
+    """, {"/api/a": {"get": {}}, "/api/b": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 0" in output
+    for line in (3, 5):
+        assert f"app.js:{line} api — условия" in output
+
+
+def test_local_function_hides_outer_builder_throughout_block(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        const url = () => '/api/a';
+        function f() {
+            api(url());
+            function url() { return dynamic(); }
+            api(url());
+        }
+        api(url(), {method:'POST'});
+    """, {"/api/a": {"post": {}}}, verbose=True)
+    assert status == 0
+    assert "Проверяемых вызовов: 1" in output
+    for line in (4, 6):
+        assert f"app.js:{line} api — не удалось определить путь" in output
