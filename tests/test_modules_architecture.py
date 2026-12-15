@@ -417,8 +417,7 @@ _STORAGE_IMPORTS = {
         ),
         "timesheet": (
             "absence_statement catalog doublepay_edit "
-            "engine_settings punches shift_dictionary "
-            "shiftrev"
+            "engine_settings punches"
         ),
     },
     "SQLAlchemy": {
@@ -432,8 +431,7 @@ _STORAGE_IMPORTS = {
         ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card engine_settings "
-            "punches "
-            "shift_dictionary shiftrev"
+            "punches"
         ),
     },
     "Session": {
@@ -451,8 +449,7 @@ _STORAGE_IMPORTS = {
         ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card "
-            "engine_settings mgmt_screen punches "
-            "shift_dictionary shiftrev"
+            "engine_settings mgmt_screen punches"
         ),
     },
 }
@@ -784,3 +781,14 @@ def test_night_reports_use_ports(scenario):
     allowed = {"commit"} if scenario == "night_notify" else set()
     assert not [node.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Attribute)
                 and isinstance(node.value, ast.Name) and node.value.id == "db" and node.attr not in allowed]
+
+
+@pytest.mark.parametrize("scenario", ["shift_dictionary", "shiftrev"])
+def test_shift_dictionary_uses_ports(scenario):
+    path = _mod_root("timesheet") / "application" / f"{scenario}.py"
+    imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+    assert not _storage_imports(imports)
+    forbidden = ("app.core.db", "app.core.audit", "app.modules.timesheet.composition",
+                 "app.modules.timesheet.adapters", "app.modules.timesheet.application.catalog")
+    assert not [name for name in imports if name.startswith(forbidden)]
+    assert any(name.startswith("app.modules.timesheet.ports.") for name in imports)
