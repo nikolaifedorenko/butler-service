@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures.mjs';
 import { click, fail, open, prepare, toast } from './visits.mjs';
 
@@ -132,8 +133,8 @@ test('новый брак передаёт решение о прежнем бр
 
 test('редактор ребёнка показывает доступного второго родителя и отказ чтения семьи', async ({ page }) => {
   await page.evaluate(() => { window.state.perms = window.state.perms.filter(p => p !== 'stays.edit'); });
-  await page.route('**/api/stays/guests/2', r => r.fulfill({ json: people[1] }));
-  await page.route('**/api/stays/guests/3', r => fail(r, 'Недоступен', 403));
+  await page.route(root, r => r.fulfill({ json: { ...family,
+    people: people.map(p => ({ ...p, editable: p.id !== 3 })) } }));
   await page.route('**/api/stays/guests?details=1*', r => r.fulfill({ json: [{ id: 5, name: 'Максим' }] }));
   await page.route('**/api/stays/guests/5/family', r => fail(r, 'Ошибка родителей'));
   await tree(page);
@@ -196,6 +197,7 @@ test('конфликт при добавлении ребёнка обновля
   await click(page, '[data-ft-create]');
   await toast(page, 'Родительские связи изменились');
   await expect(page.locator('.ft-add')).toContainText('Николай');
+  await expect(page.locator('[data-ft-child-change]')).toBeFocused();
 });
 
 test('дерево проверяет состояние связи после отказа удаления', async ({ page }) => {
@@ -205,4 +207,76 @@ test('дерево проверяет состояние связи после �
   await click(page, '[data-ft-del="53"]');
   await toast(page, 'Связь не найдена');
   await expect(page.locator('[data-ft-del="53"]')).toHaveCount(0);
+});
+
+for (const count of [0, 1, 6, 7]) {
+  test('батлер видит доступных вторых родителей без чтения карточек, кандидатов ' + count, async ({ page }) => {
+    await page.evaluate(() => { window.state.perms = window.state.perms.filter(p => p !== 'stays.edit'); });
+    const candidates = Array.from({ length: count }, (_, i) => ({
+      id: i + 2, name: 'Гость ' + i, editable: true, can_open_card: true,
+    }));
+    const data = { people: [people[0], ...candidates], kin: [], parents: [],
+      links: candidates.map(({ id }) => ({ a: 1, b: id, id, kind: 'partner', former: false, editable: true })) };
+    await page.route(root, r => r.fulfill({ json: data }));
+    const profileRequests = [];
+    await page.route(/\/api\/stays\/guests\/\d+$/, r => {
+      profileRequests.push(r.request().url());
+      return r.fulfill({ json: candidates.find(p => r.request().url().endsWith('/' + p.id)) });
+    });
+    await tree(page);
+    await click(page, '[data-ft-add=child]');
+    await click(page, '[data-ft-child-mode=new]');
+    await expect(page.locator('[data-ft-second-q]')).toBeVisible();
+    expect(profileRequests).toHaveLength(0);
+    await expect(page.locator('[data-ft-second-pick]')).toHaveCount(count);
+    expect(await page.locator('[data-ft-second-pick]').evaluateAll(nodes => nodes.map(n => Number(n.dataset.ftSecondPick))))
+      .toEqual(candidates.map(p => p.id));
+  });
+}
+
+for (const colorScheme of ['light', 'dark']) {
+  test('клавиатура и доступность редактора ребёнка, ' + colorScheme, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.route('**/api/stays/guests/1/links', r => r.fulfill({ json: {} }));
+    await tree(page);
+    await expect(page.locator('[data-ft-del="52"]')).toHaveAccessibleName(/Удалить связь.*Вера/);
+    await expect(page.locator('[data-ft-del="53"]')).toHaveAccessibleName(/Удалить связь.*Ирина/);
+    const trigger = page.locator('[data-ft-add=child]');
+    await trigger.press('Enter');
+    await expect(page.locator('[data-ft-q]')).toBeFocused();
+    await page.locator('[data-ft-cancel]').press('Enter');
+    await expect(trigger).toBeFocused();
+    await trigger.press('Enter');
+    await page.locator('[data-ft-child-mode=new]').press('Enter');
+    const scan = await new AxeBuilder({ page }).include('.ft')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(scan.violations.map(v => [v.id, v.nodes[0].target])).toEqual([]);
+    await page.locator('[data-ft-last]').fill('Иванов');
+    await page.locator('[data-ft-create]').press('Enter');
+    await expect(page.locator('[data-ft-create]')).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+}
+
+test('на схеме Esc и отмена возвращают фокус, после исчезновения кнопки доступен тот же гость', async ({ page }) => {
+  await canvas(page);
+  await expect(page.locator('[data-family-control=union-remove-52]')).toHaveAccessibleName(/Вера.*Брак/);
+  await expect(page.locator('[data-family-control=union-remove-53]')).toHaveAccessibleName(/Ирина.*Брак завершён/);
+  const trigger = page.locator('[data-family-control=person-1]');
+  await trigger.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await trigger.press('Enter');
+  await page.getByRole('button', { name: 'Ребёнок', exact: true }).press('Enter');
+  await page.locator('[data-ft-cancel]').press('Enter');
+  await expect(trigger).toBeFocused();
+  await trigger.press('Enter');
+  await page.getByRole('button', { name: 'Ребёнок', exact: true }).press('Enter');
+  await click(page, '[data-ft-child-mode=new]');
+  await page.locator('[data-ft-last]').fill('Иванов');
+  await page.route('**/api/stays/guests/1/links', r => r.fulfill({ json: {} }));
+  await page.route(root, r => r.fulfill({ json: { ...family, people: people.map(p => ({ ...p, editable: false })) } }));
+  await page.locator('[data-ft-create]').press('Enter');
+  await expect(trigger).toHaveCount(0);
+  await expect(page.locator('[data-family-person="1"]')).toBeFocused();
 });

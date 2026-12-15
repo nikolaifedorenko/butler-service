@@ -115,12 +115,12 @@ export function mountFamilyCanvas(host, guest, { onBack, onPerson, onChanged, is
     onChanged?.();
     return pending;
   };
-  const removed = async () => {
+  const refreshAndFocus = async () => {
     const trigger = document.activeElement;
     const control = trigger?.dataset.familyControl;
     if (!await changed() || !isCurrent()) return;
     const focused = document.activeElement;
-    // После удаления фокус может остаться на переиспользованной кнопке другой связи.
+    // После обновления фокус может остаться на переиспользованной кнопке другой связи.
     if (focused === document.body || (control && focused === trigger && focused.dataset.familyControl !== control)) {
       $(`[data-family-person="${active}"]`, host)?.focus({ preventScroll: true });
     }
@@ -158,7 +158,7 @@ export function mountFamilyCanvas(host, guest, { onBack, onPerson, onChanged, is
       const editor = $('[data-family-canvas-editor]', modal);
       renderFamilyTree(editor, source, {
         editable: true, initialAdd, onCancel: closeModal,
-        onChange: () => { if (editor.isConnected) closeModal(); changed(); },
+        onChange: () => { if (editor.isConnected) closeModal(); refreshAndFocus(); },
       }).catch(() => {
         if (editor.isConnected) render(html`<p role="alert">Некорректные данные семейного дерева. Откройте редактор заново.</p>`, mount(editor));
       });
@@ -232,11 +232,11 @@ export function mountFamilyCanvas(host, guest, { onBack, onPerson, onChanged, is
       const addChild = parents.some(id => personById(id)?.editable);
       return html`
         ${link.editable ? control(`union-${link.id}`, `Изменить ${link.kind === 'spouse' ? 'брак' : 'партнёрство'} · ${pairName}`,
-          edge.label, { x, y }, restore => edgeEditor(link, names, restore, changed), 'family-canvas-union-label') : nothing}
+          edge.label, { x, y }, restore => edgeEditor(link, names, restore, refreshAndFocus), 'family-canvas-union-label') : nothing}
         ${addChild ? control(`union-add-${link.id}`, `Добавить ребёнка · ${pairName}`, '+', { x: x - 88, y: y + 20 },
           restore => childAction(parents, restore)) : nothing}
-        ${link.editable ? control(`union-remove-${link.id}`, `Удалить связь · ${pairName}`, '−', { x: x + 88, y: y + 20 },
-          restore => confirmRemoval([link], nameOf, null, restore, removed), 'family-canvas-minus') : nothing}`;
+        ${link.editable ? control(`union-remove-${link.id}`, `Удалить связь · ${pairName} · ${edge.label}`, '−', { x: x + 88, y: y + 20 },
+          restore => confirmRemoval([link], nameOf, null, restore, refreshAndFocus), 'family-canvas-minus') : nothing}`;
     }
     return edge.targets.map(target => {
       const parents = target.links.map(link => link.a);
@@ -246,7 +246,7 @@ export function mountFamilyCanvas(host, guest, { onBack, onPerson, onChanged, is
         ${canAdd ? control(`parent-add-${target.id}`, `Добавить связь в ветви · ${nameOf(target.id)}`, '+',
           { x: target.x - 22, y: target.y }, restore => branchActions(target.id, parents, restore)) : nothing}
         ${removable.length ? control(`parent-remove-${target.id}`, `Удалить родительскую связь · ${nameOf(target.id)}`, '−',
-          { x: target.x + 22, y: target.y }, restore => confirmRemoval(removable, nameOf, target.id, restore, removed), 'family-canvas-minus') : nothing}`;
+          { x: target.x + 22, y: target.y }, restore => confirmRemoval(removable, nameOf, target.id, restore, refreshAndFocus), 'family-canvas-minus') : nothing}`;
     });
   };
 
