@@ -149,7 +149,8 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
             cc: Sequence[str] = (), bot: TelegramBot | None = None,
             mailer=None, telegram_progress: dict | None = None,
             confirm_telegram: Callable[[dict], None] | None = None,
-            smtp_pending: Sequence[str] = ()) -> str:
+            smtp_pending: Sequence[str] = (),
+            email_parts: Sequence[tuple[str, bytes, str]] | None = None) -> str:
     """Доставить одно сообщение одним каналом. Возвращает external_id.
 
     Транспорт можно подменить (bot/mailer) — так делают тесты: прогон не выходит
@@ -166,7 +167,8 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
             recipients = [address for address in recipients if address in pending]
             cc = [address for address in cc if address in pending]
         return send_mail(cfg, to=recipients, cc=cc, subject=subject or "Уведомление", body=message,
-                         attachments=_email_parts(attachments), mailer=mailer)
+                         attachments=_email_parts(attachments) if email_parts is None else email_parts,
+                         mailer=mailer)
     raise TransportError(f"Неизвестный канал доставки: {channel}")
 
 
@@ -326,6 +328,8 @@ def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
     attachments = attachments_of(db, row.telegram_progress.get("media_ids", row.media))
     external_id = None
     smtp_pending = row.smtp_pending
+    # Файл может исчезнуть после проверки пути. Один набор частей для письма и счётчика журнала.
+    email_parts = _email_parts(attachments) if row.channel == "email" else []
 
     def confirm(progress: dict) -> None:
         # До следующего запроса сохраняем квитанцию и продлеваем активную попытку.
@@ -340,6 +344,7 @@ def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
         external_id = deliver(cfg=conf, channel=row.channel, target=row.target,
                               message=row.message, subject=row.subject, attachments=attachments,
                               cc=tuple(row.cc), bot=bot, mailer=mailer, telegram_progress=row.telegram_progress,
+                              email_parts=email_parts,
                               confirm_telegram=confirm if telegram else None, smtp_pending=smtp_pending)
         status, error = "sent", ""
         smtp_pending = []
@@ -364,7 +369,7 @@ def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
     result = Outcome(
         external_id=external_id, attempts=attempts, status=status, error=error[:2000],
         smtp_pending=smtp_pending,
-        media_count=_telegram_media_count(row.telegram_progress) if telegram else len(attachments),
+        media_count=_telegram_media_count(row.telegram_progress) if telegram else len(email_parts),
     )
     applied = store.update_claim(row, result)
     if applied:
