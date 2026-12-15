@@ -343,3 +343,25 @@ test('пустой список связей отличается от ошиб�
   await expect(page.locator('#rf-linked-box')).toHaveText('Нет доступных гостей для добавления');
   await expect(page.locator('#rf-linked-box button')).toHaveCount(0);
 });
+
+test('во время повтора связей удаление добавленного гостя не возвращает старый список', async ({ page }) => {
+  await mockBooking(page);
+  const release = Promise.withResolvers();
+  await page.route(linkedPath, async route => {
+    await release.promise;
+    await route.fulfill({ json: { guests: [], partial: false } });
+  });
+  await page.route(linkedPath, route => route.fulfill({ json: { guests: [colleague], partial: true } }), { times: 1 });
+  await openMine(page);
+  await page.locator('#rf-linked-add').click();
+  const box = page.locator('#rf-linked-box');
+  try {
+    await box.getByRole('button', { name: 'Повторить загрузку' }).click();
+    await page.locator('[data-occ-del="1"]').click();
+    await expect(box).toContainText('Загрузка связей гостей');
+    await expect(box.locator('select')).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(box).toHaveText('Нет доступных гостей для добавления');
+});

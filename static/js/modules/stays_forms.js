@@ -187,6 +187,49 @@ async function loadReservationEditor(id, isCurrent = () => true) {
 
 const reservationLeaseErrorView = () => html`<div id="rf-lease-error" class="sp-warn" role="alert"></div>`;
 
+/* У каждого окна своя область вывода. Ответ закрытой формы не затронет следующую. */
+function bindLinkedGuests(box, rid, occupants, addGuest) {
+  let data;
+  const retry = () => {
+    box.focus();
+    void load();
+  };
+  const retryButton = html`<button type="button" class="btn btn-sm" @click=${retry}>Повторить загрузку</button>`;
+  const draw = () => {
+    if (!data) return;
+    const have = new Set(occupants.map(o => o.guest_id));
+    const choices = data.guests.filter(g => !have.has(g.guest_id));
+    const add = () => {
+      const guest = choices[$('#rf-linked', box).selectedIndex];
+      box.focus();
+      addGuest(guest.guest_id, guest.name);
+    };
+    render(html`
+      ${data.partial ? html`<div class="sp-warn">Список связанных гостей неполный. ${retryButton}</div>` : nothing}
+      ${choices.length ? html`<div class="sb-line">
+        <select id="rf-linked" aria-label="Связанный гость">${choices.map(g =>
+          html`<option value=${g.guest_id}>${g.name} · ${g.label}</option>`)}</select>
+        <button type="button" class="btn btn-sm" id="rf-linked-add" @click=${add}>+ Добавить связанного гостя</button>
+      </div>` : nothing}
+      ${!data.partial && !choices.length ? html`<div class="muted">Нет доступных гостей для добавления</div>` : nothing}`, box);
+  };
+  async function load() {
+    data = null;
+    render(html`<div class="muted">Загрузка связей гостей…</div>`, box);
+    try {
+      const answer = await api(`/api/stays/reservations/${rid}/linked-guests`, { silent: true });
+      if (typeof answer.partial !== 'boolean' || !Array.isArray(answer.guests)) throw new Error('Неполный ответ');
+      data = answer;
+      draw();
+    } catch {
+      data = null;
+      render(html`<div class="sp-warn">Не удалось прочитать связи гостей. ${retryButton}</div>`, box);
+    }
+  }
+  void load();
+  return draw;
+}
+
 export async function openReservationForm(id, opts = {}) {
   /* opts.mine — батлер дополняет свою бронь: даты, объект, категория, метка, заказчик и главный
      гость заперты (сервер всё равно проверяет, stays.mine_res_edit) */
@@ -250,7 +293,7 @@ export async function openReservationForm(id, opts = {}) {
       <h4>Переезды</h4><div id="rf-moves"></div>
       ${opts.mine ? nothing : html`<button class="btn btn-sm btn-ghost" id="rf-move-add">+ Переезд</button>`}
       <h4>Объекты</h4><div id="rf-pins"></div>
-      <div id="rf-linked-box"></div>
+      <div id="rf-linked-box" tabindex="-1" aria-live="polite"></div>
       <h4>Логистика</h4><div id="rf-logistics"></div><button class="btn btn-sm btn-ghost" id="rf-log-add">+ Рейс / трансфер / авто</button>
       <h4>Сопровождающие</h4><div id="rf-companions"></div><button class="btn btn-sm btn-ghost" id="rf-comp-add">+ Охрана / водитель / няня…</button>
       ${rFields.length ? html`<h4>Дополнительно</h4><div class="grid-2">${fieldInputs(rFields, r?.fields, 'data-rf-field')}</div>` : nothing}
@@ -281,7 +324,9 @@ export async function openReservationForm(id, opts = {}) {
         fillCodes(v, sel.value || null);
         if ([...sel.options].some(x => x.value === v)) sel.value = v;
       };
+      let refreshLinked;
       const drawOcc = () => {
+        refreshLinked?.();
         render(form.occupants.length ? form.occupants.map((o, i) => html`<div class="sb-line">
           <b>${o.name || ''}</b>
           ${opts.mine ? html`<span class="muted">${STAYS_ROLE[o.role]}</span>`
@@ -459,29 +504,10 @@ export async function openReservationForm(id, opts = {}) {
       };
       staysBindFoot(m, flow, opts.onSaved, 'Бронь сохранена', { lease });
       /* связанных гостей батлера догружаем после привязки кнопок — иначе ранний клик «Сохранить» терялся */
-      if (opts.mine) (async () => {
-        /* батлер: вместо поиска по всем гостям — прямые связи проживающих брони и их родня по семейному
-           дереву, в том числе вычисленная (бабушка жены, внук) — то же правило, что проверяет сервер */
+      if (opts.mine) {
         ['#rf-guest-q', '#rf-new-last', '#rf-new-special', '#rf-new-add'].forEach(sel => { $(sel, m).closest('.sb-toolbar').style.display = 'none'; });
-        const have = new Set(form.occupants.map(o => o.guest_id));
-        const [cards, fams] = await Promise.all([
-          Promise.all([...have].map(gid => api(`/api/stays/guests/${gid}`, { silent: true }).catch(() => null))),
-          Promise.all([...have].map(gid => api(`/api/stays/guests/${gid}/family`, { silent: true }).catch(() => null)))]);
-        const linked = new Map();
-        cards.filter(Boolean).forEach(c => c.links.forEach(l => { if (!have.has(l.guest_id)) linked.set(l.guest_id, l); }));
-        fams.filter(Boolean).forEach(f => {
-          const names = new Map(f.people.map(p => [p.id, p.name]));
-          f.kin.forEach(k => {
-            if (!have.has(k.person_id) && !linked.has(k.person_id)) {
-              linked.set(k.person_id, { guest_id: k.person_id, name: names.get(k.person_id) || '#' + k.person_id, label: k.title });
-            }
-          });
-        });
-        render(linked.size ? html`<div class="sb-line"><select id="rf-linked">${[...linked.values()].map(l =>
-          html`<option value=${l.guest_id}>${l.name} · ${l.label}</option>`)}</select>
-          <button class="btn btn-sm" id="rf-linked-add" @click=${() => { const l = linked.get(Number(val('#rf-linked'))); addGuest(l.guest_id, l.name); }}>+ Добавить связанного гостя</button></div>` : nothing,
-        $('#rf-linked-box', m));
-      })().catch(() => toast('Не удалось прочитать связи гостей. Откройте бронь заново.', 'err'));
+        refreshLinked = bindLinkedGuests($('#rf-linked-box', m), r.id, form.occupants, addGuest);
+      }
     },
   });
 }
