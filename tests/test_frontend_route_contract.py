@@ -255,3 +255,19 @@ def test_native_form_preserves_query_only_on_post(monkeypatch, tmp_path, capsys)
     assert status == 1
     assert "replaced" not in output
     assert "неизвестные параметры: kept" in output
+
+
+def test_wrapper_query_keys_are_checked_per_operation(monkeypatch, tmp_path, capsys):
+    status, output = _check(monkeypatch, tmp_path, capsys, """
+        previewThenSave({url: '/api/save?old=1', method: 'PUT'});
+        fundWrite(d, 'DELETE', '/api/units/1');
+        fundWrite(d, 'POST', '/api/units', body);
+    """, {
+        "/api/save": {"put": {"parameters": [{"in": "query", "name": "old"}]}},
+        "/api/units/{id}": {"delete": {}},
+        "/api/units": {"post": {}},
+    })
+    assert status == 1
+    assert "неизвестные параметры: preview" in output
+    assert "неизвестные параметры: draft_id, rev" in output
+    assert "POST   /api/units" not in output

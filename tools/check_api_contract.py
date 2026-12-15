@@ -198,7 +198,14 @@ def _request_choices(name: str, args: list[list[str]]) -> Request:
         if path is not None and verb is not None:
             if name == "staysConfirmDelete":
                 path += "/" + DYNAMIC
-            result.choices.append((verb.upper(), path))
+            verb = verb.upper()
+            separator = "&" if "?" in path else "?"
+            if name == "fundWrite" and verb == "DELETE":
+                path += separator + "draft_id={}&rev={}"
+            # В форме создания гостя нет кнопки предпросмотра.
+            if name == "previewThenSave" and (verb, path.partition("?")[0]) != ("POST", "/api/stays/guests"):
+                path += separator + "preview=1"
+            result.choices.append((verb, path))
         else:
             missing = []
             if path is None:

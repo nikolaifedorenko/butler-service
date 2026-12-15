@@ -341,6 +341,7 @@ def test_reset_backup_written_before_delete(admin_client, db, monkeypatch):
     assert seen["units"] == len(fx.parse_fund(data)[0].units)
     assert body["deleted"] == before and backups.BACKUP_NAME.fullmatch(body["backup"])
     assert body["backup_url"] == f"{API}/fund/backups/{body['backup']}"
+    assert "get" in c.app.openapi()["paths"][f"{API}/fund/backups/{{name}}"]
     got = c.get(body["backup_url"])
     assert got.status_code == 200 and got.content == (backups.BACKUP_DIR / body["backup"]).read_bytes()
     log = db.scalars(select(AuditLog).where(AuditLog.action == "stays_reset", AuditLog.target == "stays")
