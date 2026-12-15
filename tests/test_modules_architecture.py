@@ -386,7 +386,8 @@ def _storage_imports(names: list[str]) -> set[str]:
             found.add("Session")
         elif name.split(".")[0] == "sqlalchemy":
             found.add("SQLAlchemy")
-        elif ".adapters.orm." in f".{name}.":
+        elif ".adapters.orm." in f".{name}." or any(
+                name.startswith(f"app.modules.{mod}.models") for mod in ("fund", "guests", "stays")):
             found.add("ORM")
     return found
 
@@ -408,15 +409,9 @@ def read():
 # соответствующего списка. Импорт Session сам по себе не разрешает запросы или модели.
 _STORAGE_IMPORTS = {
     "ORM": {
-        "fund": "catalog",
-        "guests": "catalog family guests",
         "night": "catalog",
         "notify": "catalog",
         "people": "catalog",
-        "stays": (
-            "catalog context demo fund_publish "
-            "fund_reset guest_merge mine"
-        ),
         "timesheet": (
             "absence_statement catalog doublepay_edit "
             "engine_settings punches"
@@ -424,12 +419,7 @@ _STORAGE_IMPORTS = {
     },
     "SQLAlchemy": {
         "access": "auth rights",
-        "guests": "family guests",
         "settings": "rules",
-        "stays": (
-            "context demo fund_publish fund_reset guest_merge "
-            "mine"
-        ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card engine_settings "
             "punches"
@@ -437,17 +427,9 @@ _STORAGE_IMPORTS = {
     },
     "Session": {
         "access": "auth rights",
-        "fund": "fund fund_versions locking",
-        "guests": "family guests",
         "night": "jobs night night_notify shift",
         "notify": "dispatch jobs settings",
         "settings": "rules",
-        "stays": (
-            "context demo fund_admin fund_publish "
-            "fund_reset guest_edit guest_merge "
-            "mine "
-            "visibility"
-        ),
         "timesheet": (
             "absence_statement doublepay_edit employee_card "
             "engine_settings mgmt_screen punches"
@@ -664,10 +646,10 @@ def test_fund_writes_use_draft_store(module):
 
 @pytest.mark.parametrize("module", ["fund_screen", "fund_xlsx", "fund_versions"])
 def test_fund_readers_use_ports(module):
-    """Экран и выгрузка читают снимки без моделей. Фасад прежних вызовов получает только Session."""
+    """Экран и выгрузка читают снимки без моделей."""
     path = _mod_root("fund") / "application" / f"{module}.py"
     imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
-    assert _storage_imports(imports) <= ({"Session"} if module == "fund_versions" else set())
+    assert not _storage_imports(imports)
     forbidden = ("app.core.db", "app.core.identity", "app.modules.fund.application.fund_drafts")
     assert not [name for name in imports if name.startswith(forbidden) or ".adapters." in name or ".catalog." in name]
     assert any(name.startswith("app.modules.fund.ports.") for name in imports)
