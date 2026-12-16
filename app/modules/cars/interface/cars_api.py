@@ -9,9 +9,9 @@ from collections.abc import Callable
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
+from app.core.attachments import optional_attachment
 from app.core.auth import Principal
 from app.core.db import get_db
-from app.core.media import UploadRef, max_upload_bytes, read_upload_streaming
 from app.core.permissions import require_perm
 from app.core.schemas import Ok
 
@@ -142,21 +142,11 @@ def car_return(car_id: int,
                db: Session = Depends(get_db),
                principal: Principal = Depends(require_perm("cars.use"))):
     """Возврат кара (multipart): состояние и фото."""
-    refs: list[UploadRef] = []
-    try:
-        if file is not None:
-            ref = read_upload_streaming(file, max_upload_bytes(db))     # сразу на диск, не в память
-            if ref.size:
-                refs.append(ref)
-            else:
-                ref.discard()
+    with optional_attachment(db, file) as refs:
         car = cars.return_car(_car_store(db), principal, car_id, by_employee_id=by_employee_id, by_name=by_name,
                               location=location, charge=charge, canopy=canopy, condition=condition,
                               trash=trash, clean=clean, on_charge=on_charge, key_returned=key_returned,
                               comment=comment, photo_refs=refs)
-    finally:
-        for ref in refs:
-            ref.discard()       # файл, не перенесённый в хранилище из-за ошибки
     return {"car": car}
 
 

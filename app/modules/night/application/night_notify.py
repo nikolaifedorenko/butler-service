@@ -22,7 +22,6 @@ from __future__ import annotations
 from app.core.errors import Conflict, Validation
 from app.core.operation import Commit
 from app.core.principal import Principal
-from app.core.startup_lock import try_lock
 from app.core.time import local_now
 from app.modules.notify.application.dispatch import (
     QUEUED,
@@ -39,7 +38,7 @@ from app.modules.notify.application.recipients import message_context
 from app.modules.notify.application.settings import group_by_service, load_config, template_of
 from app.modules.notify.application.templates import PLACEHOLDERS, render_template
 
-from ..ports.reports import CheckItem, Report
+from ..ports.reports import CheckItem, DispatchLock, Report
 from .night import defects_of, duty_of, report_store
 from .shift import get_report
 
@@ -127,6 +126,14 @@ def preview_messages(db: Commit, principal: Principal, report_id: int, *, mode: 
     return out
 
 
+_dispatch_lock: DispatchLock
+
+
+def set_dispatch_lock(factory: DispatchLock) -> None:
+    global _dispatch_lock
+    _dispatch_lock = factory
+
+
 def dispatch_defects(db: Commit, principal: Principal, report_id: int, *,
                      mode: str = "all", item_ids: list[int] | None = None,
                      service_ids: list[int] | None = None,
@@ -144,7 +151,7 @@ def dispatch_defects(db: Commit, principal: Principal, report_id: int, *,
     не дублирует сообщения (строка остаётся в sending → «статус неизвестен»).
     """
     rep = get_report(db, report_id)
-    with try_lock("night-dispatch") as got:
+    with _dispatch_lock() as got:
         if not got:
             raise Conflict("Отправка недостатков уже идёт — дождитесь её и обновите экран")
         report_store(db).expire_all()     # пометки «отправлено» читаем после замка, не из загруженного до него

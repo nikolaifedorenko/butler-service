@@ -6,9 +6,9 @@ from fastapi import Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from app.core.attachments import optional_attachment
 from app.core.auth import Principal
 from app.core.db import get_db
-from app.core.media import UploadRef, max_upload_bytes, read_upload_streaming
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut, ValidationErrorOut
 from app.modules.cars.application.schemas import NightCarsStateOut
@@ -50,21 +50,11 @@ def report_car_check(report_id: int, car_id: int,
                      principal: Principal = Depends(VIEW),
                      db: Session = Depends(get_db)):
     """Отметить кар в ночном обходе (multipart): состояние, места и фото."""
-    refs: list[UploadRef] = []
-    try:
-        if file is not None:
-            ref = read_upload_streaming(file, max_upload_bytes(db))     # сразу на диск, не в память
-            if ref.size:
-                refs.append(ref)
-            else:
-                ref.discard()
+    with optional_attachment(db, file) as refs:
         check = shift.check_car(db, principal, report_id, car_id, found=found, found_location=found_location,
                                 moved=moved, location=location, canopy=canopy, charge=charge,
                                 on_charge=on_charge, condition=condition, trash=trash, clean=clean,
                                 comment=comment, photo_refs=refs)
-    finally:
-        for ref in refs:
-            ref.discard()       # файл, не перенесённый в хранилище из-за ошибки
     return {"check": check}
 
 

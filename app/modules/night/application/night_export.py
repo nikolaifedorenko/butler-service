@@ -14,7 +14,6 @@ notify_dispatches), поэтому выгрузка закрытой смены 
 """
 from __future__ import annotations
 
-from app.core.media import BASE_DIR
 from app.core.time import WD_SHORT
 from app.modules.exchange.application.documents import (
     Document,
@@ -46,8 +45,7 @@ def _head(*titles: str) -> list[TCell]:
 
 def _photo(ph: dict, width_mm: float) -> Picture:
     """Фото из хранилища медиа; в таблице обхода каров колонка уже, чем у пунктов чек-листа."""
-    rel = ph.get("path") or ""
-    return Picture(str(BASE_DIR / rel) if rel else "", width_mm, f"[фото {ph['filename']} недоступно]")
+    return Picture(ph.get("path") or "", width_mm, f"[фото {ph['filename']} недоступно]")
 
 
 def night_document(report_id_data: dict, photos: dict[int, list[dict]], *, company: str = "",
@@ -203,7 +201,7 @@ def build_docx(report_id_data: dict, photos: dict[int, list[dict]], *, company: 
 
 
 def _photo_payload(reader: ReportReader, photos: dict[int, list[dict]]) -> dict[int, list[dict]]:
-    """Добавляем в ответ фото путь от корня проекта для вставки в .docx."""
+    """Добавляем в ответ фото готовый путь для вставки в .docx."""
     ids = [p["id"] for items in photos.values() for p in items]
     paths = reader.photo_paths(ids) if ids else {}
     for items in photos.values():
