@@ -70,8 +70,9 @@ def test_control_characters_are_removed_instead_of_failing():
 
 def test_cell_formatting():
     cell = Cell("x", bold=True, fill=Fill("DCE6F5"), align=Align("center", "top", wrap=True), locked=False)
-    ws = _book(Sheet("Лист", rows=[[cell, Cell(None, fill=Fill("AABBCC", "AABBCC"))]])).active
+    ws = _book(Sheet("Лист", rows=[[cell, Cell(None, fill=Fill("AABBCC", "AABBCC")), cell]])).active
     a = ws["A1"]
+    assert ws["C1"].style_id == a.style_id
     assert a.font.b and a.fill.fill_type == "solid" and a.fill.fgColor.rgb == "00DCE6F5"
     assert (a.alignment.horizontal, a.alignment.vertical, a.alignment.wrap_text) == ("center", "top", True)
     assert a.protection.locked is False
@@ -153,3 +154,9 @@ def test_write_xlsx_column_without_width_keeps_default():
     wb = load_workbook(io.BytesIO(data))
     assert wb["Лист"].column_dimensions["A"].width != 25
     assert wb["Лист"].column_dimensions["B"].width == 25
+
+
+def test_download_header():
+    from app.modules.exchange.application.tables import attachment
+
+    assert attachment("board.xlsx") == {"Content-Disposition": 'attachment; filename="board.xlsx"'}

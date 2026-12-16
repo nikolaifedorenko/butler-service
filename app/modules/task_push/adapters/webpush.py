@@ -13,18 +13,12 @@ import http_ece  # type: ignore[import-untyped]
 from cryptography.hazmat.primitives.asymmetric import ec
 from py_vapid import Vapid  # type: ignore[import-untyped]
 
+from ..ports.delivery import TransientPushError as TransientPushError
+from ..ports.delivery import UnsafeAddress as UnsafeAddress
 from .validation import VapidConfig, push_endpoint, subscription_keys
 
 type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 _NAT64_NETWORKS = (ipaddress.IPv6Network("64:ff9b::/96"), ipaddress.IPv6Network("64:ff9b:1::/48"))
-
-
-class UnsafeAddress(Exception):
-    """Разрешённое имя push-службы не указывает на публичный адрес."""
-
-
-class TransientPushError(Exception):
-    """Транспорт не подтвердил приём Web Push. Очередь повторит попытку."""
 
 
 def _is_public(address: IPAddress) -> bool:

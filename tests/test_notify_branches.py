@@ -9,8 +9,10 @@ from cryptography.fernet import Fernet
 from sqlalchemy import delete, select
 
 from app.core.config import settings as app_settings
+from app.modules.notify.adapters import secrets
 from app.modules.notify.adapters.store import SqlNotifyStore
-from app.modules.notify.application import chats, config, recipients, secrets, settings, templates
+from app.modules.notify.application import chats, config, recipients, settings, templates
+from app.modules.notify.application.secrets import encrypt_stored_secrets
 from app.modules.notify.ports.transports import TransportError
 
 
@@ -69,7 +71,7 @@ def test_decrypt_without_key_marks_secret_unreadable(monkeypatch):
 
 def test_encrypt_stored_secrets_without_key_and_nothing_plain(db, monkeypatch):
     monkeypatch.setattr(app_settings, "notify_secret_key", "")
-    assert secrets.encrypt_stored_secrets(SqlNotifyStore(db), ("нет_такого_ключа",)) == 0
+    assert encrypt_stored_secrets(SqlNotifyStore(db), ("нет_такого_ключа",)) == 0
 
 
 def test_encrypt_stored_secrets_skips_foreign_ciphertext(db, monkeypatch):
@@ -85,7 +87,7 @@ def test_encrypt_stored_secrets_skips_foreign_ciphertext(db, monkeypatch):
     db.add_all([Setting(key=keys[0], value=mine), Setting(key=keys[1], value=alien)])
     db.flush()
     try:
-        assert secrets.encrypt_stored_secrets(SqlNotifyStore(db), keys) == 1        # свой перешифрован, чужой пропущен
+        assert encrypt_stored_secrets(SqlNotifyStore(db), keys) == 1        # свой перешифрован, чужой пропущен
         rotated = db.get(Setting, keys[0]).value
         assert secrets.decrypt(rotated) == ("мой секрет", True)
         assert db.get(Setting, keys[1]).value == alien

@@ -13,9 +13,10 @@ from __future__ import annotations
 
 from app.core.time import local_iso, local_now
 
-from ..adapters.transports.telegram import TelegramBot
 from ..ports.store import Chat, Chats
+from ..ports.transports import Telegram
 from .config import NotifyConfig
+from .services import delivery_services
 
 # из каких полей обновления Telegram достаём чат (личные сообщения, группы, каналы)
 _CHAT_SOURCES = ("message", "edited_message", "channel_post", "edited_channel_post",
@@ -71,14 +72,14 @@ def list_chats(store: Chats) -> list[dict]:
     return [chat_dict(c, used_by=usage.get(c.chat_id, [])) for c in rows]
 
 
-def refresh_chats(store: Chats, cfg: NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
+def refresh_chats(store: Chats, cfg: NotifyConfig, *, bot: Telegram | None = None) -> dict:
     """Обновить каталог: getUpdates → новые чаты добавить, у известных обновить название.
 
     Обновления НЕ подтверждаются offset'ом: приложение не обрабатывает команды бота,
     а Telegram хранит последние обновления сутки — повторное обновление каталога
     видит те же чаты и ничего не ломает.
     """
-    client = bot or TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
+    client = bot or delivery_services().telegram(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
     updates = client.get_updates()
     found = chats_from_updates(updates)
     known = {c.chat_id: c for c in store.chats(ordered=False)}

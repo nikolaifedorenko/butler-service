@@ -161,7 +161,7 @@ def test_telegram_resend_skips_committed_text_and_media(db, rows, admin_client, 
                 return {"ok": False, "error_code": 400, "description": "file is too big"}
         return {"ok": True, "result": {"message_id": 80 + len(calls)}}
 
-    monkeypatch.setattr("app.modules.notify.application.dispatch.BASE_DIR", tmp_path)
+    monkeypatch.setattr("app.modules.notify.adapters.attachments.BASE_DIR", tmp_path)
     monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", send)
     monkeypatch.setattr("app.modules.notify.application.settings.load_config", lambda db: conf)
     try:

@@ -21,20 +21,6 @@
 """
 from __future__ import annotations
 
-from .application.config import (
-    NOTIFY_KEYS,
-    NotifyConfig,
-    mask_secret,
-    public_config,
-)
-from .application.settings import load_config, save_config, template_of
-from .application.templates import (
-    DEFAULT_TEMPLATES,
-    DOMAIN_TITLES,
-    PLACEHOLDERS,
-    render_template,
-)
-
 __all__ = [
     "DEFAULT_TEMPLATES",
     "DOMAIN_TITLES",
@@ -48,3 +34,12 @@ __all__ = [
     "save_config",
     "template_of",
 ]
+
+
+def __getattr__(name: str) -> object:
+    """Сохраняем прежние имена без загрузки сценариев при чтении манифеста."""
+    if name not in __all__:
+        raise AttributeError(name)
+    from . import application
+
+    return getattr(application, name)

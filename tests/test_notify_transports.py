@@ -266,7 +266,7 @@ def test_attachments_of_skips_broken_ids_and_missing_files(db, tmp_path, monkeyp
     from app.core.media import Photo
     from app.modules.notify.application import dispatch
 
-    monkeypatch.setattr(dispatch, "BASE_DIR", tmp_path)
+    monkeypatch.setattr("app.modules.notify.adapters.attachments.BASE_DIR", tmp_path)
     (tmp_path / "есть.png").write_bytes(b"1")
     real = Photo(kind="t", ref_id=1, path="есть.png", filename="")
     empty = Photo(kind="t", ref_id=1, path="")
@@ -281,11 +281,12 @@ def test_attachments_of_skips_broken_ids_and_missing_files(db, tmp_path, monkeyp
 
 
 def test_email_parts_skip_vanished_files(tmp_path):
-    from app.modules.notify.application.dispatch import Attachment, _email_parts
+    from app.modules.notify.adapters.attachments import email_parts
+    from app.modules.notify.application.dispatch import Attachment
 
     real = tmp_path / "есть.png"
     real.write_bytes(b"1")
-    parts = _email_parts([Attachment(name="есть.png", path=real, mime="image/png", photo_id=1),
+    parts = email_parts([Attachment(name="есть.png", path=real, mime="image/png", photo_id=1),
                           Attachment(name="нет.png", path=tmp_path / "нет.png", mime="image/png", photo_id=2)])
     assert parts == [("есть.png", b"1", "image/png")]
 
@@ -362,7 +363,10 @@ def test_outbox_job_without_news_logs_nothing(monkeypatch):
 
 
 def test_email_delivery_without_journal_reads_attachments(tmp_path):
+    from app.bootstrap.registry import wire_delivery
     from app.modules.notify.application.dispatch import Attachment, deliver
+
+    wire_delivery()
 
     path = tmp_path / "photo.png"
     path.write_bytes(b"photo")

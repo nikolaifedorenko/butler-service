@@ -44,3 +44,37 @@ def test_broken_annotation_rect_is_unavailable():
     """Аннотация без /Rect — документ отклоняется как некорректный."""
     with pytest.raises(PdfUnavailable, match="некорректными аннотациями"):
         compact_notes(_pdf(_text_annot("A", with_rect=False)), {"A": "текст"})
+
+
+def test_board_pdf_uses_configured_service_and_restores_text(monkeypatch):
+    import httpx
+    from pypdf import PdfReader
+
+    from app.core.config import settings
+    from app.modules.exchange.application import chessboard
+
+    monkeypatch.setattr(settings, "gotenberg_url", "  ")
+    with pytest.raises(PdfUnavailable, match="GOTENBERG_URL"):
+        chessboard.to_pdf(b"book", {})
+
+    source = _pdf(_text_annot("A"))
+
+    def send(client, request, **kwargs):
+        assert str(request.url) == "http://converter/forms/libreoffice/convert"
+        body = request.read()
+        assert b"document.xlsx" in body and b"book" in body and b"exportNotes" in body
+        return httpx.Response(200, content=source)
+
+    monkeypatch.setattr(settings, "gotenberg_url", " http://converter/ ")
+    monkeypatch.setattr(httpx.Client, "send", send)
+    assert chessboard.to_pdf(b"book", {}) == source
+    content = chessboard.to_pdf(b"book", {"A": "Гость\tИванов"})
+    note = PdfReader(io.BytesIO(content)).pages[0]["/Annots"][0].get_object()
+    assert note["/Contents"] == "Гость\tИванов"
+    assert note["/T"] == "Шахматка"
+
+    link = _text_annot("A")
+    link[NameObject("/Subtype")] = NameObject("/Link")
+    source = _pdf(link)
+    with pytest.raises(PdfUnavailable, match="не перенёс"):
+        chessboard.to_pdf(b"book", {"A": "текст"})

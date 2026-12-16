@@ -8,6 +8,19 @@
 """
 from __future__ import annotations
 
+from typing import Protocol
+
+
+class FileRef(Protocol):
+    def __fspath__(self) -> str: ...
+
+
+class Telegram(Protocol):
+    def get_me(self) -> dict: ...
+    def get_updates(self) -> list[dict]: ...
+    def send_message(self, chat_id: int, text: str) -> int: ...
+    def send_media_part(self, chat_id: int, name: str, path: FileRef, mime: str) -> int | None: ...
+
 
 class TransportError(Exception):
     """Сбой доставки: сеть, неверный токен, отказ сервера, недозволенный отправитель.

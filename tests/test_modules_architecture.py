@@ -851,3 +851,29 @@ def test_fund_rules_do_not_persist_dictionary_rows():
     calls = [node.func.attr for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
     assert not {"add", "flush", "commit"}.intersection(calls)
+
+
+@pytest.mark.parametrize("module", ["notify", "task_push"])
+def test_delivery_operations_do_not_load_infrastructure(module):
+    forbidden = ("app.core.config.", "app.core.media.", "cryptography.", "smtplib.", "pathlib.")
+    for layer in ("application", "domain", "ports"):
+        for path in _py_files(_mod_root(module) / layer):
+            imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+            assert not [name for name in imports if "adapters" in name.split(".")
+                        or (name + ".").startswith(forbidden)], path
+
+
+def test_notify_package_defers_application_imports():
+    import subprocess
+    import sys
+
+    subprocess.run([sys.executable, "-c", """
+import sys
+import app.modules.notify
+assert "app.modules.notify.application" not in sys.modules
+assert "app.modules.notify.adapters" not in sys.modules
+"""], check=True)
+    import app.modules.notify as notify
+
+    with pytest.raises(AttributeError):
+        _ = notify.missing_export

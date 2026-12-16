@@ -46,3 +46,22 @@ def test_export_without_rooms_says_filter_empty():
     workbook, _notes = write(Chessboard([FIRST], [], {}, ["Объект"], []))
     sheet = load_workbook(BytesIO(workbook))["Шахматка"]
     assert any(c.value == "Объектов по фильтру нет" for row in sheet.iter_rows() for c in row)
+
+
+def test_public_workbook_keeps_overlaps_and_omits_private_notes():
+    from app.modules.exchange.application import chessboard
+
+    bands = [Band(SLOT, SLOT + 1, "А", "A9C5F4", [("Гость", "Иванов")]),
+             Band(SLOT, SLOT, "Б", "F1B9C0", [])]
+    board = _book([Room("101", "Люкс", bands), Room("102", "Люкс")])
+    board.legend = {"Заезд": "A9C5F4"}
+    board.criteria = "Тест"
+    data, notes = chessboard.write(board, include_notes=False)
+    book = load_workbook(BytesIO(data))
+    sheet = book.active
+    assert notes == {} and sheet["B7"].comment is None
+    assert sheet["B6"].value == "Б" and sheet["B7"].value == "А"
+    assert sheet["A8"].value == "102"
+    assert "A6:A7" in sheet.merged_cells and "B7:C7" in sheet.merged_cells
+    assert "Тест" in sheet["B2"].value
+    assert book["Легенда"]["B3"].value == "Заезд"
