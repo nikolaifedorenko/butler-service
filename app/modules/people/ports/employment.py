@@ -2,32 +2,11 @@
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
 from typing import Protocol
 
-
-class Worker(Protocol):
-    id: int
-    hired_at: dt.date | None
-    dismissed_at: dt.date | None
-    active: bool
-
-
-class Period(Protocol):
-    employee_id: int
-    start_date: dt.date
-    end_date: dt.date | None
-    note: str
-
-
-@dataclass
-class PeriodData:
-    """Данные периода, в том числе для чтения старой карточки без записи в базу."""
-
-    employee_id: int
-    start_date: dt.date
-    end_date: dt.date | None
-    note: str
+from ..domain.employment import Period as Period
+from ..domain.employment import PeriodData as PeriodData
+from ..domain.employment import Worker as Worker
 
 
 class EmploymentStore(Protocol):

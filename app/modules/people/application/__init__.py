@@ -3,6 +3,9 @@
 Ре-экспорт: группы графика и имена (domain), функции
 трудоустройства (employment).
 """
+from ..domain.employment import board_visible as board_visible
+from ..domain.employment import calculation_interval as calculation_interval
+from ..domain.employment import visible as visible
 from ..domain.groups import (  # noqa: F401
     GROUP_FIVEDAY,
     GROUP_META,

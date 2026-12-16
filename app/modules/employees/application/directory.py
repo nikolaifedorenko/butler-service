@@ -26,6 +26,7 @@ from app.modules.people.application import (
     suggest_genitive,
 )
 
+from ..domain.lifecycle import directory_name, ensure_available
 from ..ports.store import ContactData, Employee
 from .lifecycle import Directory, normalize_block_history, operation, parse_date, touch_block, touch_position
 
@@ -295,11 +296,8 @@ class DepartmentIn(BaseModel):
 
 @operation
 def create_department(db: Directory, principal: Principal, payload: DepartmentIn) -> dict:
-    name = payload.name.strip()
-    if not name:
-        raise Validation("Название департамента не может быть пустым")
-    if db.department_taken(name):
-        raise Conflict(f"Департамент «{name}» уже есть")
+    name = directory_name(payload.name, department=True)
+    ensure_available(name, db.department_taken(name), department=True)
     dep = db.add_department(name)
     db.audit(principal, "department_create", name)
     db.flush()
@@ -311,12 +309,8 @@ def rename_department(db: Directory, principal: Principal, dep_id: int, payload:
     dep = db.department(dep_id)
     if not dep:
         raise NotFound("Департамент не найден")
-    name = payload.name.strip()
-    if not name:
-        raise Validation("Название департамента не может быть пустым")
-    other = db.department_taken(name, dep_id)
-    if other:
-        raise Conflict(f"Департамент «{name}» уже есть")
+    name = directory_name(payload.name, department=True)
+    ensure_available(name, db.department_taken(name, dep_id), department=True)
     old = dep.name
     dep.name = name
     db.audit(principal, "department_rename", f"department:{dep_id}", {"before": old, "after": name})
@@ -350,11 +344,8 @@ class SubdivisionIn(BaseModel):
 
 @operation
 def create_subdivision(db: Directory, principal: Principal, payload: SubdivisionIn) -> dict:
-    name = payload.name.strip()
-    if not name:
-        raise Validation("Название службы не может быть пустым")
-    if db.subdivision_taken(name):
-        raise Conflict(f"Служба «{name}» уже есть")
+    name = directory_name(payload.name, department=False)
+    ensure_available(name, db.subdivision_taken(name), department=False)
     sub = db.add_subdivision(name)
     db.audit(principal, "subdivision_create", name)
     db.flush()
@@ -367,12 +358,8 @@ def rename_subdivision(db: Directory, principal: Principal, sub_id: int, payload
     sub = db.subdivision(sub_id)
     if not sub:
         raise NotFound("Служба не найдена")
-    name = payload.name.strip()
-    if not name:
-        raise Validation("Название службы не может быть пустым")
-    other = db.subdivision_taken(name, sub_id)
-    if other:
-        raise Conflict(f"Служба «{name}» уже есть")
+    name = directory_name(payload.name, department=False)
+    ensure_available(name, db.subdivision_taken(name, sub_id), department=False)
     old = sub.name
     updated = 0
     for emp in db.subdivision_employees(old):
