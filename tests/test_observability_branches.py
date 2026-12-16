@@ -1,6 +1,6 @@
 """Ветви наблюдаемости (core/observability.py): CSRF выключен — запрос проходит,
 свежая cookie без заголовка — 403 с выдачей cookie, CSP в режиме Report-Only,
-HSTS по https, request_context: обработчик бросил — 500 в журнал и повторное
+HSTS по https, ASGI: обработчик бросил — 500 в журнал и повторное
 возбуждение."""
 from __future__ import annotations
 
@@ -20,40 +20,56 @@ def _request(method: str = "GET", path: str = "/api/x", scheme: str = "http",
                     "client": ("127.0.0.1", 1234)})
 
 
-async def _next_ok(request: Request) -> Response:
-    return Response("ok")
+def _run(request, app):
+    from app.core import observability
+
+    messages = []
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        messages.append(message)
+
+    asyncio.run(observability.TransportMiddleware(app)(request.scope, receive, send))
+    return messages
+
+
+async def _next_ok(scope, receive, send):
+    await receive()
+    await Response("ok")(scope, receive, send)
 
 
 def test_csrf_disabled_passes_through(monkeypatch):
     from app.core import observability
 
     monkeypatch.setattr(observability.settings, "csrf_enabled", False)
-    called = {"n": 0}
-
-    async def nxt(request):
-        called["n"] += 1
-        return Response("ok")
-
-    out = asyncio.run(observability.csrf_protection(_request("POST", "/api/punches"), nxt))
-    assert called["n"] == 1 and out.body == b"ok"
+    messages = _run(_request("POST", "/api/punches"), _next_ok)
+    assert messages[0]["status"] == 200 and messages[1]["body"] == b"ok"
 
 
 def test_csrf_fresh_cookie_without_header_denied(monkeypatch):
     from app.core import observability
 
     monkeypatch.setattr(observability.settings, "csrf_enabled", True)
-    resp = asyncio.run(observability.csrf_protection(_request("POST", "/api/punches"), _next_ok))
-    assert resp.status_code == 403
-    assert observability.settings.csrf_cookie_name in resp.headers.get("set-cookie", "")
+    async def forbidden(*args):
+        pytest.fail("Отклонённый запрос дошёл до обработчика")
+
+    start, _ = _run(_request("POST", "/api/punches"), forbidden)
+    assert start["status"] == 403
+    headers = dict(start["headers"])
+    assert observability.settings.csrf_cookie_name.encode() in headers[b"set-cookie"]
+    assert headers[b"x-request-id"] and headers[b"x-frame-options"] == b"DENY"
 
 
 def test_security_headers_report_only_and_hsts(monkeypatch):
     from app.core import observability
 
     monkeypatch.setattr(observability.settings, "csp_report_only", True)
-    resp = asyncio.run(observability.security_headers(_request(scheme="https"), _next_ok))
-    assert "content-security-policy-report-only" in resp.headers
-    assert resp.headers.get("strict-transport-security")
+    start, _ = _run(_request(scheme="https"), _next_ok)
+    headers = dict(start["headers"])
+    assert b"content-security-policy-report-only" in headers
+    assert headers[b"strict-transport-security"]
 
 
 def test_request_context_reraises_and_logs_500(monkeypatch):
@@ -64,12 +80,12 @@ def test_request_context_reraises_and_logs_500(monkeypatch):
     def spy(request, status, started, request_id):
         seen["status"] = status
 
-    async def boom(request):
+    async def boom(*args):
         raise RuntimeError("обработчик упал")
 
     monkeypatch.setattr(observability, "_observe", spy)
     with pytest.raises(RuntimeError, match="обработчик упал"):
-        asyncio.run(observability.request_context(_request(), boom))
+        _run(_request(), boom)
     assert seen["status"] == 500
 
 
@@ -168,3 +184,102 @@ def test_client_ip_ignores_invalid_forwarded_address(monkeypatch):
     request = _request(headers={"X-Forwarded-For": "не-ip"})
     assert net.client_ip(request) == "127.0.0.1"
     assert net.client_ip(_request()) == "127.0.0.1"      # заголовка нет — тоже peer
+
+
+def test_static_disconnect_before_headers(monkeypatch):
+    """FileResponse может закончить работу до заголовков при уходе клиента."""
+    from fastapi import FastAPI
+
+    from app.core import observability
+
+    statuses = []
+    monkeypatch.setattr(observability, "_observe", lambda req, status, *_: statuses.append(status))
+    app = FastAPI()
+    observability.register(app)
+    # Детерминированно выбираем ветку FileResponse, в которой первым
+    # завершилось ожидание отключения, до запуска задачи передачи файла.
+    async def interrupted_file(scope, receive, send):
+        assert (await receive())["type"] == "http.disconnect"
+
+    app.mount("/static", interrupted_file)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    scope = _request(path="/static/js/app.js").scope
+    scope["asgi"] = {"version": "3.0", "spec_version": "2.3"}
+    asyncio.run(app(scope, receive, send))
+    assert statuses == [499]
+    assert messages == []
+
+
+def test_missing_response_on_live_connection_is_an_error():
+    async def empty(scope, receive, send):
+        await receive()
+
+    with pytest.raises(RuntimeError, match="No response returned"):
+        _run(_request(), empty)
+
+
+def test_stream_error_after_headers_propagates_once(monkeypatch):
+    from app.core import observability
+
+    statuses = []
+    monkeypatch.setattr(observability, "_observe", lambda req, status, *_: statuses.append(status))
+
+    async def broken(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise RuntimeError("сбой потока")
+
+    with pytest.raises(RuntimeError, match="сбой потока"):
+        _run(_request(), broken)
+    assert statuses == [200]
+
+
+def test_disconnect_does_not_hide_handler_failure(monkeypatch):
+    from app.core import observability
+
+    statuses = []
+    monkeypatch.setattr(observability, "_observe", lambda req, status, *_: statuses.append(status))
+
+    async def closed():
+        return {"type": "http.disconnect"}
+
+    async def broken(scope, receive, send):
+        await receive()
+        raise RuntimeError("сбой после отключения")
+
+    async def unexpected(message):
+        pytest.fail("Ответ отключившемуся клиенту")
+
+    with pytest.raises(RuntimeError, match="сбой после отключения"):
+        asyncio.run(observability.TransportMiddleware(broken)(_request().scope, closed, unexpected))
+    assert statuses == [500]
+
+
+def test_lifespan_passes_through():
+    request = _request()
+    request.scope["type"] = "lifespan"
+
+    async def startup(scope, receive, send):
+        await send({"type": "lifespan.startup.complete"})
+
+    assert _run(request, startup) == [{"type": "lifespan.startup.complete"}]
+
+
+def test_static_response_preserves_cache_and_existing_cookie(monkeypatch):
+    from app.core import observability
+
+    monkeypatch.setattr(observability.settings, "csrf_enabled", True)
+    response = Response("file", headers={"cache-control": "no-cache"})
+    response.set_cookie("existing", "1")
+    start, _ = _run(_request(path="/static/js/app.js"), response)
+    assert dict(start["headers"])[b"cache-control"] == b"no-cache"
+    cookies = [v for k, v in start["headers"] if k == b"set-cookie"]
+    assert len(cookies) == 2 and cookies[0].startswith(b"existing=")
+    assert cookies[1].startswith(observability.settings.csrf_cookie_name.encode() + b"=")
