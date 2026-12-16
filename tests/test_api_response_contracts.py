@@ -399,3 +399,28 @@ def test_coverage_error_contract(app_stack, manager_client):
     _json_error(contract, "get", path, 422, invalid)
     assert isinstance(invalid.json()["detail"], str)
     _json_error(contract, "get", path, 422, manager_client.get(path))
+
+
+def test_print_context_requires_session_contract(app_stack, client):
+    path = "/api/auth/context"
+    _json_error(app_stack["app"].openapi(), "get", path, 401, client.get(path))
+
+
+def test_board_export_requires_session_contract(app_stack, client):
+    path = "/api/stays/board/units/export"
+    query = {"first": "2029-02-01", "last": "2029-02-28", "format": "pdf", "for_print": "true"}
+    response = client.get(path, params=query)
+    _json_error(app_stack["app"].openapi(), "get", path, 401, response)
+    assert "x-butler-auth-context" not in response.headers
+    assert "content-disposition" not in response.headers
+
+
+def test_board_export_requires_permission_contract(app_stack, employee_client, monkeypatch):
+    from app.core import permissions
+
+    monkeypatch.setattr(permissions, "principal_permissions", lambda *_: set())
+    path = "/api/stays/board/units/export"
+    response = employee_client.get(path, params={"first": "2029-02-01", "last": "2029-02-28"})
+    _json_error(app_stack["app"].openapi(), "get", path, 403, response)
+    assert "x-butler-auth-context" not in response.headers
+    assert "content-disposition" not in response.headers

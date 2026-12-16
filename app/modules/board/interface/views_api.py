@@ -58,6 +58,8 @@ _EXPORT_TYPES = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsh
             "X-Butler-Auth-Context": {"schema": {"type": "string"}, "description": "Контекст сессии для проверки перед печатью"},
         },
     },
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Нет прав на просмотр шахматки или загрузки"},
     422: {"model": ValidationErrorOut, "description": "Некорректные параметры или неполный месяц"},
     502: {"model": ErrorOut, "description": "Не удалось сформировать PDF, доступна выгрузка XLSX"},
 })
