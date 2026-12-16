@@ -133,3 +133,20 @@ def test_board_excludes_dismissed_even_on_last_workday_but_history_remains():
     assert not board_visible(False, None, [], LAST)
     assert board_visible(True, None, [], LAST)
     assert board_visible(True, None, [*history, (NEXT, None)], NEXT)
+
+
+def test_group_cycle_over_integer_limit_reports_group():
+    """Число может пройти проверку формата и превысить предел преобразования int."""
+    import sys
+
+    from app.modules.timesheet.application.base_schedule import validated_base
+
+    limit = sys.get_int_max_str_digits()
+    if not limit:
+        pytest.skip("В этом процессе отключён предел преобразования int")
+    cycle = "9" * (limit + 1) + "/2"
+    with pytest.raises(ValueError) as cause:
+        int(cycle.split("/")[0])
+    with pytest.raises(ValueError) as error:
+        validated_base("2/2", FIRST.isoformat(), {"Бригада": {"cycle": cycle}}, NEXT)
+    assert str(error.value) == f"Блок «Бригада»: {cause.value}"
