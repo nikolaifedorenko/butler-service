@@ -4,17 +4,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Protocol
 
-from app.core.auth import Principal
 from app.core.operation import OperationStore
-
-
-class StaffMember(Protocol):
-    @property
-    def id(self) -> int: ...
-    @property
-    def full_name(self) -> str: ...
-    @property
-    def active(self) -> bool: ...
+from app.core.principal import Principal, StaffMember
 
 
 class AuthStore(OperationStore, Protocol):

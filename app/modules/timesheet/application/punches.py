@@ -19,18 +19,17 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.core.operation import OperationStore
+from app.core.principal import Principal
 from app.core.time import from_local, local_date, local_iso, local_midnight, local_now, to_local
 from app.modules.people.application import employed_on, ensure_periods, periods_of
-from app.modules.people.ports.employment import EmploymentStore
+from app.modules.people.ports.employment import EmploymentStore, Worker
 
 from ..ports.calculations import PlanReader, PunchReaders
 from ..ports.engine import EnginePorts
 from ..ports.mark_store import MarkStore
 from ..ports.records import (
-    Employee,
     Punch,
 )
 from ..ports.settings import SettingsPort
@@ -98,14 +97,14 @@ class BackfillSessionIn(BaseModel):
     note: str = ""
 
 
-def _employed_on(deps: PunchPorts, emp: Employee, date: dt.date) -> bool:
+def _employed_on(deps: PunchPorts, emp: Worker, date: dt.date) -> bool:
     """Работал ли сотрудник в компании в эту дату (приём → увольнение → повторный приём)."""
     store = deps.employment()
     periods = periods_of(store, emp.id) or ensure_periods(store, emp)
     return employed_on(periods, date)
 
 
-def _resolve_employee(principal: Principal, employee_id: int | None, deps: PunchPorts) -> Employee:
+def _resolve_employee(principal: Principal, employee_id: int | None, deps: PunchPorts) -> Worker:
     # отметка за другого — по ключу punches.punch_for_others (бывш. is_manager, §5.2);
     # без права — 403, а не молча своя отметка
     if employee_id and employee_id != (principal.employee.id if principal.employee else None):
@@ -217,7 +216,7 @@ def _today_punched_hours(deps: PunchPorts, emp_id: int, day: dt.date) -> float:
     return round(total, 1)
 
 
-def _status_payload(deps: PunchPorts, emp: Employee, readers: PunchReaders) -> dict:
+def _status_payload(deps: PunchPorts, emp: Worker, readers: PunchReaders) -> dict:
     rules = load_rules(deps)
     today = local_date()
     shift, p_start, p_end, plan_date, subs = _plan_for_date(readers.plan, emp.id, today)
@@ -308,7 +307,7 @@ def _backfill_timestamp(value: str, now: dt.datetime) -> dt.datetime:
     return ts
 
 
-def _entry_plan(deps: PunchPorts, plan: PlanReader, principal: Principal, emp: Employee, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
+def _entry_plan(deps: PunchPorts, plan: PlanReader, principal: Principal, emp: Worker, ts: dt.datetime) -> tuple[dt.date, bool, bool]:
     date = ts.date()
     needs_recalculate = timesheet_edit.ensure_unlocked(str(emp.id), date, deps.engine(principal))
     shift, _p_start, _p_end, plan_date, _subs = _plan_for_date(plan, emp.id, date, at_ts=ts)
@@ -322,7 +321,7 @@ def _punch_summary(p: Punch) -> dict:
     return {"id": p.id, "kind": p.kind, "ts": local_iso(p.ts, "minutes"), "source": p.source}
 
 
-def _punch_locked(deps: PunchPorts, readers: PunchReaders, principal: Principal, payload: PunchIn, emp: Employee,
+def _punch_locked(deps: PunchPorts, readers: PunchReaders, principal: Principal, payload: PunchIn, emp: Worker,
                   *, end_ts: str | None = None) -> dict:
     # Межпроцессное взаимное исключение: threading.Lock в punch() защищает только внутри
     # процесса. При нескольких воркерах гонку «прочитал состояние — вставил отметку»
@@ -438,6 +437,7 @@ def list_punches(deps: PunchPorts, principal: Principal, date: dt.date | None = 
     # ~35 сотрудниках журнал молча терял начало месяца
     limit = None
     # журнал всех сотрудников — по ключу punches.view_all (бывш. is_manager, §5.2)
+    visible_employee: int | None
     if "punches.view_all" not in deps.permissions(principal):
         if not principal.employee:
             raise Forbidden("Нет привязанного сотрудника")

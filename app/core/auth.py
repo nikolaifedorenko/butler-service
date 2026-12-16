@@ -6,68 +6,16 @@ core/auth_guards.py, журнал — в core/audit.py.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
-
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import get_db
 from .identity import User
-from .roles import ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, ROLE_SUPERVISOR
+from .principal import Principal as Principal
 from .sessions import find_session, session_context
 
-
-@dataclass
-class Principal:
-    user: User
-    employee: Any | None       # people.Employee — ядро не знает модели модулей
-    impersonated: bool = False
-    session_id: int | None = None   # запись user_sessions, по которой вошли (None — Principal собран не из cookie)
-    # права, проверенные гейтом require_perm, — для чтений в том же запросе; пусто — гейт не проходили
-    gate_permissions: set[str] = field(default_factory=set)
-    auth_context: str | None = None
-    gate_role: str | None = None  # код роли для матриц, заполняется require_perm
-
-    @property
-    def role(self) -> str:
-        # в режиме «смотрю как сотрудник» права — ровно как у сотрудника
-        return ROLE_EMPLOYEE if self.impersonated else self.user.role
-
-    @property
-    def is_manager(self) -> bool:
-        return self.role in (ROLE_ADMIN, ROLE_MANAGER, ROLE_SUPERVISOR)
-
-    @property
-    def is_admin(self) -> bool:
-        return self.role == ROLE_ADMIN
-
-    @property
-    def name(self) -> str:
-        if self.employee:
-            return self.employee.full_name
-        return self.user.username
-
-    @property
-    def actor_label(self) -> str:
-        """Автор действия для журналов и историй: «как сотрудник» — кто вошёл на самом деле
-        (действовать в этом режиме можно, но с пометкой)."""
-        return f"{self.user.username} → как {self.name}" if self.impersonated else self.name
-
-    def to_dict(self) -> dict:
-        return {
-            "id": self.user.id,
-            "username": self.user.username,
-            "role": self.role,
-            "name": self.name,
-            "employee_id": self.employee.id if self.employee else None,
-            "impersonated": self.impersonated,
-        }
-
-
-# Загрузчик Employee внедряется bootstrap'ом (R5: core не импортирует модели
-# каталога; аннотация Principal.employee — TYPE_CHECKING, строковая):
+# Загрузчик сотрудника внедряется при сборке приложения.
 # set_employee_loader(fn), fn(db, pk) -> Employee | None.
 _EMPLOYEE_LOADER = None
 

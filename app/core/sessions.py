@@ -14,7 +14,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .identity import User, UserSession
+from .identity import UserSession
+from .principal import Account
 from .security import new_session_token, token_digest
 from .time import now
 
@@ -24,7 +25,7 @@ def session_context(token: str) -> str:
     return hashlib.sha256(f"butler:auth-context:v1:{token}".encode()).hexdigest()
 
 
-def open_session(db: Session, user: User, employee_id: int | None, impersonated: bool = False) -> str:
+def open_session(db: Session, user: Account, employee_id: int | None, impersonated: bool = False) -> str:
     """Новая сессия пользователя; возвращает токен для cookie. Коммитит вызывающий."""
     moment = now()
     db.execute(delete(UserSession).where(UserSession.expires_at < moment))
