@@ -15,12 +15,12 @@
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import wraps
 from typing import Any, Concatenate
 
 from app.core.errors import Forbidden, NotFound, Rejected
-from app.core.media import UploadRef
+from app.core.media_types import UploadRef
 from app.core.principal import Principal
 from app.core.time import local_iso, local_now
 
@@ -312,7 +312,7 @@ def give_car(db: CarStore, principal: Principal, car_id: int, *, employee_id: in
 def return_car(db: CarStore, principal: Principal, car_id: int, *, by_employee_id: int | None,
                by_name: str, location: str, charge: str, canopy: bool, condition: str,
                trash: bool, clean: bool, on_charge: bool, key_returned: bool | None,
-               comment: str, photo_refs: list[UploadRef]) -> dict:
+               comment: str, photo_refs: Sequence[UploadRef]) -> dict:
     """Возврат кара на парковку.
 
     Отмечает возврат тот, кто брал (внутренний пользователь), или любой сотрудник —
@@ -610,7 +610,7 @@ def night_cars_state(db: CarStore, report: NightReport) -> dict:
 def check_car_night(db: CarStore, report: NightReport, car: Car, principal: Principal, *, found: bool, location: str,
                     canopy: bool, charge: str, on_charge: bool, condition: str,
                     trash: bool, clean: bool, comment: str,
-                    photo_refs: list[UploadRef] | None = None,
+                    photo_refs: Sequence[UploadRef] | None = None,
                     found_location: str = "", moved: bool = False) -> dict:
     """Отметка по кару в ходе ночного обхода (перезапись — last write wins).
 

@@ -23,7 +23,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
-from app.core.time import Moment, now
+from app.core.moment import Moment
+from app.core.time import now
 
 
 class Category(Base):

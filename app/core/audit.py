@@ -13,8 +13,9 @@ from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from .db import Base, Json, plain_json
+from .moment import Moment
 from .request_trace import request_id
-from .time import Moment, now
+from .time import now
 
 if TYPE_CHECKING:
     from .auth import Principal

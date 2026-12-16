@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
-from app.core.media import Photo, UploadRef, photos_of, save_photo_ref
+from app.core.media import Photo, photos_of, save_photo_ref
+from app.core.media_types import UploadRef
 from app.core.permissions import has_perm
 from app.core.settings_store import Setting
 

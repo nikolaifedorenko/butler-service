@@ -22,8 +22,9 @@ from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Json
-from app.core.external import ExternalRefColumns
-from app.core.time import Moment, now
+from app.core.external_orm import ExternalRefColumns
+from app.core.moment import Moment
+from app.core.time import now
 
 # ── 3.1 Фонд ───────────────────────────────────────────────────────────────
 

@@ -15,7 +15,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, object_session, relationship
 
 from app.core.db import Base, Json
-from app.core.time import Moment, now
+from app.core.moment import Moment
+from app.core.time import now
 from app.modules.people.models import Employee
 
 

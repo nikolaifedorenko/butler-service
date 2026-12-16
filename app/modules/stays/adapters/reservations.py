@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
-from app.core.external import ExternalRef, external_of, find_external, set_external
+from app.core.external import ExternalRef, external_of, set_external
+from app.core.external_orm import find_external
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application.guests import short_name
 from app.modules.guests.models import Guest
