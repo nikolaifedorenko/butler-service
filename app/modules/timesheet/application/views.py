@@ -6,8 +6,8 @@ from __future__ import annotations
 import datetime as dt
 from zoneinfo import ZoneInfo
 
-from app.core.config import settings as app_settings
 from app.core.serialization import plain
+from app.core.time import TZ
 
 from ..domain.types.results import DayView
 from .period_view import PeriodView, day_views
@@ -54,7 +54,7 @@ def _out_of_staff_days(view: PeriodView, requested) -> list[str]:
 
 
 def period_view_dict(view: PeriodView, requested, tz=None, detail: bool = False) -> dict:
-    tz = tz or app_settings.app_tz      # пояс объекта, а не константа (HARD-02)
+    tz = tz or TZ.key      # пояс объекта, а не константа (HARD-02)
     s = view.settle
     return {
         "effective_period": {"start": s.cards[0].day.isoformat() if s.cards else None,

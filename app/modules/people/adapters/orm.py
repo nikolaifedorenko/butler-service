@@ -19,7 +19,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
 from app.core.identity import User  # noqa: F401 — связь Employee.user
-from app.core.time import Moment, now  # noqa: F401 — default created_at
+from app.core.moment import Moment
+from app.core.time import now  # noqa: F401 — default created_at
 
 
 class Department(Base):

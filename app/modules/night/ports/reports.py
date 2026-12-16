@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
-from app.core.media import UploadRef
+from app.core.media_types import UploadRef
 from app.core.operation import OperationStore
 from app.core.principal import Principal
 

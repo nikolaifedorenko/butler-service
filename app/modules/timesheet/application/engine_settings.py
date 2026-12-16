@@ -13,13 +13,12 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.core.config import settings as app_settings
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.format import normalize_hex_color
 from app.core.manifest import audit_titles
 from app.core.operation import OperationStore
 from app.core.principal import Principal
-from app.core.time import local_date, local_iso, local_midnight, utc_iso
+from app.core.time import TZ, local_date, local_iso, local_midnight, utc_iso
 from app.modules.people.application import normalize_group
 
 from ..domain.settings.defaults import default_settings
@@ -178,11 +177,11 @@ def publish(deps: SettingsPorts, principal: Principal, data: SettingsIn) -> dict
                     raise Validation(f"Цвет кода Табеля «{code}»: {exc}") from exc
         # HARD-01: пояс расчёта — только пояс объекта APP_TZ; иначе
         # отметки переводятся по одному поясу, а сутки режутся по другому — сдвиг часов без ошибки
-        if data.payload.get("tz") not in (None, "", app_settings.app_tz):
+        if data.payload.get("tz") not in (None, "", TZ.key):
             raise Validation(
-                f"Часовой пояс расчёта — только пояс объекта {app_settings.app_tz} (задаётся APP_TZ "
+                f"Часовой пояс расчёта — только пояс объекта {TZ.key} (задаётся APP_TZ "
                 f"при установке), а не {data.payload['tz']}")
-        data.payload["tz"] = app_settings.app_tz
+        data.payload["tz"] = TZ.key
         deps.lock_settings()
         guard_removed_day_codes(data.payload, deps, data.valid_from)
         _guard_deferred_tariffs(st, applies_from(data.valid_from, st.period_granularity), deps)
