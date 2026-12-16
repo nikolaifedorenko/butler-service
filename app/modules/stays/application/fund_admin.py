@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from app.core.errors import NotFound
+from app.core.operation import Commit
 from app.core.principal import Principal
 from app.modules.fund.application import fund_drafts as fd
 from app.modules.fund.application import fund_xlsx as fx
@@ -15,7 +16,7 @@ from .context import booking_resources, transactional
 from .previewed import discarded
 
 
-def reset_preview(db: object, data: bytes) -> dict:
+def reset_preview(db: Commit, data: bytes) -> dict:
     """Что будет удалено и загружено, предупреждения и отпечаток данных, файла и плана; ничего не меняет."""
     parsed, errors = fx.parse_fund(data)
     if parsed is None:
@@ -24,7 +25,7 @@ def reset_preview(db: object, data: bytes) -> dict:
 
 
 @transactional
-def reset(db: object, principal: Principal, data: bytes, filename: str | None, confirm: str,
+def reset(db: Commit, principal: Principal, data: bytes, filename: str | None, confirm: str,
           fingerprint: str) -> dict:
     """Замена: нужны ``confirm`` = «ЗАМЕНИТЬ» (иначе 422) и отпечаток предпросмотра (данные, файл или план
     изменились — 409). Пока «в эксплуатации» — 409. Ответ — имя копии и адрес её скачивания."""
@@ -37,7 +38,7 @@ def reset(db: object, principal: Principal, data: bytes, filename: str | None, c
 
 
 @transactional
-def backup_file(db: object, principal: Principal, name: str) -> str:
+def backup_file(db: Commit, principal: Principal, name: str) -> str:
     """Копия перед начальной загрузкой: имя строго stays-YYYYMMDD-HHMMSS.xlsx, без путей. В
     копии персональные данные гостей — скачивание попадает в журнал аудита."""
     path = fr.backup_path(name)
@@ -48,6 +49,6 @@ def backup_file(db: object, principal: Principal, name: str) -> str:
 
 
 @transactional
-def set_in_production(db: object, principal: Principal, value: bool) -> dict:
+def set_in_production(db: Commit, principal: Principal, value: bool) -> dict:
     """Переключатель «Шахматка в эксплуатации»: включён — начальной загрузки нет."""
     return {"in_production": fr.set_in_production(db, principal, value)}

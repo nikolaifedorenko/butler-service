@@ -3,8 +3,10 @@
 Транзакционный advisory-lock PostgreSQL: снимается с концом транзакции."""
 from __future__ import annotations
 
+from app.core.operation import Commit
+
 from .fund import draft_store
 
 
-def lock_module(db: object) -> None:
+def lock_module(db: Commit) -> None:
     draft_store(db).lock()

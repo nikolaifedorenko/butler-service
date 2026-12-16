@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
-from typing import Any
 
 from app.core.errors import Forbidden, NotFound
+from app.core.operation import Commit
 from app.core.principal import Principal
 from app.core.time import local_date
 from app.modules.fund.application.locking import lock_module
@@ -29,10 +29,10 @@ from .guest_profile_policy import require_current_revision, should_update_reserv
 from .ownership_access import ownership
 from .previewed import run_previewed
 
-guest_readers: Callable[[Any], GuestReaders[Guest]]
+guest_readers: Callable[[Commit], GuestReaders[Guest]]
 
 
-def set_guest_readers(factory: Callable[[Any], GuestReaders[Guest]]) -> None:
+def set_guest_readers(factory: Callable[[Commit], GuestReaders[Guest]]) -> None:
     """Подключить чтение в сессии записи, включая предпросмотр без фиксации."""
     global guest_readers
     guest_readers = factory
@@ -47,7 +47,7 @@ def _data(data: dict) -> dict:
 
 
 @transactional
-def create(db: object, principal: Principal, payload: GuestIn) -> dict:
+def create(db: Commit, principal: Principal, payload: GuestIn) -> dict:
     data = _data(payload.model_dump())
     if not ownership(db).can_edit(principal):
         # батлер заводит гостя (раздел «Гости», ревью UI 22.11.2026): VIP-код и «особый» —
@@ -64,7 +64,7 @@ def create(db: object, principal: Principal, payload: GuestIn) -> dict:
     return card(guest_readers(db).profile(g))
 
 
-def update(db: object, principal: Principal, gid: int, payload: GuestUpdateIn, *, preview_only: bool,
+def update(db: Commit, principal: Principal, gid: int, payload: GuestUpdateIn, *, preview_only: bool,
            duty: DutyPort | None = None) -> dict:
     """Правка профиля. Код сменился и ``update_reservations`` — той же операцией код переходит в
     текущие и будущие брони, где гость главный; предпросмотр показывает, что изменится (окно — от
@@ -113,7 +113,7 @@ def update(db: object, principal: Principal, gid: int, payload: GuestUpdateIn, *
             "overbook_refused": out["overbook_refused"]}
 
 
-def set_prefs(db: object, principal: Principal, gid: int, payload: PrefsIn, *, preview_only: bool) -> dict:
+def set_prefs(db: Commit, principal: Principal, gid: int, payload: PrefsIn, *, preview_only: bool) -> dict:
     """Заменить пожелания гостя целиком. Распределение пересчитывается тут же (брони гостя могут
     переехать): предпросмотр показывает, кто переедет; новый овербукинг без права
     ``stays.overbook`` — 409. ``stays.edit`` — с полным уровнем; батлер — своему гостю."""
@@ -133,7 +133,7 @@ def set_prefs(db: object, principal: Principal, gid: int, payload: PrefsIn, *, p
                          may_overbook="stays.overbook" in principal.gate_permissions)
 
 
-def merge(db: object, principal: Principal, payload: MergeIn, *, preview_only: bool) -> dict:
+def merge(db: Commit, principal: Principal, payload: MergeIn, *, preview_only: bool) -> dict:
     """Объединение дублей: предпросмотр — что перенесётся, тем же кодом с откатом."""
     require_full(principal)
 
@@ -150,7 +150,7 @@ def merge(db: object, principal: Principal, payload: MergeIn, *, preview_only: b
 
 
 @transactional
-def add_link(db: object, principal: Principal, gid: int, payload: LinkIn) -> dict:
+def add_link(db: Commit, principal: Principal, gid: int, payload: LinkIn) -> dict:
     """Связь, при необходимости — с новым гостем и вторым родителем: всё одной записью под
     замком модуля; отказ любой проверки — 422, не создаётся ничего. Батлер — только своему гостю;
     заведённый им новый человек становится его «своим» (часть 4 §3)."""
@@ -182,7 +182,7 @@ def _link_audit_state(state: dict) -> dict:
 
 
 @transactional
-def set_link_former(db: object, principal: Principal, link_id: int, payload: FormerIn) -> dict:
+def set_link_former(db: Commit, principal: Principal, link_id: int, payload: FormerIn) -> dict:
     """«Бывшие» на линии супругов в редакторе дерева: снять — только если у обоих нет другого
     действующего супруга (422). Батлер — если хотя бы одна сторона своя."""
     own_link(guest_readers(db).access, principal, link_id)
@@ -196,7 +196,7 @@ def set_link_former(db: object, principal: Principal, link_id: int, payload: For
 
 
 @transactional
-def remove_link(db: object, principal: Principal, link_id: int) -> dict:
+def remove_link(db: Commit, principal: Principal, link_id: int) -> dict:
     """Батлер — если хотя бы одна сторона связи своя."""
     own_link(guest_readers(db).access, principal, link_id)
     row = guests.delete_link(db, link_id)

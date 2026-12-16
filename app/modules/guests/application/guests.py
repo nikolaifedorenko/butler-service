@@ -1,5 +1,5 @@
 """Профили гостей и связи «кто кому» (§3.2), поиск по ФИО, телефону и полям с флагом
-«искать». Ничего не коммитит — commit в роутере."""
+«искать». Транзакцией управляет вызывающий прикладной сценарий."""
 from __future__ import annotations
 
 import datetime as dt
@@ -10,10 +10,10 @@ from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
-from typing import Any
 
 from app.core.errors import NotFound
 from app.core.external import ExternalRef, external_of, set_external
+from app.core.operation import Commit
 from app.core.serialization import plain_json
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundConflict, FundError, as_dict, changes
@@ -37,16 +37,16 @@ from ..ports.profiles import Guest, GuestLink, GuestPref
 from .profiles_access import profiles
 from .vip_codes import check_selectable
 
-_guest_dictionaries: Callable[[Any], GuestDictionaries[Decimal]]
+_guest_dictionaries: Callable[[Commit], GuestDictionaries[Decimal]]
 
 
-def set_guest_dictionaries(factory: Callable[[Any], GuestDictionaries[Decimal]]) -> None:
+def set_guest_dictionaries(factory: Callable[[Commit], GuestDictionaries[Decimal]]) -> None:
     global _guest_dictionaries
     _guest_dictionaries = factory
 
 
-def guest_dictionaries(db: object) -> GuestDictionaries[Decimal]:
-    """Запросы незавершённых сценариев профиля и брони в их собственной сессии."""
+def guest_dictionaries(db: Commit) -> GuestDictionaries[Decimal]:
+    """Справочники профиля и брони в текущей операции."""
     return _guest_dictionaries(db)
 
 
@@ -87,7 +87,7 @@ def short_name(g: Guest) -> str:
     return g.last_name + (f" {g.first_name[0]}." if g.first_name else "")
 
 
-def validate_fields(db: object, target: str, values: dict) -> dict:
+def validate_fields(db: Commit, target: str, values: dict) -> dict:
     """Значения настраиваемых полей по их типу; неизвестный код — ошибка."""
     defs = {f.code: f for f in profiles(db).fields(target)}
     out = {}
@@ -121,7 +121,7 @@ def ordered_preferences(preferences: dict) -> dict:
     return dict(sorted(preferences.items(), key=lambda kv: (rank.get(kv[0], len(rank)), kv[0])))
 
 
-def searchable_codes(db: object, target: str) -> set[str]:
+def searchable_codes(db: Commit, target: str) -> set[str]:
     return profiles(db).codes(target)
 
 
@@ -133,7 +133,7 @@ def guest_search_text(g: Guest, searchable: set[str]) -> str:
     return " ".join(p for p in parts if p).lower()[:1000]
 
 
-def reindex_search(db: object) -> int:
+def reindex_search(db: Commit) -> int:
     """Пересчёт ``search_text`` гостей после изменения флага «искать по полю»; броней — там же,
     где они (``reservations.reindex_search``)."""
     codes = searchable_codes(db, "guest")
@@ -159,7 +159,7 @@ def guest_dict(g: Guest, *, with_revision: bool = False) -> dict:
     return profile
 
 
-def save_guest(db: object, data: dict, gid: int | None) -> tuple[Guest, dict]:
+def save_guest(db: Commit, data: dict, gid: int | None) -> tuple[Guest, dict]:
     lock_module(db)        # слияние удаляет гостей: правка профиля не должна идти параллельно с ним
     if not isinstance(data.get("special", False), bool):
         raise GuestError("«Особый гость» — да или нет")
@@ -195,7 +195,7 @@ def save_guest(db: object, data: dict, gid: int | None) -> tuple[Guest, dict]:
     return g, before
 
 
-def upsert_guest(db: object, ref: ExternalRef, data: dict) -> tuple[Guest, dict, bool]:
+def upsert_guest(db: Commit, ref: ExternalRef, data: dict) -> tuple[Guest, dict, bool]:
     """Гость из внешней системы: найден по «система, экземпляр, id» — обновляется, иначе создаётся.
     Правила те же, что у ``save_guest``. Возвращает гостя, снимок «до» (пустой у нового) и признак
     «создан». Повторный импорт той же выгрузки дубликатов не рождает."""
@@ -212,7 +212,7 @@ def guest_changes(before: dict, g: Guest) -> dict:
     return changes(before, guest_dict(g))
 
 
-def direct_guests(db: object, sources: list[int]) -> list[tuple[int, str, str]]:
+def direct_guests(db: Commit, sources: list[int]) -> list[tuple[int, str, str]]:
     """Действующие связи в порядке карточек. Подпись зависит от направления связи."""
     store = profiles(db)
     by_source: dict[int, list[tuple[int, GuestLink, bool]]] = {gid: [] for gid in sources}
@@ -230,7 +230,7 @@ def direct_guests(db: object, sources: list[int]) -> list[tuple[int, str, str]]:
             for rows in by_source.values() for gid, row, forward in rows]
 
 
-def links_of(db: object, guest_id: int) -> list[dict]:
+def links_of(db: Commit, guest_id: int) -> list[dict]:
     rows = profiles(db).links(guest_id)
 
 
@@ -261,7 +261,7 @@ def _link_label(r: GuestLink, mine_is_a: bool, other_gender: str) -> str:
     return LINK_KINDS.get(r.kind, ("связь", "связь"))[0 if mine_is_a else 1]
 
 
-def add_link(db: object, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
+def add_link(db: Commit, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
     """Связь guest_id → other_id; parent — guest_id родитель other_id. Семейные проверяются
     по всему графу семьи (§4): не больше двух родителей, не стать своим предком, супруг — не
     предок и не потомок; ошибка — 422 с объяснением."""
@@ -269,7 +269,7 @@ def add_link(db: object, guest_id: int, other_id: int, kind: str, former: bool =
     return _add_link_locked(db, guest_id, other_id, kind, former)
 
 
-def add_links(db: object, guest_id: int, kind: str, *, other_id: int | None = None, new_guest: dict | None = None,
+def add_links(db: Commit, guest_id: int, kind: str, *, other_id: int | None = None, new_guest: dict | None = None,
               former: bool = False, other_is_parent: bool = False, also_parent_id: int | None = None,
               also_former_id: int | None = None, created_by: int | None = None,
               expected_parent_ids: list[int] | None = None, marriage_start: dt.date | None = None,
@@ -330,7 +330,7 @@ def add_links(db: object, guest_id: int, kind: str, *, other_id: int | None = No
     return rows, other_id
 
 
-def _add_link_locked(db: object, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
+def _add_link_locked(db: Commit, guest_id: int, other_id: int, kind: str, former: bool = False) -> GuestLink:
     """Проверки и вставка связи; замок модуля уже взят вызывающим."""
     from .family import family_graph
 
@@ -361,7 +361,7 @@ def _add_link_locked(db: object, guest_id: int, other_id: int, kind: str, former
     return profiles(db).new_link(guest_id, other_id, kind, former)
 
 
-def _has_current_spouse(db: object, guest_id: int, except_link: int) -> bool:
+def _has_current_spouse(db: Commit, guest_id: int, except_link: int) -> bool:
     return profiles(db).married(guest_id, except_link)
 
 
@@ -378,7 +378,7 @@ def link_state(row: GuestLink) -> dict:
     return {"former": row.former, "marriage_start": row.marriage_start, "marriage_end": row.marriage_end}
 
 
-def update_link(db: object, link_id: int, patch: dict) -> tuple[GuestLink, dict]:
+def update_link(db: Commit, link_id: int, patch: dict) -> tuple[GuestLink, dict]:
     """Изменить статус и даты за одну операцию под замком проверки действующего супруга."""
     lock_module(db)
     row = profiles(db).link(link_id, refresh=True)
@@ -401,7 +401,7 @@ def update_link(db: object, link_id: int, patch: dict) -> tuple[GuestLink, dict]
     return row, before
 
 
-def delete_link(db: object, link_id: int) -> GuestLink:
+def delete_link(db: Commit, link_id: int) -> GuestLink:
     lock_module(db)
     row = profiles(db).link(link_id)
     if row is None:
@@ -446,7 +446,7 @@ def text_search(q: str, full: bool) -> TextSearch | None:
     return TextSearch(needle, full) if needle else None
 
 
-def search_guests(db: object, q: str, limit: int = 30, within=None, full: bool = True) -> list[Guest]:
+def search_guests(db: Commit, q: str, limit: int = 30, within=None, full: bool = True) -> list[Guest]:
     """within — подзапрос id гостей, среди которых искать (свои гости батлера), или None — все;
     full=False — только по ФИО (ниже полного уровня, решение 8)."""
     ts = text_search(q, full)
@@ -469,7 +469,7 @@ def search_guests(db: object, q: str, limit: int = 30, within=None, full: bool =
 Plan = list[tuple[GuestLink, str, int, int, GuestLink | None]]
 
 
-def plan_links(db: object, keep_id: int, drop_id: int) -> Plan:
+def plan_links(db: Commit, keep_id: int, drop_id: int) -> Plan:
     """Что станет со связями дубля: (связь, итог, новая A, новая B, связь keep для «current»).
     Итог: moved — переносится; duplicate — такая уже есть у keep; removed — связь между ними;
     current — у keep с тем же человеком бывший брак, у дубля действующий: брак keep становится
@@ -498,7 +498,7 @@ def plan_links(db: object, keep_id: int, drop_id: int) -> Plan:
             for row_id, result, a, b, keep_link_id in decisions]
 
 
-def apply_links(db: object, plan: Plan, keep_id: int) -> list[dict]:
+def apply_links(db: Commit, plan: Plan, keep_id: int) -> list[dict]:
     others = {a if b == keep_id else b for _, _, a, b, _ in plan}
     names = {g.id: short_name(g) for g in profiles(db).by_ids(others)} if others else {}
     out = [{"guest_id": (a if b == keep_id else b), "name": names.get(a if b == keep_id else b, ""),
@@ -524,7 +524,7 @@ def apply_links(db: object, plan: Plan, keep_id: int) -> list[dict]:
     return out
 
 
-def merge_profile(db: object, keep: Guest, drop: Guest) -> dict:
+def merge_profile(db: Commit, keep: Guest, drop: Guest) -> dict:
     """Значения оставляемого побеждают; недостающее берётся у дубля (правила — domain/merge.py).
     Внешний идентификатор уникален: сначала он снимается с дубля (запись в базу), потом ставится
     оставляемому — этот двухшаговый перенос остаётся здесь, в слое хранилища."""
@@ -555,7 +555,7 @@ MAX_PREFS = 20
 MAX_PRIORITY = 1000
 
 
-def prefs_of(db: object, guest_id: int) -> list[dict]:
+def prefs_of(db: Commit, guest_id: int) -> list[dict]:
     """Пожелания гостя к объекту (часть 2 §5), главные — первыми; подписи — по фонду сегодня,
     выбывшее из фонда — «#id». priority: больше — важнее."""
     rows = profiles(db).preferences(guest_id)
@@ -578,7 +578,7 @@ def prefs_of(db: object, guest_id: int) -> list[dict]:
     return [{"kind": r.kind, "ref_id": r.ref_id, "priority": r.priority, "title": title(r)} for r in rows]
 
 
-def save_prefs(db: object, guest_id: int, prefs: list[dict]) -> list[dict]:
+def save_prefs(db: Commit, guest_id: int, prefs: list[dict]) -> list[dict]:
     """Заменить пожелания гостя целиком: [{kind, ref_id, priority}]. Ввод — 422 (вид, повтор
     вида и объекта, несуществующий узел, флаг или объект), всё под замком модуля: пожелания
     читает распределение. Ничего не коммитит."""
@@ -605,7 +605,7 @@ def save_prefs(db: object, guest_id: int, prefs: list[dict]) -> list[dict]:
     return prefs_of(db, guest_id)
 
 
-def merge_prefs(db: object, keep_id: int, drop_id: int) -> int:
+def merge_prefs(db: Commit, keep_id: int, drop_id: int) -> int:
     """Пожелания дубля — оставляемому без повторов: тот же вид и объект — приоритет keep.
     Массовыми запросами, как покрытие: без связи в ORM порядок с удалением гостя не определён."""
     mine = {(p.kind, p.ref_id) for p in profiles(db).preferences(keep_id)}
