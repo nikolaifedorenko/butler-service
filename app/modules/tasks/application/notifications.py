@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from app.modules.jobs.ports.queue import JobWriter
-from app.modules.task_push.application.assignment import deliver_assignment
+from app.modules.task_push.application.assignment import AssignmentPush, deliver_assignment
 from app.modules.task_push.ports.store import PushStore
 
 from ..ports.store import TaskStore
@@ -17,5 +17,5 @@ class TaskResources:
     jobs: JobWriter
 
 
-def deliver_task_assignment(resources: TaskResources, payload: dict) -> None:
+def deliver_task_assignment(resources: TaskResources, payload: AssignmentPush) -> None:
     deliver_assignment(resources.push, payload, assignment_is_current=partial(assignment_is_current, resources.store))

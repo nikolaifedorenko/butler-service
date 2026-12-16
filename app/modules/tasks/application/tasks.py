@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
 
-from app.core.errors import Conflict, Forbidden, NotFound, Validation
+from app.core.errors import NotFound, Validation
 from app.core.principal import Principal
 from app.core.roles import ROLE_ADMIN
 from app.core.time import from_local, now, to_local
 from app.modules.task_push.application.assignment import enqueue_assignment
 
-from ..ports.store import Mine, NewTask, TaskData, TaskStore, Team
+from ..domain.policy import TaskAccess
+from ..ports.store import NewTask, TaskData, TaskStore
 from . import sources
 from .notifications import TaskResources
 from .schemas import EventKind, TaskChangeIn, TaskCommentIn, TaskCreateIn, TaskRulesIn, TaskScope
@@ -28,44 +28,13 @@ def _assignable(store: TaskStore, principal: Principal) -> dict[int, str]:
     return store.assignable(manage_all="tasks.manage_all" in principal.gate_permissions, role=principal.gate_role)
 
 
-@dataclass
-class Access:
-    principal: Principal
-    targets: dict[int, str]
+class Access(TaskAccess):
+    """Снимок прав и контекст для чтения источников задачи."""
 
-    @property
-    def can_use_team(self) -> bool:
-        return "tasks.assign" in self.principal.gate_permissions
-
-    def authored(self, task: TaskData) -> bool:
-        return task.author_user_id == self.principal.user.id and (
-            not self.principal.impersonated or task.author_employee_id == _employee_id(self.principal))
-
-    def manages(self, task: TaskData) -> bool:
-        return self.can_use_team and (
-            "tasks.manage_all" in self.principal.gate_permissions or self.authored(task) or task.assignee_id in self.targets)
-
-    def can_assign(self, task: TaskData) -> bool:
-        return bool(self.targets) and self.manages(task)
-
-    def can_progress(self, task: TaskData) -> bool:
-        return "tasks.manage_all" in self.principal.gate_permissions or (
-            "tasks.view" in self.principal.gate_permissions and task.assignee_id == _employee_id(self.principal)
-        )
-
-    def can_read(self, task: TaskData) -> bool:
-        return self.can_progress(task) or self.manages(task)
-
-    def mine(self) -> Mine:
-        if "tasks.view" not in self.principal.gate_permissions:
-            raise Forbidden("Нет доступа к своим задачам")
-        return Mine(_employee_id(self.principal))
-
-    def team(self) -> Team:
-        if not self.can_use_team:
-            raise Forbidden("Нет доступа к задачам команды")
-        return Team("tasks.manage_all" in self.principal.gate_permissions, self.principal.user.id,
-                    self.principal.impersonated, _employee_id(self.principal), tuple(self.targets))
+    def __init__(self, principal: Principal, targets: dict[int, str]) -> None:
+        super().__init__(principal.user.id, _employee_id(principal), principal.impersonated,
+                         frozenset(principal.gate_permissions), targets)
+        self.principal = principal
 
 
 def _access(store: TaskStore, principal: Principal) -> Access:
@@ -126,8 +95,7 @@ def create(resources: TaskResources, principal: Principal, payload: TaskCreateIn
     store = resources.store
     with store.transaction():
         access = _access(store, principal)
-        if payload.assignee_id not in access.targets:
-            raise Forbidden("Этому сотруднику нельзя назначить задачу")
+        access.require_target(payload.assignee_id)
         title = payload.title.strip()
         if not title:
             raise Validation("Укажите название задачи")
@@ -151,25 +119,15 @@ def update(resources: TaskResources, principal: Principal, task_id: int, payload
     store = resources.store
     with store.transaction():
         access = _access(store, principal)
-        task = _load_visible(store, access, task_id, lock=True)
-        if payload.revision != task.revision:
-            raise Conflict("Задача уже изменилась. Обновите карточку и повторите действие")
-        if payload.assignee_id is None and payload.status is None:
-            raise Validation("Укажите исполнителя или статус")
-        if payload.assignee_id is not None and (not access.can_assign(task) or payload.assignee_id not in access.targets):
-            raise Forbidden("Этому сотруднику нельзя назначить задачу")
-        if payload.status is not None and not access.can_progress(task):
-            raise Forbidden("Статус меняет исполнитель задачи")
+        original = _load_visible(store, access, task_id, lock=True)
+        task = access.change(original, revision=payload.revision, assignee_id=payload.assignee_id, status=payload.status)
         changes: list[tuple[EventKind, str]] = []
-        if payload.assignee_id is not None and payload.assignee_id != task.assignee_id:
-            previous = store.employee_name(task.assignee_id)
-            task.assignee_id = payload.assignee_id
+        if original.assignee_id != task.assignee_id:
+            previous = store.employee_name(original.assignee_id)
             changes.append(("assigned", f"Исполнитель · {previous} → {access.targets[task.assignee_id]}"))
-        if payload.status is not None and payload.status != task.status:
-            task.status = payload.status
+        if original.status != task.status:
             changes.append(("status", "Статус · " + _STATUS[task.status]))
         if changes:
-            task.revision += 1
             store.update_locked(task)
             for kind, message in changes:
                 event_id = _event(store, task, principal, kind, message)
