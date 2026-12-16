@@ -42,15 +42,20 @@ from .application.engine_settings import SettingsPorts
 from .application.mgmt_screen import ManagementPorts
 from .application.punches import PunchPorts
 from .application.statement_kinds import statement_kind_exists
+from .ports.calculations import BankEntries
 from .ports.engine import EnginePorts
 from .ports.grid import ScheduleConfig
 from .ports.settings import SettingsPort
 
 __all__ = [
-    "SqlBankEntries", "day_code_colors", "day_code_rows",
+    "SqlBankEntries", "bank_store", "day_code_colors", "day_code_rows",
     "emp_brief", "engine_ports", "lock_employee_inputs", "period_employees",
     "employment_store", "schedule_config", "set_employment_store",
 ]
+
+
+def bank_store(db: Session) -> BankEntries:
+    return SqlBankEntries(db)
 
 
 def engine_ports(db: Session, principal: Principal | None = None, now: dt.datetime | None = None) -> EnginePorts:

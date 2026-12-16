@@ -15,10 +15,11 @@ from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.core.operation import Commit, atomic
 from app.core.permission_catalog import GRANTABLE_KEYS, PERMISSIONS, ROLE_DEFAULTS
 from app.core.principal import Principal
+from app.core.role_policy import check_account, check_role
 
+from ..domain import rights as rules
 from ..ports.rights import RightsStore, RoleRow, Target
 
-EFFECTS = ("allow", "deny")
 _rights_store: Callable[[Commit], RightsStore]
 
 
@@ -65,10 +66,7 @@ class GrantsIn(BaseModel):
 
 
 def _replace_grants(store: RightsStore, target: Target, grants: dict[str, str]) -> dict:
-    bad = [k for k, v in grants.items() if k not in GRANTABLE_KEYS or v not in (*EFFECTS, "default")]
-    if bad:
-        raise Validation(f"Неизвестные права или значения: {', '.join(bad)}")
-    clean = {k: v for k, v in grants.items() if v in EFFECTS}
+    clean = rules.clean_grants(grants, GRANTABLE_KEYS)
     store.replace_grants(target, clean)
     return clean
 
@@ -80,13 +78,7 @@ class RoleIn(BaseModel):
 
 
 def _check_role(store: RightsStore, payload: RoleIn, code: str = "") -> str:
-    title = payload.title.strip()
-    if not title:
-        raise Validation("Укажите название роли")
-    if not 0 < payload.rank < 100:
-        raise Validation("Уровень своей роли — от 1 до 99 (100 — администратор)")
-    if not -1 <= payload.max_assignable_rank <= payload.rank:
-        raise Validation("Роль не может назначать роли выше своего уровня")
+    title = rules.role_title(payload.title, payload.rank, payload.max_assignable_rank)
     if store.role_title_taken(title, code):
         raise Conflict("Роль с таким названием уже есть")
     return title
@@ -140,7 +132,7 @@ def put_role(db: Commit, principal: Principal, role: str, payload: GrantsIn) -> 
     target = store.role(role)
     if target is None:
         raise NotFound("Неизвестная роль")
-    store.can_manage_role(principal, target)
+    check_role(principal, {r.code: r for r in store.roles()}, target)
     _guard_widening(store, principal, ("role", role), payload.grants)
     clean = _replace_grants(store, ("role", role), payload.grants)
     store.audit(principal, "access_role", f"role:{role}", clean)
@@ -198,8 +190,9 @@ def put_group_grants(db: Commit, principal: Principal, group_id: int, payload: G
     if not store.group(group_id):
         raise NotFound("Группа не найдена")
     # права группы действуют на всех её участников — каждым надо уметь управлять
+    roles = {r.code: r for r in store.roles()}
     for u in store.members(group_id):
-        store.can_manage_user(principal, u)
+        check_account(principal, roles, u.role)
     _guard_widening(store, principal, ("group_id", group_id), payload.grants)
     clean = _replace_grants(store, ("group_id", group_id), payload.grants)
     store.audit(principal, "access_group_grants", f"group:{group_id}", clean)
@@ -239,11 +232,7 @@ def _guard_widening(store: RightsStore, principal: Principal, target: Target, gr
     от администратора) не мешают править остальное. Одно правило для пользователя, роли
     и группы — иначе ограничение обходилось бы через соседнюю вкладку «Доступа»."""
     before = dict(store.grants(target))
-    after = {k: v for k, v in grants.items() if v in EFFECTS}
-    mine = store.principal_permissions(principal)
-    _raise_widened({k for k in set(before) | set(after) if k not in mine and (
-        (after.get(k) == "allow" and before.get(k) != "allow")
-        or (before.get(k) == "deny" and after.get(k) != "deny"))})
+    _raise_widened(rules.widened(before, grants, store.principal_permissions(principal)))
 
 
 def _guard_members(store: RightsStore, principal: Principal, group_id: int, ids: set[int]) -> None:
@@ -253,12 +242,12 @@ def _guard_members(store: RightsStore, principal: Principal, group_id: int, ids:
     added, removed = ids - before, before - ids
     if not added and not removed:
         return
+    roles = {r.code: r for r in store.roles()}
     for u in store.users_by_id(added | removed):
-        store.can_manage_user(principal, u)
+        check_account(principal, roles, u.role)
     grants = store.grants(("group_id", group_id))
     mine = store.principal_permissions(principal)
-    _raise_widened({key for key, effect in grants if key not in mine and (
-        (effect == "allow" and added) or (effect == "deny" and removed))})
+    _raise_widened(rules.membership_widened(grants, mine, added, removed))
 
 
 @atomic(rights_store)
@@ -270,7 +259,7 @@ def put_user_grants(db: Commit, principal: Principal, user_id: int, payload: Gra
     if u.id == principal.user.id and payload.grants.get("access.manage") == "deny":
         raise Conflict("Нельзя снять с себя право управления доступом")
     # индивидуальные права — по иерархии учёток: ранг цели как в can_manage_user
-    store.can_manage_user(principal, u)
+    check_account(principal, {r.code: r for r in store.roles()}, u.role)
     _guard_widening(store, principal, ("user_id", user_id), payload.grants)
     clean = _replace_grants(store, ("user_id", user_id), payload.grants)
     store.audit(principal, "access_user_grants", f"user:{u.username}", clean)

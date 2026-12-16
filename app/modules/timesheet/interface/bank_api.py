@@ -10,7 +10,7 @@ from app.core.permissions import require_perm
 
 from ..application import bank_entries
 from ..application.bank_entries import BankAdjustIn
-from ..composition import SqlBankEntries
+from ..composition import bank_store
 from .schemas import BankAdjustedOut, BankNowOut
 
 router = APIRouter(prefix="/api", tags=["directory"])
@@ -20,10 +20,10 @@ router = APIRouter(prefix="/api", tags=["directory"])
 def bank_adjust(employee_id: int, payload: BankAdjustIn,
                 principal: Principal = Depends(require_perm("employees.bank")), db: Session = Depends(get_db)):
     """Ручная корректировка банка часов (+/−) с автором, датой и причиной."""
-    return bank_entries.adjust(SqlBankEntries(db), principal, employee_id, payload)
+    return bank_entries.adjust(bank_store(db), principal, employee_id, payload)
 
 
 @router.delete("/employees/{employee_id}/bank-adjustments/{adjustment_id}", response_model=BankNowOut)
 def bank_adjust_delete(employee_id: int, adjustment_id: int,
                        principal: Principal = Depends(require_perm("employees.bank")), db: Session = Depends(get_db)):
-    return {"ok": True, "bank_now": bank_entries.delete_adjustment(SqlBankEntries(db), principal, employee_id, adjustment_id)}
+    return {"ok": True, "bank_now": bank_entries.delete_adjustment(bank_store(db), principal, employee_id, adjustment_id)}

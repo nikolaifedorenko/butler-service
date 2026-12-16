@@ -8,16 +8,13 @@
 """
 from __future__ import annotations
 
-import secrets
-import string
-
 from pydantic import BaseModel, field_validator
 
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.format import normalize_hex_color
+from app.core.passwords import PasswordWriter
 from app.core.principal import Principal
 from app.core.roles import ROLE_EMPLOYEE
-from app.core.security import MIN_PASSWORD_LEN, hash_password
 from app.core.time import local_date
 from app.modules.cars.application import catalog as car_catalog
 from app.modules.cars.ports.store import Car
@@ -32,22 +29,18 @@ from app.modules.people.application import (
 from ..ports.store import ContactData, Employee
 from .lifecycle import Directory, normalize_block_history, operation, parse_date, touch_block, touch_position
 
-# Символы начального пароля: латиница и цифры без визуально похожих (0 и O, 1, l и I) —
-# такой пароль легко продиктовать.
-_LOOKALIKE = set("lo" "IO" "01")
-_INITIAL_CHARS = "".join(c for c in string.ascii_lowercase + string.ascii_uppercase + string.digits
-                         if c not in _LOOKALIKE)
+_passwords: PasswordWriter
+
+
+def set_password_writer(writer: PasswordWriter) -> None:
+    global _passwords
+    _passwords = writer
 
 
 def _check_password(password: str | None) -> None:
     """Пароль, который задаёт руководитель, — по тому же правилу, что смена своего."""
-    if password and len(password) < MIN_PASSWORD_LEN:
-        raise Validation(f"Пароль слишком короткий (минимум {MIN_PASSWORD_LEN} символов)")
-
-
-def _initial_password() -> str:
-    """Случайный пароль новой учётной записи: показывается один раз — в ответе на приём."""
-    return "".join(secrets.choice(_INITIAL_CHARS) for _ in range(12))
+    if password and len(password) < _passwords.minimum:
+        raise Validation(f"Пароль слишком короткий (минимум {_passwords.minimum} символов)")
 
 
 _CAR_UNSET = object()      # «кар не предзагружен» — отличается от «кара нет» (None)
@@ -174,8 +167,8 @@ def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) ->
     username = (payload.username or slugify_username(emp.full_name)).strip().lower()
     if db.username_taken(username):
         username = f"{username}{emp.id}"
-    password = payload.password or _initial_password()
-    db.add_user(username, hash_password(password), role, emp.id)
+    password = payload.password or _passwords.initial()
+    db.add_user(username, _passwords.hash(password), role, emp.id)
     _sync_contacts(db, emp, payload.contacts)
     db.audit(principal, "employee_create", f"employee:{emp.id}",
           {"full_name": emp.full_name, "username": username, "role": role})
@@ -238,7 +231,7 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
             changes["username"] = [emp.user.username, new_username]
             emp.user.username = new_username
         if payload.password:
-            emp.user.password_hash = hash_password(payload.password)
+            emp.user.password_hash = _passwords.hash(payload.password)
             changes["password_changed"] = True
         if "role" in changes or "password_changed" in changes:
             # прежние сессии (в том числе украденная cookie) больше не действуют

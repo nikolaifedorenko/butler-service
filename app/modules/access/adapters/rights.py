@@ -9,13 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import audit
 from app.core.auth import Principal
-from app.core.auth_guards import can_manage_role, can_manage_user, roles_catalog
+from app.core.auth_guards import roles_catalog
 from app.core.db import transaction
 from app.core.identity import AccessGrant, AccessGroup, AccessGroupMember, Role, User
 from app.core.permissions import effective_permissions, principal_permissions, role_permissions
 from app.modules.people.models import Employee
 
-from ..ports.rights import GroupRow, RoleRow, Target, UserRow
+from ..ports.rights import GroupRow, RoleRow, Target
 
 
 class SqlRightsStore:
@@ -79,14 +79,6 @@ class SqlRightsStore:
 
     def delete_role(self, role: RoleRow) -> None:
         self.db.delete(role)
-
-    def can_manage_role(self, principal: Principal, role: RoleRow) -> None:
-        assert isinstance(role, Role)
-        can_manage_role(self.db, principal, role)
-
-    def can_manage_user(self, principal: Principal, user: UserRow) -> None:
-        assert isinstance(user, User)
-        can_manage_user(self.db, principal, user)
 
     def group_name_taken(self, name: str, except_id: int | None = None) -> bool:
         stmt = select(AccessGroup).where(AccessGroup.name == name)

@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 from app.core.operation import OperationStore
+from app.core.passwords import PasswordWriter
 from app.core.principal import Principal, StaffMember
 
 
@@ -22,3 +25,12 @@ class AuthStore(OperationStore, Protocol):
     def permissions(self, principal: Principal) -> set[str]: ...
     def roles(self) -> list[tuple[str, str]]: ...
     def assignable(self, principal: Principal) -> list[str]: ...
+
+
+@dataclass(frozen=True)
+class AuthServices:
+    passwords: PasswordWriter
+    verify: Callable[[str, str], bool]
+    needs_rehash: Callable[[str], bool]
+    dummy_hash: str
+    allow_impersonation: Callable[[], bool]
