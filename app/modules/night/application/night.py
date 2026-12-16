@@ -27,6 +27,8 @@ from app.core.operation import Commit, atomic
 from app.core.time import TZ, local_iso, local_now, to_local
 from app.modules.cars.ports.store import CarStore
 
+from ..domain import shift
+from ..domain.shift import SHIFT_END as SHIFT_END
 from ..ports.dictionaries import DictionaryStore
 from ..ports.reports import AreaSnapshot, CheckItem, NewItem, NewSection, Report, ReportSection, ReportStore
 from .dictionaries import effective_items
@@ -65,7 +67,6 @@ def car_store(db: Commit) -> CarStore:
 
 
 SHIFT_START = dt.time(20, 0)   # начало ночной смены
-SHIFT_END = dt.time(8, 0)      # автозакрытие
 CAR_AREA_NAME = "Проверка электрокаров"   # специальная область обхода каров
 # насколько глубоко sync_reports() досоздаёт пропущенные смены «задним числом».
 # Если сервер пролежал дольше — более старые смены НЕ восстанавливаются (осознанное
@@ -90,7 +91,7 @@ def shift_start(shift_d: dt.date) -> dt.datetime:
 
 def close_deadline(shift_d: dt.date) -> dt.datetime:
     """Момент автозакрытия отчёта за смену D — 08:00 следующих суток по времени объекта."""
-    return dt.datetime.combine(shift_d + dt.timedelta(days=1), SHIFT_END, TZ)
+    return shift.close_deadline(shift_d, TZ)
 
 
 @atomic(report_store)
@@ -187,31 +188,30 @@ def sync_reports(db: Commit, *, force: bool = False) -> dict:
             d += dt.timedelta(days=1)
         now = local_now()
         candidates = store.auto_close_candidates()
-        due = [report_id for report_id, date in candidates if now >= close_deadline(date)]
+        due = [report_id for report_id, date in candidates if shift.due(date, now)]
         for report_id in due:
             rep = lock_report(db, report_id, with_areas=True)
-            if rep is not None and rep.status == "open" and rep.reopened_at is None:
+            if rep is not None and shift.auto_closable(rep.status, rep.reopened_at):
                 finalize_report(rep)
                 closed.append(rep.date.isoformat())
     _last_sync["ts"] = now_ts
     return {"created": created, "closed": closed}
 
 
-def finalize_report(rep: Report, *, reason: str = "auto") -> str:
-    """Закрыть отчёт: посчитать результат full/partial. Возвращает result.
+def apply_outcome(rep: Report, outcome: shift.Outcome) -> None:
+    rep.status = outcome.status
+    rep.result = outcome.result
+    rep.closed_at = outcome.closed_at
+    rep.close_reason = outcome.close_reason
+    rep.reopened_at = outcome.reopened_at
 
-    reason — причина закрытия ("auto" | "manual") для архива и DOCX-выгрузки:
-    автозакрытие по дедлайну 08:00 раньше не проставляло close_reason, и выгрузка
-    подписывала закрытый отчёт «Открыт · закроется 08:00»."""
-    rep.status = "closed"
-    rep.closed_at = local_now()
-    rep.close_reason = reason
-    unfinished = [s for s in rep.areas if s.status != "done"]
-    if unfinished or not rep.cars_step_done:
-        rep.result = "partial"
-    else:
-        rep.result = "full"
-    return rep.result
+
+def finalize_report(rep: Report, *, reason: str = "auto", force: bool = False) -> str:
+    """Сохранить итог в заблокированной записи в текущей транзакции."""
+    outcome = shift.close(rep.status, (s.status for s in rep.areas), rep.cars_step_done, local_now(),
+                          reason=reason, force=force, reopened_at=rep.reopened_at)
+    apply_outcome(rep, outcome)
+    return outcome.result
 
 
 # ─────────────────────────── сериализация ───────────────────────────
