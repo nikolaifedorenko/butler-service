@@ -30,7 +30,8 @@ def test_overlapping_blocks_and_rehire_boundary():
 
 
 def test_base_cycle_validation():
-    from app.modules.timesheet.domain.base_schedule import validated_base, working_flag
+    from app.modules.timesheet.application.base_schedule import validated_base
+    from app.modules.timesheet.domain.base_schedule import working_flag
 
     cfg = validated_base("2/2", FIRST.isoformat(), {}, FIRST)
     assert working_flag(cfg, {}, LAST)
@@ -111,7 +112,8 @@ def test_gap_in_block_history_and_default_pattern():
 
 
 def test_schedule_defaults_and_override():
-    from app.modules.timesheet.domain.base_schedule import Assignment, effective_pattern, validated_base
+    from app.modules.timesheet.application.base_schedule import validated_base
+    from app.modules.timesheet.domain.base_schedule import Assignment, effective_pattern
 
     with pytest.raises(ValueError, match="Опорная дата"):
         validated_base("2/2", "?", {}, NEXT)
