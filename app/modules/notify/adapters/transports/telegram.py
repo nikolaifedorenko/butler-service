@@ -16,27 +16,15 @@
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
-from ...ports.transports import TransportError, UnknownDelivery
+from ...domain.messages import TELEGRAM_TEXT_LIMIT as TELEGRAM_TEXT_LIMIT
+from ...domain.messages import text_chunks as text_chunks
+from ...ports.transports import FileRef, TransportError, UnknownDelivery
 
 # (url, payload, files, timeout) → ответ Bot API как dict
 Sender = Callable[[str, dict | None, dict | None, float], dict]
-TELEGRAM_TEXT_LIMIT = 4096
-
-
-def text_chunks(text: str) -> Iterator[str]:
-    # Считаем UTF-16 единицы, чтобы эмодзи не вывели часть за предел Bot API.
-    start = units = 0
-    for index, char in enumerate(text):
-        width = 2 if ord(char) > 0xFFFF else 1
-        if units + width > TELEGRAM_TEXT_LIMIT:
-            yield text[start:index]
-            start = index
-            units = 0
-        units += width
-    yield text[start:]
 
 
 def http_sender(url: str, payload: dict | None, files: dict | None, timeout: float) -> dict:
@@ -129,11 +117,12 @@ class TelegramBot:
                                            "disable_web_page_preview": True})
         return _message_id(result)
 
-    def send_media_part(self, chat_id: int, name: str, path: Path, mime: str) -> int | None:
+    def send_media_part(self, chat_id: int, name: str, path: FileRef, mime: str) -> int | None:
         """Отправить файл потоком с диска. None означает, что файл исчез до открытия."""
         method, field = _media_method(mime)
+        file = Path(path)
         try:
-            fh = path.open("rb")
+            fh = file.open("rb")
         except FileNotFoundError:
             return None
         with fh:

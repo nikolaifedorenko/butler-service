@@ -167,7 +167,7 @@ def test_worker_rechecks_authorization_before_delivery(employee_client, db, push
     def should_not_send(*args):
         pytest.fail("unauthorized notification was sent")
 
-    monkeypatch.setattr(assignment, "send_push", should_not_send)
+    monkeypatch.setattr("app.modules.task_push.adapters.webpush.send_push", should_not_send)
 
     def current(task_id, employee_id, assignment_id):
         assert (task_id, employee_id, assignment_id) == (305, assignee_id, 12)
@@ -206,7 +206,7 @@ def test_worker_retries_only_transient_delivery_errors(db, app_stack, push_devic
         assert endpoint == payload["endpoint"]
         return status_code
 
-    monkeypatch.setattr(assignment, "send_push", send)
+    monkeypatch.setattr("app.modules.task_push.adapters.webpush.send_push", send)
     def worker(session, data):
         assignment.deliver_assignment(SqlPushStore(session), data, assignment_is_current=lambda *_: True)
 
@@ -223,7 +223,7 @@ def test_push_body_is_encrypted_and_contains_only_task_id(push_enabled, monkeypa
     import http_ece
 
     from app.modules.task_push.adapters import webpush
-    from app.modules.task_push.application.config import push_config
+    from app.modules.task_push.adapters.config import push_config
 
     private_key = ec.generate_private_key(ec.SECP256R1())
     browser_public = private_key.public_key().public_bytes(
@@ -391,7 +391,7 @@ def test_real_tasks_enqueue_only_current_assignment_delivery(
     assert getattr(jobs[0], "request_id", None) == created.headers["X-Request-ID"]
 
     sent = []
-    monkeypatch.setattr(assignment, "send_push", lambda endpoint, *args: sent.append(endpoint) or 201)
+    monkeypatch.setattr("app.modules.task_push.adapters.webpush.send_push", lambda endpoint, *args: sent.append(endpoint) or 201)
     spec = next(spec for module in registered() for spec in module.jobs if spec.name == assignment.ASSIGNMENT_JOB)
     path, name = spec.handler.split(":")
     handler = getattr(import_module(path), name)

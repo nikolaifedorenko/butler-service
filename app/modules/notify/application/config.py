@@ -11,12 +11,9 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from app.core.config import settings
-
+from ..ports.delivery import NotifyConfig as NotifyConfig
 from ..ports.store import Parameters
-from .secrets import decrypt, encrypt
+from .services import delivery_services
 
 # ключ → (значение по умолчанию, секрет?, подпись для интерфейса)
 NOTIFY_KEYS: dict[str, tuple[str, bool, str]] = {
@@ -44,45 +41,18 @@ def mask_secret(value: str) -> str:
     return "•" * 8 + value[-4:]
 
 
-@dataclass
-class NotifyConfig:
-    """Параметры транспорта. Секреты — внутри процесса, наружу только маски."""
-
-    telegram_token: str = ""
-    telegram_api: str = "https://api.telegram.org"
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_security: str = "starttls"
-    smtp_user: str = ""
-    smtp_password: str = ""
-    email_from: str = ""
-    email_reply_to: str = ""
-    timeout: int = 20
-    # секреты, которые не расшифровались (ключ потерян или сменился) — ввести заново
-    unreadable: tuple[str, ...] = ()
-
-    @property
-    def telegram_ready(self) -> bool:
-        return bool(self.telegram_token.strip())
-
-    @property
-    def email_ready(self) -> bool:
-        """Достаточно ли данных для письма: сервер и разрешённый отправитель."""
-        return bool(self.smtp_host.strip() and self.email_from.strip())
-
-
 def load_config(store: Parameters) -> NotifyConfig:
     """Собрать параметры доставки из настроек объекта (отсутствующие — по умолчанию)."""
     rows = {s.key: s.value for s in store.parameters(NOTIFY_KEYS)}
     values = {k: rows.get(k, default) or default for k, (default, _, _) in NOTIFY_KEYS.items()}
     unreadable = []
     for key in SECRET_KEYS:
-        values[key], ok = decrypt(values[key])
+        values[key], ok = delivery_services().secrets.decrypt(values[key])
         if not ok:
             unreadable.append(key)
     return NotifyConfig(
         telegram_token=values["notify_telegram_token"].strip(),
-        telegram_api=(settings.notify_telegram_api.strip() or values["notify_telegram_api"].strip()
+        telegram_api=(delivery_services().telegram_api().strip() or values["notify_telegram_api"].strip()
                       or "https://api.telegram.org").rstrip("/"),
         smtp_host=values["notify_smtp_host"].strip(),
         smtp_port=_int(values["notify_smtp_port"], 587, 1, 65535),
@@ -152,7 +122,7 @@ def save_config(store: Parameters, values: dict, *, allow_secrets: bool = True) 
             if new == "clear":
                 new = ""                      # явная очистка секрета
             else:
-                new = encrypt(new)            # в БД — только шифротекст (SecretKeyMissing без ключа)
+                new = delivery_services().secrets.encrypt(new)            # в БД — только шифротекст (SecretKeyMissing без ключа)
         if key == "notify_smtp_security" and new not in SMTP_SECURITY:
             raise ValueError("Режим шифрования: none, starttls или ssl")
         if key in ("notify_smtp_port", "notify_timeout"):

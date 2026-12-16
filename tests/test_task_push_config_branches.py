@@ -1,8 +1,8 @@
-"""Ветви конфигурации Web Push (task_push/application/config.py): битый ключ VAPID —
+"""Ветви конфигурации Web Push (task_push/adapters/config.py): битый ключ VAPID —
 конфигурации нет."""
 from __future__ import annotations
 
-from app.modules.task_push.application import config
+from app.modules.task_push.adapters import config
 
 
 def test_push_config_with_bad_key_is_none(monkeypatch):

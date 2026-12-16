@@ -1,27 +1,17 @@
-"""Конфигурация VAPID общая для приложения и воркера. Ключ из окружения не хранится в БД."""
-from __future__ import annotations
+"""Зависимости доставки Web Push для запросов и очереди."""
+from ..ports.delivery import PushClient, PushServices
 
-import re
-
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-
-from app.core.config import settings
-
-from ..adapters.validation import VapidConfig, decode_key, encode_key
-
-_SUBJECT = re.compile(r"mailto:[^\s@]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+")
+_services: PushServices
 
 
-def push_config() -> VapidConfig | None:
-    raw = settings.task_push_vapid_private_key.get_secret_value()
-    subject = settings.task_push_vapid_subject
-    if not raw or not _SUBJECT.fullmatch(subject):
-        return None
-    try:
-        key = ec.derive_private_key(int.from_bytes(decode_key(raw, 32)), ec.SECP256R1())
-    except ValueError:
-        return None
-    public_key = key.public_key().public_bytes(serialization.Encoding.X962,
-                                               serialization.PublicFormat.UncompressedPoint)
-    return VapidConfig(encode_key(public_key), key, subject)
+def set_push_services(services: PushServices) -> None:
+    global _services
+    _services = services
+
+
+def push_config() -> PushClient | None:
+    return _services.client()
+
+
+def validate_subscription(endpoint: str, p256dh: str, auth: str) -> None:
+    _services.validate(endpoint, p256dh, auth)
