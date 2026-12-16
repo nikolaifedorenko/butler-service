@@ -641,7 +641,7 @@ def test_guest_and_stay_dictionaries_use_ports(module, scenario):
     assert not _storage_imports(imports)
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name.startswith(("app.core.db", "app.core.audit", "app.modules.fund.application.locking"))
-                or name == "app.modules.fund.application.fund.upsert_row"]
+                or name.startswith("app.core.dictionary.")]
     assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
 
 
@@ -822,6 +822,35 @@ def test_operation_contracts_load_without_http_or_orm() -> None:
         cwd=ROOT, capture_output=True, text=True, check=True,
     )
     assert not result.stdout.strip(), result.stdout
+
+
+def test_stays_routes_receive_adapters_from_bootstrap():
+    offenders = []
+    for path in _py_files(_mod_root("stays") / "interface"):
+        for name in _import_paths(path.read_text(encoding="utf-8"), _module_of(path)):
+            if name.startswith("app.modules.stays.adapters"):
+                offenders.append((path.name, name))
+    assert not offenders
+
+
+@pytest.mark.parametrize("module", ["stays", "guests", "fund"])
+def test_reservation_factories_require_typed_context(module):
+    offenders = []
+    for path in _py_files(_mod_root(module) / "application"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Subscript) or ast.unparse(node.value) != "Callable":
+                continue
+            if isinstance(node.slice, ast.Tuple) and isinstance(args := node.slice.elts[0], ast.List):
+                if args.elts and ast.unparse(args.elts[0]) in {"Any", "object", "typing.Any"}:
+                    offenders.append((path.name, node.lineno))
+    assert not offenders
+
+
+def test_fund_rules_do_not_persist_dictionary_rows():
+    path = _mod_root("fund") / "application" / "fund.py"
+    calls = [node.func.attr for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
+    assert not {"add", "flush", "commit"}.intersection(calls)
 
 
 @pytest.mark.parametrize("module", ["notify", "task_push"])

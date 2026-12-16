@@ -1,10 +1,7 @@
-"""API профилей гостей (§3.2, §8): список с фамилиями — stays.view, карточка целиком —
-stays.guests, запись — stays.edit. Батлер (часть 4 §3) — только свои гости: чтение — stays.mine,
-профиль, пожелания и связи — stays.mine_guest_edit. Изменения — в журнале аудита с разницей полей.
-Раздел «Гости» (addendum §3): справочник с фильтрами, история проживаний, объединение дублей.
+"""Запись профилей гостей, пожеланий и связей, объединение дублей (§3.2, §8).
 
-Правила — в прикладном слое: ``guest_screen`` (чтение), ``guest_edit`` (запись), ``guest_access``
-(кто что видит и правит). Роутер разбирает запрос и проверяет право эндпоинта.
+Роутер проверяет право на операцию. Сценарии guest_edit и guest_access ограничивают
+доступ батлера к своим гостям и разрешённым полям. Изменения попадают в журнал аудита.
 """
 from __future__ import annotations
 
@@ -17,8 +14,8 @@ from app.core.permissions import require_perm
 from app.core.schemas import Ok
 from app.modules.guests.application.guest_forms import FormerIn, GuestIn, GuestUpdateIn, LinkIn, MergeIn, PrefsIn
 
-from ..adapters.duty_timesheet import TimesheetDuty
 from ..application import guest_edit
+from . import _ops
 from ._ops import PREVIEW
 from .schemas import (
     GuestCardOut,
@@ -67,7 +64,7 @@ def update_guest(gid: int, payload: GuestUpdateIn, preview_flag: bool = PREVIEW,
     Передавайте revision из карточки. Если профиль изменился, сервер вернёт 409.
     Смена VIP-кода переходит в текущие и будущие брони, где гость главный.
     """
-    return guest_edit.update(db, principal, gid, payload, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return guest_edit.update(db, principal, gid, payload, preview_only=preview_flag, duty=_ops.duty(db))
 
 
 @router.post("/guests/{gid}/links", response_model=GuestLinkCreatedOut)

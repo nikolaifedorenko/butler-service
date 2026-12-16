@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Literal
 
 from app.core.errors import Forbidden
+from app.core.operation import Commit
 from app.core.principal import Principal
 
 from .ownership_access import ownership
@@ -26,7 +27,7 @@ FULL_BAR = (*NAMES_BAR, "customer", "paid_category_id", "note", "escort_mode", "
 BAR_FIELDS = {"occupancy": OCCUPANCY_BAR, "names": NAMES_BAR, "full": FULL_BAR}
 
 
-def level_for(db: object, principal: Principal) -> Level | None:
+def level_for(db: Commit, principal: Principal) -> Level | None:
     # гейт require_perm этого запроса уже вычислил права — повторно не запрашиваем
     perms = getattr(principal, "gate_permissions", None) or ownership(db).permissions(principal)
     if "stays.guests" in perms and "stays.view" in perms:
@@ -38,7 +39,7 @@ def level_for(db: object, principal: Principal) -> Level | None:
     return None
 
 
-def required_level(db: object, principal: Principal) -> Level:
+def required_level(db: Commit, principal: Principal) -> Level:
     """Уровень для экранов размещения. Без права на них — отказ (обычно раньше отсекает гейт
     маршрута; без этой проверки отсутствие уровня стало бы ошибкой сервера в сериализаторе)."""
     level = level_for(db, principal)

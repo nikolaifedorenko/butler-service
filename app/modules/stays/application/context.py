@@ -10,6 +10,7 @@ from decimal import Decimal
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Concatenate
 
+from app.core.operation import Commit
 from app.modules.fund.application.fund_versions import (
     CategoryInfo,
     FundTimeline,
@@ -39,38 +40,38 @@ from .stays_catalog import get_settings
 if TYPE_CHECKING:
     from .reservations import Resources
 
-# Для сценариев, которые пока сами получают сессию. Реализации подключает bootstrap.
-_allocation_store: Callable[[Any], allocation.Store]
-_booking_resources: Callable[[Any], Resources]
+# Все фабрики получают один контекст операции. Реализации подключает bootstrap.
+_allocation_store: Callable[[Commit], allocation.Store]
+_booking_resources: Callable[[Commit], Resources]
 
 
-def set_allocation_store(factory: Callable[[Any], allocation.Store]) -> None:
+def set_allocation_store(factory: Callable[[Commit], allocation.Store]) -> None:
     global _allocation_store
     _allocation_store = factory
 
 
-def allocation_store(db: object) -> allocation.Store:
+def allocation_store(db: Commit) -> allocation.Store:
     return _allocation_store(db)
 
 
-def set_booking_resources(factory: Callable[[Any], Resources]) -> None:
+def set_booking_resources(factory: Callable[[Commit], Resources]) -> None:
     global _booking_resources
     _booking_resources = factory
 
 
-def booking_resources(db: object) -> Resources:
+def booking_resources(db: Commit) -> Resources:
     return _booking_resources(db)
 
 
-_catalog_store: Callable[[Any], StayCatalog[Decimal]]
+_catalog_store: Callable[[Commit], StayCatalog[Decimal]]
 
 
-def set_catalog_store(factory: Callable[[Any], StayCatalog[Decimal]]) -> None:
+def set_catalog_store(factory: Callable[[Commit], StayCatalog[Decimal]]) -> None:
     global _catalog_store
     _catalog_store = factory
 
 
-def catalog_store(db: object) -> StayCatalog[Decimal]:
+def catalog_store(db: Commit) -> StayCatalog[Decimal]:
     return _catalog_store(db)
 
 
@@ -231,7 +232,7 @@ class StaysContext:
         }.get(w.kind, w.kind)
 
 
-def load_context(db: object, first: dt.date, last: dt.date, duty: DutyPort | None, *,
+def load_context(db: Commit, first: dt.date, last: dt.date, duty: DutyPort | None, *,
                  fund_window_only: bool = False, scope_guest_ids: set[int] | None = None) -> StaysContext:
     """Брони, ночующие в [first, last], их сегменты, объекты, гости, строки покрытия, список
     «Сопровождают гостей» и График (если передан duty) — пакетно.
@@ -294,7 +295,7 @@ def load_context(db: object, first: dt.date, last: dt.date, duty: DutyPort | Non
                         occ, guests, vip_codes, lines, escorts, staff, got)
 
 
-def butlers_on(db: object, day: dt.date, res: Sequence[Reservation], parts: dict[int, list[Piece]], asg: dict,
+def butlers_on(db: Commit, day: dt.date, res: Sequence[Reservation], parts: dict[int, list[Piece]], asg: dict,
                occ: Mapping[int, Sequence[Occupant]], guests: Mapping[int, Guest],
                fund: FundTimeline) -> dict[int, list[str]]:
     """«Кто ведёт сегодня» из уже загруженных броней и их частей (шахматка объектов): строки покрытия дня
@@ -315,7 +316,7 @@ def butlers_on(db: object, day: dt.date, res: Sequence[Reservation], parts: dict
     return out
 
 
-def reservation_escort(db: object, r: ReservationRecord, ctx: StaysContext | None = None) -> dict:
+def reservation_escort(db: Commit, r: ReservationRecord, ctx: StaysContext | None = None) -> dict:
     """Сопровождение брони по её ночам (карточка, форма): из контекста покрытия — переданного
     (уже загруженного на её даты) или своего. Отменённая и «не заехал» — без ночей."""
     last = r.check_out - dt.timedelta(days=1)
@@ -325,10 +326,10 @@ def reservation_escort(db: object, r: ReservationRecord, ctx: StaysContext | Non
     return ctx.escort_of(r.id, r.check_in, last)
 
 
-def transactional[**P,R](operation: Callable[Concatenate[object,P],R]) -> Callable[Concatenate[object,P],R]:
+def transactional[**P, R](operation: Callable[Concatenate[Commit, P], R]) -> Callable[Concatenate[Commit, P], R]:
     """Сценарий владеет транзакцией бронирований, включая журнал изменений."""
     @wraps(operation)
-    def run(db:object,*args:P.args,**kwargs:P.kwargs) -> R:
+    def run(db: Commit, *args: P.args, **kwargs: P.kwargs) -> R:
         with booking_resources(db).store.transaction():
-            return operation(db,*args,**kwargs)
+            return operation(db, *args, **kwargs)
     return run

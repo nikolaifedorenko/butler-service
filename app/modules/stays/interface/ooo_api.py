@@ -16,10 +16,10 @@ from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
 
-from ..adapters.duty_timesheet import TimesheetDuty
 from ..application import ooo, ooo_edit
 from ..application.ooo_edit import OooIn, OooPut
 from ..application.view_filters import BoardFilters, fund_filter_dims
+from . import _ops
 from ._ops import PREVIEW, availability
 from .schemas import DeletedOut, OooListOut, OooSavedOut, PreviewedOut
 
@@ -50,16 +50,16 @@ def ooo_list(query: ooo.OooQuery = Depends(_query), principal: Principal = Depen
 @router.post("/ooo", response_model=PreviewedOut[OooSavedOut])
 def create_ooo(payload: OooIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                db: Session = Depends(get_db)):
-    return ooo_edit.save(availability(db), principal, payload, None, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return ooo_edit.save(availability(db), principal, payload, None, preview_only=preview_flag, duty=_ops.duty(db))
 
 
 @router.put("/ooo/{oid}", response_model=PreviewedOut[OooSavedOut])
 def update_ooo(oid: int, payload: OooPut, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                db: Session = Depends(get_db)):
-    return ooo_edit.save(availability(db), principal, payload, oid, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return ooo_edit.save(availability(db), principal, payload, oid, preview_only=preview_flag, duty=_ops.duty(db))
 
 
 @router.delete("/ooo/{oid}", response_model=PreviewedOut[DeletedOut])
 def remove_ooo(oid: int, version: int, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                db: Session = Depends(get_db)):
-    return ooo_edit.remove(availability(db), principal, oid, version, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return ooo_edit.remove(availability(db), principal, oid, version, preview_only=preview_flag, duty=_ops.duty(db))
