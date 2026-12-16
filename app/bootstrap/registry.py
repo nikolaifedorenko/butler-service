@@ -122,6 +122,9 @@ def wire() -> None:
     from app.modules.timesheet.interface import readers as time_readers
     from app.modules.timesheet.ports.calculations import PunchReaders
     set_version_reader(SqlFundReader)
+    from app.modules.exchange.composition import configure as configure_exchange
+
+    configure_exchange()
     from app.modules.guests.adapters.profiles import SqlProfiles
     from app.modules.guests.application.profiles_access import configure as configure_profiles
 

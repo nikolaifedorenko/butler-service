@@ -12,6 +12,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from app.core.audit import AuditLog
+from app.modules.exchange.adapters import templates
 from app.modules.exchange.application import documents
 
 
@@ -26,7 +27,7 @@ def _docx(text: str) -> bytes:
 @pytest.mark.parametrize("operation", ["upload", "replace", "remove", "delete_kind"])
 @pytest.mark.parametrize("failure_event", ["before_commit", "before_flush"])
 def test_template_survives_database_failure(admin_client, db, monkeypatch, tmp_path, operation, failure_event):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     code = f"audit_{operation}_{failure_event}"
     kind = admin_client.post("/api/docs/kinds", json={"code": code, "name": code})
     assert kind.status_code == 200, kind.text
@@ -63,7 +64,7 @@ def test_template_survives_database_failure(admin_client, db, monkeypatch, tmp_p
 
 
 def test_template_read_waits_for_rollback(admin_client, monkeypatch, tmp_path):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     code = "audit_concurrent_read"
     kind = admin_client.post("/api/docs/kinds", json={"code": code, "name": code})
     assert kind.status_code == 200, kind.text
@@ -107,7 +108,7 @@ def test_template_read_waits_for_rollback(admin_client, monkeypatch, tmp_path):
 
 def test_file_failure_rolls_back_flushed_deletion(admin_client, db, monkeypatch, tmp_path):
     """Удаление файла падает после flush. Восстанавливаются вид, бланк и журнал."""
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     code = "audit_file_delete_failure"
     response = admin_client.post("/api/docs/kinds", json={"code": code, "name": code})
     assert response.status_code == 200, response.text
