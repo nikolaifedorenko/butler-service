@@ -793,6 +793,7 @@ def test_application_dependencies() -> None:
         "timesheet.application.employee_card",
     }
     infrastructure = {"app.core.auth", "app.core.db", "app.core.permissions", "app.core.identity"}
+    prefixes = tuple(f"{mod}." for mod in infrastructure)
     forbidden = {}
     for module in MODULES:
         for path in (*_py_files(_mod_root(module) / "application"), *_py_files(_mod_root(module) / "ports")):
@@ -800,7 +801,7 @@ def test_application_dependencies() -> None:
             imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
             violations = sorted(
                 name for name in imports
-                if name in infrastructure or name.startswith(tuple(f"{mod}." for mod in infrastructure))
+                if name in infrastructure or name.startswith(prefixes)
                 or "composition" in name.split(".") or (
                     source in strict and (
                         "adapters" in name.split(".")
@@ -816,7 +817,7 @@ def test_application_dependencies() -> None:
 def test_operation_contracts_load_without_http_or_orm() -> None:
     # В основном процессе pytest приложение уже может быть загружено.
     result = subprocess.run(
-        [sys.executable, "-c", "import sys; import app.core.operation; "
+        [sys.executable, "-c", "import sys; import app.core.operation, app.core.permission_catalog, app.core.serialization; "
          "print(','.join(sorted({'fastapi', 'sqlalchemy'} & sys.modules.keys())))"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     )
