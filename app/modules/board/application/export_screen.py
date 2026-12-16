@@ -5,8 +5,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
-from app.core.auth import Principal
 from app.core.errors import Forbidden
+from app.core.principal import Principal
 
 from ..ports.export import ExportOperation, ExportReader
 from .export import export_xlsx

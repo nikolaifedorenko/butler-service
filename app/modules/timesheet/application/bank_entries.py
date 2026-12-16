@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import NotFound, Validation
+from app.core.principal import Principal
 from app.core.time import local_date, now, utc_iso
 
 from ..ports.calculations import AdjustmentRow, BankEntries, ClosingReader, NewAdjustment

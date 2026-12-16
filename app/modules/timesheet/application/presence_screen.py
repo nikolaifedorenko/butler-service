@@ -6,8 +6,8 @@
 (v7.1/R38). Тяжёлый конвейер не вызывается; ≤ 5 батч-запросов (16.1 п.4–5)."""
 from __future__ import annotations
 
-from app.core.auth import Principal
 from app.core.errors import Conflict
+from app.core.principal import Principal
 from app.core.time import local_iso
 from app.core.time import now as now_utc
 

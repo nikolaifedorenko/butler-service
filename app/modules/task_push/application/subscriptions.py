@@ -1,8 +1,8 @@
 """Регистрация устройства в собственной действующей сессии."""
 from __future__ import annotations
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, Forbidden, ServiceError, Validation
+from app.core.principal import Principal
 
 from ..adapters.validation import push_endpoint, subscription_keys
 from ..ports.store import PushStore

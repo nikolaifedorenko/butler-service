@@ -15,9 +15,9 @@ from dataclasses import asdict, replace
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound, NotSupported, PayloadTooLarge, Validation
 from app.core.format import hours_text
+from app.core.principal import Principal
 from app.modules.exchange.application.documents import DOCX_MEDIA_TYPE, docx_to_pdf
 
 from ..domain.codes import CODE_RE

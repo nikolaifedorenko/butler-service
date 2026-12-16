@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import datetime as dt
 
-from app.core.auth import Principal
 from app.core.errors import NotFound
+from app.core.principal import Principal
 from app.modules.stays.application import mine
 
 from ..ports.guests import GuestReader

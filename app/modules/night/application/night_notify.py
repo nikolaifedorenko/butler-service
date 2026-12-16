@@ -19,9 +19,9 @@ Use-case'ы экрана «Недостатки смены»: собрать п�
 """
 from __future__ import annotations
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, Validation
 from app.core.operation import Commit
+from app.core.principal import Principal
 from app.core.startup_lock import try_lock
 from app.core.time import local_now
 from app.modules.notify.application.dispatch import (

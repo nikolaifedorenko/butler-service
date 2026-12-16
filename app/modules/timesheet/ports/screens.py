@@ -5,7 +5,7 @@ import datetime as dt
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 from ..domain.types.entities import Period
 from .engine import EnginePorts

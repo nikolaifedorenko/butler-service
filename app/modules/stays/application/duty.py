@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 from app.modules.timesheet.application.errors import ScheduleInputError
 
 from ..ports.duty import ShiftWriter

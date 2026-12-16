@@ -4,8 +4,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Literal, Protocol
 
-from app.core.auth import Principal
 from app.core.operation import OperationStore
+from app.core.principal import Principal
 
 type Target = tuple[Literal["role"], str] | tuple[Literal["user_id", "group_id"], int]
 

@@ -6,7 +6,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 from .placement import Reservation
 from .views import Trip

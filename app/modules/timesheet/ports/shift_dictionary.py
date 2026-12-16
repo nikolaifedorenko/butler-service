@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Protocol
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Period

@@ -6,7 +6,7 @@ import datetime as dt
 from collections.abc import Iterable
 from typing import Protocol
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 from .reservations import Logistics
 

@@ -11,10 +11,10 @@ from collections.abc import Callable
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.core.operation import Commit, atomic
 from app.core.permission_catalog import GRANTABLE_KEYS, PERMISSIONS, ROLE_DEFAULTS
+from app.core.principal import Principal
 
 from ..ports.rights import RightsStore, RoleRow, Target
 

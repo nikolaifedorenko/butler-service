@@ -13,9 +13,9 @@ import string
 
 from pydantic import BaseModel, field_validator
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.format import normalize_hex_color
+from app.core.principal import Principal
 from app.core.roles import ROLE_EMPLOYEE
 from app.core.security import MIN_PASSWORD_LEN, hash_password
 from app.core.time import local_date

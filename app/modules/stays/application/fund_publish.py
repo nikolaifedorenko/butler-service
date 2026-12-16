@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 from app.modules.fund.application import fund_drafts as fd
 from app.modules.fund.application.fund import FundError, draft_store
 from app.modules.fund.application.fund_forms import PublishIn

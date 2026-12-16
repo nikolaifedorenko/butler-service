@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol, TypedDict, Unpack
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 
 class Named(Protocol):

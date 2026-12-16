@@ -6,8 +6,8 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date
 
-from app.core.auth import Principal
 from app.core.errors import UpstreamError
+from app.core.principal import Principal
 from app.modules.exchange.application import chessboard
 from app.modules.stays.application.reservations import STATUS_TITLES
 from app.modules.stays.application.view_filters import BoardFilters, ViewError

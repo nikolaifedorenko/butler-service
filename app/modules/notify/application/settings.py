@@ -10,9 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound, Rejected, UpstreamError
 from app.core.operation import Commit, atomic
+from app.core.principal import Principal
 from app.core.request_trace import trace_event
 from app.core.time import local_now
 from app.modules.exchange.application.tables import raw, write_csv

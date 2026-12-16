@@ -7,8 +7,8 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from app.core.auth import Principal
 from app.core.external import ExternalRef
+from app.core.principal import Principal
 
 from ..domain.reservation_document import ReservationDocument
 from ..domain.reservation_placement import PinChanges

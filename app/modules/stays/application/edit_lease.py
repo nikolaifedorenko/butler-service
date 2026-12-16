@@ -4,8 +4,8 @@ from __future__ import annotations
 import secrets
 from collections.abc import Iterable
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, Unauthorized
+from app.core.principal import Principal
 from app.core.time import now
 
 from ..domain.edit_lease import EditLease, LeaseDenied, lease_deadline, require_write_access

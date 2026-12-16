@@ -4,8 +4,8 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, Forbidden, NotFound, Validation
+from app.core.principal import Principal
 from app.core.roles import ROLE_ADMIN
 from app.core.time import from_local, now, to_local
 from app.modules.task_push.application.assignment import enqueue_assignment

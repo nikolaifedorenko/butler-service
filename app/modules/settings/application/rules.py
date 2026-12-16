@@ -8,9 +8,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import Validation
 from app.core.operation import OperationStore
+from app.core.principal import Principal
 from app.core.time import local_date
 from app.modules.docs.application.doc_templates import load_doc_templates, save_doc_templates
 from app.modules.docs.ports.statements import TemplateSettings

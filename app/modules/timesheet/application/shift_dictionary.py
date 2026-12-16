@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, field_validator
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound
 from app.core.format import normalize_hex_color
+from app.core.principal import Principal
 from app.core.time import local_date
 
 from ..ports.shift_dictionary import ShiftDictionary, ShiftRow

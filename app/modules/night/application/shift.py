@@ -7,10 +7,10 @@
 """
 from __future__ import annotations
 
-from app.core.auth import Principal
 from app.core.errors import ConfirmationRequired, Conflict, NotFound, Rejected, Validation
 from app.core.media import UploadRef
 from app.core.operation import Commit, atomic
+from app.core.principal import Principal
 from app.core.time import local_now, to_local
 from app.modules.cars.application.cars import CarOpError, check_car_night, finish_cars_step, night_cars_state
 from app.modules.exchange.application.documents import docx_to_pdf

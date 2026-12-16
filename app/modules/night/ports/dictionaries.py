@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from contextlib import AbstractContextManager
 from typing import Literal, Protocol, TypedDict
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 type Source = Literal["area", "zone"]
 
