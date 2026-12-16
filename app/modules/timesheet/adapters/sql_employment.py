@@ -9,10 +9,10 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Sequence
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.people.application import legacy_period
+from app.modules.people.application import board_visible, calculation_interval, legacy_period
 from app.modules.people.models import Employee, EmploymentPeriod
 from app.modules.people.ports.employment import Period as WorkPeriod
 
@@ -51,33 +51,20 @@ class SqlEmploymentAdapter:
             if employee is not None and employee.active and employee.deleted_at is None:
                 return Employment(dt.date(1900, 1, 1), None)      # бессрочно трудоустроен
             return Employment(period.end + dt.timedelta(days=1), None)  # ∅-пересечение (R35)
-        covering = [r for r in rows if r.start_date <= period.end
-                    and (r.end_date is None or r.end_date >= period.start)]
-        if not covering:
-            last = rows[-1]
-            return Employment(last.start_date, last.end_date)      # ∅-пересечение (R35)
-        row = next((r for r in covering
-                    if r.start_date <= period.start
-                    and (r.end_date is None or r.end_date >= period.start)), covering[0])
-        return Employment(row.start_date, row.end_date)
+        interval = calculation_interval([(r.start_date, r.end_date) for r in rows], period.start, period.end)
+        return Employment(*interval)
 
     def active_employees(self, on_day: dt.date) -> list[str]:
-        q = select(Employee.id).where(Employee.deleted_at.is_(None),
-                                      or_(Employee.active.is_(True),
-                                          Employee.dismissed_at.is_(None)))
-        emp_ids = {int(i) for i in self.db.scalars(q)}
-        rows = self.db.execute(select(EmploymentPeriod.employee_id, EmploymentPeriod.start_date,
-                                       EmploymentPeriod.end_date).where(
-                                           EmploymentPeriod.employee_id.in_(emp_ids))).all()
-        by_emp: dict[int, list] = {}
-        for emp_id, start, end in rows:
-            by_emp.setdefault(int(emp_id), []).append((start, end))
-        out = []
-        for emp_id in emp_ids:
-            recs = by_emp.get(emp_id)
-            if recs is None:
-                out.append(str(emp_id))          # нет записей — считается трудоустроенным
-                continue
-            if any(s <= on_day and (e is None or e >= on_day) for s, e in recs):
-                out.append(str(emp_id))
-        return sorted(out, key=int)
+        q = (select(Employee.id, Employee.active, Employee.dismissed_at,
+                    EmploymentPeriod.start_date, EmploymentPeriod.end_date)
+             .outerjoin(EmploymentPeriod, EmploymentPeriod.employee_id == Employee.id)
+             .where(Employee.deleted_at.is_(None))
+             .order_by(Employee.id))
+        cards: dict[int, tuple[bool, dt.date | None]] = {}
+        periods: dict[int, list[tuple[dt.date, dt.date | None]]] = {}
+        for employee_id, status, dismissed, start, end in self.db.execute(q):
+            cards[employee_id] = status, dismissed
+            if start is not None:
+                periods.setdefault(employee_id, []).append((start, end))
+        return [str(pk) for pk, (status, dismissed) in cards.items()
+                if board_visible(status, dismissed, periods.get(pk, []), on_day)]

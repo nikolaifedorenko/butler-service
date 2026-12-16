@@ -9,6 +9,7 @@ from typing import Protocol
 
 from app.core.principal import Principal
 
+from ..domain.base_schedule import Assignment as Assignment
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Period
 from .engine import EnginePorts
@@ -20,13 +21,6 @@ class Worker:
     id: int
     display_name: str
     schedule_group: str
-
-
-@dataclass(frozen=True, slots=True)
-class Assignment:
-    group: str
-    default_kind: str
-    pattern: dict | None
 
 
 class CycleBatch(Protocol):
