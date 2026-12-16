@@ -1,11 +1,9 @@
 """Наблюдаемость и защита транспорта: middleware request-id/лога/метрик,
 CSRF (double-submit cookie), заголовки безопасности и CSP (ядро, R5).
 
-Перенесено из app/main.py в фазе C1:
-main.py остаётся composition root — создаёт FastAPI, вызывает register(app)
-и подключает роутеры. Порядок регистрации middleware сохранён (снизу вверх:
-csrf_protection → security_headers → request_context; последний — самый внешний,
-поэтому X-Request-ID и заголовки безопасности попадают и на 403-ответы CSRF).
+Единая обёртка ASGI передаёт события напрямую. Если клиент отключился
+до отправки заголовков файла, Starlette может завершить ответ без
+http.response.start. BaseHTTPMiddleware в этом случае выдаёт ложную ошибку.
 """
 from __future__ import annotations
 
@@ -19,6 +17,8 @@ import uuid
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import settings
 from .net import client_ip
@@ -33,12 +33,14 @@ _CSRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _CSRF_EXEMPT_PATHS = {"/api/auth/login", "/api/auth/login-form"}
 
 
-def _set_csrf_cookie(response, token: str) -> None:
+def _set_csrf_cookie(headers: MutableHeaders, token: str) -> None:
+    response = Response()
     response.set_cookie(settings.csrf_cookie_name, token, httponly=False,
                         samesite="lax", path="/", secure=settings.cookie_secure)
+    headers.append("set-cookie", response.headers["set-cookie"])
 
 
-async def csrf_protection(request: Request, call_next):
+def _csrf(request: Request) -> tuple[Response | None, str | None]:
     """CSRF-защита по схеме double-submit cookie.
 
     Сессия живёт в httponly-cookie (JS её не видит); CSRF-токен — в отдельной cookie,
@@ -53,7 +55,7 @@ async def csrf_protection(request: Request, call_next):
     а значение заголовка приходит из сети.
     """
     if not settings.csrf_enabled:
-        return await call_next(request)
+        return None, None
     cookie = request.cookies.get(settings.csrf_cookie_name)
     fresh_cookie = cookie is None
     token = new_csrf_token() if cookie is None else cookie
@@ -65,12 +67,8 @@ async def csrf_protection(request: Request, call_next):
             denied = JSONResponse(
                 {"detail": "CSRF-проверка не пройдена: обновите страницу и повторите"},
                 status_code=403)
-            _set_csrf_cookie(denied, token)
-            return denied
-    response = await call_next(request)
-    if fresh_cookie:
-        _set_csrf_cookie(response, token)
-    return response
+            return denied, token
+    return None, token if fresh_cookie else None
 
 
 # ── заголовки безопасности и CSP (ADR-0004) ──────────────────────────────────
@@ -86,9 +84,7 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
         "form-action 'self'; frame-ancestors 'none'")
 
 
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    h = response.headers
+def _security_headers(request: Request, h: MutableHeaders) -> None:
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "same-origin")
@@ -106,7 +102,6 @@ async def security_headers(request: Request, call_next):
         h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if request.url.path.startswith("/api/") and "cache-control" not in h:
         h["Cache-Control"] = "no-store"   # персональные данные не должны оседать в кэшах
-    return response
 
 
 # ── наблюдаемость: request-id, JSON-лог запросов, метрики Prometheus ──────────
@@ -157,24 +152,56 @@ def _observe(request: Request, status: int, started: float, request_id: str) -> 
         }, ensure_ascii=False))
 
 
-async def request_context(request: Request, call_next):
-    """Сквозной request-id (от прокси или сгенерированный) + учёт для лога/метрик.
+class TransportMiddleware:
+    """Проверяет CSRF до обработки запроса и дополняет заголовки при старте ответа."""
 
-    X-Request-ID возвращается в ответе: по нему один запрос связывается между
-    логом приложения, логом прокси и обращением пользователя в поддержку.
-    """
-    incoming = request.headers.get("x-request-id", "")
-    request_id = _REQUEST_ID_RE.sub("", incoming)[:64] or uuid.uuid4().hex[:16]
-    started = time.perf_counter()
-    try:
-        with trace_request(request_id):
-            response = await call_next(request)
-    except Exception:
-        _observe(request, 500, started, request_id)
-        raise
-    _observe(request, response.status_code, started, request_id)
-    response.headers["X-Request-ID"] = request_id
-    return response
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
+        incoming = request.headers.get("x-request-id", "")
+        request_id = _REQUEST_ID_RE.sub("", incoming)[:64] or uuid.uuid4().hex[:16]
+        started = time.perf_counter()
+        disconnected = False
+        response_started = False
+
+        async def receive_event() -> Message:
+            nonlocal disconnected
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                disconnected = True
+            return message
+
+        async def send_event(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if token is not None:
+                    _set_csrf_cookie(headers, token)
+                _security_headers(request, headers)
+                headers["X-Request-ID"] = request_id
+                _observe(request, message["status"], started, request_id)
+                response_started = True
+            await send(message)
+
+        try:
+            with trace_request(request_id):
+                denied, token = _csrf(request)
+                handler = denied if denied is not None else self.app
+                await handler(scope, receive_event, send_event)
+            if not response_started:
+                if not disconnected:
+                    raise RuntimeError("No response returned.")
+                _observe(request, 499, started, request_id)
+        except Exception:
+            if not response_started:
+                _observe(request, 500, started, request_id)
+            raise
 
 
 def register_collector(collector) -> None:
@@ -195,12 +222,6 @@ def metrics_endpoint():
 
 
 def register(app: FastAPI) -> None:
-    """Подключает middleware и /metrics к приложению (composition root вызывает).
-
-    Порядок add — как прежний порядок декораторов в main.py (снизу вверх:
-    csrf → security_headers → request_context; последний становится внешним).
-    """
-    app.middleware("http")(csrf_protection)
-    app.middleware("http")(security_headers)
-    app.middleware("http")(request_context)
+    """Подключает защиту транспорта, наблюдаемость и /metrics."""
+    app.add_middleware(TransportMiddleware)
     app.add_api_route("/metrics", metrics_endpoint, include_in_schema=False, methods=["GET"])
