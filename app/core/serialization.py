@@ -5,8 +5,14 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import json
 from types import MappingProxyType
 from typing import Any
+
+
+def plain_json(value: Any) -> Any:
+    """Значение из одних типов JSON: даты и прочее становятся строками. Возвращает копию."""
+    return json.loads(json.dumps(value, default=str))
 
 
 def plain(value: Any) -> Any:
