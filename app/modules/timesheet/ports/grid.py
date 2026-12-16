@@ -8,23 +8,12 @@ from typing import Protocol
 
 from app.core.principal import Principal
 
+from ..domain.base_schedule import DEFAULT_BASE as DEFAULT_BASE
 from ..domain.settings.types import Settings
 from ..domain.types.entities import Period
 from .engine import EnginePorts
 from .screens import Colors
 from .tabel import Assignment
-
-DEFAULT_BASE = {
-    "cycle": "2/2",
-    "anchor": "2024-01-01",          # любой день в прошлом, когда Смена 1 была РАБОЧЕЙ
-    # Смена 2 работает в противофазе со Сменой 1 — системное правило,
-    # не настройка. Значение рабочего дня («Я 10,75»…) живёт в шаблоне сотрудника.
-    "groups": {
-        "Смена 1": {},
-        "Смена 2": {},
-        "Пятидневка": {"off_weekdays": [5, 6]},
-    },
-}
 
 
 class PatternWorker(Protocol):

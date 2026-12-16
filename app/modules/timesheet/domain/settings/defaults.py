@@ -51,7 +51,23 @@ WEIGHTS = {"ДЯ": 1, "ДН": 1, "ДЯ2": 2, "ДН2": 2}
 CASCADE = ("ДЯ", "ДН", "ДЯ2", "ДН2")
 PLACEMENT = ("ДЯ", "ДН", "ДЯ2", "ДН2")
 
-GROUPS = {name: Group() for name in ("Смена 1", "Смена 2", "Пятидневка")}
+INVERTED_GROUP = "Смена 2"
+DEFAULT_BASE = {
+    "cycle": "2/2",
+    "anchor": "2024-01-01",          # любой день в прошлом, когда Смена 1 была РАБОЧЕЙ
+    # Смена 2 работает в противофазе со Сменой 1 — системное правило,
+    # не настройка. Значение рабочего дня («Я 10,75»…) живёт в шаблоне сотрудника.
+    "groups": {
+        "Смена 1": {},
+        INVERTED_GROUP: {},
+        "Пятидневка": {"off_weekdays": [5, 6]},
+    },
+}
+
+WORK_CHARS = {"р", "r", "w", "1", "я", "+", "work"}
+OFF_CHARS = {"в", "v", "o", "0", "вых", "-", "off"}
+
+GROUPS = {name: Group() for name in ("Смена 1", INVERTED_GROUP, "Пятидневка")}
 
 GLOBAL_DEFAULTS = GlobalDefaults(double_overtime=False, pays_overtime=True, plan_equals_fact=PEF_NO)
 
