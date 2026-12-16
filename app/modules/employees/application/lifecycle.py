@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from functools import wraps
 from typing import Concatenate
 
@@ -22,7 +21,17 @@ from app.modules.people.application import GROUP_META, close_period, normalize_g
 from app.modules.people.ports.employment import EmploymentStore
 from app.modules.timesheet.application.base_schedule import clean_pattern, validate_pattern_label
 
-from ..ports.store import Block, Employee, EmployeeStore
+from ..domain.lifecycle import (
+    BlockChange,
+    BlockSpan,
+    individual_pattern,
+    normalized_ends,
+    resumes,
+)
+from ..domain.lifecycle import (
+    parse_date as parse_date,
+)
+from ..ports.store import Employee, EmployeeStore
 
 type Directory = EmployeeStore[EmploymentStore, CarAssignments]
 
@@ -34,32 +43,6 @@ def operation[**P, R](fn: Callable[Concatenate[Directory, P], R]) -> Callable[Co
         with db.transaction():
             return fn(db, *args, **kwargs)
     return run
-
-
-@dataclass
-class BlockChange:
-    """Данные перевода блока графика (роутер собирает из DTO)."""
-
-    group: str
-    kind: str = ""
-    value: str = ""               # значение рабочего дня («Я 10,75») — ключ CFG-WINDOWS
-    shift_code: str = ""          # легаси-поле старых паттернов, не используется
-    cycle: str = ""
-    anchor: str | None = None
-    off_weekdays: list[int] = field(default_factory=list)
-    label: str = ""
-
-
-# ─────────────────────────── общие помощники ───────────────────────────
-# (используются и оставшимися в employees.py create/update — импорт оттуда)
-
-def parse_date(value: str | None) -> dt.date | None:
-    if not value:
-        return None
-    try:
-        return dt.date.fromisoformat(value)
-    except ValueError as exc:
-        raise Validation("Дата должна быть в формате ГГГГ-ММ-ДД") from exc
 
 
 def touch_position(db: Directory, emp: Employee, new_position: str, since: dt.date) -> None:
@@ -78,27 +61,12 @@ def normalize_block_history(db: Directory, emp: Employee) -> None:
     recs = db.blocks(emp.id)
     if not recs:
         return
-    result: list[Block] = []
-    for rec in recs:
-        if result:
-            last = result[-1]
-            last_end = last.end_date
-            if last_end is None or last_end >= rec.start_date:
-                # последний открытый/перекрывающий период упирается в начало нового;
-                # last_end здесь всегда None или позже new_end — обрезаем без проверки
-                new_end = rec.start_date - dt.timedelta(days=1)
-                if new_end < last.start_date:
-                    db.delete_block(last)
-                    result.pop()
-                else:
-                    last.end_date = new_end
-        if result:
-            last = result[-1]
-            if last.group == rec.group and last.end_date == rec.start_date - dt.timedelta(days=1):
-                last.end_date = rec.end_date
-                db.delete_block(rec)
-                continue
-        result.append(rec)
+    ends = normalized_ends([BlockSpan(r.start_date, r.end_date, r.group) for r in recs])
+    for i, rec in enumerate(recs):
+        if i in ends:
+            rec.end_date = ends[i]
+        else:
+            db.delete_block(rec)
     db.flush()
 
 
@@ -106,7 +74,7 @@ def touch_block(db: Directory, emp: Employee, new_group: str, since: dt.date,
                 pattern: dict | None = None) -> None:
     """
     Перевод между блоками с произвольной датой: история с даты перевода перезаписывается.
-    Все периоды, начинающиеся не позже `since`, заменяются новым открытым периодом;
+    Все периоды, начинающиеся не раньше `since`, заменяются новым открытым периодом;
     период, накрывающий `since`, обрезается по `since-1` (или склеивается, если группа та же).
     `pattern` — индивидуальный шаблон блока (выходные пятидневки, цикл 3/3 и т.п.).
     """
@@ -146,20 +114,9 @@ def touch_block(db: Directory, emp: Employee, new_group: str, since: dt.date,
 def build_pattern(data: BlockChange) -> dict:
     """Собрать и проверить индивидуальный шаблон блока из данных перевода."""
     group = normalize_group(data.group.strip())
-    kind = (data.kind or GROUP_META.get(group, {}).get("kind") or "base").strip()
-    if kind == "base":
+    pattern = individual_pattern(data, GROUP_META.get(group, {}).get("kind") or "base")
+    if not pattern:
         return {}
-    pattern: dict = {"kind": kind}
-    if data.value.strip():
-        pattern["value"] = data.value.strip()
-    if kind == "week5":
-        pattern["off_weekdays"] = sorted({int(d) % 7 for d in data.off_weekdays})
-    if kind == "cycle":
-        pattern["cycle"] = (data.cycle or "").strip() or "3/3"
-        if data.anchor:
-            pattern["anchor"] = data.anchor
-    if data.label.strip():
-        pattern["label"] = data.label.strip()
     try:
         label = validate_pattern_label(pattern)
     except ValueError as exc:
@@ -256,8 +213,7 @@ def rehire(db: Directory, principal: Principal, employee_id: int, date: str | No
 
     periods = periods_of(db.periods, emp.id)
     last = periods[-1] if periods else None
-    if last is not None and last.end_date is not None \
-            and last.start_date <= since <= last.end_date + dt.timedelta(days=1):
+    if last is not None and resumes(last.start_date, last.end_date, since):
         # дата приёма вплотную к увольнению (или раньше) — просто возобновляем период
         last.end_date = None
         last.note = (last.note + "; " if last.note else "") + f"повторный приём с {since.isoformat()}"

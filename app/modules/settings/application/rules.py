@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Any
 
 from pydantic import BaseModel
 
@@ -15,14 +14,14 @@ from app.core.time import local_date
 from app.modules.docs.application.doc_templates import load_doc_templates, save_doc_templates
 from app.modules.docs.ports.statements import TemplateSettings
 from app.modules.timesheet.application.base_schedule import (
-    DEFAULT_BASE,
     load_base_config,
     save_base_config,
-    working_flag,
+    validated_base,
 )
 from app.modules.timesheet.application.schedule_helpers import DEFAULT_RULES, load_rules, rule_options
 from app.modules.timesheet.ports.grid import ScheduleConfig
 
+from ..domain.rules import validate_keys
 from ..ports.rules import RuleStore
 
 
@@ -121,17 +120,9 @@ def update_base(deps: RulePorts, principal: Principal, data: BaseIn) -> dict:
     """Сохранить базовый цикл объекта — он действует на все месяцы."""
     with deps.operation.transaction():
         try:
-            dt.date.fromisoformat(data.anchor)
-        except ValueError:
-            raise Validation("Опорная дата должна быть в формате ГГГГ-ММ-ДД") from None
-        cfg: dict[str, Any] = {"cycle": data.cycle, "anchor": data.anchor,
-                               "groups": data.groups or DEFAULT_BASE["groups"]}
-        probe = local_date()
-        for name, group in cfg["groups"].items():
-            try:
-                working_flag(cfg, group, probe)
-            except ValueError as exc:
-                raise Validation(f"Блок «{name}»: {exc}") from exc
+            cfg = validated_base(data.cycle, data.anchor, data.groups, local_date())
+        except ValueError as exc:
+            raise Validation(str(exc)) from exc
         save_base_config(deps.config, cfg)
         deps.operation.audit(principal, "base_cycle_update", "settings", cfg)
         deps.rules.flush()
@@ -144,9 +135,8 @@ def update_rules(deps: RulePorts, principal: Principal, items: list[RuleIn]) -> 
         changed = {}
         store = deps.rules
         descriptions = {o["key"]: o["description"] for o in rule_options()}
+        validate_keys((item.key for item in items), DEFAULT_RULES)
         for item in items:
-            if item.key not in DEFAULT_RULES:
-                raise Validation(f"Неизвестный параметр: {item.key}")
             store.put(item.key, item.value, descriptions.get(item.key, ""))
             changed[item.key] = item.value
         deps.operation.audit(principal, "settings_update", "rules", changed)

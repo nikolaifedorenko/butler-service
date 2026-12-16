@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.permissions import principal_permissions
 from app.core.time import local_date
-from app.modules.people.application import employed_on, group_index, normalize_group
+from app.modules.people.application import group_index, normalize_group, visible
 from app.modules.people.models import Employee, EmploymentPeriod
 
 from ..domain.types.entities import Period
@@ -31,23 +31,12 @@ def period_employees(db: Session, first: dt.date, last: dt.date,
     if for_update:
         q = q.order_by(Employee.id).with_for_update().execution_options(populate_existing=True)
     emps = list(db.scalars(q))
-    periods: dict[int, list] = {}
+    periods: dict[int, list[tuple[dt.date, dt.date | None]]] = {}
     for p in db.scalars(select(EmploymentPeriod).where(EmploymentPeriod.employee_id.in_(
             [e.id for e in emps]))):
-        periods.setdefault(p.employee_id, []).append(p)
+        periods.setdefault(p.employee_id, []).append((p.start_date, p.end_date))
 
-    def visible(e: Employee) -> bool:
-        recs = periods.get(e.id)
-        if not recs:
-            return e.active
-        # Форму с any(genexpr) не используем: coverage.py не записывает вход в genexpr,
-        # ветвь «ни один день не подошёл» осталась бы непокрытой.
-        for i in range((last - first).days + 1):  # noqa: SIM110
-            if employed_on(recs, first + dt.timedelta(days=i)):
-                return True
-        return False
-
-    out = [e for e in emps if visible(e)]
+    out = [e for e in emps if visible(e.active, periods.get(e.id, []), first, last)]
     out.sort(key=lambda e: (group_index(normalize_group(e.schedule_group)), e.full_name))
     return out
 

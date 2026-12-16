@@ -47,3 +47,31 @@ def test_active_employees_counts_recordless_and_multirecord(db):
         assert str(rehired.id) not in on_board
     finally:
         db.rollback()
+
+
+def test_inactive_without_history_hidden_from_board_and_period(db):
+    from app.modules.timesheet.adapters.sql_screens import period_employees
+
+    inactive = Employee(full_name="Без истории", active=False)
+    db.add(inactive)
+    db.flush()
+    try:
+        assert str(inactive.id) not in SqlEmploymentAdapter(db).active_employees(PERIOD.start)
+        assert period_employees(db, PERIOD.start, PERIOD.start, [inactive.id]) == []
+    finally:
+        db.rollback()
+
+
+def test_board_excludes_dismissed_but_period_includes_last_day(db):
+    from app.modules.timesheet.adapters.sql_screens import period_employees
+
+    employee = Employee(full_name="Последний день", active=False, dismissed_at=PERIOD.end)
+    db.add(employee)
+    db.flush()
+    db.add(EmploymentPeriod(employee_id=employee.id, start_date=PERIOD.start, end_date=PERIOD.end))
+    db.flush()
+    try:
+        assert str(employee.id) not in SqlEmploymentAdapter(db).active_employees(PERIOD.end)
+        assert period_employees(db, PERIOD.end, PERIOD.end, [employee.id]) == [employee]
+    finally:
+        db.rollback()
