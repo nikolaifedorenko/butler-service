@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
-from app.core.media import Photo, photos_of, save_photo_ref
+from app.core.media import BASE_DIR, Photo, photos_of, save_photo_ref
 from app.core.media_types import UploadRef
 from app.core.permissions import has_perm
 from app.core.settings_store import Setting
@@ -116,7 +116,8 @@ class SqlReportStore:
         return photos_of(self.db, kind, ids)
 
     def photo_paths(self, ids: list[int]) -> dict[int, str]:
-        return {p.id: p.path for p in self.db.scalars(select(Photo).where(Photo.id.in_(ids)))}
+        rows = self.db.scalars(select(Photo).where(Photo.id.in_(ids)))
+        return {p.id: str(BASE_DIR / p.path) if p.path else "" for p in rows}
 
     def company(self) -> str:
         setting = self.db.get(Setting, "doc_company")

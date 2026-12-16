@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
 from app.core.media_types import UploadRef
 from app.core.operation import OperationStore
 from app.core.principal import Principal
+
+type DispatchLock = Callable[[], AbstractContextManager[bool]]
 
 
 class CheckItem(Protocol):
@@ -104,6 +107,7 @@ class ReportReader(Protocol):
     def archive(self, limit: int) -> Iterable[Report]: ...
     def interceptions(self, report_id: int) -> Iterable[Interception]: ...
     def photos(self, kind: str, ids: list[int]) -> dict[int, list[dict]]: ...
+    # Абсолютные пути для документа. Пустой путь или пропуск означает недоступное вложение.
     def photo_paths(self, ids: list[int]) -> dict[int, str]: ...
     def company(self) -> str: ...
 

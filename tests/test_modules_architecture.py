@@ -879,6 +879,41 @@ assert "app.modules.notify.adapters" not in sys.modules
         _ = notify.missing_export
 
 
+@pytest.mark.parametrize("layer", ["domain", "ports", "application"])
+def test_inner_layers_import_without_infrastructure(layer: str) -> None:
+    """Чистый процесс выявляет также косвенные зависимости через __init__ и ядро."""
+    modules = sorted({
+        _module_of(path).removesuffix(".__init__")
+        for name in MODULES
+        for path in _py_files(_mod_root(name) / layer)
+    })
+    check = """
+import importlib
+import sys
+
+for name in sys.argv[1:]:
+    importlib.import_module(name)
+    forbidden = {"sqlalchemy", "fastapi", "app.core.db", "app.core.config", "app.core.media"} & sys.modules.keys()
+    if forbidden:
+        raise SystemExit(f"{name} загрузил {sorted(forbidden)}")
+"""
+    result = subprocess.run([sys.executable, "-c", check, *modules], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_application_uses_boundaries_for_io() -> None:
+    """Зависимости внутри функций также должны проходить через порты."""
+    forbidden = {"sqlalchemy", "fastapi", "httpx", "requests", "smtplib", "socket", "subprocess",
+                 "cryptography", "openpyxl", "docx", "pypdf", "tempfile", "shutil"}
+    for name in MODULES:
+        for path in _py_files(_mod_root(name) / "application"):
+            imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
+            bad = sorted(item for item in imports if item.split(".")[0] in forbidden
+                         or "adapters" in item.split(".")
+                         or item.startswith(("app.core.media.", "app.core.config.", "app.core.startup_lock.")))
+            assert not bad, (path, bad)
+
+
 @pytest.mark.parametrize(("module", "scenario"), [("access", "auth"), ("employees", "directory")])
 def test_account_scenarios_receive_password_services(module, scenario):
     path = _mod_root(module) / "application" / f"{scenario}.py"

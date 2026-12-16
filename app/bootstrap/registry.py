@@ -58,6 +58,7 @@ def wire() -> None:
     from app.core.config import settings
     from app.core.operation import Commit
     from app.core.passwords import PasswordWriter
+    from app.core.startup_lock import try_lock
     from app.modules.access.adapters.auth import SqlAuthStore
     from app.modules.access.adapters.rights import SqlRightsStore
     from app.modules.access.application.auth import set_auth_store
@@ -99,7 +100,7 @@ def wire() -> None:
     from app.modules.night.adapters.reports import SqlReportStore
     from app.modules.night.application import night
     from app.modules.night.application.night import photo_delete_blocker
-    from app.modules.night.application.night_notify import register_dispatch_hooks
+    from app.modules.night.application.night_notify import register_dispatch_hooks, set_dispatch_lock
     from app.modules.night.interface import night_dicts_api
     from app.modules.notify.adapters.store import SqlNotifyStore
     from app.modules.notify.application.dispatch import set_notify_store
@@ -285,6 +286,7 @@ def wire() -> None:
     cars_api.set_car_store(SqlCarStore)
     set_employee_store(lambda db: SqlEmployeeStore(db, SqlEmploymentStore(db), SqlCarStore(db), SqlBankEntries(db)))
     time_composition.set_employment_store(SqlEmploymentStore)
+    set_dispatch_lock(lambda: try_lock("night-dispatch"))
     night.set_report_store(lambda db: SqlReportStore(session_of(db)))
     night.set_car_store(lambda db: SqlCarStore(session_of(db)))
     night.set_dictionary_store(lambda db: SqlDictionaryStore(session_of(db)))

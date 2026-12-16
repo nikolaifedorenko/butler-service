@@ -5,9 +5,9 @@ from __future__ import annotations
 from fastapi import Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
+from app.core.attachments import staged_attachment
 from app.core.auth import Principal
 from app.core.db import get_db
-from app.core.media import max_upload_bytes, read_upload_streaming
 from app.core.permissions import require_perm
 
 from ..application import shift
@@ -74,8 +74,5 @@ def answer_item(item_id: int, payload: AnswerIn, principal: Principal = Depends(
 @router.post("/items/{item_id}/photo", response_model=ItemPhotoOut)
 def add_item_photo(item_id: int, file: UploadFile = File(...), principal: Principal = Depends(VIEW),
                    db: Session = Depends(get_db)):
-    ref = read_upload_streaming(file, max_upload_bytes(db))     # сразу на диск, не в память
-    try:
+    with staged_attachment(db, file) as ref:
         return {"photo": shift.add_item_photo(db, principal, item_id, ref)}
-    finally:
-        ref.discard()       # файл, не перенесённый в хранилище из-за ошибки
