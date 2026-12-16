@@ -26,8 +26,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
+from .moment import Moment
 from .roles import ROLE_EMPLOYEE
-from .time import Moment, now
+from .time import now
 
 
 class User(Base):

@@ -23,7 +23,8 @@ from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, Text, t
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Json
-from app.core.time import Moment, now
+from app.core.moment import Moment
+from app.core.time import now
 
 
 class ResponsibilityService(Base):

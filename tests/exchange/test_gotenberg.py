@@ -9,6 +9,7 @@ import os
 import httpx
 import pytest
 
+from app.core.config import settings
 from app.modules.exchange.adapters.gotenberg import GotenbergConverter
 from app.modules.exchange.application import documents
 from app.modules.exchange.application.documents import Document, Table, TCell, text, write_docx
@@ -86,7 +87,7 @@ def test_check_requires_health_200():
 # ── прикладной слой ───────────────────────────────────────────────────────────
 
 def test_unconfigured_service_is_none_with_hint(monkeypatch):
-    monkeypatch.setattr(documents.settings, "gotenberg_url", "")
+    monkeypatch.setattr(settings, "gotenberg_url", "")
     documents.set_pdf_converter(None)
     assert documents.pdf_mode() == "none"
     pdf, how = documents.docx_to_pdf(b"PK")

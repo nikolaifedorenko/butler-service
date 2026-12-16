@@ -14,6 +14,7 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
 from PIL import Image
 
+from app.modules.exchange.adapters import templates
 from app.modules.exchange.application import documents
 from app.modules.exchange.application.documents import (
     Document,
@@ -46,7 +47,7 @@ def test_text_helper():
 
 def test_paragraphs_runs_and_formatting():
     d = _open(Document([
-        text("Заголовок", bold=True, size=14, align="center", space_after=2),
+        text("Заголовок", bold=True, size=14, align="center", space_before=3, space_after=2),
         Paragraph((Run("Итог: ", bold=True), Run("всё в порядке", color="5D6C85"))),
         text(""),
         text("две\nстроки"),
@@ -54,6 +55,7 @@ def test_paragraphs_runs_and_formatting():
     title, mixed, empty, multi = d.paragraphs
     assert title.text == "Заголовок" and title.alignment == WD_ALIGN_PARAGRAPH.CENTER
     assert title.runs[0].bold and title.runs[0].font.size == Pt(14)
+    assert title.paragraph_format.space_before == Pt(3)
     assert title.paragraph_format.space_after == Pt(2)
     assert [r.text for r in mixed.runs] == ["Итог: ", "всё в порядке"]
     assert mixed.runs[0].bold and mixed.runs[1].bold is None
@@ -99,7 +101,7 @@ def test_picture_is_inserted_reduced_and_missing_file_becomes_text(tmp_path):
 
 
 def _template(tmp_path, monkeypatch) -> bytes:
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     src = DocxDocument()
     p = src.add_paragraph()
     p.add_run("от {full_").bold = True          # плейсхолдер разбит редактором на два фрагмента
@@ -130,7 +132,7 @@ def test_template_roundtrip(tmp_path, monkeypatch):
 
 
 def test_fill_preserves_styles_around_split_placeholder(tmp_path, monkeypatch):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     source = DocxDocument()
     paragraph = source.add_paragraph()
     paragraph.add_run("Сотрудник: ").bold = True
@@ -148,7 +150,7 @@ def test_fill_preserves_styles_around_split_placeholder(tmp_path, monkeypatch):
 
 
 def test_fill_preserves_picture_bookmark_and_link_in_same_paragraph(tmp_path, monkeypatch):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     source = DocxDocument()
     paragraph = source.add_paragraph()
     bookmark = OxmlElement("w:bookmarkStart")
@@ -186,7 +188,7 @@ def test_fill_preserves_picture_bookmark_and_link_in_same_paragraph(tmp_path, mo
 
 
 def test_fill_replaces_each_original_match_in_the_same_run(tmp_path, monkeypatch):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     source = DocxDocument()
     paragraph = source.add_paragraph()
     paragraph.add_run("A{first} · {second} / {missing}Z").underline = True
@@ -200,7 +202,7 @@ def test_fill_replaces_each_original_match_in_the_same_run(tmp_path, monkeypatch
 
 
 def test_fill_visits_a_shared_header_once(tmp_path, monkeypatch):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     source = DocxDocument()
     source.sections[0].header.paragraphs[0].add_run("{first}")
     source.add_section(WD_SECTION.NEW_PAGE)
@@ -213,7 +215,7 @@ def test_fill_visits_a_shared_header_once(tmp_path, monkeypatch):
 
 
 def test_fill_without_template_uses_fallback_text(tmp_path, monkeypatch):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     out = DocxDocument(io.BytesIO(documents.fill_template("day_off", {"n": 2}, "Прошу {n} дня.\n\nПодпись")))
     assert [p.text for p in out.paragraphs] == ["Прошу 2 дня.", "", "Подпись"]
 
@@ -227,7 +229,7 @@ def test_template_name_cannot_escape_directory(tmp_path, monkeypatch, name):
 
 
 def test_template_must_be_docx(tmp_path, monkeypatch):
-    monkeypatch.setattr(documents, "TEMPLATES_DIR", tmp_path)
+    monkeypatch.setattr(templates, "TEMPLATES_DIR", tmp_path)
     with pytest.raises(ValueError, match="корректным .docx"):
         documents.save_template("vacation", b"not a zip")
     assert list(tmp_path.iterdir()) == []
@@ -251,3 +253,33 @@ def test_template_replacement_failure_preserves_previous_file(tmp_path, monkeypa
 
     assert path.read_bytes() == old
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("commit", [False, True])
+def test_edit_template_preserves_only_committed_file(tmp_path, monkeypatch, existing, commit):
+    original = _template(tmp_path, monkeypatch)
+    replacement = write_docx(Document([text("Замена")]))
+    path = tmp_path / "vacation.docx"
+    if existing:
+        path.write_bytes(original)
+
+    class Aborted(Exception):
+        pass
+
+    try:
+        with documents.edit_template("vacation"):
+            documents.save_template("vacation", replacement)
+            if not commit:
+                raise Aborted
+    except Aborted:
+        assert not commit
+
+    with documents.read_template("vacation") as saved:
+        if commit or existing:
+            assert saved == path
+            assert saved.read_bytes() == (replacement if commit else original)
+            assert list(tmp_path.iterdir()) == [path]
+        else:
+            assert saved is None
+            assert list(tmp_path.iterdir()) == []

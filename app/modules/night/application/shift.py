@@ -7,8 +7,10 @@
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from app.core.errors import ConfirmationRequired, Conflict, NotFound, Rejected, Validation
-from app.core.media import UploadRef
+from app.core.media_types import UploadRef
 from app.core.operation import Commit, atomic
 from app.core.principal import Principal
 from app.core.time import local_now, to_local
@@ -234,7 +236,7 @@ def add_item_photo(db: Commit, principal: Principal, item_id: int, ref: UploadRe
 @atomic(report_store)
 def check_car(db: Commit, principal: Principal, report_id: int, car_id: int, *, found: bool,
               found_location: str, moved: bool, location: str, canopy: bool, charge: str, on_charge: bool,
-              condition: str, trash: bool, clean: bool, comment: str, photo_refs: list[UploadRef]) -> dict:
+              condition: str, trash: bool, clean: bool, comment: str, photo_refs: Sequence[UploadRef]) -> dict:
     """Отметить кар в обходе; действует последняя отметка. ``found_location`` — где кар найден,
     ``location`` — куда переставлен (``moved``). Отметка обновляет карточку кара; «не ОК» и
     «не найден» идут в замечания. Первая отметка берёт шаг обхода каров в работу."""
