@@ -17,9 +17,9 @@ from app.core.db import get_db
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut, ValidationErrorOut
 
-from ..adapters.duty_timesheet import TimesheetDuty
 from ..application import block_edit, blocks
 from ..application.block_edit import BlockIn, BlockPut, NightsIn
+from . import _ops
 from ._ops import PREVIEW, availability
 from .schemas import BlockCardOut, BlockListOut, BlockSavedOut, DeletedOut, PreviewedOut
 
@@ -49,13 +49,13 @@ def block_get(bid: int, principal: Principal = Depends(SEE), db: Session = Depen
 @router.post("/blocks", response_model=PreviewedOut[BlockSavedOut])
 def create_block(payload: BlockIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                  db: Session = Depends(get_db)):
-    return block_edit.save(availability(db), principal, payload, None, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return block_edit.save(availability(db), principal, payload, None, preview_only=preview_flag, duty=_ops.duty(db))
 
 
 @router.put("/blocks/{bid}", response_model=PreviewedOut[BlockSavedOut])
 def update_block(bid: int, payload: BlockPut, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                  db: Session = Depends(get_db)):
-    return block_edit.save(availability(db), principal, payload, bid, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return block_edit.save(availability(db), principal, payload, bid, preview_only=preview_flag, duty=_ops.duty(db))
 
 
 _NIGHTS_CONFLICT = {
@@ -88,10 +88,10 @@ _NIGHTS_CONFLICT = {
 })
 def block_nights(bid: int, payload: NightsIn, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                  db: Session = Depends(get_db)):
-    return block_edit.set_nights(availability(db), principal, bid, payload, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return block_edit.set_nights(availability(db), principal, bid, payload, preview_only=preview_flag, duty=_ops.duty(db))
 
 
 @router.delete("/blocks/{bid}", response_model=PreviewedOut[DeletedOut])
 def remove_block(bid: int, version: int, preview_flag: bool = PREVIEW, principal: Principal = Depends(EDIT),
                  db: Session = Depends(get_db)):
-    return block_edit.remove(availability(db), principal, bid, version, preview_only=preview_flag, duty=TimesheetDuty(db))
+    return block_edit.remove(availability(db), principal, bid, version, preview_only=preview_flag, duty=_ops.duty(db))

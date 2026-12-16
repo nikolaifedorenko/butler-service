@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
-from typing import Any
 
+from app.core.operation import Commit
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application import guests
 from app.modules.guests.application.profiles_access import profiles
@@ -26,16 +26,16 @@ from .context import allocation_store
 from .merges_access import merges
 
 # Перенос источников задач дубля оставляемому; подключает bootstrap (модуль задач — слоем выше).
-_task_guest_repoint: Callable[[Any, int, int], int] | None = None
+_task_guest_repoint: Callable[[Commit, int, int], int] | None = None
 
 
-def set_task_guest_repoint(provider: Callable[[Any, int, int], int]) -> None:
+def set_task_guest_repoint(provider: Callable[[Commit, int, int], int]) -> None:
     """Подключить перенос источников задач из модуля задач при сборке приложения."""
     global _task_guest_repoint
     _task_guest_repoint = provider
 
 
-def _repoint_tasks(db: object, keep_id: int, drop_id: int) -> int:
+def _repoint_tasks(db: Commit, keep_id: int, drop_id: int) -> int:
     if _task_guest_repoint is None:
         raise RuntimeError("Перенос источников задач не подключён")
     return _task_guest_repoint(db, keep_id, drop_id)
@@ -59,7 +59,7 @@ def _nights_runs(rows: list[Occupant]) -> list[tuple[dt.date, dt.date, str]]:
     return [tuple(r) for r in runs]
 
 
-def merge_occupants(db: object, keep_id: int, drop_id: int) -> list[dict]:
+def merge_occupants(db: Commit, keep_id: int, drop_id: int) -> list[dict]:
     """Записи «проживающий» дубля → оставляемому. Если оба живут в одной брони (Review Focus 1),
     их записи сливаются в записи одного человека: без дубля в составе, главный — там, где
     главным был любой из двух (двух главных на ночь у брони не бывает)."""
@@ -88,12 +88,12 @@ def merge_occupants(db: object, keep_id: int, drop_id: int) -> list[dict]:
     return out
 
 
-def merge_coverage(db: object, keep_id: int, drop_id: int) -> int:
+def merge_coverage(db: Commit, keep_id: int, drop_id: int) -> int:
     """Строки покрытия, где дубль выбран явно, — на оставляемого (без повтора в строке)."""
     return merges(db).coverage(keep_id,drop_id)
 
 
-def merge_guests(db: object, keep_id: int, drop_id: int) -> dict:
+def merge_guests(db: Commit, keep_id: int, drop_id: int) -> dict:
     """Объединить дубль drop в keep (addendum §3): проживания, строки покрытия, связи,
     предпочтения, особые даты, настраиваемые поля переходят к keep, профиль drop удаляется.
     Ввод — 422, нарушение семейного дерева — 409; все проверки — до первой записи.

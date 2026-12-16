@@ -5,8 +5,8 @@
 Только пока выключен переключатель «Шахматка в эксплуатации» (StaysSettings.in_production).
 Перед удалением — полная копия данных модуля в Excel (§9.3; листы — Plan, Decision 4, плюс
 по листу на каждую удаляемую таблицу). Настройки модуля
-(KEEP) не трогаются. Ничего не коммитит — commit в роутере: удаление и загрузка — одна
-транзакция."""
+(KEEP) не трогаются. Сценарий fund_admin объединяет удаление, загрузку и аудит
+в одной транзакции."""
 from __future__ import annotations
 
 import datetime as dt
@@ -16,6 +16,7 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
+from app.core.operation import Commit
 from app.core.time import local_date, local_now
 from app.modules.exchange.application.tables import Sheet, write_xlsx
 from app.modules.fund.application import fund_drafts
@@ -56,16 +57,16 @@ SHEET_GUESTS = "Гости"
 SHEET_TASK_LINKS = "Связи задач"
 
 type TaskLinks = Iterable[tuple[int, int | None, int | None]]
-_task_links_provider: Callable[[Any], TaskLinks] | None = None
+_task_links_provider: Callable[[Commit], TaskLinks] | None = None
 
 
-def set_task_links_provider(provider: Callable[[Any], TaskLinks]) -> None:
+def set_task_links_provider(provider: Callable[[Commit], TaskLinks]) -> None:
     """Подключить чтение связей из модуля задач при сборке приложения."""
     global _task_links_provider
     _task_links_provider = provider
 
 
-def _task_links(db: object) -> TaskLinks:
+def _task_links(db: Commit) -> TaskLinks:
     if _task_links_provider is None:
         raise RuntimeError("Чтение связей задач не подключено")
     return _task_links_provider(db)
@@ -79,11 +80,11 @@ def set_backups(backups: Backups) -> None:
     _backups = backups
 
 
-def reset_counts(db: object) -> dict[str, int]:
+def reset_counts(db: Commit) -> dict[str, int]:
     return replacement(db).counts()
 
 
-def reset_state(db: object) -> dict:
+def reset_state(db: Commit) -> dict:
     """Отпечаток удаляемых строк и связей, а также справочника для плана загрузки."""
     digest = sha256()
     for row in replacement(db).fingerprint_rows():
@@ -222,12 +223,12 @@ def _warnings(parsed: ParsedFund) -> list[str]:
     return []
 
 
-def _not_in_production(db: object) -> None:
+def _not_in_production(db: Commit) -> None:
     if get_settings(catalog_store(db)).in_production:
         raise FundConflict("Шахматка в эксплуатации — начальная загрузка недоступна")
 
 
-def preview(db: object, parsed: ParsedFund, workbook: bytes) -> dict:
+def preview(db: Commit, parsed: ParsedFund, workbook: bytes) -> dict:
     """Что удалит и загрузит начальная загрузка; fingerprint — для подтверждения."""
     lock_module(db)
     _not_in_production(db)
@@ -251,7 +252,7 @@ def _guest_name(g: Guest) -> str:
     return " ".join(x for x in (g.last_name, g.first_name, g.middle_name) if x)
 
 
-def backup_bytes(db: object) -> bytes:
+def backup_bytes(db: Commit) -> bytes:
     """Копия данных модуля: фонд на сегодня листами файла фонда (их же принимает загрузка),
     брони и гости — листами «Брони», «Гости». Лист «Связи задач» содержит прежние привязки.
     Затем по листу на каждую таблицу WIPE со всеми удаляемыми строками."""
@@ -309,7 +310,7 @@ def _raw(v):
     return v
 
 
-def _raw_sheets(db: object) -> list[Sheet]:
+def _raw_sheets(db: Commit) -> list[Sheet]:
     """По листу на каждую удаляемую таблицу (WIPE): заголовок — колонки, строка — запись БД.
     Человекочитаемые листы выше — для просмотра; эти — полная копия всего, что удаляется
     (будущие версии и черновик фонда, блоки и OOO, покрытие, переезды, логистика…)."""
@@ -321,7 +322,7 @@ class BackupError(FundConflict):
     """Копию записать не удалось (диск, права): замена не начиналась."""
 
 
-def backup_module(db: object) -> str:
+def backup_module(db: Commit) -> str:
     """До удаления данных получить имя полностью сохранённой копии."""
     data = backup_bytes(db)
     try:
@@ -339,12 +340,12 @@ def backup_path(name: str) -> str | None:
 # ── замена ─────────────────────────────────────────────────────────────────
 
 
-def wipe(db: object) -> None:
+def wipe(db: Commit) -> None:
     """Удаляет данные шахматки (WIPE) в порядке внешних ключей; KEEP не трогает."""
     replacement(db).wipe()
 
 
-def initial_load(db: object, parsed: ParsedFund, principal, expected_state: dict, *,
+def initial_load(db: Commit, parsed: ParsedFund, principal, expected_state: dict, *,
                  confirm: str, workbook: bytes, filename: str = "") -> dict:
     """«Начальная загрузка (заменить всё)». Под замком модуля: 409 — в эксплуатации или
     данные, файл либо план изменились после предпросмотра; 422 — нет слова подтверждения
@@ -384,7 +385,7 @@ def initial_load(db: object, parsed: ParsedFund, principal, expected_state: dict
     return result
 
 
-def set_in_production(db: object, principal, value: bool) -> bool:
+def set_in_production(db: Commit, principal, value: bool) -> bool:
     lock_module(db)
     row = get_settings(catalog_store(db))
     before = bool(row.in_production)

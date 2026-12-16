@@ -6,7 +6,8 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.fund.application.fund import upsert_row
+from app.core.dictionary import upsert_row
+from app.modules.fund.application.fund import FundError, as_dict
 from app.modules.fund.application.locking import lock_module
 
 from ..ports.dictionaries import Field, Vip
@@ -27,7 +28,7 @@ class SqlGuestDictionaries:
         return list(self.db.scalars(select(CustomField).order_by(CustomField.target, CustomField.sort_order)))
 
     def save_field(self, fid: int | None, data: dict, columns: tuple[str, ...]) -> tuple[Field, dict]:
-        return upsert_row(self.db, CustomField, fid, data, columns, "Поле не найдено")
+        return upsert_row(self.db, CustomField, fid, data, columns, as_dict, FundError("Поле не найдено"))
 
     def delete_field(self, row: Field) -> None:
         self.db.delete(row)
