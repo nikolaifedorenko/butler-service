@@ -89,7 +89,9 @@ def me(principal: Principal = Depends(current_principal), db: Session = Depends(
     return auth.me(db, principal, readers.plan(db))
 
 
-@router.get("/context", response_model=AuthContextOut)
+@router.get("/context", response_model=AuthContextOut, responses={
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+})
 def context(principal: Principal = Depends(current_principal)):
     """Отпечаток сессии текущего запроса."""
     return {"auth_context": principal.auth_context}
