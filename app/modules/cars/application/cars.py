@@ -19,11 +19,13 @@ from collections.abc import Callable, Sequence
 from functools import wraps
 from typing import Any, Concatenate
 
-from app.core.errors import Forbidden, NotFound, Rejected
+from app.core.errors import Forbidden, NotFound
 from app.core.media_types import UploadRef
 from app.core.principal import Principal
 from app.core.time import local_iso, local_now
 
+from ..domain import custody
+from ..domain.custody import STATUS_TITLES, CarOpError
 from ..ports.store import (
     AssignmentConflict,
     Car,
@@ -35,13 +37,6 @@ from ..ports.store import (
     Person,
 )
 
-STATUS_TITLES = {
-    "free": "свободен",
-    "busy": "занят",
-    "charging": "на зарядке",
-    "maintenance": "на обслуживании",
-    "disabled": "отключён",
-}
 ACTION_TITLES = {
     "create": "Кар добавлен в справочник",
     "take": "Взят с парковки",
@@ -57,10 +52,6 @@ ACTION_TITLES = {
     "edit": "Карточка обновлена",
 }
 CHARGE_TITLES = {"full": "полный", "half": "половина", "empty": "разряжен", "": "—"}
-
-
-class CarOpError(Rejected):
-    """Операция с каром отклонена правилом → 400."""
 
 
 class CarConflict(CarOpError):
@@ -203,6 +194,21 @@ def add_history(db: CarStore, car: Car, action: str, principal: Principal | None
 
 # ─────────────────────────── операции над каром ───────────────────────────
 
+def _issue(car: Car, uid: int | None, label: str, *, with_key: bool, take: bool) -> None:
+    state = custody.issue(uid, label, local_now(), with_key=with_key, on_charge=car.on_charge, take=take)
+    car.status = state.status
+    car.on_charge = state.on_charge
+    car.holder_user_id = state.holder_user_id
+    car.holder_name = state.holder_name
+    car.has_key = state.has_key
+    car.last_taken_at = state.last_taken_at
+
+
+def _check_other(db: CarStore, car: Car, uid: int | None, label: str | None = None) -> None:
+    other = _held_by(db, uid, exclude=car.id)
+    custody.require_no_other(other.number if other else None, label)
+
+
 @_operation
 def take_car(db: CarStore, principal: Principal, car_id: int, *, ack_assigned: bool = False) -> dict:
     """«Взять кар» (ТЗ): свободный или стоящий на зарядке.
@@ -211,35 +217,21 @@ def take_car(db: CarStore, principal: Principal, car_id: int, *, ack_assigned: b
     мягкое предупреждение («Всё равно взять?»), при ack_assigned=True берём и
     записываем факт в историю. Жёстких блокировок нет. Один сотрудник — один кар."""
     car = get_car(db, car_id)
-    if car.status == "maintenance":
-        raise CarOpError("Кар на обслуживании — взять нельзя (снять с обслуживания может менеджер)")
-    if car.status == "disabled":
-        raise CarOpError("Кар отключён — взять нельзя")
-    if car.status not in ("free", "charging"):
-        raise CarOpError(f"Кар {STATUS_TITLES.get(car.status, car.status)}"
-                         f" ({car.holder_name or 'держатель не указан'}) — сначала оформите возврат")
+    custody.require_available(car.status, car.holder_name, take=True)
     holder_uid = principal.user.id
-    other = _held_by(db, holder_uid, exclude=car.id)
-    if other:
-        raise CarOpError(f"У вас уже есть кар №{other.number} — по правилу «один сотрудник — один кар» "
-                         f"сначала верните его")
+    _check_other(db, car, holder_uid)
     assigned_emp = db.assignee(car.assigned_to) if car.assigned_to else None
-    if assigned_emp is not None and (principal.employee is None or assigned_emp.id != principal.employee.id):
-        if not ack_assigned:
-            raise CarInterceptAssigned(assigned_emp.display_name)
-    was_charging = car.status == "charging"
+    employee_id = principal.employee.id if principal.employee else None
+    if assigned_emp is not None and custody.needs_ack(assigned_emp.id, employee_id, ack_assigned):
+        raise CarInterceptAssigned(assigned_emp.display_name)
+    previous = car.status
     # CONC-01: два «взять» одного кара — проходит тот, чей UPDATE первым застал прочитанный статус
     if not db.claim(car.id, car.status):
         raise CarConflict("Кар только что взял другой сотрудник — обновите экран")
-    car.status = "busy"
-    car.on_charge = False
-    car.holder_user_id = holder_uid
-    car.holder_name = principal.name
-    car.has_key = True          # ключ по умолчанию считается у взявшего
-    car.last_taken_at = local_now()
+    _issue(car, holder_uid, principal.name, with_key=True, take=True)
     add_history(db, car, "take", principal, person=principal.name, with_key=True,
                 location=car.location,
-                details={"from_status": "charging" if was_charging else "free",
+                details={"from_status": previous,
                          "taken_despite_assigned": _emp_label(assigned_emp) if assigned_emp else ""})
     db.audit(principal, "car_take", f"car:{car.id}", {"ack_assigned": ack_assigned})
     return car_dict(car)
@@ -255,26 +247,14 @@ def handover_car(db: CarStore, principal: Principal, car_id: int, *, employee_id
     принявший (любой пользователь, если принял внешний)."""
     # После ожидания возврата нужны текущие статус и держатель, даже если кар уже читали.
     car = _require_car(db.lock_car(car_id))
-    if car.status not in ("busy", "charging"):
-        raise CarOpError("Передать можно занятый кар (или стоящий на зарядке у держателя)")
-    # как и возврат: передаёт тот, у кого кар сейчас, либо право cars.override (супервайзер+)
-    override = db.has_perm(principal, "cars.override")
-    if not override and car.holder_user_id and car.holder_user_id != principal.user.id:
-        raise CarOpError("Передать кар может сотрудник, у которого он сейчас "
-                         "(или супервайзер/менеджер/администратор)")
+    custody.require_transferable(car.status)
+    custody.require_holder(car.holder_user_id, principal.user.id,
+                           override=db.has_perm(principal, "cars.override"), handover=True)
     uid, label = resolve_person(db, employee_id=employee_id, name=name)
-    if uid == car.holder_user_id:
-        raise CarOpError("Кар уже за этим сотрудником")
+    custody.require_new_holder(car.holder_user_id, uid)
     prev_name = car.holder_name
-    if uid:
-        other = db.held_by(uid, car.id)
-        if other:
-            raise CarOpError(f"У {label} уже есть кар №{other.number} (один сотрудник — один кар)")
-    car.holder_user_id = uid
-    car.holder_name = label
-    car.status = "busy"
-    car.has_key = with_key
-    car.last_taken_at = local_now()
+    _check_other(db, car, uid, label)
+    _issue(car, uid, label, with_key=with_key, take=False)
     add_history(db, car, "handover", principal, person=label, with_key=with_key,
                 location=car.location, details={"from": prev_name, "comment": comment})
     db.audit(principal, "car_handover", f"car:{car.id}",
@@ -287,21 +267,11 @@ def give_car(db: CarStore, principal: Principal, car_id: int, *, employee_id: in
              with_key: bool = True) -> dict:
     """Выдать кар сотруднику (право выдачи). Внешним — по ФИО, без учётной записи."""
     car = get_car(db, car_id)
-    if car.status == "maintenance":
-        raise CarOpError("Кар на обслуживании — выдать нельзя (снять с обслуживания может менеджер)")
-    if car.status == "disabled":
-        raise CarOpError("Кар отключён — выдать нельзя")
+    custody.require_available(car.status, car.holder_name, take=False)
     uid, label = resolve_person(db, employee_id=employee_id, name=name)
-    if uid:
-        other = db.held_by(uid, car.id)
-        if other:
-            raise CarOpError(f"У {label} уже есть кар №{other.number} (один сотрудник — один кар)")
+    _check_other(db, car, uid, label)
     prev_holder = car.holder_name
-    car.holder_user_id = uid
-    car.holder_name = label
-    car.status = "busy"
-    car.has_key = with_key
-    car.last_taken_at = local_now()
+    _issue(car, uid, label, with_key=with_key, take=False)
     add_history(db, car, "give", principal, person=label, with_key=with_key,
                 location=car.location, details={"from": prev_holder})
     db.audit(principal, "car_give", f"car:{car.id}", {"employee_id": employee_id, "name": name, "with_key": with_key})
@@ -326,41 +296,30 @@ def return_car(db: CarStore, principal: Principal, car_id: int, *, by_employee_i
     if (by_employee_id or by_name.strip()) and not db.has_perm(principal, "cars.issue"):
         raise Forbidden("Указать, кто вернул кар, может только сотрудник с правом выдачи каров")
     car = _require_car(locked)
-    was_with_key = car.has_key
-    override = db.has_perm(principal, "cars.override")
-    if not override:
-        if car.holder_user_id and car.holder_user_id != principal.user.id:
-            raise CarOpError("Возврат отмечает сотрудник, который брал кар "
-                             "(или супервайзер/менеджер/администратор)")
-        if not car.holder_user_id and car.holder_name:
-            # брал внешний — отметить возврат может любой
-            pass
+    custody.require_holder(car.holder_user_id, principal.user.id,
+                           override=db.has_perm(principal, "cars.override"), handover=False)
     by_uid, by_label = resolve_person(db, employee_id=by_employee_id, name=by_name) \
         if (by_employee_id or by_name) else (None, principal.name)
-    was_handover = db.has_handover(car.id) and car.holder_user_id == principal.user.id
-    bad = condition != "ok" or trash or not clean
-    car.status = "maintenance" if bad else ("charging" if on_charge else "free")
+    state = custody.park(condition, trash=trash, clean=clean, on_charge=on_charge, key_returned=key_returned,
+                         handover=db.has_handover(car.id), holder=car.holder_user_id, actor=principal.user.id)
+    car.status = state.status
     car.location = location or car.location
     car.charge = charge
     car.canopy = canopy
     car.condition = condition
     car.trash = trash
     car.clean = clean
-    car.on_charge = bool(on_charge) and not bad
-    if key_returned is None:
-        # вопрос про ключ задавали только если кар отдавали/взят был с ключом; иначе не меняем
-        car.has_key = False if was_with_key else car.has_key
-    else:
-        car.has_key = not key_returned      # ключ не вернули — остался у держателя
-    car.holder_user_id = None
-    car.holder_name = ""
+    car.on_charge = state.on_charge
+    car.has_key = state.has_key
+    car.holder_user_id = state.holder_user_id
+    car.holder_name = state.holder_name
     car.note = comment[:255] if comment else car.note
-    rec = add_history(db, car, "handover_return" if was_handover else "return", principal,
+    rec = add_history(db, car, state.action, principal,
                       person=by_label, with_key=key_returned, location=car.location,
                       details={"charge": charge, "canopy": canopy, "condition": condition,
                                "trash": trash, "clean": clean, "on_charge": bool(car.on_charge),
                                "key_returned": key_returned, "comment": comment,
-                               "auto_maintenance": bad})
+                               "auto_maintenance": state.status == "maintenance"})
     for ref in photo_refs:
         # файл уже на диске во временном каталоге: в хранилище он переносится без чтения в память
         try:
@@ -377,26 +336,14 @@ def set_status(db: CarStore, principal: Principal, car_id: int, status: str, not
     """Ручная смена статуса: «занят» без держателя нельзя; с занятого — только через возврат;
     обслуживание заводит и снимает только сотрудник с правом cars.maintenance."""
     car = get_car(db, car_id)
-    if status not in STATUS_TITLES:
-        raise CarOpError(f"Неизвестный статус: {status}")
-    if status == "busy" and not car.holder_user_id and not car.holder_name:
-        raise CarOpError("Нельзя сделать кар «занят» без держателя — используйте «выдать»")
-    if status in ("free", "disabled", "maintenance") and car.holder_user_id:
-        raise CarOpError("Сначала оформите возврат: кар держит сотрудник")
-    maintenance = db.has_perm(principal, "cars.maintenance")      # менеджер и администратор
-    if status == "maintenance" and not maintenance:
-        raise CarOpError("Завести кар на обслуживание может только менеджер или администратор")
-    if car.status == "maintenance" and status != "maintenance" and not maintenance:
-        raise CarOpError("Снять кар с обслуживания может только менеджер или администратор")
     old = car.status
+    state = custody.change_status(old, status, car.holder_user_id, car.holder_name,
+                                  maintenance=db.has_perm(principal, "cars.maintenance"),
+                                  charge=car.charge, on_charge=car.on_charge)
     car.status = status
-    if status == "charging":
-        car.on_charge = True
-        car.charge = car.charge or "half"
-    elif status in ("free", "maintenance", "disabled"):
-        car.on_charge = False
-    add_history(db, car, "maintenance_off" if old == "maintenance" and status != "maintenance"
-                else "status", principal, location=car.location,
+    car.on_charge = state.on_charge
+    car.charge = state.charge
+    add_history(db, car, state.action, principal, location=car.location,
                 details={"from": old, "to": status, "note": note})
     db.audit(principal, "car_status", f"car:{car.id}", {"status": status, "note": note})
     return car_dict(car)
@@ -662,8 +609,7 @@ def check_car_night(db: CarStore, report: NightReport, car: Car, principal: Prin
         car.condition = ch.condition
         car.trash = ch.trash
         car.clean = ch.clean
-        if ch.condition == "bad" and car.status in ("free", "charging"):
-            car.status = "maintenance"
+        car.status = custody.after_check(car.status, ch.condition)
         car.last_checked_at = ch.checked_at   # свежее время отметки (см. выше)
     add_history(db, car, "check", principal, person=principal.name, location=car.location,
                 details={"found": ch.found, "charge": ch.charge, "condition": ch.condition,

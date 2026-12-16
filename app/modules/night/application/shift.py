@@ -18,8 +18,10 @@ from app.modules.cars.application.cars import CarOpError, check_car_night, finis
 from app.modules.exchange.application.documents import docx_to_pdf
 from app.modules.notify.application.dispatch import dispatch_dict, journal_of
 
+from ..domain.shift import reopen
 from ..ports.reports import CheckItem, Report, ReportExport, ReportSection
 from .night import (
+    apply_outcome,
     car_store,
     current_shift_date,
     defects_of,
@@ -291,18 +293,7 @@ def close_report(db: Commit, principal: Principal, report_id: int, *, force: boo
     """Закрыть смену вручную. Незакрытые объекты или незавершённый обход каров — только
     после подтверждения (``force``): итог смены будет «неполный»."""
     rep = get_report(db, report_id, for_write=True, with_areas=True)
-    if rep.status == "closed":
-        raise Conflict("Отчёт уже закрыт")
-    unfinished = len([s for s in rep.areas if s.status != "done"])
-    if (unfinished or not rep.cars_step_done) and not force:
-        parts = []
-        if unfinished:
-            parts.append(f"незакрытых областей: {unfinished}")
-        if not rep.cars_step_done:
-            parts.append("шаг «Проверка электрокаров» не завершён")
-        raise ConfirmationRequired("Смена будет неполной (" + ", ".join(parts) + "). Закрыть всё равно?",
-                                   unanswered=unfinished)
-    finalize_report(rep, reason="manual")
+    finalize_report(rep, reason="manual", force=force)
     report_store(db).audit(principal, "night_report_close", f"report:{rep.id}", {"result": rep.result})
     return report_payload(db, rep)
 
@@ -312,13 +303,7 @@ def reopen_report(db: Commit, principal: Principal, report_id: int) -> dict:
     """Переоткрыть закрытую смену для правок. Автозакрытие для неё выключается: повторно её
     закрывают вручную."""
     rep = get_report(db, report_id, for_write=True, with_areas=True)
-    if rep.status != "closed":
-        raise Conflict("Отчёт не закрыт — переоткрывать нечего")
-    rep.status = "open"
-    rep.result = ""
-    rep.closed_at = None
-    rep.close_reason = ""
-    rep.reopened_at = local_now()
+    apply_outcome(rep, reopen(rep.status, local_now()))
     report_store(db).audit(principal, "night_report_reopen", f"report:{rep.id}", {})
     return report_payload(db, rep)
 
