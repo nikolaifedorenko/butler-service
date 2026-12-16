@@ -877,3 +877,21 @@ assert "app.modules.notify.adapters" not in sys.modules
 
     with pytest.raises(AttributeError):
         _ = notify.missing_export
+
+
+@pytest.mark.parametrize(("module", "scenario"), [("access", "auth"), ("employees", "directory")])
+def test_account_scenarios_receive_password_services(module, scenario):
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    names = _import_paths(path.read_text(), _module_of(path))
+    assert not [name for name in names if name.startswith(("app.core.security", "app.core.config", "secrets"))]
+
+
+def test_bank_router_uses_composition_factory():
+    path = _mod_root("timesheet") / "interface" / "bank_api.py"
+    assert "SqlBankEntries" not in path.read_text()
+
+
+def test_rights_store_only_provides_data_for_rank_checks():
+    path = _mod_root("access") / "ports" / "rights.py"
+    assert not {node.name for node in ast.walk(ast.parse(path.read_text()))
+                if isinstance(node, ast.FunctionDef) and node.name.startswith("can_manage_")}

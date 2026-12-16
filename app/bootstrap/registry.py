@@ -54,13 +54,16 @@ def wire() -> None:
     manifest.set_overview_checks(modules.overview_checks(found))
     from sqlalchemy.orm import Session
 
-    from app.core import media
+    from app.core import media, security
+    from app.core.config import settings
     from app.core.operation import Commit
+    from app.core.passwords import PasswordWriter
     from app.modules.access.adapters.auth import SqlAuthStore
     from app.modules.access.adapters.rights import SqlRightsStore
     from app.modules.access.application.auth import set_auth_store
     from app.modules.access.application.rights import set_rights_store
     from app.modules.access.interface import readers as access_readers
+    from app.modules.access.ports.auth import AuthServices
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
     from app.modules.board.adapters.bookings import SqlBookingReader
@@ -80,6 +83,7 @@ def wire() -> None:
     from app.modules.docs.interface.docs_api import set_statement_resources
     from app.modules.docs.ports.statements import StatementResources
     from app.modules.employees.adapters.store import SqlEmployeeStore
+    from app.modules.employees.application.directory import set_password_writer
     from app.modules.employees.interface.employees import set_employee_store
     from app.modules.fund.adapters.drafts import SqlDraftStore
     from app.modules.fund.adapters.read import SqlFundReader
@@ -186,7 +190,13 @@ def wire() -> None:
     time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
     set_rights_store(lambda db: SqlRightsStore(session_of(db)))
-    set_auth_store(lambda db: SqlAuthStore(session_of(db)))
+    passwords = PasswordWriter(security.MIN_PASSWORD_LEN, security.hash_password, security.initial_password)
+    set_password_writer(passwords)
+    set_auth_store(lambda db: SqlAuthStore(session_of(db)), AuthServices(
+        passwords=passwords, verify=security.verify_password, needs_rehash=security.needs_rehash,
+        dummy_hash=security.hash_password("dummy-password-for-timing"),
+        allow_impersonation=lambda: settings.allow_impersonation,
+    ))
     wire_delivery()
     set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
     set_push_store(SqlPushStore)

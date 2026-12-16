@@ -172,14 +172,14 @@ def test_inline_is_manager_v_modulyah_bolshe_net():
     """Страж долга §5.2 и AUTHZ-05: доступ решают только ключи каталога.
 
     Роль (`principal.role`, `is_manager`, `is_admin`) читают лишь ядро прав —
-    core/auth.py, core/auth_guards.py (иерархия can_manage_user), core/permissions.py —
+    core/auth.py, core/role_policy.py (иерархия can_manage_user), core/permissions.py —
     и main.py (подробности selfcheck — только администратору).
     """
     import pathlib
     import re
 
     app_dir = pathlib.Path(__file__).resolve().parents[1] / "app"
-    allowed = {"core/auth.py", "core/auth_guards.py", "core/permissions.py", "main.py"}
+    allowed = {"core/auth.py", "core/role_policy.py", "core/permissions.py", "main.py"}
     rx = re.compile(r"\.is_manager\b|\.is_admin\b|\bprincipal\.role\b")
     offenders = []
     for path in sorted(app_dir.rglob("*.py")):
