@@ -168,3 +168,35 @@ def test_client_ip_ignores_invalid_forwarded_address(monkeypatch):
     request = _request(headers={"X-Forwarded-For": "не-ip"})
     assert net.client_ip(request) == "127.0.0.1"
     assert net.client_ip(_request()) == "127.0.0.1"      # заголовка нет — тоже peer
+
+
+def test_static_disconnect_before_headers(monkeypatch):
+    """FileResponse может закончить работу до заголовков при уходе клиента."""
+    from fastapi import FastAPI
+
+    from app.core import observability
+
+    statuses = []
+    monkeypatch.setattr(observability, "_observe", lambda req, status, *_: statuses.append(status))
+    app = FastAPI()
+    observability.register(app)
+    # Детерминированно выбираем ветку FileResponse, в которой первым
+    # завершилось ожидание отключения, до запуска задачи передачи файла.
+    async def interrupted_file(scope, receive, send):
+        assert (await receive())["type"] == "http.disconnect"
+
+    app.mount("/static", interrupted_file)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    scope = _request(path="/static/js/app.js").scope
+    scope["asgi"] = {"version": "3.0", "spec_version": "2.3"}
+    asyncio.run(app(scope, receive, send))
+    assert statuses == [499]
+    assert messages == []
