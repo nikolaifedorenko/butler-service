@@ -54,7 +54,9 @@ type Mailer = Callable[..., dict[str, tuple[int, bytes]] | None]
 class SendMail(Protocol):
     def __call__(self, cfg: NotifyConfig, *, to: Sequence[str], cc: Sequence[str] = (),
                  subject: str, body: str, attachments: Sequence[EmailPart] = (),
-                 mailer: Mailer | None = None) -> str: ...
+                 mailer: Mailer | None = None) -> str:
+        """Передать письмо и вернуть идентификатор подтверждённой отправки."""
+        ...
 
 
 class Secrets(Protocol):

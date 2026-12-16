@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from app.core.operation import Commit
+
 from ..domain.contacts import format_full_name
 from ..domain.family_tree import FamilyRelation, build_graph
 from ..domain.kinship import FamilyGraph, Person, children_of, kin_of
@@ -18,7 +20,7 @@ def graph_of(links: Iterable[GuestLink | FamilyRelation]) -> FamilyGraph:
                        else ln for ln in links)
 
 
-def family_links(db: object, seeds: set[int]) -> list[GuestLink]:
+def family_links(db: Commit, seeds: set[int]) -> list[GuestLink]:
     """Семейные связи всего связного графа семьи seeds, по id."""
     seen, frontier, links = set(seeds), set(seeds), {}
     while frontier:
@@ -31,7 +33,7 @@ def family_links(db: object, seeds: set[int]) -> list[GuestLink]:
     return [links[k] for k in sorted(links)]
 
 
-def family_graph(db: object, seeds: set[int]) -> FamilyGraph:
+def family_graph(db: Commit, seeds: set[int]) -> FamilyGraph:
     """Связный граф семьи seeds целиком — для проверок «не стать своим предком» и т. п."""
     return graph_of(family_links(db, seeds))
 
@@ -40,11 +42,11 @@ def full_name(g: Guest) -> str:
     return format_full_name(g.last_name, g.first_name, g.middle_name)
 
 
-def family(db: object, gid: int, *, full: bool, focus_id: int | None = None) -> FamilyView:
+def family(db: Commit, gid: int, *, full: bool, focus_id: int | None = None) -> FamilyView:
     return read_family(profiles(db).family(), gid, full=full, focus_id=focus_id)
 
 
-def kin_among(db: object, present: set[int], seeds: set[int] | None = None) -> dict[int, list[tuple[int, str]]]:
+def kin_among(db: Commit, present: set[int], seeds: set[int] | None = None) -> dict[int, list[tuple[int, str]]]:
     """Родственники среди проживающих present (табло дня, карточка брони, §4): гость из seeds
     (по умолчанию — все present) → [(родственник из present, кем он приходится гостю)].
     Один запрос: все семейные связи с полом обеих сторон (бюджет SQL табло, §10) — первичных
@@ -70,7 +72,7 @@ def kin_among(db: object, present: set[int], seeds: set[int] | None = None) -> d
     return out
 
 
-def relatives_among(db: object, present: set[int], candidates: set[int]) -> set[int]:
+def relatives_among(db: Commit, present: set[int], candidates: set[int]) -> set[int]:
     """Кто из candidates — родня кого-то из present по семейному дереву (часть 4 §3, состав
     брони): в дереве его карточки (до GENERATIONS поколений, через браки — как видит батлер) или
     вычисленный родственник по domain/kinship (в любую сторону: «бабушка жены», «внук»).

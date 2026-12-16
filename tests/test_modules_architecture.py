@@ -641,7 +641,7 @@ def test_guest_and_stay_dictionaries_use_ports(module, scenario):
     assert not _storage_imports(imports)
     assert not [name for name in imports if ".catalog." in name or ".adapters." in name
                 or name.startswith(("app.core.db", "app.core.audit", "app.modules.fund.application.locking"))
-                or name == "app.modules.fund.application.fund.upsert_row"]
+                or name.startswith("app.core.dictionary.")]
     assert any(name.startswith(f"app.modules.{module}.ports.") for name in imports)
 
 
@@ -824,6 +824,35 @@ def test_operation_contracts_load_without_http_or_orm() -> None:
     assert not result.stdout.strip(), result.stdout
 
 
+def test_stays_routes_receive_adapters_from_bootstrap():
+    offenders = []
+    for path in _py_files(_mod_root("stays") / "interface"):
+        for name in _import_paths(path.read_text(encoding="utf-8"), _module_of(path)):
+            if name.startswith("app.modules.stays.adapters"):
+                offenders.append((path.name, name))
+    assert not offenders
+
+
+@pytest.mark.parametrize("module", ["stays", "guests", "fund"])
+def test_reservation_factories_require_typed_context(module):
+    offenders = []
+    for path in _py_files(_mod_root(module) / "application"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Subscript) or ast.unparse(node.value) != "Callable":
+                continue
+            if isinstance(node.slice, ast.Tuple) and isinstance(args := node.slice.elts[0], ast.List):
+                if args.elts and ast.unparse(args.elts[0]) in {"Any", "object", "typing.Any"}:
+                    offenders.append((path.name, node.lineno))
+    assert not offenders
+
+
+def test_fund_rules_do_not_persist_dictionary_rows():
+    path = _mod_root("fund") / "application" / "fund.py"
+    calls = [node.func.attr for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
+    assert not {"add", "flush", "commit"}.intersection(calls)
+
+
 @pytest.mark.parametrize("module", ["notify", "task_push"])
 def test_delivery_operations_do_not_load_infrastructure(module):
     forbidden = ("app.core.config.", "app.core.media.", "cryptography.", "smtplib.", "pathlib.")
@@ -848,6 +877,7 @@ assert "app.modules.notify.adapters" not in sys.modules
 
     with pytest.raises(AttributeError):
         _ = notify.missing_export
+
 
 @pytest.mark.parametrize("layer", ["domain", "ports", "application"])
 def test_inner_layers_import_without_infrastructure(layer: str) -> None:
@@ -882,3 +912,21 @@ def test_application_uses_boundaries_for_io() -> None:
                          or "adapters" in item.split(".")
                          or item.startswith(("app.core.media.", "app.core.config.", "app.core.startup_lock.")))
             assert not bad, (path, bad)
+
+
+@pytest.mark.parametrize(("module", "scenario"), [("access", "auth"), ("employees", "directory")])
+def test_account_scenarios_receive_password_services(module, scenario):
+    path = _mod_root(module) / "application" / f"{scenario}.py"
+    names = _import_paths(path.read_text(), _module_of(path))
+    assert not [name for name in names if name.startswith(("app.core.security", "app.core.config", "secrets"))]
+
+
+def test_bank_router_uses_composition_factory():
+    path = _mod_root("timesheet") / "interface" / "bank_api.py"
+    assert "SqlBankEntries" not in path.read_text()
+
+
+def test_rights_store_only_provides_data_for_rank_checks():
+    path = _mod_root("access") / "ports" / "rights.py"
+    assert not {node.name for node in ast.walk(ast.parse(path.read_text()))
+                if isinstance(node, ast.FunctionDef) and node.name.startswith("can_manage_")}

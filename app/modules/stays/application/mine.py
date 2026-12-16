@@ -14,6 +14,7 @@ import datetime as dt
 from collections.abc import Callable, Mapping
 from itertools import groupby
 
+from app.core.operation import Commit
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundError
 from app.modules.guests.application import family
@@ -49,36 +50,36 @@ class MineForbidden(FundError):
     status_code = 403
 
 
-def my_reservation_ids(db: object, employee_id: int) -> set[int]:
+def my_reservation_ids(db: Commit, employee_id: int) -> set[int]:
     return ownership(db).reservation_ids(employee_id)
 
 
-def my_guest_ids(db: object, employee_id: int) -> set[int]:
+def my_guest_ids(db: Commit, employee_id: int) -> set[int]:
     return ownership(db).guest_ids(employee_id)
 
 
-def search_my_guests(db: object, employee_id: int, q: str, full: bool) -> list[Guest]:
+def search_my_guests(db: Commit, employee_id: int, q: str, full: bool) -> list[Guest]:
     """Подбор гостя среди своих (редактор связей батлера): связать можно только своих (§3);
     ниже полного уровня — только по ФИО (решение 8)."""
     return search_guests(db, q, within=ownership(db).guest_scope(employee_id), full=full)
 
 
-def owns_reservation(db: object, employee_id: int, reservation_id: int) -> bool:
+def owns_reservation(db: Commit, employee_id: int, reservation_id: int) -> bool:
     return ownership(db).owns_reservation(employee_id,reservation_id)
 
 
-def owns_guest(db: object, employee_id: int, guest_id: int) -> bool:
+def owns_guest(db: Commit, employee_id: int, guest_id: int) -> bool:
     return ownership(db).owns_guest(employee_id,guest_id)
 
 
-def owned_among(db: object, employee_id: int, ids: set[int]) -> set[int]:
+def owned_among(db: Commit, employee_id: int, ids: set[int]) -> set[int]:
     """Кто из ids — свой гость батлера (тот же запрос, что owns_guest)."""
     if not ids:
         return set()
     return ownership(db).owned_among(employee_id,ids)
 
 
-def check_no_gained_guests(db: object, employee_id: int, had: set[int], owned_before: set[int]) -> None:
+def check_no_gained_guests(db: Commit, employee_id: int, had: set[int], owned_before: set[int]) -> None:
     """После правки брони батлером (внутри операции — предпросмотр совпадает с сохранением): ни
     один прежний проживающий, который не был своим, не стал своим (решение 9). Иначе, сдвинув даты
     чужого гостя на ночь своей строки «вся бронь / группа» или добавив ему вторую запись, батлер
@@ -93,7 +94,7 @@ def _iso(v):
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
-def check_reservation_change(db: object, before: dict, doc: ReservationDocument) -> None:
+def check_reservation_change(db: Commit, before: dict, doc: ReservationDocument) -> None:
     """Сравнить документ батлера с текущим: запертые поля, переезды, закрепления, главный гость;
     новый проживающий — родственник кого-то из прежних проживающих по активному семейному дереву
     (в том числе вычисленный, domain/kinship) или его прямая действующая связь (§3) — иначе так
@@ -174,7 +175,7 @@ def _led(ctx, employee_id: int, day: dt.date) -> dict[int, list[int]]:
     return out
 
 
-def _marriage_anniversaries(db: object, today: dt.date, reservations: list[dict]) -> list[dict]:
+def _marriage_anniversaries(db: Commit, today: dt.date, reservations: list[dict]) -> list[dict]:
     """Одна годовщина на действующий брак; в ответе только гости покрытия этой ночи."""
     names = {guest["guest_id"]: guest["name"] for res in reservations for guest in res["guests"]
              if not guest["departing"]}
@@ -187,7 +188,7 @@ def _marriage_anniversaries(db: object, today: dt.date, reservations: list[dict]
             for pair in pairs]
 
 
-def mine_today(db: object, employee_id: int) -> dict:
+def mine_today(db: Commit, employee_id: int) -> dict:
     """«Сегодня»: брони, где батлер ведёт кого-то в эту ночь, и гости, которых он вёл прошлой ночью
     и которые выезжают сегодня (departing — виден трансфер выезда). Объект — по фонду ночи, гости —
     те, кого ведёт он, логистика на сегодня и завтра (и без даты)."""
@@ -242,7 +243,7 @@ def _seg_unit(asg: dict[tuple[int, int], int | None], rid: int) -> Callable[[Pie
     return lambda p: (p.seg_index, asg.get((rid, p.index)))
 
 
-def mine_month(db: object, employee_id: int, first: dt.date, last: dt.date, duty: DutyPort) -> dict:
+def mine_month(db: Commit, employee_id: int, first: dt.date, last: dt.date, duty: DutyPort) -> dict:
     """«Мой месяц»: свои брони периода полосами по половинкам суток (как на шахматке) — строки по
     объектам (обозначение по фонду дня), «без объекта» внизу; нагрузка батлера по дням из одного
     контекста покрытия на период; дни отсутствия по Графику."""
@@ -289,7 +290,7 @@ def mine_month(db: object, employee_id: int, first: dt.date, last: dt.date, duty
             "absences": absences}
 
 
-def mine_guests(db: object, employee_id: int, q: str = "", offset: int = 0, limit: int = GUESTS_PAGE,
+def mine_guests(db: Commit, employee_id: int, q: str = "", offset: int = 0, limit: int = GUESTS_PAGE,
                 full: bool = False) -> dict:
     """«Все мои гости»: свои за всё время, поиск как подбор гостя (ниже полного уровня — по ФИО),
     по GUESTS_PAGE. Последний заезд и число проживаний — только начавшиеся (заезд не позже

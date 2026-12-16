@@ -11,27 +11,22 @@ import datetime as dt
 from collections.abc import Callable
 
 from app.core import manifest
-from app.core.config import settings
 from app.core.errors import Forbidden, NotFound, Rejected, TooManyRequests, Unauthorized
 from app.core.operation import Commit, atomic
 from app.core.principal import Principal
-from app.core.security import (
-    MIN_PASSWORD_LEN,
-    hash_password,
-    needs_rehash,
-    verify_password,
-)
 from app.core.time import local_iso, local_now, now, to_local
 from app.modules.timesheet.application.punch_plan import plan_for_date
 from app.modules.timesheet.ports.calculations import PlanReader
 
-from ..ports.auth import AuthStore
+from ..ports.auth import AuthServices, AuthStore
 
+_services: AuthServices
 _factory: Callable[[Commit], AuthStore]
 
 
-def set_auth_store(factory: Callable[[Commit], AuthStore]) -> None:
-    global _factory
+def set_auth_store(factory: Callable[[Commit], AuthStore], services: AuthServices) -> None:
+    global _factory, _services
+    _services = services
     _factory = factory
 
 
@@ -44,8 +39,6 @@ def _store(db: Commit) -> AuthStore:
 LOGIN_WINDOW_SECONDS = 300
 LOGIN_MAX_ATTEMPTS = 10
 LOGIN_MAX_PER_IP = 50
-
-_DUMMY_HASH = hash_password("dummy-password-for-timing")
 
 
 # ─────────────────────────── лимит попыток ───────────────────────────
@@ -83,16 +76,16 @@ def _authenticate(db: Commit, ip: str, username: str, password: str) -> Principa
     store = _store(db)
     candidate = store.candidate(username.strip().lower())
     # хеш считается и для несуществующего логина: по времени ответа логин не угадать
-    stored = candidate.user.password_hash if candidate else _DUMMY_HASH
-    if not verify_password(password, stored) or not candidate:
+    stored = candidate.user.password_hash if candidate else _services.dummy_hash
+    if not _services.verify(password, stored) or not candidate:
         _record_failure(db, ip, username)
         raise Unauthorized("Неверный логин или пароль")
     user = candidate.user
     if not user.is_active:
         raise Forbidden("Учётная запись отключена")
     store.clear_failures(attempt_key(ip, username))
-    if needs_rehash(stored):
-        user.password_hash = hash_password(password)     # хеш со старыми параметрами обновляется при входе
+    if _services.needs_rehash(stored):
+        user.password_hash = _services.passwords.hash(password)     # хеш со старыми параметрами обновляется при входе
     candidate.employee = store.employee(user.employee_id) if user.employee_id else None
     return candidate
 
@@ -117,11 +110,11 @@ def logout(db: Commit, principal: Principal) -> None:
 def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> str:
     """Сменить свой пароль. Прежние сессии отзываются; возвращается новый токен этой сессии."""
     user = principal.user
-    if not verify_password(old_password, user.password_hash):
+    if not _services.verify(old_password, user.password_hash):
         raise Rejected("Неверный текущий пароль")
-    if len(new_password) < MIN_PASSWORD_LEN:
-        raise Rejected(f"Новый пароль слишком короткий (минимум {MIN_PASSWORD_LEN} символов)")
-    user.password_hash = hash_password(new_password)
+    if len(new_password) < _services.passwords.minimum:
+        raise Rejected(f"Новый пароль слишком короткий (минимум {_services.passwords.minimum} символов)")
+    user.password_hash = _services.passwords.hash(new_password)
     _store(db).revoke_all(user.id)
     _store(db).audit(principal, "password_change", f"user:{user.username}")
     return _store(db).issue(principal)
@@ -133,7 +126,7 @@ def change_password(db: Commit, principal: Principal, old_password: str, new_pas
 def impersonate(db: Commit, principal: Principal, employee_id: int) -> tuple[Principal, str]:
     """Смотреть интерфейс глазами сотрудника, без его пароля. Войти можно только «как» того,
     чьей учётной записью действующий управляет по иерархии ролей."""
-    if not settings.allow_impersonation:
+    if not _services.allow_impersonation():
         raise Forbidden("Вход от имени сотрудника отключён")
     employee = _store(db).employee(employee_id)
     if not employee or not employee.active:

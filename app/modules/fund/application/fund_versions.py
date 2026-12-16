@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable
-from typing import Any
+
+from app.core.operation import Commit
 
 from ..domain.snapshots import (
     INITIAL_DATE,
@@ -26,41 +27,41 @@ __all__ = [
     "set_version_reader", "snapshot_of", "unit_exists", "version_cuts",
 ]
 
-_version_reader: Callable[[Any], VersionReader]
+_version_reader: Callable[[Commit], VersionReader]
 
 
-def set_version_reader(factory: Callable[[Any], VersionReader]) -> None:
+def set_version_reader(factory: Callable[[Commit], VersionReader]) -> None:
     global _version_reader
     _version_reader = factory
 
 
-def fund_for_stays(db: object, first_check_in: dt.date, last: dt.date) -> FundTimeline:
+def fund_for_stays(db: Commit, first_check_in: dt.date, last: dt.date) -> FundTimeline:
     """Фонд для частей броней с заездами от first_check_in: с дня до него — утро заезда
     (ранний заезд в день версии) принадлежит предыдущей версии, и её граница — в boundaries()."""
     return fund_for(db, first_check_in - dt.timedelta(days=1), last)
 
 
-def version_cuts(db: object, window: tuple[dt.date, dt.date] | None = None) -> list[int]:
+def version_cuts(db: Commit, window: tuple[dt.date, dt.date] | None = None) -> list[int]:
     """Границы опубликованных версий (позиции половинок). При чтении выбранных броней
     достаточно интервала их проживания: индексы частей тогда совпадают с распределением."""
     return [boundary_pos(day) for day in _version_reader(db).boundaries(window)]
 
 
-def fund_for(db: object, first: dt.date, last: dt.date) -> FundTimeline:
+def fund_for(db: Commit, first: dt.date, last: dt.date) -> FundTimeline:
     return timeline(_version_reader(db), first, last)
 
 
-def fund_on(db: object, day: dt.date) -> FundSnapshot:
+def fund_on(db: Commit, day: dt.date) -> FundSnapshot:
     return snapshot_on(_version_reader(db), day)
 
 
-def snapshot_of(db: object, version_id: int) -> FundSnapshot:
+def snapshot_of(db: Commit, version_id: int) -> FundSnapshot:
     return _version_reader(db).snapshot(version_id)
 
 
-def category_exists(db: object, category_id: int) -> bool:
+def category_exists(db: Commit, category_id: int) -> bool:
     return _version_reader(db).category_exists(category_id)
 
 
-def unit_exists(db: object, unit_id: int) -> bool:
+def unit_exists(db: Commit, unit_id: int) -> bool:
     return _version_reader(db).unit_exists(unit_id)

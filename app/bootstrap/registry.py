@@ -54,14 +54,17 @@ def wire() -> None:
     manifest.set_overview_checks(modules.overview_checks(found))
     from sqlalchemy.orm import Session
 
-    from app.core import media
+    from app.core import media, security
+    from app.core.config import settings
     from app.core.operation import Commit
+    from app.core.passwords import PasswordWriter
     from app.core.startup_lock import try_lock
     from app.modules.access.adapters.auth import SqlAuthStore
     from app.modules.access.adapters.rights import SqlRightsStore
     from app.modules.access.application.auth import set_auth_store
     from app.modules.access.application.rights import set_rights_store
     from app.modules.access.interface import readers as access_readers
+    from app.modules.access.ports.auth import AuthServices
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
     from app.modules.board.adapters.bookings import SqlBookingReader
@@ -81,6 +84,7 @@ def wire() -> None:
     from app.modules.docs.interface.docs_api import set_statement_resources
     from app.modules.docs.ports.statements import StatementResources
     from app.modules.employees.adapters.store import SqlEmployeeStore
+    from app.modules.employees.application.directory import set_password_writer
     from app.modules.employees.interface.employees import set_employee_store
     from app.modules.fund.adapters.drafts import SqlDraftStore
     from app.modules.fund.adapters.read import SqlFundReader
@@ -109,9 +113,12 @@ def wire() -> None:
     from app.modules.stays.adapters.coverage import SqlCoverageStore
     from app.modules.stays.adapters.dictionaries import SqlStayCatalog
     from app.modules.stays.adapters.duty_timesheet import TimesheetDuty
+    from app.modules.stays.adapters.edit_lease import SqlEditLeaseStore
     from app.modules.stays.adapters.guest_directory import SqlGuestDirectory
     from app.modules.stays.adapters.guest_history import SqlGuestHistory
     from app.modules.stays.adapters.guest_profile import SqlGuestProfile, link_guests
+    from app.modules.stays.adapters.reservation_groups import SqlGroupStore
+    from app.modules.stays.adapters.reservation_status import SqlStatusRosterStore
     from app.modules.stays.adapters.reservations import SqlReservationStore
     from app.modules.stays.application import (
         allocation,
@@ -141,54 +148,65 @@ def wire() -> None:
     from app.modules.timesheet.application import schedule_helpers, statement_kinds
     from app.modules.timesheet.interface import readers as time_readers
     from app.modules.timesheet.ports.calculations import PunchReaders
-    set_version_reader(SqlFundReader)
+
+    def session_of(operation: Commit) -> Session:
+        # Контекст запроса или фоновой задачи передаётся во все адаптеры без второй сессии.
+        assert isinstance(operation, Session)
+        return operation
+
+    _ops.duty = TimesheetDuty
+    _ops.leases = SqlEditLeaseStore
+    _ops.groups = SqlGroupStore
+    _ops.roster = SqlStatusRosterStore
+    set_version_reader(lambda db: SqlFundReader(session_of(db)))
     from app.modules.exchange.composition import configure as configure_exchange
 
     configure_exchange()
     from app.modules.guests.adapters.profiles import SqlProfiles
     from app.modules.guests.application.profiles_access import configure as configure_profiles
 
-    configure_profiles(SqlProfiles)
+    configure_profiles(lambda db: SqlProfiles(session_of(db)))
     from app.modules.stays.adapters.occupancy import SqlOccupancy
     from app.modules.stays.application.occupancy_access import configure as configure_occupancy
 
-    configure_occupancy(SqlOccupancy)
+    configure_occupancy(lambda db: SqlOccupancy(session_of(db)))
     from app.modules.stays.adapters.ownership import SqlOwnership
     from app.modules.stays.application.ownership_access import configure as configure_ownership
 
-    configure_ownership(SqlOwnership)
+    configure_ownership(lambda db: SqlOwnership(session_of(db)))
     from app.modules.stays.adapters.merges import SqlMergeStore
     from app.modules.stays.application.merges_access import configure as configure_merges
 
-    configure_merges(SqlMergeStore)
+    configure_merges(lambda db: SqlMergeStore(session_of(db)))
     from app.modules.stays.adapters.replacement import SqlReplacement
     from app.modules.stays.application.replacement_access import configure as configure_replacement
 
-    configure_replacement(SqlReplacement)
+    configure_replacement(lambda db: SqlReplacement(session_of(db)))
     set_fund_reader(SqlFundReader)
-    set_draft_store(SqlDraftStore)
+    set_draft_store(lambda db: SqlDraftStore(session_of(db)))
     access_readers.plan = SqlScreenReader
     time_readers.screens = SqlScreenReader
     time_readers.calendar = SqlScreenReader
     time_readers.shift_dictionary = SqlShiftDictionary
     time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
-    def session_of(operation: Commit) -> Session:
-        # Контекст запроса или фоновой задачи передаётся во все адаптеры без второй сессии.
-        assert isinstance(operation, Session)
-        return operation
-
     set_rights_store(lambda db: SqlRightsStore(session_of(db)))
-    set_auth_store(lambda db: SqlAuthStore(session_of(db)))
+    passwords = PasswordWriter(security.MIN_PASSWORD_LEN, security.hash_password, security.initial_password)
+    set_password_writer(passwords)
+    set_auth_store(lambda db: SqlAuthStore(session_of(db)), AuthServices(
+        passwords=passwords, verify=security.verify_password, needs_rehash=security.needs_rehash,
+        dummy_hash=security.hash_password("dummy-password-for-timing"),
+        allow_impersonation=lambda: settings.allow_impersonation,
+    ))
     wire_delivery()
     set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)
 
-    guests.set_guest_dictionaries(SqlGuestDictionaries)
-    context.set_catalog_store(SqlStayCatalog)
-    context.set_allocation_store(SqlAllocationStore[allocation.AllocationState])
+    guests.set_guest_dictionaries(lambda db: SqlGuestDictionaries(session_of(db)))
+    context.set_catalog_store(lambda db: SqlStayCatalog(session_of(db)))
+    context.set_allocation_store(lambda db: SqlAllocationStore[allocation.AllocationState](session_of(db)))
 
     def coverage_resources(db: Session) -> coverage.Resources:
         store = context.allocation_store(db)
@@ -232,7 +250,7 @@ def wire() -> None:
         return Availability(SqlAvailabilityStore(db), booking, booking.allocate, booking.unit_exists)
 
     _ops.set_availability(availability)
-    context.set_booking_resources(booking_resources)
+    context.set_booking_resources(lambda db: booking_resources(session_of(db)))
     directories_api.set_resources(lambda db: Directories(
         SqlStayCatalog(db), SqlGuestDictionaries(db),
         lambda: guests.reindex_search(db), lambda: reservations.reindex_search(booking_resources(db)),
@@ -255,7 +273,7 @@ def wire() -> None:
     def view_reader(db: Session) -> SqlViewReader:
         return SqlViewReader(db, TimesheetDuty(db), guest_readers(db))
 
-    guest_edit.set_guest_readers(guest_readers)
+    guest_edit.set_guest_readers(lambda db: guest_readers(session_of(db)))
     readers.calendar = SqlCalendarReader
     readers.views = view_reader
     readers.butlers = lambda db: SqlButlerReader(db, TimesheetDuty(db))
@@ -281,5 +299,5 @@ def wire() -> None:
     set_template_settings(SqlStatementStore)
     statement_kinds.set_lookup(lambda db, code: statement_kind_exists(SqlStatementStore(db), code))
     set_backups(LocalBackups())
-    set_task_links_provider(lambda db: stay_links(SqlTaskStore(db)))
-    guest_merge.set_task_guest_repoint(lambda db, keep, drop: repoint_guest_sources(SqlTaskStore(db), keep, drop))
+    set_task_links_provider(lambda db: stay_links(SqlTaskStore(session_of(db))))
+    guest_merge.set_task_guest_repoint(lambda db, keep, drop: repoint_guest_sources(SqlTaskStore(session_of(db)), keep, drop))

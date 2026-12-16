@@ -8,6 +8,16 @@ from sqlalchemy.orm import Session
 
 from ..application.availability import Availability
 from ..application.coverage import Resources
+from ..ports.duty import DutyPort
+from ..ports.edit_lease import EditLeaseStore
+from ..ports.reservation_groups import GroupStore
+from ..ports.reservation_status import StatusRosterStore
+from ..ports.reservations import Reservation
+
+duty: Callable[[Session], DutyPort]
+leases: Callable[[Session], EditLeaseStore]
+groups: Callable[[Session], GroupStore[Reservation]]
+roster: Callable[[Session], StatusRosterStore]
 
 PREVIEW = Query(False, alias="preview", description="Только показать, что изменится, без сохранения")
 

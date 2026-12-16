@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
-from app.modules.fund.application.fund import upsert_row
+from app.core.dictionary import upsert_row
+from app.modules.fund.application.fund import FundError, as_dict
 from app.modules.people.models import Employee
 
 from ..ports.dictionaries import EscortRecord, LabelRecord, Settings, StaffMember
@@ -40,7 +41,7 @@ class SqlStayCatalog:
         return list(self.db.scalars(select(Label).order_by(Label.title)))
 
     def save_label(self, lid: int | None, data: dict, columns: tuple[str, ...]) -> tuple[LabelRecord, dict]:
-        return upsert_row(self.db, Label, lid, data, columns, "Метка не найдена")
+        return upsert_row(self.db, Label, lid, data, columns, as_dict, FundError("Метка не найдена"))
 
     def label_used(self, lid: int) -> bool:
         return self.db.scalar(select(Reservation.id).where(Reservation.label_id == lid).limit(1)) is not None
