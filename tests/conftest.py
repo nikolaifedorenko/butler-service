@@ -103,6 +103,9 @@ def rows(url: str, sql: str) -> list:
         eng.dispose()
 
 
+pytest_plugins = ("tests.exchange_formats",)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _dates_at_run_time(request):
     """Даты-константы файла тестов — на момент запуска, а не импорта.
