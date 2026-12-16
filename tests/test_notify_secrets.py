@@ -108,8 +108,34 @@ def test_no_key_refuses_to_store_secret(admin_client, db, clean_token, monkeypat
 
 
 def test_malformed_key_fails_at_startup(monkeypatch):
+    from app.bootstrap.registry import wire_delivery
     from app.modules.notify.application.secrets import check_key_config
+
+    wire_delivery()
 
     monkeypatch.setattr(settings, "notify_secret_key", "not-a-fernet-key")
     with pytest.raises(RuntimeError, match="NOTIFY_SECRET_KEY"):
         check_key_config()
+
+
+def test_rotation_port_receives_only_nonempty_values(monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from app.bootstrap.registry import wire_delivery
+    from app.modules.notify.application import services
+    from app.modules.notify.application.secrets import encrypt_stored_secrets
+
+    wire_delivery()
+    rows = [SimpleNamespace(key="a", value=""), SimpleNamespace(key="b", value="old"),
+            SimpleNamespace(key="c", value="unreadable")]
+
+    def rotate(values):
+        assert values == {"b": "old", "c": "unreadable"}
+        return {"b": "rotated"}
+
+    secrets = SimpleNamespace(rotate=rotate)
+    monkeypatch.setattr(services, "_services", replace(services.delivery_services(), secrets=secrets))
+    store = SimpleNamespace(parameters=lambda keys: rows, flush=lambda: None)
+    assert encrypt_stored_secrets(store, ("a", "b", "c")) == 1
+    assert [row.value for row in rows] == ["", "rotated", "unreadable"]

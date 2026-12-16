@@ -19,19 +19,18 @@ import copy
 import datetime as dt
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
-from app.core.media import ALLOWED_EXT, ALLOWED_VIDEO_EXT, BASE_DIR
 from app.core.operation import Commit
 from app.core.request_trace import job_attempt, request_id, trace_event
 from app.core.time import local_iso, local_now
 
-from ..adapters.transports.email import send_mail, split_addresses
-from ..adapters.transports.telegram import TelegramBot, text_chunks
+from ..domain.messages import split_addresses, text_chunks
+from ..ports.delivery import Attachment, Mailer
 from ..ports.outbox import QUEUED, SENDING, Delivery, NewDelivery, Outcome, Receipt
 from ..ports.store import NotifyStore
-from ..ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
+from ..ports.transports import PartialMailDelivery, Telegram, TransportError, UnknownDelivery
 from .config import NotifyConfig, load_config
+from .services import delivery_services
 
 # Telegram-альбом ограничен 10 файлами; шлём поштучно, но без фанатизма —
 # остальное упоминаем в тексте, чтобы сообщение не уезжало минутами.
@@ -63,17 +62,6 @@ def register_group_hooks(domain: str, hooks: GroupHooks) -> None:
     _group_hooks[domain] = hooks
 
 
-@dataclass
-class Attachment:
-    """Вложение — путь к файлу, а не байты (PERF-04): Telegram получает файл потоком с диска,
-    письмо читает его только при сборке. Раньше все вложения рассылки (до 10 видео по 50 МБ)
-    читались в память заранее."""
-    name: str
-    path: Path
-    mime: str
-    photo_id: int
-
-
 def attachments_of(db: Commit, photo_ids: Sequence) -> list[Attachment]:
     """Файлы вложений из хранилища. Удалённые по сроку хранения пропускаем:
     сообщение уходит без них, а в журнале остаётся фактическое число вложений."""
@@ -86,28 +74,13 @@ def attachments_of(db: Commit, photo_ids: Sequence) -> list[Attachment]:
             continue
         if photo is None or not photo.path:
             continue
-        path = BASE_DIR / photo.path
-        if not path.is_file():
-            continue
-        ext = path.suffix.lower().lstrip(".")
-        mime = ALLOWED_EXT.get(ext) or ALLOWED_VIDEO_EXT.get(ext) or "application/octet-stream"
-        out.append(Attachment(name=photo.filename or path.name, path=path, mime=mime, photo_id=photo.id))
+        file = delivery_services().attachment(photo)
+        if file is not None:
+            out.append(file)
     return out
 
 
-def _email_parts(attachments: Sequence[Attachment]) -> list[tuple[str, bytes, str]]:
-    """Письмо собирается целиком в памяти (base64) — читаем файлы только здесь; пропавший
-    после выборки файл пропускаем, как и раньше."""
-    out = []
-    for a in attachments:
-        try:
-            out.append((a.name, a.path.read_bytes(), a.mime))
-        except OSError:
-            continue
-    return out
-
-
-def _deliver_telegram(client: TelegramBot, chat_id: int, message: str, attachments: Sequence[Attachment],
+def _deliver_telegram(client: Telegram, chat_id: int, message: str, attachments: Sequence[Attachment],
                       progress: dict | None, confirm: Callable[[dict], None] | None) -> str:
     progress = progress or {
         "media_total": len(attachments),
@@ -146,8 +119,8 @@ def _deliver_telegram(client: TelegramBot, chat_id: int, message: str, attachmen
 
 def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
             subject: str = "", attachments: Sequence[Attachment] = (),
-            cc: Sequence[str] = (), bot: TelegramBot | None = None,
-            mailer=None, telegram_progress: dict | None = None,
+            cc: Sequence[str] = (), bot: Telegram | None = None,
+            mailer: Mailer | None = None, telegram_progress: dict | None = None,
             confirm_telegram: Callable[[dict], None] | None = None,
             smtp_pending: Sequence[str] = (),
             email_parts: Sequence[tuple[str, bytes, str]] | None = None) -> str:
@@ -157,7 +130,7 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
     в интернет. Ошибка доставки — TransportError с текстом для журнала.
     """
     if channel == "telegram":
-        client = bot or TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
+        client = bot or delivery_services().telegram(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
         return _deliver_telegram(client, int(target), message, attachments, telegram_progress, confirm_telegram)
     if channel == "email":
         recipients = split_addresses(target)
@@ -166,9 +139,12 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
             pending = set(smtp_pending)
             recipients = [address for address in recipients if address in pending]
             cc = [address for address in cc if address in pending]
-        return send_mail(cfg, to=recipients, cc=cc, subject=subject or "Уведомление", body=message,
-                         attachments=_email_parts(attachments) if email_parts is None else email_parts,
-                         mailer=mailer)
+        services = delivery_services()
+        return services.send_mail(
+            cfg, to=recipients, cc=cc, subject=subject or "Уведомление", body=message,
+            attachments=services.email_parts(attachments) if email_parts is None else email_parts,
+            mailer=mailer,
+        )
     raise TransportError(f"Неизвестный канал доставки: {channel}")
 
 
@@ -318,7 +294,7 @@ def _delivery_trace(row: Delivery) -> dict[str, str | int | None]:
 
 
 def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
-                bot=None, mailer=None) -> dict[str, str | int | None] | None:
+                bot: Telegram | None = None, mailer: Mailer | None = None) -> dict[str, str | int | None] | None:
     """Доставить строку журнала, взятую claim(): текст, копия и вложения — из её снимка.
     Первая отправка и ручной повтор идут одним путём. Возвращает поля для лога после коммита,
     если результат относится к действующей попытке."""
@@ -329,7 +305,7 @@ def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
     external_id = None
     smtp_pending = row.smtp_pending
     # Файл может исчезнуть после проверки пути. Один набор частей для письма и счётчика журнала.
-    email_parts = _email_parts(attachments) if row.channel == "email" else []
+    email_parts = delivery_services().email_parts(attachments) if row.channel == "email" else []
 
     def confirm(progress: dict) -> None:
         # До следующего запроса сохраняем квитанцию и продлеваем активную попытку.
@@ -384,7 +360,7 @@ def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
 
 
 def run_outbox(db: Commit, *, ids: Sequence[int] | None = None,
-               cfg: NotifyConfig | None = None, bot=None, mailer=None) -> list[Delivery]:
+               cfg: NotifyConfig | None = None, bot: Telegram | None = None, mailer: Mailer | None = None) -> list[Delivery]:
     """Отправить очередь: строки ids — сразу из запроса, без ids — все queued (фоновая
     доотправка — задача очереди notify_outbox). Состояние sending фиксируем до сети,
     квитанции Telegram — по мере получения, итоговый статус — после доставки."""

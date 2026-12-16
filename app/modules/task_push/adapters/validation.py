@@ -59,3 +59,8 @@ def subscription_keys(p256dh: str, auth: str) -> tuple[bytes, bytes]:
         raise ValueError("invalid push public key")
     ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), receiver)
     return receiver, decode_key(auth, 16)
+
+
+def validate_subscription(endpoint: str, p256dh: str, auth: str) -> None:
+    push_endpoint(endpoint)
+    subscription_keys(p256dh, auth)

@@ -20,6 +20,25 @@ def ensure_models() -> None:
     modules.import_models(modules.discover())
 
 
+def wire_delivery() -> None:
+    """Одинаковые зависимости доставки для запросов и фоновых задач."""
+    from app.modules.notify.adapters import attachments, secrets
+    from app.modules.notify.adapters.transports.email import send_mail
+    from app.modules.notify.adapters.transports.telegram import TelegramBot
+    from app.modules.notify.application.services import set_delivery_services
+    from app.modules.notify.ports.delivery import DeliveryServices
+    from app.modules.task_push.adapters.config import push_client
+    from app.modules.task_push.adapters.validation import validate_subscription
+    from app.modules.task_push.application.config import set_push_services
+    from app.modules.task_push.ports.delivery import PushServices
+
+    set_delivery_services(DeliveryServices(
+        telegram=TelegramBot, send_mail=send_mail, attachment=attachments.attachment,
+        email_parts=attachments.email_parts, telegram_api=secrets.telegram_api, secrets=secrets,
+    ))
+    set_push_services(PushServices(client=push_client, validate=validate_subscription))
+
+
 def wire() -> None:
     """Инъекция провайдеров прикладного слоя в core. Идемпотентно, дёргается из
     main.py при импорте и из init_db (тесты/скрипты)."""
@@ -157,6 +176,7 @@ def wire() -> None:
 
     set_rights_store(lambda db: SqlRightsStore(session_of(db)))
     set_auth_store(lambda db: SqlAuthStore(session_of(db)))
+    wire_delivery()
     set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))

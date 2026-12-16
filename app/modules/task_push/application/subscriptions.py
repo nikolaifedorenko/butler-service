@@ -4,9 +4,8 @@ from __future__ import annotations
 from app.core.errors import Conflict, Forbidden, ServiceError, Validation
 from app.core.principal import Principal
 
-from ..adapters.validation import push_endpoint, subscription_keys
 from ..ports.store import PushStore
-from .config import push_config
+from .config import push_config, validate_subscription
 
 
 class PushUnavailable(ServiceError):
@@ -40,8 +39,7 @@ def subscribe(store: PushStore, principal: Principal, endpoint: str, p256dh: str
         if not has_task_access(store, user_id, principal.user.role):
             raise Forbidden("Для подписки требуется доступ к задачам")
         try:
-            push_endpoint(endpoint)
-            subscription_keys(p256dh, auth)
+            validate_subscription(endpoint, p256dh, auth)
         except ValueError:
             raise Validation("Некорректная подписка Web Push") from None
 

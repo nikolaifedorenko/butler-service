@@ -23,6 +23,7 @@ from collections.abc import Callable, Sequence
 from email.message import EmailMessage
 from email.utils import formatdate
 
+from ...domain.messages import split_addresses as split_addresses
 from ...ports.transports import PartialMailDelivery, TransportError, UnknownDelivery
 
 # SMTP может принять письмо для части адресов и вернуть отклонённых получателей.
@@ -120,12 +121,3 @@ def send_mail(cfg, *, to: Sequence[str], cc: Sequence[str] = (), subject: str, b
             raise TransportError("Сервер не принял получателей письма: " + ", ".join(pending))
         raise PartialMailDelivery(message_id, pending)
     return message_id
-
-
-def split_addresses(raw: str) -> list[str]:
-    """Список адресов из строки: разделители — запятая, точка с запятой, пробел."""
-    import re
-
-    parts = [p.strip().strip("<>") for p in re.split(r"[,;\s]+", raw or "") if p.strip()]
-    # Одинаковые адреса объединяем без изменения регистра и порядка получателей.
-    return list(dict.fromkeys(p for p in parts if "@" in p))

@@ -8,7 +8,7 @@ from app.core.time import now
 from app.modules.jobs.application.queue import enqueue
 from app.modules.jobs.ports.queue import JobWriter
 
-from ..adapters.webpush import TransientPushError, UnsafeAddress, send_push
+from ..ports.delivery import TransientPushError, UnsafeAddress
 from ..ports.store import PushStore
 from .config import push_config
 from .subscriptions import has_task_access
@@ -48,7 +48,7 @@ def deliver_assignment(store: PushStore, payload: dict, *, assignment_is_current
     if not assignment_is_current(task_id, assignee_id, payload["assignment_id"]):
         return
     try:
-        status = send_push(device.endpoint, device.p256dh, device.auth, config, task_id)
+        status = config.send(device.endpoint, device.p256dh, device.auth, task_id)
     except (UnsafeAddress, ValueError):
         log.warning("Web Push: адрес или ключ подписки не прошёл проверку")
         return

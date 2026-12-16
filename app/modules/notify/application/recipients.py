@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from ..adapters.transports.email import split_addresses
+from ..domain.messages import split_addresses
 from ..ports.store import Service, Services
 
 

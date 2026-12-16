@@ -16,9 +16,10 @@ def test_deliver_without_config_is_noop(monkeypatch):
 def test_deliver_rejects_unsafe_address(db, monkeypatch, caplog):
     device = SimpleNamespace(user_id=1, role="employee", endpoint="https://push.example/x", p256dh="k", auth="a")
     store = SimpleNamespace(lock_recipient=lambda *_: device, permissions=lambda *_: {"tasks.view"})
-    monkeypatch.setattr(asn, "push_config", lambda: SimpleNamespace(public_key="pub"))
-    monkeypatch.setattr(asn, "send_push",
-                        lambda *args, **kwargs: (_ for _ in ()).throw(asn.UnsafeAddress("нельзя")))
+    def reject(*args):
+        raise asn.UnsafeAddress("нельзя")
+
+    monkeypatch.setattr(asn, "push_config", lambda: SimpleNamespace(public_key="pub", send=reject))
     def is_current(task_id, assignee_id, event_id):
         return True
     with caplog.at_level(logging.WARNING, logger="uvicorn.error"):

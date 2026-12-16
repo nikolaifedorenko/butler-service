@@ -17,14 +17,14 @@ from app.core.request_trace import trace_event
 from app.core.time import local_now
 from app.modules.exchange.application.tables import raw, write_csv
 
-from ..adapters.transports.email import send_mail, split_addresses
-from ..adapters.transports.telegram import TelegramBot, text_chunks
+from ..domain.messages import split_addresses, text_chunks
 from ..ports.outbox import Delivery
 from ..ports.store import Template
-from ..ports.transports import TransportError
+from ..ports.transports import Telegram, TransportError
 from . import chats, config, recipients, templates
 from .config import public_config
 from .dispatch import claim, deliver_row, dispatch_dict, journal_of, notify_store
+from .services import delivery_services
 from .templates import DEFAULT_TEMPLATES, DOMAIN_TITLES, PLACEHOLDERS, render_template
 
 SECURITY_MODES = ["none", "starttls", "ssl"]
@@ -65,7 +65,7 @@ def list_chats(db: Commit) -> list[dict]:
     return chats.list_chats(notify_store(db))
 
 
-def refresh_chats(db: Commit, cfg: config.NotifyConfig, *, bot: TelegramBot | None = None) -> dict:
+def refresh_chats(db: Commit, cfg: config.NotifyConfig, *, bot: Telegram | None = None) -> dict:
     return chats.refresh_chats(notify_store(db), cfg, bot=bot)
 
 
@@ -106,7 +106,7 @@ def check_bot(db: Commit, principal: Principal, token: str = "") -> dict:
     настроенный адрес Bot API: адрес из запроса увёл бы токен на чужой сервер."""
     cfg = load_config(db)
     try:
-        me = TelegramBot(token.strip() or cfg.telegram_token, cfg.telegram_api, cfg.timeout).get_me()
+        me = delivery_services().telegram(token.strip() or cfg.telegram_token, cfg.telegram_api, cfg.timeout).get_me()
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
     with notify_store(db).transaction():
@@ -132,7 +132,7 @@ def send_test_message(db: Commit, principal: Principal, chat_id: int, text: str 
     text = text.strip() or (f"Тестовое сообщение butler-service · {local_now():%d.%m.%Y %H:%M}\n"
                             "Если вы видите это сообщение, бот настроен и добавлен в чат.")
     try:
-        bot = TelegramBot(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
+        bot = delivery_services().telegram(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
         chunks = text_chunks(text)
         message_id = bot.send_message(chat_id, next(chunks))
         for chunk in chunks:
@@ -155,8 +155,9 @@ def send_test_email(db: Commit, principal: Principal, to: str, subject: str = ""
             f"Отправитель: {cfg.email_from}\nСервер: {cfg.smtp_host}:{cfg.smtp_port} "
             f"({cfg.smtp_security}).\n\nЕсли письмо пришло, доставка почты настроена.")
     try:
-        message_id = send_mail(cfg, to=recipients, subject=subject.strip() or "Тестовое письмо butler-service",
-                               body=body)
+        message_id = delivery_services().send_mail(
+            cfg, to=recipients, subject=subject.strip() or "Тестовое письмо butler-service", body=body,
+        )
     except TransportError as exc:
         raise UpstreamError(str(exc)) from exc
     with notify_store(db).transaction():
