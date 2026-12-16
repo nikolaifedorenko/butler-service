@@ -36,7 +36,10 @@ from sqlalchemy.orm import Mapped, Session, SessionTransaction, mapped_column
 from .audit import audit
 from .db import Base, transactional
 from .errors import Forbidden, Gone, NotFound, PayloadTooLarge
-from .time import Moment, local_iso, local_now, now
+from .media_types import ALLOWED_EXT, ALLOWED_VIDEO_EXT, MEDIA_TITLES
+from .media_types import UploadRef as UploadData
+from .moment import Moment
+from .time import local_iso, local_now, now
 
 log = logging.getLogger("uvicorn.error")
 
@@ -73,14 +76,6 @@ class Photo(Base):
     uploaded_by_name: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 
-ALLOWED_EXT = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
-               "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp"}
-
-# Видео: те же правила хранения, но свой лимит размера и свой срок хранения.
-ALLOWED_VIDEO_EXT = {"mp4": "video/mp4", "m4v": "video/x-m4v", "mov": "video/quicktime",
-                     "webm": "video/webm", "mkv": "video/x-matroska", "3gp": "video/3gpp"}
-
-MEDIA_TITLES = {"photo": "фото", "video": "видео"}
 
 # HEIC/HEIF тоже начинается с ftyp, но браузеры его не показывают — не принимаем.
 _HEIC_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"mif1", b"msf1"}
@@ -195,18 +190,8 @@ STREAM_CHUNK = 1024 * 1024         # 1 МБ
 
 
 @dataclass(frozen=True)
-class UploadRef:
-    """Загруженный файл во временном каталоге: путь, размер и начало содержимого.
-
-    Владеет файлом вызывающий код: save_photo_ref() переносит его в хранилище
-    (или удаляет при отказе); при отказе ДО сохранения интерфейс обязан вызвать
-    discard() (в try/finally — unlink(missing_ok=True) безопасен и после переноса).
-    """
-
-    filename: str
-    tmp_path: Path
-    size: int
-    head: bytes        # первые SNIFF_BYTES — вход sniff_media
+class UploadRef(UploadData):
+    """Вызывающий код освобождает временный файл в finally, в том числе после переноса."""
 
     def discard(self) -> None:
         Path(self.tmp_path).unlink(missing_ok=True)
@@ -338,7 +323,7 @@ def _write_photo(db: Session, photo: Photo, target: Path, write: Callable[[Path]
     return photo
 
 
-def save_photo_ref(db: Session, *, kind: str, ref_id: int, ref: UploadRef,
+def save_photo_ref(db: Session, *, kind: str, ref_id: int, ref: UploadData,
                    user_id: int | None, user_name: str, media_type: str = "") -> Photo:
     """Перенести потоковую загрузку на диск и зарегистрировать в БД."""
     try:
@@ -350,7 +335,7 @@ def save_photo_ref(db: Session, *, kind: str, ref_id: int, ref: UploadRef,
                       uploaded_by=user_id, uploaded_by_name=user_name)
         return _write_photo(db, photo, target_dir / name, lambda target: shutil.move(ref.tmp_path, target))
     except BaseException:
-        ref.discard()
+        Path(ref.tmp_path).unlink(missing_ok=True)
         raise
 
 

@@ -1,4 +1,4 @@
-"""Время (ядро, R5): единственный источник «сейчас», часового пояса объекта и типа колонки.
+"""Время (ядро, R5): единственный источник «сейчас», часового пояса объекта.
 
 Три вида времени (ADR-0013, раздел 2):
 
@@ -16,12 +16,9 @@ import datetime as dt
 from typing import overload
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import DateTime
-from sqlalchemy.types import TypeDecorator
+from .timezone_settings import TimezoneSettings
 
-from .config import settings
-
-TZ = ZoneInfo(settings.app_tz)
+TZ = ZoneInfo(TimezoneSettings().app_tz)
 
 
 def now() -> dt.datetime:
@@ -76,21 +73,6 @@ def local_iso(moment: dt.datetime | None, timespec: str = "seconds") -> str | No
 def utc_iso(moment: dt.datetime | None, timespec: str = "auto") -> str | None:
     """Строка времени для API в UTC без смещения — формат служебных меток (создано, закрыто)."""
     return None if moment is None else moment.astimezone(dt.UTC).replace(tzinfo=None).isoformat(timespec=timespec)
-
-
-class Moment(TypeDecorator):
-    """Колонка-момент: ``timestamptz``. Принимает только время с поясом, отдаёт UTC с поясом."""
-
-    impl = DateTime(timezone=True)
-    cache_ok = True
-
-    def process_bind_param(self, value, dialect):
-        if value is not None and value.tzinfo is None:
-            raise ValueError(f"момент без часового пояса: {value!r} — используйте core.time.now() или from_local()")
-        return value
-
-    def process_result_value(self, value, dialect):
-        return None if value is None else value.astimezone(dt.UTC)
 
 
 def month_name(month: int) -> str:

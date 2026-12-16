@@ -16,10 +16,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, Json
-from app.core.time import Moment, now
+from app.core.moment import Moment
+from app.core.time import now
 
 # ═══════════════════════ НОЧНОЙ ОТЧЁТ ═══════════════════════
-# Времена событий (created_at, taken_at, …) — моменты с поясом (core.time.Moment).
+# Времена событий (created_at, taken_at, …) — моменты с поясом (core.moment.Moment).
 
 
 class NightZone(Base):

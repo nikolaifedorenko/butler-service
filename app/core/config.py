@@ -2,12 +2,11 @@
 from functools import lru_cache
 
 from pydantic import SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .timezone_settings import TimezoneSettings
 
 
-class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
+class Settings(TimezoneSettings):
     app_name: str = "Батлер Сервис — учёт рабочего времени"
     # Адрес PostgreSQL, по старшинству:
     #   1. DATABASE_URL — как задан;
@@ -19,7 +18,6 @@ class Settings(BaseSettings):
     postgres_user: str = "timetrack"
     postgres_password: str = ""
     postgres_db: str = "timetrack"
-    app_tz: str = "Europe/Moscow"
     # срок жизни сессии: 48 ч (было 14 суток) — короткое окно для украденной cookie;
     # переопределяется SESSION_TTL_HOURS
     session_ttl_hours: int = 48

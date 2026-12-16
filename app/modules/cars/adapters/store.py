@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session, load_only
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import affected_rows, plain_json, transaction
-from app.core.media import UploadRef, photos_of, save_photo_ref
+from app.core.media import photos_of, save_photo_ref
+from app.core.media_types import UploadRef
 from app.core.permissions import has_perm, principal_permissions
 from app.modules.people.models import Employee
 

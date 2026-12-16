@@ -9,7 +9,8 @@ from typing import Any, cast
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
-from app.core.external import ExternalRef, find_external
+from app.core.external import ExternalRef
+from app.core.external_orm import find_external
 from app.modules.fund.models import FundGroup, Unit, UnitFlag
 
 from ..domain.family_tree import FAMILY_KINDS
