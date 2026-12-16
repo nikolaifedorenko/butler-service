@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.schemas import ApiModel
 
-TaskStatus = Literal["todo", "in_progress", "done"]
+from ..domain.policy import TaskStatus as TaskStatus
+
 TaskScope = Literal["mine", "team"]
 SourceKind = Literal["guest", "reservation", "event"]
 EventKind = Literal["created", "assigned", "status", "comment"]

@@ -9,27 +9,10 @@ from typing import Protocol
 
 from app.core.principal import Principal
 
-
-@dataclass
-class NewTask:
-    title: str
-    description: str
-    due_at: dt.datetime
-    assignee_id: int
-    author_user_id: int
-    author_employee_id: int | None
-    author_name: str
-    source_kind: str | None
-    source_guest_id: int | None
-    source_reservation_id: int | None
-    source_event_date: dt.date | None
-
-
-@dataclass
-class TaskData(NewTask):
-    id: int
-    status: str
-    revision: int
+from ..domain.policy import Mine as Mine
+from ..domain.policy import NewTask as NewTask
+from ..domain.policy import TaskData as TaskData
+from ..domain.policy import Team as Team
 
 
 @dataclass(frozen=True)
@@ -39,20 +22,6 @@ class Event:
     at: dt.datetime
     actor_name: str
     text: str
-
-
-@dataclass(frozen=True)
-class Mine:
-    employee_id: int | None
-
-
-@dataclass(frozen=True)
-class Team:
-    manage_all: bool
-    author_id: int
-    impersonated: bool
-    employee_id: int | None
-    targets: tuple[int, ...]
 
 
 type Pair = tuple[str, str]
