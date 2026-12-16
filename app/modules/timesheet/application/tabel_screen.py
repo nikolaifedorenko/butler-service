@@ -15,8 +15,8 @@ import datetime as dt
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import ServiceError, Validation
+from app.core.principal import Principal
 from app.core.time import now
 
 from ..domain.types.entities import Period

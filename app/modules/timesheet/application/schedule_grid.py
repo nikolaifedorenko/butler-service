@@ -11,8 +11,8 @@ import calendar
 import datetime as dt
 from collections.abc import Mapping
 
-from app.core.auth import Principal
 from app.core.errors import NotSupported
+from app.core.principal import Principal
 from app.core.time import TZ, local_date, local_iso, month_name, to_local
 from app.modules.exchange.application.documents import docx_to_pdf, pdf_unavailable_detail, write_docx
 from app.modules.exchange.application.tables import write_xlsx

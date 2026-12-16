@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 from .day import OutOfOrder
 from .placement import Guest, Label, Occupant, PlacementReader, Reservation, Visibility

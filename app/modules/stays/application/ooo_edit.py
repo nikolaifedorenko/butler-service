@@ -10,8 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.core.auth import Principal
 from app.core.errors import NotFound
+from app.core.principal import Principal
 from app.modules.fund.application.fund import changes
 
 from ..ports.availability import Ooo

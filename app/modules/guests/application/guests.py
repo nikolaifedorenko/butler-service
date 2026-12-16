@@ -12,9 +12,9 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
-from app.core.db import plain_json
 from app.core.errors import NotFound
 from app.core.external import ExternalRef, external_of, set_external
+from app.core.serialization import plain_json
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundConflict, FundError, as_dict, changes
 from app.modules.fund.application.fund_versions import fund_for

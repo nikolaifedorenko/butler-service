@@ -19,9 +19,9 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any, Concatenate
 
-from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound, Rejected
 from app.core.media import UploadRef
+from app.core.principal import Principal
 from app.core.time import local_iso, local_now
 
 from ..ports.store import (

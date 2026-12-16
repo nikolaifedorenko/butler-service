@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 from ..domain.snapshots import FundSnapshot
 

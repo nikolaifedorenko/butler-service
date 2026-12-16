@@ -11,10 +11,10 @@ import datetime as dt
 from collections.abc import Callable
 
 from app.core import manifest
-from app.core.auth import Principal
 from app.core.config import settings
 from app.core.errors import Forbidden, NotFound, Rejected, TooManyRequests, Unauthorized
 from app.core.operation import Commit, atomic
+from app.core.principal import Principal
 from app.core.security import (
     MIN_PASSWORD_LEN,
     hash_password,

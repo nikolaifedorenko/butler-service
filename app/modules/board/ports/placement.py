@@ -5,7 +5,7 @@ import datetime as dt
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 type Visibility = Literal["occupancy", "names", "full"]
 

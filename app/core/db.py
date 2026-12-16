@@ -1,6 +1,5 @@
 """Подключение к БД: PostgreSQL (ADR-0013, раздел 3)."""
 import functools
-import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, Concatenate
@@ -11,6 +10,7 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.types import TypeDecorator
 
 from .config import settings
+from .serialization import plain_json as plain_json
 
 # pool_pre_ping: соединение, закрытое сервером или сетью, заменяется до запроса, а не падает в нём
 engine = create_engine(settings.database_url, pool_pre_ping=True)
@@ -80,11 +80,6 @@ def _fill_json_defaults(target: Any, args: tuple, kwargs: dict) -> None:
     for column in target.__table__.columns:
         if isinstance(column.type, Json) and column.default is not None and column.key not in kwargs:
             kwargs[column.key] = column.default.arg(None)
-
-
-def plain_json(value: Any) -> Any:
-    """Значение из одних типов JSON: даты и прочее становятся строками. Возвращает копию."""
-    return json.loads(json.dumps(value, default=str))
 
 
 @contextmanager

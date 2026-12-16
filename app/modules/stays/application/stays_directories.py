@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 from app.modules.fund.application import fund
 from app.modules.fund.application.fund_forms import EscortIn, FieldIn, LabelIn, SeedIn, SettingsIn
 from app.modules.guests.application import guest_fields, vip_codes

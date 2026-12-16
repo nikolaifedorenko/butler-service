@@ -13,12 +13,12 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.config import settings as app_settings
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.format import normalize_hex_color
 from app.core.manifest import audit_titles
 from app.core.operation import OperationStore
+from app.core.principal import Principal
 from app.core.time import local_date, local_iso, local_midnight, utc_iso
 from app.modules.people.application import normalize_group
 

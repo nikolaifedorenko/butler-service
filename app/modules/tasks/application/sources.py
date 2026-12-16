@@ -4,8 +4,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound
+from app.core.principal import Principal
 
 from ..ports.store import SourceStore, StayLink, TaskData
 from .schemas import TaskSourceIn

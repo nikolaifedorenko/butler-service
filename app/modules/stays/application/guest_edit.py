@@ -10,8 +10,8 @@ import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
-from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound
+from app.core.principal import Principal
 from app.core.time import local_date
 from app.modules.fund.application.locking import lock_module
 from app.modules.guests.application import guests

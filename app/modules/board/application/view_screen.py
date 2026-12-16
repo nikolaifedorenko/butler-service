@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import datetime as dt
 
-from app.core.auth import Principal
 from app.core.errors import NotFound
+from app.core.principal import Principal
 
 from ..ports.placement import Visibility
 from . import guest_screen, views

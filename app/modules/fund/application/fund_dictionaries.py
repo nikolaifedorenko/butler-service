@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from app.core.auth import Principal
+from app.core.principal import Principal
 
 from ..ports.drafts import DraftStore
 from . import fund_drafts as fd

@@ -7,8 +7,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Literal
 
-from app.core.auth import Principal
 from app.core.errors import Forbidden
+from app.core.principal import Principal
 from app.core.time import local_date
 from app.modules.fund.application.fund import FundError
 

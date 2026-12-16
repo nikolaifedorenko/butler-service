@@ -5,8 +5,8 @@
 """
 from __future__ import annotations
 
-from app.core.auth import Principal
 from app.core.errors import NotFound
+from app.core.principal import Principal
 from app.modules.fund.application import fund_drafts as fd
 from app.modules.fund.application import fund_xlsx as fx
 

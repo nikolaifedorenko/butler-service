@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import datetime as dt
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, Forbidden, Validation
+from app.core.principal import Principal
 from app.core.time import TZ
 from app.core.time import now as now_utc
 

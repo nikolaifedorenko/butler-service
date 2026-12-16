@@ -19,8 +19,8 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound
+from app.core.principal import Principal
 from app.modules.exchange.application.tables import write_xlsx
 
 from ..domain.settings.types import GRANULARITY_HALF_MONTH

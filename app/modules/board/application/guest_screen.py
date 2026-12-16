@@ -8,8 +8,8 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal, TypedDict
 
-from app.core.auth import Principal
 from app.core.errors import Forbidden, NotFound
+from app.core.principal import Principal
 from app.modules.guests.application.family_view import FamilyView
 from app.modules.guests.application.guests import format_phone
 from app.modules.stays.application import reservation_edit

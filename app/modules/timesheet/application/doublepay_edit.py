@@ -24,9 +24,9 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import NotFound, Validation
 from app.core.operation import OperationStore
+from app.core.principal import Principal
 from app.core.time import WD_SHORT, now
 
 from ..ports.calendar_store import CalendarStore

@@ -10,8 +10,8 @@ import re
 
 from pydantic import BaseModel
 
-from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound, Validation
+from app.core.principal import Principal
 from app.core.time import TZ
 
 from ..domain.types.entities import Shift

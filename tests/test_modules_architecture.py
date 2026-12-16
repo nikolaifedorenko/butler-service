@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -790,21 +792,33 @@ def test_application_dependencies() -> None:
         "timesheet.application.absence_statement",
         "timesheet.application.employee_card",
     }
+    infrastructure = {"app.core.auth", "app.core.db", "app.core.permissions", "app.core.identity"}
+    prefixes = tuple(f"{mod}." for mod in infrastructure)
     forbidden = {}
     for module in MODULES:
-        for path in _py_files(_mod_root(module) / "application"):
+        for path in (*_py_files(_mod_root(module) / "application"), *_py_files(_mod_root(module) / "ports")):
             source = _module_of(path).removeprefix("app.modules.")
             imports = _import_paths(path.read_text(encoding="utf-8"), _module_of(path))
             violations = sorted(
                 name for name in imports
-                if "composition" in name.split(".") or (
+                if name in infrastructure or name.startswith(prefixes)
+                or "composition" in name.split(".") or (
                     source in strict and (
                         "adapters" in name.split(".")
-                        or name.startswith(("app.core.audit.", "app.core.db.", "app.core.permissions."))
-                        or name in {"app.core.audit", "app.core.db", "app.core.permissions"}
+                        or name.startswith("app.core.audit.") or name == "app.core.audit"
                     )
                 )
             )
             if violations:
                 forbidden[source] = violations
     assert not forbidden, forbidden
+
+
+def test_operation_contracts_load_without_http_or_orm() -> None:
+    # В основном процессе pytest приложение уже может быть загружено.
+    result = subprocess.run(
+        [sys.executable, "-c", "import sys; import app.core.operation, app.core.permission_catalog, app.core.serialization; "
+         "print(','.join(sorted({'fastapi', 'sqlalchemy'} & sys.modules.keys())))"],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    )
+    assert not result.stdout.strip(), result.stdout

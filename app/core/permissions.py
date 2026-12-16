@@ -17,39 +17,19 @@ from sqlalchemy.orm import Session
 from .auth import Principal, current_principal
 from .db import get_db
 from .identity import AccessGrant, AccessGroupMember
-from .manifest import Perm
-from .roles import ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, ROLE_SUPERVISOR
-
-# Каталог собирают манифесты модулей: load_catalog() вызывает
-# bootstrap/registry.wire(). Объекты заполняются на месте — модули держат на них ссылки.
-PERMISSIONS: list[dict] = []
-ALL_KEYS: list[str] = []
-GRANTABLE_KEYS: set[str] = set()
-_ADMIN_ONLY_KEYS: set[str] = set()
-ROLE_DEFAULTS: dict[str, set[str]] = {ROLE_ADMIN: set(), ROLE_MANAGER: set(),
-                                      ROLE_SUPERVISOR: set(), ROLE_EMPLOYEE: set()}
-
-
-def load_catalog(perms: Iterable[Perm]) -> None:
-    """Каталог прав и права ролей по умолчанию из манифестов; администратору — все права."""
-    perms = list(perms)
-    PERMISSIONS[:] = [
-        {"key": p.key, "section": p.section, "title": p.title} | ({"admin_only": True} if p.admin_only else {})
-        for p in perms
-    ]
-    ALL_KEYS[:] = [p.key for p in perms]
-    GRANTABLE_KEYS.clear()
-    GRANTABLE_KEYS.update(p.key for p in perms if not p.admin_only)
-    _ADMIN_ONLY_KEYS.clear()
-    _ADMIN_ONLY_KEYS.update(p.key for p in perms if p.admin_only)
-    for keys in ROLE_DEFAULTS.values():
-        keys.clear()
-    ROLE_DEFAULTS[ROLE_ADMIN].update(ALL_KEYS)
-    for p in perms:
-        for role in p.roles:
-            ROLE_DEFAULTS[role].add(p.key)
-
-
+from .permission_catalog import (
+    _ADMIN_ONLY_KEYS,
+    ALL_KEYS,
+    PERMISSIONS,
+    ROLE_DEFAULTS,
+)
+from .permission_catalog import (
+    GRANTABLE_KEYS as GRANTABLE_KEYS,
+)
+from .permission_catalog import (
+    load_catalog as load_catalog,
+)
+from .roles import ROLE_ADMIN, ROLE_EMPLOYEE
 
 
 def _apply(perms: set[str], grants: Iterable[AccessGrant]) -> set[str]:

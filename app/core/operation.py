@@ -6,7 +6,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Concatenate, Protocol
 
-from .auth import Principal
+from .principal import Principal
 
 
 class Commit(Protocol):
