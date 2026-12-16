@@ -186,22 +186,24 @@ def test_client_ip_ignores_invalid_forwarded_address(monkeypatch):
     assert net.client_ip(_request()) == "127.0.0.1"      # заголовка нет — тоже peer
 
 
-def test_static_disconnect_before_headers(monkeypatch):
+def test_static_disconnect_before_headers(monkeypatch, tmp_path):
     """FileResponse может закончить работу до заголовков при уходе клиента."""
     from fastapi import FastAPI
+    from starlette.middleware.gzip import GZipMiddleware
+    from starlette.responses import FileResponse
 
     from app.core import observability
 
     statuses = []
     monkeypatch.setattr(observability, "_observe", lambda req, status, *_: statuses.append(status))
     app = FastAPI()
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     observability.register(app)
-    # Детерминированно выбираем ветку FileResponse, в которой первым
-    # завершилось ожидание отключения, до запуска задачи передачи файла.
-    async def interrupted_file(scope, receive, send):
-        assert (await receive())["type"] == "http.disconnect"
-
-    app.mount("/static", interrupted_file)
+    # Как при отдаче статики, метаданные уже известны. GZip ждёт тело,
+    # а отключение приходит до первого чтения с диска.
+    asset = tmp_path / "app.js"
+    asset.write_bytes(b" " * 2048)
+    app.mount("/static", FileResponse(asset, stat_result=asset.stat()))
 
     async def receive():
         return {"type": "http.disconnect"}
@@ -211,7 +213,7 @@ def test_static_disconnect_before_headers(monkeypatch):
     async def send(message):
         messages.append(message)
 
-    scope = _request(path="/static/js/app.js").scope
+    scope = _request(path="/static/js/app.js", headers={"Accept-Encoding": "gzip"}).scope
     scope["asgi"] = {"version": "3.0", "spec_version": "2.3"}
     asyncio.run(app(scope, receive, send))
     assert statuses == [499]
