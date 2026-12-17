@@ -5,7 +5,8 @@ import datetime as dt
 from collections.abc import Iterable
 from contextlib import AbstractContextManager
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.audit import audit
@@ -19,12 +20,28 @@ from app.core.settings_store import Setting
 from ..ports.reports import NewItem, NewSection, ReportSection
 from .orm import NightAreaSection, NightCheckItem, NightInterception, NightReport
 
+_START_DATE = "night_start_date"
 _REPORT_SECTIONS = selectinload(NightReport.areas).selectinload(NightAreaSection.items)
 
 
 class SqlReportStore:
     def __init__(self, db: Session) -> None:
         self.db = db
+
+    def lock_schedule(self) -> None:
+        # Общий замок до конца транзакции действует и до появления строки настройки.
+        self.db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(_START_DATE, 0))))
+
+    def start_date(self) -> dt.date | None:
+        value = self.db.scalar(select(Setting.value).where(Setting.key == _START_DATE))
+        return dt.date.fromisoformat(value) if value is not None else None
+
+    def earliest_date(self) -> dt.date | None:
+        return self.db.scalar(select(func.min(NightReport.date)))
+
+    def save_start_date(self, day: dt.date) -> None:
+        stmt = insert(Setting).values(key=_START_DATE, value=day.isoformat())
+        self.db.execute(stmt.on_conflict_do_update(index_elements=[Setting.key], set_={"value": stmt.excluded.value}))
 
     def by_id(self, report_id: int, *, with_areas: bool = False) -> NightReport | None:
         options = (_REPORT_SECTIONS,) if with_areas else ()

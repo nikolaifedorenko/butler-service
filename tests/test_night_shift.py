@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 
+from app.core.settings_store import Setting
 from app.core.time import TZ, local_now
 from app.modules.night.application.night import (
     SHIFT_END,
@@ -90,7 +91,7 @@ def test_ensure_report_ne_sozdaet_budushchuyu_smenu(freeze, db):
         _cleanup(db, created)
 
 
-def test_sync_reports_zakryvaet_nastupivshii_dedlain(freeze, db):
+def test_sync_reports_zakryvaet_nastupivshii_dedlain(freeze, db, restore_start_date):
     """После 08:00 отчёт закрывается сам; незакрытые области дают итог «неполный»."""
     from sqlalchemy import select
 
@@ -105,10 +106,13 @@ def test_sync_reports_zakryvaet_nastupivshii_dedlain(freeze, db):
             rep_id = rep.id
 
         with freeze(UTC_AFTER_DEADLINE):
+            db.merge(Setting(key="night_start_date", value="2027-01-01"))
+            db.commit()
             before = {d for (d,) in db.execute(select(NightReport.date))}
             sync_reports(db, force=True)   # force: в тестах троттлинг не нужен
             after = {d for (d,) in db.execute(select(NightReport.date))}
             created.update(after - before)
+            assert after == before
 
             rep = db.get(NightReport, rep_id)
             assert rep.status == "closed", "отчёт не закрыт после дедлайна 08:00"
@@ -139,12 +143,8 @@ def test_finalize_report_polnyi_itog_pri_zakrytyh_oblastyah(freeze, db):
         _cleanup(db, created)
 
 
-def test_today_report_dostupen_vo_vremya_smeny(freeze, manager_client, db):
-    """GET /api/night/today во время идущей смены отдаёт отчёт, а не «ещё не началась».
-
-    sync_reports() внутри маршрута досоздаёт пропущенные смены за 31 день, поэтому
-    до и после запроса снимаем список дат и убираем всё, что появилось.
-    """
+def test_today_report_dostupen_vo_vremya_smeny(freeze, manager_client, db, restore_start_date):
+    """GET /api/night/today во время идущей смены отдаёт отчёт, а не «ещё не началась»."""
     from sqlalchemy import select
 
     from app.modules.night.models import NightReport
@@ -156,7 +156,9 @@ def test_today_report_dostupen_vo_vremya_smeny(freeze, manager_client, db):
     try:
         with freeze(UTC_DURING_SHIFT):
             today_shift = current_shift_date()
-            sync_reports(db, force=True)   # маршрут троттлит sync_reports — создаём смену сами
+            db.merge(Setting(key="night_start_date", value=today_shift.isoformat()))
+            db.commit()
+            sync_reports(db, force=True)
             r = manager_client.get("/api/night/today")
             assert r.status_code == 200, r.text
             data = r.json()
@@ -167,3 +169,45 @@ def test_today_report_dostupen_vo_vremya_smeny(freeze, manager_client, db):
     finally:
         db.expire_all()
         _cleanup(db, dates() - before)
+
+
+def test_initial_start_date():
+    from app.modules.night.domain import shift
+
+    day = dt.date(2027, 1, 1)
+    earliest = dt.date(2025, 11, 20)
+    for hour, minute, expected in (
+        (7, 59, dt.date(2026, 12, 31)),
+        (8, 0, day),
+        (11, 59, day),
+        (19, 59, day),
+        (20, 0, day),
+    ):
+        local = dt.datetime(2027, 1, 1, hour, minute, tzinfo=TZ)
+        assert shift.initial_start_date(local, None) == expected
+        assert shift.initial_start_date(local, earliest) == earliest
+
+
+def test_first_sync_and_restart(night_sessions, freeze):
+    for utc in ("05:00", "08:59", "16:59"):
+        with night_sessions() as db, freeze(f"2027-01-01 {utc}:00"):
+            assert sync_reports(db, force=True)["created"] == []
+            assert db.get(Setting, "night_start_date").value == "2027-01-01"
+    with night_sessions() as db, freeze("2027-01-01 17:00:00"):
+        assert sync_reports(db, force=True)["created"] == ["2027-01-01"]
+    with night_sessions() as db, freeze("2027-01-04 05:00:00"):
+        result = sync_reports(db, force=True)
+        assert result["created"] == ["2027-01-02", "2027-01-03"]
+        assert set(result["closed"]) == {"2027-01-01", "2027-01-02", "2027-01-03"}
+
+
+def test_existing_history_and_backfill_limit(night_sessions, freeze):
+    from app.modules.night.models import NightReport
+
+    with night_sessions() as db, freeze("2027-02-01 17:00:00"):
+        db.add_all([NightReport(date=dt.date(2027, 1, 2)), NightReport(date=dt.date(2026, 12, 1))])
+        db.commit()
+        result = sync_reports(db, force=True)
+        assert db.get(Setting, "night_start_date").value == "2026-12-01"
+        assert result["created"] == ["2027-01-01", *[f"2027-01-{d:02}" for d in range(3, 32)], "2027-02-01"]
+        assert "2026-12-01" in result["closed"]

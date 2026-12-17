@@ -31,6 +31,7 @@ def test_sync_reports_before_start_skips_todays_shift(db, freeze, monkeypatch):
         Session(bind=db.connection(), join_transaction_mode="create_savepoint") as session,
         freeze("2093-04-06 15:00:00"),  # 18:00 объекта
     ):
+        night.report_store(session).save_start_date(dt.date(2093, 4, 5))
         result = night.sync_reports(session, force=True)
         assert result["created"] == ["2093-04-05"]
         assert session.scalar(select(NightReport.id).where(

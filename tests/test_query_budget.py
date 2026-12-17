@@ -130,11 +130,31 @@ def test_mgmt_view_query_budget(admin_client, sql_counter):
 NIGHT_ARCHIVE_BUDGET = 10   # PERF-01: было ~24 SQL на отчёт (ленивые области и пункты)
 
 
-def test_night_archive_query_budget(manager_client, sql_counter):
+@pytest.fixture
+def night_archive_ids(db):
+    """Явно создаём месяц истории независимо от даты запуска сервера."""
+    from app.modules.night.models import NightAreaSection, NightCheckItem, NightReport
+
+    reports = [
+        NightReport(date=dt.date(2020, 1, day), status="closed", areas=[
+            NightAreaSection(name="Холл", items=[NightCheckItem(text="Освещение")]),
+        ]) for day in range(1, 32)
+    ]
+    db.add_all(reports)
+    db.commit()
+    try:
+        yield {report.id for report in reports}
+    finally:
+        for report in reports:
+            db.delete(report)
+        db.commit()
+
+
+def test_night_archive_query_budget(manager_client, sql_counter, night_archive_ids):
     with sql_counter() as c:
         r = manager_client.get("/api/night/reports", params={"limit": 365})
     assert r.status_code == 200, r.text
-    assert r.json()["reports"], "в демо-данных нет ночных отчётов — тест ничего не проверяет"
+    assert night_archive_ids <= {report["id"] for report in r.json()["reports"]}
     assert c["total"] <= NIGHT_ARCHIVE_BUDGET, (
         f"архив ночи сделал {c['total']} запросов на {len(r.json()['reports'])} отчётов "
         f"(бюджет {NIGHT_ARCHIVE_BUDGET}) — похоже на N+1")

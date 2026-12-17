@@ -28,11 +28,14 @@ MODULE = ModuleManifest(
              "Отправка недостатков службам", EVERYONE),
         Perm("night.edit", "Ночной отчёт",
              "Зоны, объекты, чек-листы, службы", SUPERVISOR_UP),
+        Perm("night.start_date", "Ночной отчёт",
+             "Дата начала ночных отчётов", admin_only=True),
         Perm("night.close", "Ночной отчёт",
              "Закрытие и переоткрытие смены/объектов", SUPERVISOR_UP),
         Perm("night.reopen_any", "Ночной отчёт",
              "Переоткрыть чужую закрытую область обхода", SUPERVISOR_UP),
     ),
+    audit_actions={"night_start_date_update": "Изменение даты начала ночных отчётов"},
     notify_domains={
         "night": NotifyDomain(
             title="Ночной отчёт — недостатки смены",

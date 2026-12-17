@@ -207,27 +207,24 @@ def test_impersonated_punch_is_marked_manual(admin_client, db):
         assert p.note.startswith("поставил admin в режиме «как сотрудник»"), p.note
 
 
-def test_photo_of_closed_night_report_cannot_be_deleted(app_stack, db):
+def test_photo_of_closed_night_report_cannot_be_deleted(app_stack, db, open_shift):
     """В-4: фото закрытого ночного отчёта не удаляется; после переоткрытия — можно."""
     from app.core.identity import User
     from app.core.media import save_photo
-    from app.modules.night.adapters.orm import NightAreaSection, NightCheckItem, NightReport
+    from app.modules.night.adapters.orm import NightAreaSection, NightCheckItem
 
-    item = db.scalars(select(NightCheckItem).limit(1)).first()
-    rep = db.get(NightReport, db.get(NightAreaSection, item.section_id).report_id)
-    status_before = rep.status
-    photo = save_photo(db, kind="night_item", ref_id=item.id, filename="proof.png",
-                       blob=b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, user_name="Волков",
-                       user_id=db.scalar(select(User.id).where(User.username == "volkov")))
-    rep.status = "closed"
-    db.commit()
-    try:
+    with open_shift() as rep:
+        item = db.scalars(select(NightCheckItem).join(NightAreaSection)
+                          .where(NightAreaSection.report_id == rep.id)).first()
+        assert item is not None
+        photo = save_photo(db, kind="night_item", ref_id=item.id, filename="proof.png",
+                           blob=b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, user_name="Волков",
+                           user_id=db.scalar(select(User.id).where(User.username == "volkov")))
+        rep.status = "closed"
+        db.commit()
         c = _login(app_stack, "volkov")
         r = c.delete(f"/api/photos/{photo.id}")
         assert r.status_code == 403 and "переоткройте" in r.json()["detail"], r.text
         rep.status = "open"
         db.commit()
         assert c.delete(f"/api/photos/{photo.id}").status_code == 200
-    finally:
-        rep.status = status_before
-        db.commit()

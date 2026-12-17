@@ -162,7 +162,9 @@ _last_sync: dict[str, float] = {"ts": 0.0}
 
 def sync_reports(db: Commit, *, force: bool = False) -> dict:
     """Обслуживание отчётов (старт сервера / фоновый раунд): досоздать пропущенные
-    смены (сервер был выключен) и закрыть наступившие.
+    смены с даты начала учёта в пределах окна восстановления. При первом
+    запуске сохранить дату, даже если смена ещё не началась. Автозакрытие
+    проверяет все открытые смены независимо от даты начала учёта.
 
     Вручную переоткрытые отчёты (reopened_at) НЕ закрываются: автозакрытие для них
     выключено до следующего ручного закрытия. Повторные вызовы чаще
@@ -174,12 +176,17 @@ def sync_reports(db: Commit, *, force: bool = False) -> dict:
         return {"created": [], "closed": [], "skipped": True}
     created: list[str] = []
     closed: list[str] = []
-    with report_store(db).transaction():
-        today = current_shift_date()
-        store = report_store(db)
+    store = report_store(db)
+    with store.transaction():
+        store.lock_schedule()
+        local = local_now()
+        start_date = store.start_date()
+        if start_date is None:
+            start_date = shift.initial_start_date(local, store.earliest_date())
+            store.save_start_date(start_date)
+        today = current_shift_date(local)
         have = store.dates_through(today)
-        # «задним числом» досоздаём максимум последних BACKFILL_DAYS смен
-        d = today - dt.timedelta(days=BACKFILL_DAYS)
+        d = max(start_date, today - dt.timedelta(days=BACKFILL_DAYS))
         while d <= today:
             if d not in have:
                 r = ensure_report(db, d)

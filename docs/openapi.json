@@ -3023,6 +3023,34 @@
         "title": "ChangePasswordIn",
         "type": "object"
       },
+      "ChangeStartDate": {
+        "additionalProperties": false,
+        "description": "Исходная дата из формы. Пропуск или null означает запись без сравнения.",
+        "properties": {
+          "expected_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Start Date"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "title": "ChangeStartDate",
+        "type": "object"
+      },
       "ChannelsReadyOut": {
         "additionalProperties": false,
         "properties": {
@@ -20509,6 +20537,22 @@
         "title": "StaffRowOut",
         "type": "object"
       },
+      "StartDate": {
+        "additionalProperties": false,
+        "description": "Дата начала первой ночной смены по времени объекта (YYYY-MM-DD).",
+        "properties": {
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date"
+        ],
+        "title": "StartDate",
+        "type": "object"
+      },
       "StatementEmployeeOut": {
         "additionalProperties": false,
         "properties": {
@@ -29721,6 +29765,118 @@
           }
         },
         "summary": "Update Service",
+        "tags": [
+          "night"
+        ]
+      }
+    },
+    "/api/night/start-date": {
+      "get": {
+        "description": "Дата начала ночных отчётов. Только для администратора.",
+        "operationId": "get_start_date_api_night_start_date_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartDate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Дата начала доступна только администратору"
+          }
+        },
+        "summary": "Get Start Date",
+        "tags": [
+          "night"
+        ]
+      },
+      "put": {
+        "description": "Изменить дату начала без удаления существующих отчётов. Только для администратора.",
+        "operationId": "put_start_date_api_night_start_date_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeStartDate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartDate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Требуется вход"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Дата начала доступна только администратору"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Другой администратор уже изменил дату"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Требуется календарная дата в формате YYYY-MM-DD"
+          }
+        },
+        "summary": "Put Start Date",
         "tags": [
           "night"
         ]

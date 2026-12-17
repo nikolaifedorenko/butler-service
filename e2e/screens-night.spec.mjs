@@ -16,3 +16,14 @@ test('до открытия ночной смены доступны архив 
   await page.locator('#night-refresh').click();
   await expect(body).toContainText('Ожидается открытие смены');
 });
+
+test('До начала учёта видна дата первой смены и доступен архив', async ({ page }) => {
+  await login(page, 'admin');
+  await page.route('**/api/night/today', route => route.fulfill({
+    json: { available: false, note: 'Первая смена начнётся 01.01.2027 в 20:00' },
+  }));
+  await page.evaluate(() => window.navigate('night'));
+  await expect(page.locator('#night-body')).toContainText('01.01.2027');
+  await expect(page.locator('#night-archive')).toBeVisible();
+  await expect(page.locator('#night-close')).toBeHidden();
+});
