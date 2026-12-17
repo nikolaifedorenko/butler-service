@@ -290,15 +290,15 @@ def test_worker_retries_if_commit_of_result_and_job_fails(db, caplog):
     assert not any(result.get("status") == DONE for result in results)
 
 
-def test_expired_night_sync_rolls_back_report_creation_and_closure(db, monkeypatch):
+def test_expired_night_sync_rolls_back_report_creation_and_closure(db, monkeypatch, restore_start_date):
     from app.modules.night.application import jobs, night
     from app.modules.night.models import NightReport
 
     current = dt.date(2030, 1, 1)
     previous = current - dt.timedelta(days=1)
-    monkeypatch.setattr(night, "current_shift_date", lambda: current)
     monkeypatch.setattr(night, "local_now", lambda: night.shift_start(current) + dt.timedelta(hours=1))
     monkeypatch.setattr(night, "BACKFILL_DAYS", 0)
+    night.report_store(db).save_start_date(current)
     report = NightReport(date=previous)
     db.add(report)
     db.commit()

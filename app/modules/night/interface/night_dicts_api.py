@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal
 from app.core.db import get_db
 from app.core.permissions import require_perm
-from app.core.schemas import Ok
+from app.core.schemas import ErrorOut, Ok, ValidationErrorOut
 
-from ..application import checks
+from ..application import checks, shift
 from ..application import dictionaries as dicts
 from ..application.dictionaries import AreaBulkIn, AreaIn, ItemIn, OverrideIn, ServiceIn, ZoneIn
 from ..ports.dictionaries import DictionaryStore
@@ -22,6 +22,7 @@ from .schemas import (
     AreaChecklistOut,
     AreasCreatedOut,
     AreasOut,
+    ChangeStartDate,
     CreatedOut,
     ItemAddedOut,
     OverrideSetOut,
@@ -32,6 +33,7 @@ from .schemas import (
     ServiceDeletedOut,
     ServicesOut,
     ServiceUpdatedOut,
+    StartDate,
     ZoneDeletedOut,
     ZoneItemAddedOut,
     ZoneItemsOut,
@@ -54,6 +56,30 @@ def overview_checks(db: Session) -> list[dict]:
 
 VIEW = require_perm("night.view")
 EDIT = require_perm("night.edit")
+START_DATE = require_perm("night.start_date")
+_START_ERRORS: dict[int | str, dict] = {
+    401: {"model": ErrorOut, "description": "Требуется вход"},
+    403: {"model": ErrorOut, "description": "Дата начала доступна только администратору"},
+}
+
+
+@router.get("/start-date", response_model=StartDate, responses=_START_ERRORS)
+def get_start_date(principal: Principal = Depends(START_DATE), db: Session = Depends(get_db)) -> StartDate:
+    """Дата начала ночных отчётов. Только для администратора."""
+    return StartDate(start_date=shift.read_start_date(db, principal))
+
+
+@router.put("/start-date", response_model=StartDate, responses={
+    **_START_ERRORS,
+    409: {"model": ErrorOut, "description": "Другой администратор уже изменил дату"},
+    422: {"model": ValidationErrorOut, "description": "Требуется календарная дата в формате YYYY-MM-DD"},
+})
+def put_start_date(payload: ChangeStartDate, principal: Principal = Depends(START_DATE),
+                   db: Session = Depends(get_db)) -> StartDate:
+    """Изменить дату начала без удаления существующих отчётов. Только для администратора."""
+    return StartDate(start_date=shift.change_start_date(db, principal, payload.start_date,
+                                                       expected=payload.expected_start_date))
+
 
 # ─────────────────────────── объекты и свои пункты ───────────────────────────
 

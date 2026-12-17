@@ -414,3 +414,40 @@ def open_shift(db, freeze):
             db.commit()
 
     return _open
+
+
+@pytest.fixture()
+def night_sessions(fresh_database, app_stack, monkeypatch):
+    """Пустая история смен, независимые транзакции запуска и фоновой задачи."""
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.db import Base
+    from app.modules.night.application import night
+
+    monkeypatch.setattr(night, "_last_sync", {"ts": 0.0})
+    engine = create_engine(fresh_database)
+    try:
+        Base.metadata.create_all(engine)
+        yield sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture()
+def restore_start_date(db, monkeypatch):
+    """Вернуть исходную дату учёта или отсутствие настройки после теста."""
+    from app.core.settings_store import Setting
+    from app.modules.night.application import night
+
+    monkeypatch.setattr(night, "_last_sync", {"ts": 0.0})
+    key = "night_start_date"
+    original = db.get(Setting, key)
+    if original:
+        db.expunge(original)
+    yield
+    db.rollback()
+    if original:
+        db.merge(original)
+    elif row := db.get(Setting, key):
+        db.delete(row)
+    db.commit()

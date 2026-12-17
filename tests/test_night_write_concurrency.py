@@ -181,3 +181,26 @@ def test_close_rejects_concurrent_photo_deletion(app_stack, db, shift_rows, clos
     with pytest.raises(errors.Forbidden):
         second.result()
     assert db.scalar(select(media.Photo.id).where(media.Photo.id == photo.id)) == photo.id
+
+
+def test_parallel_first_sync(night_sessions, monkeypatch):
+    from app.core.settings_store import Setting
+
+    local = dt.datetime(2027, 1, 1, 7, 59, tzinfo=night.TZ)
+    monkeypatch.setattr(night, "local_now", lambda: local)
+
+    def sync(db):
+        return night.sync_reports(db, force=True)["created"]
+
+    def sync_at_deadline(db):
+        # Второй старт уже после границы смены. Он должен прочитать дату
+        # первого запуска, даже если тот ещё не зафиксировал транзакцию.
+        nonlocal local
+        local = local.replace(hour=8, minute=0)
+        return sync(db)
+
+    first, second = _race(night_sessions, sync, sync_at_deadline)
+    assert first + second.result() == ["2026-12-31"]
+    with night_sessions() as db:
+        assert db.get(Setting, "night_start_date").value == "2026-12-31"
+        assert db.scalars(select(NightReport.date)).all() == [dt.date(2026, 12, 31)]

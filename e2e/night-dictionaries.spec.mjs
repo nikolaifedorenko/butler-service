@@ -9,7 +9,7 @@ const area = { id: 21, name: 'Вилла 1', zone_id: 11, category: 'Виллы'
 const service = { id: 41, name: 'Инженеры', active: true, sort_order: 10, items_total: 1,
   chat_ids: [-123], use_telegram: true, use_email: false, ready: true, ready_telegram: true };
 
-async function openDict(page, { canEdit = true, empty = false } = {}) {
+async function openDict(page, { canEdit = true, empty = false, startDate } = {}) {
   await login(page, 'admin');
   const zones = empty ? [] : [zone, { ...zone, id: 12, name: 'Парк', areas_total: 1, items_total: 0 }];
   const areas = empty ? [] : [structuredClone(area), { ...area, id: 22, name: 'Вилла 2' },
@@ -19,6 +19,8 @@ async function openDict(page, { canEdit = true, empty = false } = {}) {
   await page.route('**/api/night/**', route => {
     const req = route.request();
     const path = new URL(req.url()).pathname.slice('/api/night/'.length);
+    if (path === 'start-date') return startDate
+      ? startDate(route) : route.fulfill({ json: { start_date: '2027-01-01' } });
     if (req.method() !== 'GET') return route.fulfill({ status: 400, json: { detail: 'Неожиданная запись' } });
     if (path === 'zones') return route.fulfill({ json: { zones, can_edit: canEdit } });
     if (path === 'areas') return route.fulfill({ json: { areas, can_edit: canEdit } });
@@ -411,4 +413,118 @@ test('форма показывает индивидуальную формул�
   await click(page, '[data-ov="31"]');
   await expect(page.locator('#ov-text')).toHaveValue('Свет у входа');
   await expect(page.locator('#ov-service')).toHaveValue('41');
+});
+
+const dateField = page => page.getByLabel('Дата начала ночных отчётов');
+
+test('Дата начала ночных смен обязательна, перенос назад требует подтверждения', async ({ page }) => {
+  const writes = [];
+  let day = '2027-01-01';
+  await openDict(page, { startDate: route => {
+    const req = route.request();
+    if (req.method() === 'PUT') {
+      writes.push(req.postDataJSON());
+      day = req.postDataJSON().start_date;
+    }
+    return route.fulfill({ json: { start_date: day } });
+  } });
+  const input = dateField(page);
+  const submit = page.getByRole('button', { name: 'Сохранить дату' });
+  await expect(input).toHaveValue('2027-01-01');
+  await input.fill('');
+  await submit.click();
+  await expect(input).toHaveJSProperty('required', true);
+  await input.fill('2026-12-31');
+  await submit.click();
+  await expect(page.getByRole('dialog')).toContainText('31.12.2026');
+  await expect(page.getByRole('dialog')).toContainText('31 день');
+  await click(page, '[data-no]');
+  await expect(input).toHaveValue('2027-01-01');
+  expect(writes).toEqual([]);
+  await input.fill('2026-12-31');
+  await submit.click();
+  await click(page, '[data-yes]');
+  await expect(page.getByText('Дата начала сохранена')).toBeVisible();
+  expect(writes).toEqual([{ start_date: '2026-12-31', expected_start_date: '2027-01-01' }]);
+  await expect(host(page)).toContainText('Вилла 1');
+  day = '2027-02-01';
+  await page.reload();
+  await expect(input).toHaveValue(day);
+});
+
+test('Дата начала ночных смен допускает повтор после ошибок чтения и записи', async ({ page }) => {
+  let reads = 0, writes = 0;
+  const pending = Promise.withResolvers();
+  await openDict(page, { startDate: async route => {
+    if (route.request().method() === 'GET') {
+      if (++reads === 1) return route.fulfill({ status: 503, json: { detail: 'Дата недоступна' } });
+      return route.fulfill({ json: { start_date: '2027-01-01' } });
+    }
+    if (++writes === 1) return route.fulfill({ status: 422, json: { detail: 'Ошибка записи даты' } });
+    await pending.promise;
+    return route.fulfill({ json: { start_date: '2027-01-02' } });
+  } });
+  await expect(page.getByText(/Дата недоступна/)).toBeVisible();
+  await expect(host(page)).toContainText('Вилла 1');
+  await page.getByRole('button', { name: 'Повторить' }).click();
+  const input = dateField(page);
+  const submit = page.getByRole('button', { name: 'Сохранить дату' });
+  await input.fill('2027-01-02');
+  await submit.click();
+  await expect(page.getByText(/Ошибка записи даты/)).toBeVisible();
+  await expect(input).toHaveValue('2027-01-01');
+  await input.fill('2027-01-02');
+  await submit.dblclick();
+  await expect(submit).toBeDisabled();
+  await expect(input).toBeDisabled();
+  pending.resolve();
+  await expect(submit).toBeEnabled();
+  await expect(input).toHaveValue('2027-01-02');
+  expect(writes).toBe(2);
+});
+
+for (const mode of ['без права на дату', 'в режиме сотрудника']) {
+  test('Дата начала ночных смен скрыта ' + mode, async ({ page }) => {
+    await login(page, 'admin');
+    const requests = [];
+    page.on('request', req => { if (req.url().endsWith('/api/night/start-date')) requests.push(req.url()); });
+    await page.evaluate(async mode => {
+      if (mode === 'в режиме сотрудника') window.state.user.impersonated = true;
+      else window.state.perms = window.state.perms.filter(key => key !== 'night.start_date');
+      (await import('/static/js/modules/settings.js')).settingsOpen('night');
+    }, mode);
+    await expect(page.locator('#nz-add')).toBeVisible();
+    await expect(dateField(page)).toHaveCount(0);
+    expect(requests).toEqual([]);
+  });
+}
+
+test('Дата начала ночных смен обновляется при конфликте с другой вкладкой', async ({ page }) => {
+  const writes = [];
+  let day = '2027-01-01';
+  await openDict(page, { startDate: route => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: { start_date: day } });
+    writes.push(req.postDataJSON());
+    if (writes.length === 1) {
+      day = '2027-01-03';
+      return route.fulfill({ status: 409, json: { detail: 'Дата изменена в другой вкладке' } });
+    }
+    return route.fulfill({ json: { start_date: '2027-01-02' } });
+  } });
+  const input = dateField(page);
+  const submit = page.getByRole('button', { name: 'Сохранить дату' });
+  await input.fill('2027-01-02');
+  await submit.click();
+  await expect(page.getByText('Дата изменена в другой вкладке')).toBeVisible();
+  await expect(input).toHaveValue('2027-01-03');
+  await input.fill('2027-01-02');
+  await submit.click();
+  await expect(page.getByRole('dialog')).toContainText('02.01.2027');
+  await click(page, '[data-yes]');
+  await expect(input).toHaveValue('2027-01-02');
+  expect(writes).toEqual([
+    { start_date: '2027-01-02', expected_start_date: '2027-01-01' },
+    { start_date: '2027-01-02', expected_start_date: '2027-01-03' },
+  ]);
 });
