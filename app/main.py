@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -118,6 +120,13 @@ registry.wire()   # реестр моделей + провайдеры core — 
 # ── ошибки прикладного слоя → HTTP ──────────────────────────────────────────
 # Прикладной слой не знает про FastAPI и бросает наследников ServiceError (core/errors.py):
 # статус задаёт класс ошибки, тело — {"detail": текст или словарь}.
+@app.exception_handler(RequestValidationError)
+async def _private_auth_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.url.path.startswith("/api/auth/"):
+        return JSONResponse({"detail": "Проверьте поля запроса входа"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
 @app.exception_handler(ServiceError)
 async def _service_error_handler(request: Request, exc: ServiceError):
     return JSONResponse(exc.body, status_code=exc.status_code)
