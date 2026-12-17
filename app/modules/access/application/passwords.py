@@ -61,6 +61,7 @@ def read_policy(db: Commit, principal: Principal) -> PasswordPolicy:
 
 @atomic(rights_store)
 def update_policy(db: Commit, principal: Principal, policy: PasswordPolicy) -> PasswordPolicy:
+    rights_store(db).lock_access()
     _authorize(db, principal)
     store(db).save(policy)
     rights_store(db).audit(principal, "password_policy_update", "password_policy", asdict(policy))

@@ -200,17 +200,6 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Отчёт Playwright при падении
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-report
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 7
-          if-no-files-found: ignore
-
   docker:
     name: Docker-образ собирается
     runs-on: ubuntu-latest
