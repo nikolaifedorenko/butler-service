@@ -4,9 +4,9 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { navigate } from '../app.js';
+import { can, navigate } from '../app.js';
 import { registerModule } from '../registry.js';
-import { $, $$, api, closeModal, confirmDialog, openModal, toast } from '../core.js';
+import { $, $$, api, closeModal, confirmDialog, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { nightState } from './night.js';
 import { settingsHeadView } from './settings.js';
@@ -25,8 +25,70 @@ registerModule({ screens: { night: { render: renderNightDictScreen, icon: 'moon'
    night.edit: ключ каталога прав вместо прежней ролевой проверки is_manager
    (базово выдан admin/manager/supervisor — поведение не изменилось, но право
    можно выдать/снять грантом в «Настройках → Права доступа»).
+   Дата начала требует отдельного права night.start_date.
    Вызывается из реестра modules/settings.js (подключается после этого файла). */
-async function renderNightDictScreen(host, tab) {
+function renderNightDictScreen(host, tab) {
+  // Вкладки справочника обновляются независимо от ввода и сохранения даты.
+  const panel = can('night.start_date') && !state.user.impersonated ? startDatePanel() : nothing;
+  return renderDictionaries(host, tab, panel);
+}
+
+function startDatePanel() {
+  const panel = document.createElement('div');
+  const url = '/api/night/start-date';
+  let saved;
+
+  const submit = event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = form.elements.start_date;
+    const day = input.value;
+    const save = async () => {
+      input.disabled = form.elements.save.disabled = true;
+      try {
+        const result = await api(url, { method: 'PUT', body: { start_date: day } });
+        saved = result.start_date;
+        toast('Дата начала сохранена', 'ok');
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        input.value = saved;
+        input.disabled = form.elements.save.disabled = false;
+      }
+    };
+    if (day < saved) {
+      input.value = saved;
+      confirmDialog('Перенести начало учёта назад?',
+        'Система восстановит пропущенные отчёты с выбранной даты, но не более чем за 31 день до текущей смены.',
+        save, 'Перенести', false);
+    } else {
+      save();
+    }
+  };
+
+  const load = async () => {
+    render(html`<p class="hint">Загружаем дату начала…</p>`, panel);
+    try {
+      saved = (await api(url)).start_date;
+      render(html`<form class="panel" @submit=${submit}>
+        <div class="toolbar">
+          <label class="field"><span>Дата начала ночных отчётов</span>
+            <input type="date" name="start_date" required max="9999-12-31" .value=${saved}></label>
+          <button type="submit" name="save" class="btn btn-primary">Сохранить дату</button>
+        </div>
+        <p class="hint">Первая смена начинается в 20:00 по времени объекта. Все существующие отчёты сохранятся.
+          При переносе назад система восстановит пропуски в пределах 31 дня до текущей смены.</p>
+      </form>`, panel);
+    } catch (e) {
+      render(html`<div class="dict-banner gold" role="alert">${e.message}
+        <button class="btn btn-sm" @click=${load}>Повторить</button></div>`, panel);
+    }
+  };
+  load();
+  return panel;
+}
+
+async function renderDictionaries(host, tab, panel) {
   if (tab) nightState.dictTab = tab;
   if (!['areas', 'items', 'services'].includes(nightState.dictTab)) nightState.dictTab = 'areas';
   const t = nightState.dictTab;
@@ -38,7 +100,7 @@ async function renderNightDictScreen(host, tab) {
   if (t === 'areas' && nightState.dictZone !== '' && zones.length && !zones.some(z => z.id === nightState.dictZone)) {
     nightState.dictZone = zones[0].id; nightState.dictArea = null;
   }
-  const again = () => renderNightDictScreen(host);
+  const again = () => renderDictionaries(host, undefined, panel);
 
   /* вкладка «Чек-листы» нужна свежих данных зоны и объекта — берём до отрисовки */
   let items = null;
@@ -73,10 +135,11 @@ async function renderNightDictScreen(host, tab) {
   render(html`
     ${settingsHeadView('Ночной обход',
       'Зоны → объекты → чек-листы → службы. Шаблон задаётся на зону, индивидуальные пункты — у объекта. Сам обход — в разделе «Ночной отчёт».',
-      html`<div class="seg">${[['areas', 'Объекты'], ['items', 'Чек-листы'], ['services', 'Службы']]
-          .map(([k, l]) => html`<button data-dtab=${k} class=${t === k ? 'active' : ''}
-            @click=${() => { nightState.dictTab = k; again(); }}>${l}</button>`)}</div>
-         <button class="btn btn-sm btn-ghost" id="nd-to-night" title="Открыть раздел «Ночной отчёт»" @click=${() => navigate('night')}>К обходу ↗</button>`)}
+      html`<button class="btn btn-sm btn-ghost" id="nd-to-night" title="Открыть раздел «Ночной отчёт»" @click=${() => navigate('night')}>К обходу ↗</button>`)}
+    ${panel}
+    <div class="seg">${[['areas', 'Объекты'], ['items', 'Чек-листы'], ['services', 'Службы']]
+      .map(([k, l]) => html`<button data-dtab=${k} class=${t === k ? 'active' : ''}
+        @click=${() => { nightState.dictTab = k; again(); }}>${l}</button>`)}</div>
     <div class="dict-banner"><span>🌙</span><span>Новые пункты и индивидуальные правки применяются к <b>ещё не начатым объектам</b>.
       Текст, порядок и служба существующего пункта обновляются до завершения объекта.
       Закрытые смены сохраняются без изменений.</span></div>
