@@ -126,6 +126,8 @@ def change_password(db: Commit, principal: Principal, old_password: str, new_pas
     repo = password_store(db)
     repo.policy(lock=True)
     stored, _ = repo.current(user.id, lock=True)
+    if not _store(db).consume_session(principal):
+        raise Unauthorized("Сеанс завершён")
     try:
         _services.passwords.validate_login(old_password)
     except Validation as exc:

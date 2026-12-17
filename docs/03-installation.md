@@ -88,6 +88,7 @@ Docker (systemd + nginx + HTTPS).
 |---|---|
 | `POSTGRES_PASSWORD` | пароль базы |
 | `ADMIN_PASSWORD` | пароль `admin` при первом старте на пустой базе; демо-учёток в проде нет |
+| `FACTOR_ENCRYPTION_KEY` | отдельный ключ Fernet второго фактора. Храните резервную копию отдельно от базы |
 | `NOTIFY_SECRET_KEY` | ключ Fernet, шифрует токен Telegram-бота и пароль SMTP в базе. Храните копию вне сервера: потерян — токен и пароль вводятся заново |
 | `BACKUP_AGE_RECIPIENT` | открытый ключ шифрования бэкапов (`BACKUP_REMOTE` — второй сервер) |
 

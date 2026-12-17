@@ -81,16 +81,17 @@ def test_change_password_refusals_do_not_touch_sessions(db):
     from app.core.auth import Principal
 
     user = db.scalar(select(User).where(User.username == "smirnov"))
-    from app.core.sessions import open_session
+    from app.core.sessions import find_session, open_session
 
     token = open_session(db, user, None, verified_at=factor_now())
     db.commit()
+    row = find_session(db, token)
+    principal = Principal(user, None, session_id=row.id, factor_verified_at=row.factor_verified_at)
     for old, new, text in (("не тот", "NewPass-2026", "Неверный текущий пароль"),
                            (DEMO_PASSWORD, "123", "слишком короткий")):
         with pytest.raises(errors.Rejected, match=text):
-            auth.change_password(db, Principal(user, None), old, new)
+            auth.change_password(db, principal, old, new)
     db.expire_all()
-    from app.core.sessions import find_session
 
     assert find_session(db, token) is not None, "отказ смены пароля не должен завершать сессии"
 
@@ -253,3 +254,29 @@ def test_policy_update_rechecks_admin_after_access_change(db, app_stack, change)
     with pytest.raises(errors.Forbidden):
         passwords.update_policy(db, principal, PasswordPolicy(min_length=13))
     assert passwords.store(db).policy() == PasswordPolicy()
+
+
+def test_change_password_rejects_already_revoked_session(db, app_stack):
+    import secrets
+
+    from app.core.auth import Principal
+    from app.core.identity import UserSession
+    from app.core.security import hash_password
+    from app.core.sessions import find_session, open_session, revoke_session
+
+    original_hash = hash_password(DEMO_PASSWORD)
+    user = User(username=secrets.token_hex(12), password_hash=original_hash)
+    db.add(user)
+    db.flush()
+    token = open_session(db, user, None, verified_at=factor_now())
+    db.commit()
+    row = find_session(db, token)
+    principal = Principal(user, None, session_id=row.id, factor_verified_at=row.factor_verified_at)
+    with app_stack["SessionLocal"].begin() as other:
+        revoke_session(other, row.id)
+
+    with pytest.raises(errors.Unauthorized):
+        auth.change_password(db, principal, DEMO_PASSWORD, secrets.token_hex(16))
+    db.refresh(user)
+    assert user.password_hash == original_hash
+    assert db.scalar(select(UserSession.id).where(UserSession.user_id == user.id)) is None
