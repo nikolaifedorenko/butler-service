@@ -35,11 +35,9 @@ class SqlNotifyStore(SqlOutbox):
     def services(self) -> Iterable[ResponsibilityService]:
         return self.db.scalars(select(ResponsibilityService))
 
-    def chats(self, *, ordered: bool) -> Iterable[NotifyChat]:
+    def chats(self) -> Iterable[NotifyChat]:
         query = select(NotifyChat).where(NotifyChat.chat_id < 0, NotifyChat.kind != "private")
-        if ordered:
-            query = query.order_by(NotifyChat.title, NotifyChat.chat_id)
-        return self.db.scalars(query)
+        return self.db.scalars(query.order_by(NotifyChat.title, NotifyChat.chat_id))
 
     def accept_update(self, update_id: int) -> bool:
         stmt = insert(NotifyUpdate).values(update_id=update_id).on_conflict_do_nothing()
