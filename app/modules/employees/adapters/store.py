@@ -54,6 +54,8 @@ class SqlEmployeeStore:
     def block_access(self,user_id:int,employee_id:int) -> None:
         block_access(self.db,user_id,employee_id)
 
+    def lock_account(self, user_id: int) -> None:
+        self.db.get_one(User, user_id, with_for_update={"key_share": True}, populate_existing=True)
 
     def revoke_backup_codes(self, user_id: int) -> None:
         self.db.execute(delete(FactorBackupCode).where(FactorBackupCode.user_id == user_id))

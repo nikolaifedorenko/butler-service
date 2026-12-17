@@ -1,6 +1,6 @@
 import { factorCode, finishFactor } from './helpers.mjs';
 import { expect, test } from './fixtures.mjs';
-import { DEMO_PASSWORD, login } from './helpers.mjs';
+import { ADMIN_PASSWORD, login } from './helpers.mjs';
 
 const navigate = (page, view) => page.evaluate(view => window.navigate(view), view);
 
@@ -186,7 +186,7 @@ test('старший батлер возвращается из журнала �
 test('прямая ссылка на правила задач сохраняется при входе', async ({ page }) => {
   await page.goto('/#/settings/access/task-rules');
   await page.locator('#login-username').fill('admin');
-  await page.locator('#login-password').fill(DEMO_PASSWORD);
+  await page.locator('#login-password').fill(ADMIN_PASSWORD);
   const code = factorCode('admin', page);
   await page.locator('#login-form button[type=submit]').click();
   await finishFactor(page, code);

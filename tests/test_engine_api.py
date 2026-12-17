@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from app.core.time import local_date
 from app.modules.timesheet.adapters.orm import EngineSettingsVersion
 from app.modules.timesheet.adapters.settings_codec import from_payload
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import ADMIN_PASSWORD, DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 from tests.period_ops import period_action
 
@@ -28,7 +28,7 @@ def admin(app_stack):
     from fastapi.testclient import TestClient
 
     c = TestClient(app_stack["app"])
-    assert login_with_factor(c, json={"username": "admin", "password": DEMO_PASSWORD}).status_code == 200
+    assert login_with_factor(c, json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 200
     return c
 
 

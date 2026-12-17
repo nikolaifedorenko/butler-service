@@ -1,4 +1,4 @@
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import ADMIN_PASSWORD, DEMO_PASSWORD
 
 
 def test_two_steps(client, monkeypatch):
@@ -6,7 +6,7 @@ def test_two_steps(client, monkeypatch):
     from tests.factor_helpers import next_code
 
     code = next_code("admin", monkeypatch)
-    login = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
+    login = client.post("/api/auth/login", json={"username": "admin", "password": ADMIN_PASSWORD})
     assert login.json() == {"next": "verify"}
     assert client.get("/api/auth/me").status_code == 401
     assert client.post("/api/auth/factor/verify", json={"code": code}).status_code == 200

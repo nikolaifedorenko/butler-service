@@ -16,13 +16,13 @@ from app.core.security import token_digest
 from app.core.sessions import open_session
 from app.core.time import now as factor_now
 from tests.activation_helpers import activate_employee
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import DEMO_PASSWORD, login_password
 from tests.factor_helpers import login_with_factor
 
 
 def _login(app_stack, username="ivanov") -> TestClient:
     c = TestClient(app_stack["app"])
-    assert login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
+    assert login_with_factor(c, json={"username": username, "password": login_password(username)}).status_code == 200
     return c
 
 

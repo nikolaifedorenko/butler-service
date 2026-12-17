@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.mjs';
-import { DEMO_PASSWORD, login } from './helpers.mjs';
+import { ADMIN_PASSWORD, login } from './helpers.mjs';
 
 test.use({ serviceWorkers: 'block' });
 const rejectContext = page => page.route('**/api/auth/context', r => r.fulfill({ status: 401, json: {} }));
@@ -74,7 +74,7 @@ test('при смене пароля после потери профиля ош
   await page.route('**/api/auth/me', r => r.abort());
   await rejectContext(page);
   await page.locator('#change-pass-btn').click();
-  await page.locator('#cp-old').fill(DEMO_PASSWORD);
+  await page.locator('#cp-old').fill(ADMIN_PASSWORD);
   for (const selector of ['#cp-new', '#cp-new2']) await page.locator(selector).fill('test-replacement');
   await Promise.all([page.waitForResponse('**/api/auth/context'), page.locator('#modal [data-save]').click()]);
   await expectSignedOut(page);

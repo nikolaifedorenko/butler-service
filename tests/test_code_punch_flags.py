@@ -22,7 +22,7 @@ import tempfile
 import unittest
 
 from tests.activation_helpers import activate_employee
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import DEMO_PASSWORD, login_password
 from tests.factor_helpers import login_with_factor
 
 _tmp_db = os.path.join(tempfile.gettempdir(), "tt_code_punch.db")
@@ -47,7 +47,7 @@ DATES_AT_RUN_TIME = ("TODAY",)
 
 
 def _login_into(c: TestClient, username: str) -> TestClient:
-    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
+    r = login_with_factor(c, json={"username": username, "password": login_password(username)})
     assert r.status_code == 200, r.text
     return c
 

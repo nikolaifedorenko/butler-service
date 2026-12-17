@@ -436,9 +436,14 @@ sudo certbot --nginx -d time.example.ru        # выпустит сертифи
 
 ### 7.6. Docker (альтернатива)
 ```bash
-read -rs -p 'Демо-пароль (12–128 символов): ' DEMO_PASSWORD
-export DEMO_PASSWORD
-docker compose up -d --build   # локальный профиль с демо-данными: порт 8000, пароль DEMO_PASSWORD
+read -rs -p 'Ключ Fernet для второго фактора: ' FACTOR_ENCRYPTION_KEY
+read -rs -p 'Пароль владельца (12–128 символов): ' ADMIN_PASSWORD
+read -rs -p 'Другой пароль для демо-сотрудников: ' DEMO_PASSWORD
+export FACTOR_ENCRYPTION_KEY ADMIN_PASSWORD DEMO_PASSWORD
+docker compose up -d --build   # локальный профиль с демо-данными: порт 8000, вход admin с ADMIN_PASSWORD
+# После готовности сервера при первом подключении владельца
+docker compose exec app python -m app.bootstrap.owner init-recovery
+docker compose exec app python -m app.bootstrap.owner activate
 ```
 Приложение в контейнере работает не от root (пользователь `app`). Тома, созданные до
 22.10.2026, нужно один раз передать этому пользователю — команда в `deploy/README.md` §6.

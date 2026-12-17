@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 NAMES = ("e2e", "e2e_scn", "e2e_night")
 
 
-def code(username: str, name: str) -> str:
+def code(username: str, name: str, mode: str) -> str:
     from scenario_db import SERVER
 
     if name not in NAMES:
@@ -28,13 +28,24 @@ def code(username: str, name: str) -> str:
         cursor.execute(
             "SELECT secret FROM user_factors f JOIN users u ON f.user_id=u.id WHERE username=%s", (username,)
         )
-        secret = cipher.decrypt(cursor.fetchone()[0]).decode()
-        cursor.execute("UPDATE e2e_clock SET step=step+1 RETURNING step")
-        return pyotp.TOTP(secret).generate_otp(cursor.fetchone()[0])
+        if mode == "candidate":
+            cursor.execute(
+                "SELECT candidate FROM factor_challenges f JOIN users u ON f.user_id=u.id "
+                "WHERE username=%s AND purpose='replace'",
+                (username,),
+            )
+        generator = pyotp.TOTP(cipher.decrypt(cursor.fetchone()[0]).decode())
+        cursor.execute("SELECT step FROM e2e_clock FOR UPDATE")
+        step = cursor.fetchone()[0] + 1
+        if mode == "zero":
+            while not generator.generate_otp(step).startswith("0"):
+                step += 1
+        cursor.execute("UPDATE e2e_clock SET step=%s", (step,))
+        return generator.generate_otp(step)
 
 
 if __name__ == "__main__":
-    print(code(sys.argv[1], sys.argv[2]))
+    print(code(sys.argv[1], sys.argv[2], sys.argv[3]))
 else:
     from sqlalchemy import text
 

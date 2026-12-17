@@ -1,5 +1,6 @@
-"""Ветви входа и маски (access/application/auth.py): отключённая учётная запись —
-отказ; вход и выход из маски без записи сессии — без её отзыва."""
+"""Блокировка учётной записи и запрет смены режима после отзыва исходного сеанса."""
+
+
 from __future__ import annotations
 
 import uuid
@@ -11,14 +12,12 @@ from app.core.auth import Principal
 from app.core.errors import Forbidden
 from app.core.identity import User
 from app.core.security import hash_password
-from app.core.time import now
 from app.modules.access.application import auth
 from app.modules.people.models import Employee
 
 
 def test_login_disabled_account_is_forbidden(db):
-    user = User(username="off_" + uuid.uuid4().hex[:8], password_hash=hash_password("secret-off"),
-                is_active=False)
+    user = User(username="off_" + uuid.uuid4().hex[:8], password_hash=hash_password("secret-off"), is_active=False)
     db.add(user)
     db.flush()
     try:
@@ -28,19 +27,45 @@ def test_login_disabled_account_is_forbidden(db):
         db.rollback()
 
 
-def test_impersonate_without_session_keeps_it(db):
-    """Без записи сессии (session_id=None, factor_verified_at=now()) вход в маску сессию не отзывает."""
-    admin = db.scalar(select(User).where(User.username == "admin"))
-    employee = db.scalar(select(Employee).limit(1))
-    principal = Principal(admin, None, session_id=None, factor_verified_at=now())
-    out, _token = auth.impersonate(db, principal, employee.id)
-    assert out.impersonated is True
+@pytest.mark.parametrize("impersonated", [False, True])
+@pytest.mark.parametrize("reason", ["missing", "revoked", "expired", "unverified", "inactive"])
+def test_mode_switch_requires_current_session(db, app_stack, impersonated, reason):
+    """Запрос загрузил principal до того, как другой процесс отозвал сеанс."""
+    from datetime import timedelta
 
+    from app.core.errors import Unauthorized
+    from app.core.identity import UserSession
+    from app.core.sessions import find_session, open_session
+    from app.core.time import now
 
-def test_stop_impersonation_without_session_keeps_it(db):
-    """Выход из маски без записи сессии — без её отзыва, сотрудник возвращается."""
-    user = db.scalar(select(User).where(User.username == "ivanov"))
-    employee = db.get(Employee, user.employee_id)
-    principal = Principal(user, employee, True, session_id=None, factor_verified_at=now())
-    out, _token = auth.stop_impersonation(db, principal)
-    assert out.impersonated is False and out.employee is not None
+    admin = User(username=uuid.uuid4().hex, role="admin", password_hash="!")
+    db.add(admin)
+    db.flush()
+    employee = db.scalar(select(Employee).where(Employee.active.is_(True)).limit(1))
+    token = open_session(db, admin, employee.id if impersonated else None, impersonated, verified_at=now())
+    db.commit()
+    row = find_session(db, token)
+    session_id = row.id
+    principal = Principal(
+        admin,
+        employee if impersonated else None,
+        impersonated,
+        session_id=None if reason == "missing" else row.id,
+        factor_verified_at=row.factor_verified_at,
+    )
+    with app_stack["SessionLocal"].begin() as other:
+        source = other.get(UserSession, row.id)
+        if reason == "revoked":
+            other.delete(source)
+        elif reason == "expired":
+            source.expires_at = now() - timedelta(seconds=1)
+        elif reason == "unverified":
+            source.factor_verified_at = None
+        elif reason == "inactive":
+            other.get(User, admin.id).is_active = False
+    with pytest.raises(Unauthorized):
+        if impersonated:
+            auth.stop_impersonation(db, principal)
+        else:
+            auth.impersonate(db, principal, employee.id)
+    assert not db.scalars(select(UserSession).where(UserSession.user_id == admin.id, UserSession.id != session_id)).all()

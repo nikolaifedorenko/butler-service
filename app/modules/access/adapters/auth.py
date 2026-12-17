@@ -11,9 +11,10 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.auth_guards import assignable_roles, can_manage_user, roles_catalog
 from app.core.db import transaction
-from app.core.identity import LoginAttempt, User
+from app.core.identity import LoginAttempt, User, UserSession
 from app.core.permissions import principal_permissions
-from app.core.sessions import open_session, revoke_session, revoke_user_sessions
+from app.core.sessions import open_session, revoke_user_sessions
+from app.core.time import now
 from app.modules.people.models import Employee
 
 
@@ -48,7 +49,11 @@ class SqlAuthStore:
         self.db.execute(delete(LoginAttempt).where(LoginAttempt.key == key))
 
     def candidate(self, username: str) -> Principal | None:
-        user = self.db.scalar(select(User).where(User.username == username).with_for_update(key_share=True))
+        # До выдачи сеанса и пересчёта хеша смена пароля ждёт завершения входа.
+        user = self.db.scalar(
+            select(User).where(User.username == username)
+            .with_for_update(key_share=True).execution_options(populate_existing=True)
+        )
         return Principal(user, None) if user else None
 
     def employee(self, employee_id: int) -> Employee | None:
@@ -62,10 +67,22 @@ class SqlAuthStore:
                             principal.impersonated, verified_at=verified_at)
 
     def revoke_all(self, user_id: int) -> None:
+        self.db.get_one(User, user_id, with_for_update={"key_share": True})
         revoke_user_sessions(self.db, user_id)
 
-    def revoke(self, session_id: int) -> None:
-        revoke_session(self.db, session_id)
+    def consume_session(self, principal: Principal) -> bool:
+        # Порядок блокировок един для смены режима, роли и второго фактора.
+        user = self.db.get(User, principal.user.id, with_for_update={"key_share": True}, populate_existing=True)
+        if not user or not user.is_active or principal.session_id is None or principal.factor_verified_at is None:
+            return False
+        statement = delete(UserSession).where(
+            UserSession.id == principal.session_id,
+            UserSession.user_id == user.id,
+            UserSession.impersonated == principal.impersonated,
+            UserSession.factor_verified_at == principal.factor_verified_at,
+            UserSession.expires_at > now(),
+        ).returning(UserSession.id)
+        return self.db.scalar(statement) is not None
 
     def permissions(self, principal: Principal) -> set[str]:
         return principal_permissions(self.db, principal)

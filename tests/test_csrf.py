@@ -9,7 +9,7 @@ TestClient не имитирует браузерную отправку cookie+
 """
 from __future__ import annotations
 
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import ADMIN_PASSWORD, DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 
 
@@ -132,12 +132,12 @@ def test_login_rate_limit_is_shared_between_workers(app_stack):
             s.add_all([LoginAttempt(key=auth_routes.attempt_key("testclient", "admin"), ts=old)
                        for _ in range(auth_routes.LOGIN_MAX_ATTEMPTS)])
             s.commit()
-        assert login_with_factor(c, json={"username": "admin", "password": DEMO_PASSWORD}).status_code == 200
+        assert login_with_factor(c, json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 200
         with app_stack["SessionLocal"]() as s:
             s.add_all([LoginAttempt(key=auth_routes.attempt_key("testclient", "admin"))
                        for _ in range(auth_routes.LOGIN_MAX_ATTEMPTS)])
             s.commit()
-        r = login_with_factor(c, json={"username": "admin", "password": DEMO_PASSWORD})
+        r = login_with_factor(c, json={"username": "admin", "password": ADMIN_PASSWORD})
         assert r.status_code == 429, r.text
     finally:
         _clear_login_attempts(app_stack)
@@ -178,7 +178,7 @@ def test_spray_over_many_logins_hits_ip_limit(app_stack):
                        for i in range(auth_routes.LOGIN_MAX_PER_IP)])
             s.commit()
         r = TestClient(app_stack["app"]).post("/api/auth/login",
-                                             json={"username": "admin", "password": DEMO_PASSWORD})
+                                             json={"username": "admin", "password": ADMIN_PASSWORD})
         assert r.status_code == 429, r.text
     finally:
         _clear_login_attempts(app_stack)

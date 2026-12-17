@@ -259,7 +259,7 @@ def test_session_race(person, app_stack, client, admin_client, manager_client, d
 def test_limit_audit_failure_leaves_no_grant(admin_client, db, client, monkeypatch):
     from app.modules.access.adapters.factors import SqlFactorStore
     from app.modules.access.application import factors
-    from tests.conftest import DEMO_PASSWORD
+    from tests.conftest import ADMIN_PASSWORD
     from tests.factor_helpers import next_code
 
     url = API + "limits"
@@ -268,7 +268,7 @@ def test_limit_audit_failure_leaves_no_grant(admin_client, db, client, monkeypat
     try:
         assert admin_client.put(url, json=previous | {"devices": 1}).status_code == 200
         code = next_code("admin", monkeypatch)
-        assert client.post(API + "login", json={"username": "admin", "password": DEMO_PASSWORD}).status_code == 200
+        assert client.post(API + "login", json={"username": "admin", "password": ADMIN_PASSWORD}).status_code == 200
         token = client.cookies.get("factor_challenge")
 
         def unavailable(*args):
