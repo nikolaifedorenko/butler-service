@@ -287,3 +287,25 @@ def test_limit_audit_failure_leaves_no_grant(admin_client, db, client, monkeypat
         assert settings.cookie_name not in client.cookies
     finally:
         assert admin_client.put(url, json=previous).status_code == 200
+
+
+def test_code_failure_rolls_back_outer_changes_and_counts_once(person, db, admin_client):
+    from app.core.errors import Conflict
+    from app.core.identity import FactorAttempt
+    from app.modules.access.application.invitations import activate
+
+    uid, target = person
+    grant = personal_invite(admin_client, target)
+    user = db.get(User, uid)
+    before = user.role
+    user.role = "supervisor"
+    db.flush()
+    wrong = "00000000" if grant["code"] != "00000000" else "11111111"
+    now = datetime.now(UTC)
+    with pytest.raises(Conflict):
+        activate(db, grant["token"], wrong, None, now)
+    db.expire_all()
+    assert user.role == before
+    assert list(
+        db.scalars(select(FactorAttempt.ts).where(FactorAttempt.user_id == uid, FactorAttempt.purpose == "invite"))
+    ) == [now]

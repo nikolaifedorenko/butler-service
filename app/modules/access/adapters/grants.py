@@ -17,6 +17,7 @@ from app.core.sessions import active_sessions, limits, replace_verified, session
 from ..ports.grants import DeliveryError, Grant
 from .auth import SqlAuthStore
 from .delivery import Delivery, link
+from .factors import SqlFactorStore
 
 
 class SqlGrants(SqlAuthStore):
@@ -137,9 +138,8 @@ class SqlGrants(SqlAuthStore):
         return code
 
     def check_code(self, grant: Grant, code: str, now: datetime) -> None:
-        key = f"activate:{grant.user_id}"
-        since = now - timedelta(minutes=5)
-        if self.attempts(since, key) >= limits(self.db).code_attempts:
+        attempts = SqlFactorStore(self.db)
+        if attempts.limited(grant.user_id, "invite", now - timedelta(minutes=5)):
             raise TooManyRequests("Превышен лимит попыток")
         if (
             not grant.code_hash
@@ -147,8 +147,7 @@ class SqlGrants(SqlAuthStore):
             or grant.code_until <= now
             or not verify_password(code, grant.code_hash)
         ):
-            self.record_failure(since, key)
-            self.db.commit()
+            attempts.failure(grant.user_id, "invite", now)
             raise Conflict("Код недействителен")
 
     def has_factor(self, uid: int) -> bool:
