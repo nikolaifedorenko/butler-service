@@ -47,6 +47,7 @@ services:
     ports:
       - "127.0.0.1:${PORT:-8000}:8000"
     environment:
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       POSTGRES_HOST: db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: dev
