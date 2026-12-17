@@ -7,20 +7,29 @@ from contextlib import AbstractContextManager
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.core.access_lock import lock_access
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.auth_guards import roles_catalog
 from app.core.db import transaction
+from app.core.errors import NotFound
 from app.core.identity import AccessGrant, AccessGroup, AccessGroupMember, Role, User
+from app.core.permission_catalog import ACTION_KEYS, GRANTABLE_KEYS, ROLE_DEFAULTS
+from app.core.permission_rules import resolve
 from app.core.permissions import effective_permissions, principal_permissions, role_permissions
+from app.core.roles import ROLE_ADMIN
 from app.modules.people.models import Employee
 
+from ..domain.transfer import Participant, TransferRequest, TransferSnapshot
 from ..ports.rights import GroupRow, RoleRow, Target
 
 
 class SqlRightsStore:
     def __init__(self, db: Session) -> None:
         self.db = db
+
+    def lock_access(self) -> None:
+        lock_access(self.db)
 
     def transaction(self) -> AbstractContextManager[None]:
         return transaction(self.db)
@@ -117,3 +126,25 @@ class SqlRightsStore:
 
     def user(self, user_id: int) -> User | None:
         return self.db.get(User, user_id)
+
+    def snapshot(self, operator_id: int, request: TransferRequest) -> TransferSnapshot:
+        def participant(uid: int) -> Participant:
+            user = self.user(uid)
+            if not user or not (role := self.role(user.role)):
+                raise NotFound("Учётная запись или роль не найдена")
+            base = ROLE_DEFAULTS.get(user.role, set())
+            overrides = dict(self.grants(("role", user.role)))
+            groups = {gid: dict(self.grants(("group_id", gid)))
+                      for gid, member in self.memberships() if member == uid}
+            personal = dict(self.grants(("user_id", uid)))
+            names = self.employee_names({user.employee_id}) if user.employee_id else {}
+            name = names.get(user.employee_id or 0, user.username)
+
+            def effective(grants: dict[str, str]) -> tuple[str, ...]:
+                return tuple(sorted(resolve(base, overrides, list(groups.values()), grants, admin=user.role == ROLE_ADMIN)))
+
+            return Participant(uid, name, user.is_active, user.role, role.rank, role.max_assignable_rank,
+                               tuple(sorted(base)), overrides, groups, personal, effective({}), effective(personal))
+
+        return TransferSnapshot(participant(operator_id), participant(request.source_id),
+                                participant(request.recipient_id), tuple(sorted(GRANTABLE_KEYS)), ACTION_KEYS)

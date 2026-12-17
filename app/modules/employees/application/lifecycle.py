@@ -176,6 +176,7 @@ def block_change(db: Directory, principal: Principal, employee_id: int,
 def dismiss(db: Directory, principal: Principal, employee_id: int,
             date: str | None) -> Employee:
     """Увольнение (деактивация) с произвольной даты; история сохраняется."""
+    db.lock_access()
     emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")
@@ -204,6 +205,7 @@ def rehire(db: Directory, principal: Principal, employee_id: int, date: str | No
 
     В графике будут видны: смены ДО увольнения, неактивные дни между периодами
     и активные дни после повторного приёма. Вся прошлая история сохраняется."""
+    db.lock_access()
     emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")
