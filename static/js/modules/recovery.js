@@ -1,7 +1,7 @@
+import { validatePasswords } from '../passwords.js';
 import { $, api, closeModal, openModal, state, toast } from '../core.js';
 import { html, nothing, render } from '../ui/html.js';
 
-const post = (path, body) => api('/api/auth/' + path, { method: 'POST', body, allow401: true });
 const codeField = length => html`<label class="field"><span>Одноразовый код</span>
   <input required name="code" inputmode="numeric" maxlength=${length} minlength=${length}
     pattern="[0-9]+" autocomplete="one-time-code"></label>`;
@@ -12,6 +12,7 @@ function handle(run) {
   return async event => {
     event.preventDefault();
     const form = event.currentTarget;
+    if (form.tagName === 'FORM' && !validatePasswords(form)) return;
     const trigger = event.submitter || form;
     if (trigger.disabled) return;
     trigger.disabled = true;
@@ -32,17 +33,18 @@ function entry(mode, token = '') {
   const host = $('#security-entry');
   const finish = handle(async data => {
     if (request) {
-      await post('recovery/request', data);
+      await api('/api/auth/recovery/request', { method: 'POST', allow401: true, body: data });
       toast('Обратитесь к администратору для проверки личности', 'ok');
       return entry('menu');
     }
     if (email) {
-      await post('contacts/verify-email', { token });
+      await api('/api/auth/contacts/verify-email', { method: 'POST', allow401: true, body: { token } });
       toast('Почта подтверждена. Сообщите администратору', 'ok');
       return entry('menu');
     }
     if (!data.password) delete data.password;
-    await post(invite ? 'invitations/activate' : 'recovery/complete', data);
+    if (invite) await api('/api/auth/invitations/activate', { method: 'POST', allow401: true, body: data });
+    else await api('/api/auth/recovery/complete', { method: 'POST', allow401: true, body: data });
     location.reload();
   });
   if (mode === 'menu') {
@@ -60,10 +62,12 @@ function entry(mode, token = '') {
       : email ? nothing : html`<label class="field"><span>Одноразовое разрешение</span>
       <input name="token" autocomplete="off" .value=${token} required></label>
       ${invite ? html`${action('Получить код', handle(async () => {
-        await post('invitations/send-code', { token: $('input[name=token]', host).value });
+        await api('/api/auth/invitations/send-code', { method: 'POST', allow401: true, body: { token: $('input[name=token]', host).value } });
         toast('Проверьте личный чат Telegram', 'ok');
       }))}${codeField(8)}` : nothing}
-      <label class="field"><span>Новый пароль</span><input name="password" type="password" autocomplete="new-password"></label>
+      <label class="field"><span>Новый пароль</span><input id="recovery-password" name="password" type="password"
+        autocomplete="new-password" aria-describedby="recovery-password-layout">
+        <small class="form-error" id="recovery-password-layout" role="alert" hidden></small></label>
       <p class="hint">${invite ? 'Оставьте пустым, если пароль уже установлен.' : 'При замене только устройства оставьте поле пустым.'}</p>`}
     ${submit(request ? 'Оставить запрос' : 'Подтвердить')}
     ${action('Отмена', () => entry('menu'))}
@@ -76,8 +80,8 @@ function sessionRows(rows, choose) {
       <div>Вход ${new Date(row.created_at).toLocaleString('ru')}</div>
       <div>Активность ${new Date(row.last_activity_at).toLocaleString('ru')}</div></div>
     ${action(choose ? 'Заменить' : 'Завершить', handle(async () => {
-      if (choose) await post('sessions/replace', { session_id: row.id });
-      else await api('/api/auth/sessions/' + row.id, { method: 'DELETE' });
+      if (choose) await api('/api/auth/sessions/replace', { method: 'POST', allow401: true, body: { session_id: row.id } });
+      else await api(`/api/auth/sessions/${row.id}`, { method: 'DELETE' });
       if (choose || row.current) location.reload();
       else await showSessions();
     }))}
@@ -89,7 +93,7 @@ export async function showSessions() {
     const rows = await api('/api/auth/sessions');
     openModal({ title: 'Активные сеансы', body: html`${sessionRows(rows, false)}`,
       footer: action('Завершить остальные', handle(async () => {
-        await post('sessions/revoke-others', {});
+        await api('/api/auth/sessions/revoke-others', { method: 'POST', allow401: true, body: {} });
         await showSessions();
       })) });
   } catch (error) { toast(error.message, 'err'); }
@@ -128,9 +132,9 @@ function issued(result) {
 
 function approveContact(employee_id, channel) {
   return handle(async () => {
-    const contact = await api('/api/auth/contacts/' + employee_id + '/' + channel);
+    const contact = await api(`/api/auth/contacts/${employee_id}/${channel}`);
     const approve = handle(async ({ code }) => {
-      await post('contacts/approve', { employee_id, channel, version: contact.version, code, identity_checked: true });
+      await api('/api/auth/contacts/approve', { method: 'POST', allow401: true, body: { employee_id, channel, version: contact.version, code, identity_checked: true } });
       closeModal();
       toast('Контакт утверждён', 'ok');
     });
@@ -143,8 +147,8 @@ function approveContact(employee_id, channel) {
 function recoveryDialog(employee_id, first = null) {
   const approve = handle(async data => {
     const operation = first || { employee_id, personal: !!data.personal, purpose: data.purpose };
-    const result = await post('recovery/approve', { ...operation, code: data.code, identity_checked: true,
-      ...(first ? { decision: 'finish', second_identity_checked: true } : {}) });
+    const result = await api('/api/auth/recovery/approve', { method: 'POST', allow401: true, body: { ...operation, code: data.code, identity_checked: true,
+      ...(first ? { decision: 'finish', second_identity_checked: true } : {}) } });
     if (result.repeat) recoveryDialog(employee_id, operation);
     else issued(result);
   });
@@ -160,7 +164,7 @@ function recoveryDialog(employee_id, first = null) {
 export function employeeAccess(employee_id, invite) {
   const send = handle(async data => {
     if (data.personal && !data.identity) throw new Error('Проверьте личность для очной выдачи');
-    issued(await post('invitations', { employee_id, personal: !!data.personal, identity_checked: !!data.identity }));
+    issued(await api('/api/auth/invitations', { method: 'POST', allow401: true, body: { employee_id, personal: !!data.personal, identity_checked: !!data.identity } }));
   });
   openModal({ title: 'Доступ сотрудника', body: html`
     ${invite ? html`<form @submit=${send}>
@@ -168,17 +172,17 @@ export function employeeAccess(employee_id, invite) {
       <label class="field"><input type="checkbox" name="identity"> Личность проверена при встрече</label>
       ${submit('Выдать приглашение')}
       ${action('Отозвать', handle(async () => {
-        await post('invitations/revoke', { employee_id });
+        await api('/api/auth/invitations/revoke', { method: 'POST', allow401: true, body: { employee_id } });
         closeModal();
         toast('Приглашение отозвано', 'ok');
       }))}</form>` : nothing}
     ${state.user.role === 'admin' ? html`
       <h3>Подтверждение контактов</h3>
       <p class="hint">Новая заявка заменит прежний контакт и отменит выданные разрешения.</p>
-      <form @submit=${handle(async ({ email }) => issued(await post('contacts/request', { employee_id, channel: 'email', email })))}>
+      <form @submit=${handle(async ({ email }) => issued(await api('/api/auth/contacts/request', { method: 'POST', allow401: true, body: { employee_id, channel: 'email', email } })))}>
         <label class="field">Рабочая почта<input type="email" name="email" autocomplete="off" required></label>
         ${submit('Отправить письмо')}${action('Утвердить почту', approveContact(employee_id, 'email'))}</form>
-      ${action('Привязать Telegram', handle(async () => issued(await post('contacts/request', { employee_id, channel: 'telegram' }))))}
+      ${action('Привязать Telegram', handle(async () => issued(await api('/api/auth/contacts/request', { method: 'POST', allow401: true, body: { employee_id, channel: 'telegram' } }))))}
       ${action('Утвердить Telegram', approveContact(employee_id, 'telegram'))}
       <hr>${action('Восстановить доступ', () => recoveryDialog(employee_id))}` : nothing}` });
 }

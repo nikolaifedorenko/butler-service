@@ -7,7 +7,7 @@ from app.core.security import token_digest
 
 from ..domain.grants import installation_required, invitation_until
 from ..ports.grants import Grants
-from .contacts import invalidate, store
+from .contacts import store
 
 
 def approved(repo: Grants, uid: int, channel: str) -> str:
@@ -23,7 +23,7 @@ def invite(db: Commit, actor: Principal, employee_id: int, personal: bool, now: 
     uid = repo.target(actor, employee_id, True).id
     if repo.has_factor(uid):
         raise Conflict("Устройство уже подключено. Используйте восстановление.")
-    invalidate(db, uid, "invite")
+    repo.cancel_invite(uid)
     token, grant = repo.create_grant(uid, "invite", invitation_until(now), personal=personal)
     if personal:
         code = repo.set_code(grant, now)
@@ -39,7 +39,9 @@ def invite(db: Commit, actor: Principal, employee_id: int, personal: bool, now: 
 def revoke(db: Commit, actor: Principal, employee_id: int) -> None:
     repo = store(db)
     uid = repo.target(actor, employee_id, True).id
-    invalidate(db, uid, "invite")
+    if repo.has_factor(uid):
+        raise Conflict("Устройство уже подключено. Используйте восстановление.")
+    repo.cancel_invite(uid)
     repo.audit(actor, "invite_revoke", f"user:{uid}")
 
 
@@ -65,4 +67,4 @@ def activate(db: Commit, token: str, code: str, password: str | None, now: datet
     if installation_required(user.password_hash is not None, password) and password:
         install(db, user.id, password, now)
     repo.audit(Principal(user, None), "invite_activate", f"user:{user.id}")
-    return begin_enrollment(db, user.id, now)
+    return begin_enrollment(db, user.id, now, invited=True)

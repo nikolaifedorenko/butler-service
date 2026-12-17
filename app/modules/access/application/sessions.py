@@ -43,9 +43,9 @@ def get_limits(db: Commit, p: Principal) -> dict:
 
 
 @atomic(store)
-def save_limits(db: Commit, p: Principal, values: dict[str, int | None]) -> dict:
+def save_limits(db: Commit, p: Principal, values: dict[str, int | None], now: datetime) -> dict:
     check(db, p, True)
     repo = store(db)
-    repo.save_limits(values)
+    repo.save_limits(values, now)
     repo.audit(p, "security_limits", "security", values)
     return values
