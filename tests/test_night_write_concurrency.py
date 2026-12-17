@@ -192,7 +192,14 @@ def test_parallel_first_sync(night_sessions, monkeypatch):
     def sync(db):
         return night.sync_reports(db, force=True)["created"]
 
-    first, second = _race(night_sessions, sync, sync)
+    def sync_at_deadline(db):
+        # Второй старт уже после границы смены. Он должен прочитать дату
+        # первого запуска, даже если тот ещё не зафиксировал транзакцию.
+        nonlocal local
+        local = local.replace(hour=8, minute=0)
+        return sync(db)
+
+    first, second = _race(night_sessions, sync, sync_at_deadline)
     assert first + second.result() == ["2026-12-31"]
     with night_sessions() as db:
         assert db.get(Setting, "night_start_date").value == "2026-12-31"
