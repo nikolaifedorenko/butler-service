@@ -8,11 +8,10 @@
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.format import normalize_hex_color
-from app.core.passwords import PasswordWriter
 from app.core.principal import Principal
 from app.core.roles import ROLE_EMPLOYEE
 from app.core.time import local_date
@@ -29,20 +28,6 @@ from app.modules.people.application import (
 from ..domain.lifecycle import directory_name, ensure_available
 from ..ports.store import ContactData, Employee
 from .lifecycle import Directory, normalize_block_history, operation, parse_date, touch_block, touch_position
-
-_passwords: PasswordWriter
-
-
-def set_password_writer(writer: PasswordWriter) -> None:
-    global _passwords
-    _passwords = writer
-
-
-def _check_password(password: str | None) -> None:
-    """Пароль, который задаёт руководитель, — по тому же правилу, что смена своего."""
-    if password and len(password) < _passwords.minimum:
-        raise Validation(f"Пароль слишком короткий (минимум {_passwords.minimum} символов)")
-
 
 _CAR_UNSET = object()      # «кар не предзагружен» — отличается от «кара нет» (None)
 
@@ -111,8 +96,14 @@ class EmployeeIn(BaseModel):
     schedule_group: str = ""
     group_color: str = "#8a94a6"
     username: str | None = None
-    password: str | None = None
     role: str | None = None     # не передана — при правке роль не меняется
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_password(cls, data: object) -> object:
+        if isinstance(data, dict) and "password" in data:
+            raise ValueError("Используйте приглашение или восстановление доступа")
+        return data
 
     @field_validator("group_color", mode="before")
     @classmethod
@@ -136,7 +127,6 @@ def list_employees(db: Directory, include_deleted: bool = False) -> list[dict]:
 def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) -> dict:
     role = payload.role or ROLE_EMPLOYEE
     db.check_access(principal, None, role)
-    _check_password(payload.password)
     hired = parse_date(payload.hired_at) or local_date()
     department_id = None
     if payload.department_id:
@@ -168,17 +158,12 @@ def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) ->
     username = (payload.username or slugify_username(emp.full_name)).strip().lower()
     if db.username_taken(username):
         username = f"{username}{emp.id}"
-    password = payload.password or _passwords.initial()
-    db.add_user(username, _passwords.hash(password), role, emp.id)
+    db.add_user(username, role, emp.id)
     _sync_contacts(db, emp, payload.contacts)
     db.audit(principal, "employee_create", f"employee:{emp.id}",
           {"full_name": emp.full_name, "username": username, "role": role})
     db.flush()
-    data = employee_dict(db, emp, with_user=True)
-    # пароль в ответе — только сгенерированный (его больше нигде не узнать); введённый
-    # администратором он и так знает — не гоняем его по сети и не показываем на экране
-    data["initial_password"] = None if payload.password else password
-    return data
+    return employee_dict(db, emp, with_user=True)
 
 
 @operation
@@ -187,7 +172,6 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
     if not emp:
         raise NotFound("Сотрудник не найден")
     db.check_access(principal, emp.user, payload.role)
-    _check_password(payload.password)
     changes: dict = {}
 
     today = local_date()
@@ -231,12 +215,9 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
                 raise Conflict("Такой логин уже занят")
             changes["username"] = [emp.user.username, new_username]
             emp.user.username = new_username
-        if payload.password:
-            emp.user.password_hash = _passwords.hash(payload.password)
-            changes["password_changed"] = True
-        if "role" in changes or "password_changed" in changes:
+        if "role" in changes:
             # прежние сессии (в том числе украденная cookie) больше не действуют
-            db.revoke_sessions(emp.user.id)
+            db.block_access(emp.user.id,emp.id)
     _sync_contacts(db, emp, payload.contacts)
     db.audit(principal, "employee_update", f"employee:{emp.id}", {"full_name": emp.full_name, **changes})
     db.flush()
@@ -278,7 +259,7 @@ def delete_employee(db: Directory, principal: Principal, employee_id: int) -> di
     emp.active = False
     if emp.user:
         emp.user.is_active = False
-        db.revoke_sessions(emp.user.id)   # сессии завершаются
+        db.block_access(emp.user.id,emp.id)   # сессии завершаются
     db.audit(principal, "employee_delete", f"employee:{emp.id}",
           {"full_name": emp.full_name, "note": "данные истории сохранены"})
     return employee_dict(db, emp, with_user=True)

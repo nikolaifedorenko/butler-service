@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import func, select
 
-from app.core import errors, security
+from app.core import errors
 from app.core.identity import User
 from app.modules.docs.adapters.orm import StatementKind
 from app.modules.docs.adapters.statements import SqlStatementStore
@@ -57,18 +57,12 @@ def test_hiring_is_all_or_nothing(app_stack, db, admin, monkeypatch):
     assert _count(app_stack, User, User.username == "proverkin_otkat") == 0
 
 
-def test_hiring_returns_generated_password_once(app_stack, db, admin):
+def test_hiring_creates_pending_account(app_stack, db, admin):
     created = directory.create_employee(employee_store(db), admin, directory.EmployeeIn(full_name=NAME, position="Батлер"))
     try:
         assert created["username"] and created["role"] == "employee"
-        assert len(created["initial_password"]) == 12
-        assert set(created["initial_password"]) <= set(security._INITIAL_CHARS)
-        assert not set(security._INITIAL_CHARS) & set("lIO01o") and len(security._INITIAL_CHARS) == 56
-        own = directory.create_employee(employee_store(db), admin, directory.EmployeeIn(full_name=NAME, password="Свой-Пароль-1"))
-        try:
-            assert own["initial_password"] is None and own["username"] != created["username"]
-        finally:
-            _hide(db, admin, own["id"])
+        assert "initial_password" not in created
+        assert _count(app_stack, User, User.username == created["username"], User.password_hash.is_(None)) == 1
         listed = next(e for e in directory.list_employees(employee_store(db)) if e["id"] == created["id"])
         assert "initial_password" not in listed
     finally:
@@ -78,8 +72,6 @@ def test_hiring_returns_generated_password_once(app_stack, db, admin):
 
 
 @pytest.mark.parametrize("call, error, text", [
-    (lambda db, p: directory.create_employee(employee_store(db), p, directory.EmployeeIn(full_name="x", password="123")),
-     errors.Validation, "Пароль слишком короткий"),
     (lambda db, p: directory.create_employee(employee_store(db), p, directory.EmployeeIn(full_name="x", department_id=10**9)),
      errors.Validation, "Департамент не найден"),
     (lambda db, p: directory.create_employee(employee_store(db), p, directory.EmployeeIn(full_name="x", role="нет-такой")),

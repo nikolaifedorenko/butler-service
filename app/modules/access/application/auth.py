@@ -56,9 +56,10 @@ def attempt_key(ip: str, username: str) -> str:
 def _too_many_attempts(db: Commit, ip: str, username: str) -> bool:
     since = _window_start()
     store = _store(db)
-    if store.attempts(since, attempt_key(ip, username)) >= LOGIN_MAX_ATTEMPTS:
+    pair, address = store.attempt_limits()
+    if store.attempts(since, attempt_key(ip, username)) >= pair:
         return True
-    return store.ip_attempts(since, ip) >= LOGIN_MAX_PER_IP
+    return store.ip_attempts(since, ip) >= address
 
 
 def _record_failure(db: Commit, ip: str, username: str) -> None:
@@ -76,8 +77,8 @@ def _authenticate(db: Commit, ip: str, username: str, password: str) -> Principa
     store = _store(db)
     candidate = store.candidate(username.strip().lower())
     # хеш считается и для несуществующего логина: по времени ответа логин не угадать
-    stored = candidate.user.password_hash if candidate else _services.dummy_hash
-    if not _services.verify(password, stored) or not candidate:
+    stored = candidate.user.password_hash if candidate and candidate.user.password_hash else _services.dummy_hash
+    if not _services.verify(password, stored) or not candidate or not candidate.user.password_hash:
         _record_failure(db, ip, username)
         raise Unauthorized("Неверный логин или пароль")
     user = candidate.user
@@ -110,12 +111,14 @@ def logout(db: Commit, principal: Principal) -> None:
 def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> str:
     """Сменить свой пароль. Прежние сессии отзываются; возвращается новый токен этой сессии."""
     user = principal.user
-    if not _services.verify(old_password, user.password_hash):
+    if not user.password_hash or not _services.verify(old_password, user.password_hash):
         raise Rejected("Неверный текущий пароль")
     if len(new_password) < _services.passwords.minimum:
         raise Rejected(f"Новый пароль слишком короткий (минимум {_services.passwords.minimum} символов)")
     user.password_hash = _services.passwords.hash(new_password)
     _store(db).revoke_all(user.id)
+    from .contacts import invalidate
+    invalidate(db,user.id)
     _store(db).audit(principal, "password_change", f"user:{user.username}")
     return _store(db).issue(principal)
 

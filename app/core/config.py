@@ -20,6 +20,7 @@ class Settings(TimezoneSettings):
     postgres_db: str = "timetrack"
     # срок жизни сессии: 48 ч (было 14 суток) — короткое окно для украденной cookie;
     # переопределяется SESSION_TTL_HOURS
+    security_origin: str = ""
     session_ttl_hours: int = 48
     cookie_name: str = "tt_session"
     # cookie с CSRF-токеном (double-submit): читается JS и передаётся в заголовке X-CSRF-Token

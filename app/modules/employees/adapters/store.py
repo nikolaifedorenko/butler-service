@@ -14,7 +14,7 @@ from app.core.auth import Principal
 from app.core.auth_guards import can_manage_user
 from app.core.db import transaction
 from app.core.identity import User
-from app.core.sessions import revoke_user_sessions
+from app.core.sessions import block_access, revoke_user_sessions
 from app.modules.cars.ports.store import CarAssignments
 from app.modules.people.models import Department, EmergencyContact, Employee, PositionHistory, Subdivision
 from app.modules.people.ports.employment import EmploymentStore
@@ -47,6 +47,9 @@ class SqlEmployeeStore:
         user = self.db.get_one(User, target.id) if target is not None else None
         can_manage_user(self.db, principal, user, role)
 
+    def block_access(self,user_id:int,employee_id:int) -> None:
+        block_access(self.db,user_id,employee_id)
+
     def revoke_sessions(self, user_id: int) -> None:
         revoke_user_sessions(self.db, user_id)
 
@@ -56,8 +59,8 @@ class SqlEmployeeStore:
             stmt = stmt.where(User.id != exclude)
         return self.db.scalar(stmt) is not None
 
-    def add_user(self, username: str, password_hash: str, role: str, employee_id: int) -> None:
-        self.db.add(User(username=username, password_hash=password_hash, role=role, employee_id=employee_id))
+    def add_user(self, username: str, role: str, employee_id: int) -> None:
+        self.db.add(User(username=username, role=role, employee_id=employee_id))
 
     def employee(self, employee_id: int) -> Employee | None:
         return self.db.get(Employee, employee_id)

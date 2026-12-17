@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-import string
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -33,18 +32,6 @@ def needs_rehash(stored: str) -> bool:
         return _HASHER.check_needs_rehash(stored)
     except InvalidHashError:
         return True
-
-
-# Символы начального пароля: латиница и цифры без визуально похожих (0 и O, 1, l и I) —
-# такой пароль легко продиктовать.
-_LOOKALIKE = set("lo" "IO" "01")
-_INITIAL_CHARS = "".join(c for c in string.ascii_lowercase + string.ascii_uppercase + string.digits
-                         if c not in _LOOKALIKE)
-
-
-def initial_password() -> str:
-    """Случайный пароль новой учётной записи: показывается один раз — в ответе на приём."""
-    return "".join(secrets.choice(_INITIAL_CHARS) for _ in range(12))
 
 
 def new_csrf_token() -> str:

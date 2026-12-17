@@ -27,6 +27,11 @@ class SqlAuthStore:
     def audit(self, principal: Principal, action: str, target: str, payload: dict | None = None) -> None:
         audit(self.db, principal, action, target, payload)
 
+    def attempt_limits(self) -> tuple[int,int]:
+        from app.core.sessions import limits
+        row=limits(self.db)
+        return row.pair_attempts,row.ip_attempts
+
     def attempts(self, since: dt.datetime, key: str) -> int:
         return self.db.scalar(select(func.count()).select_from(LoginAttempt).where(
             LoginAttempt.ts >= since, LoginAttempt.key == key)) or 0
