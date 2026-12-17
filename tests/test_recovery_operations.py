@@ -469,3 +469,49 @@ def test_recovery_email_delivery(person, admin_client, db, monkeypatch, delivery
         and delivery[0][0] == address
         and delivery[0][1].startswith("https://example.org/#recover=")
     )
+
+
+def test_multiple_choices_after_lowering_device_limit(person, app_stack, admin_client, client, db, monkeypatch):
+    from app.core.sessions import open_session
+
+    uid, _ = person
+    moment = datetime.now(UTC)
+    deadline = moment + timedelta(minutes=2)
+    user = db.get(User, uid)
+    for _ in range(3):
+        open_session(db, user, user.employee_id, verified_at=moment)
+    db.commit()
+    previous = admin_client.get(API + "limits").json()
+    try:
+        assert admin_client.put(API + "limits", json=previous | {"devices": 1}).status_code == 200
+        choice = issue_verified(db, Principal(user, None), moment, deadline)
+        db.commit()
+        assert isinstance(choice, SessionLimitReached)
+        old = choice.token
+        ids = [s["id"] for s in choice.sessions]
+        path = SESSIONS + "/replace"
+        client.cookies.set("session_choice", old, domain="testserver.local")
+        monkeypatch.setattr(recovery, "now", lambda: moment + timedelta(seconds=30))
+        for i in range(2):
+            result = client.post(path, json={"session_id": ids[i]})
+            assert result.status_code == 200
+            assert result.json()["next"] == "choose_session"
+            assert [s["id"] for s in result.json()["sessions"]] == ids[i + 1 :]
+            assert "Max-Age=90" in result.headers["set-cookie"]
+            assert settings.cookie_name not in client.cookies
+            assert client.get(API + "me").status_code == 401
+            replay = TestClient(app_stack["app"])
+            replay.cookies.set("session_choice", old)
+            assert replay.post(path, json={"session_id": ids[i + 1]}).status_code == 409
+            old = result.cookies.get("session_choice")
+            db.expire_all()
+            assert db.scalar(select(SecurityGrant.expires_at).where(SecurityGrant.user_id == uid)) == deadline
+        with monkeypatch.context() as scope:
+            scope.setattr(recovery, "now", lambda: deadline)
+            assert client.post(path, json={"session_id": ids[-1]}).status_code == 409
+        assert client.post(path, json={"session_id": ids[-1]}).json() == {"ok": True}
+        assert "session_choice" not in client.cookies
+        assert client.get(API + "me").status_code == 200
+        assert len(client.get(SESSIONS).json()) == 1
+    finally:
+        assert admin_client.put(API + "limits", json=previous).status_code == 200

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+from math import ceil
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
@@ -138,11 +139,11 @@ def issue_verified(
             )
         )
         sessions = session_list(db, principal, verified_at)
-        return SessionLimitReached(token, sessions)
+        return SessionLimitReached(token, sessions, ceil((challenge_expires_at - verified_at).total_seconds()))
     return open_session(db, user, user.employee_id, verified_at=verified_at)
 
 
-def replace_verified(db: Session, token: str, session_id: int, moment: dt.datetime) -> str:
+def replace_verified(db: Session, token: str, session_id: int, moment: dt.datetime) -> str | SessionLimitReached:
     digest = token_digest(token)
     uid = db.scalar(select(SecurityGrant.user_id).where(SecurityGrant.digest == digest))
     user = db.scalar(select(User).where(User.id == uid).with_for_update(key_share=True).execution_options(populate_existing=True))
@@ -159,11 +160,19 @@ def replace_verified(db: Session, token: str, session_id: int, moment: dt.dateti
         raise Conflict("Повторите вход")
     rows = active_sessions(db, user.id, moment)
     maximum = limits(db).devices
-    if (maximum and len(rows) > maximum) or not any(r.id == session_id for r in rows):
+    if not any(r.id == session_id for r in rows):
         raise Conflict("Проверьте список сеансов")
-    db.delete(grant)
     revoke_session(db, session_id)
-    audit(db, Principal(user, None), "session_replace", f"user:{user.id}", {"session_id": session_id})
+    principal = Principal(user, None)
+    if maximum and len(rows) > maximum:
+        # Каждый выбор одноразовый. Срок допуска и момент проверки второго фактора не меняются.
+        next_token = new_session_token()
+        grant.digest = token_digest(next_token)
+        audit(db, principal, "session_revoke", f"user:{user.id}", {"session_id": session_id})
+        return SessionLimitReached(next_token, session_list(db, principal, moment),
+                                   ceil((grant.expires_at - moment).total_seconds()))
+    db.delete(grant)
+    audit(db, principal, "session_replace", f"user:{user.id}", {"session_id": session_id})
     return open_session(db, user, user.employee_id, verified_at=grant.code_until)
 
 

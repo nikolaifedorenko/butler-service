@@ -92,3 +92,4 @@ class Principal:
 class SessionLimitReached:
     token: str = field(repr=False)
     sessions: list[dict]
+    remaining_seconds: int

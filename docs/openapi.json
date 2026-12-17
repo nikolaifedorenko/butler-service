@@ -27121,7 +27121,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Ok"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Ok"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChooseSession"
+                    }
+                  ],
+                  "title": "Response Replace Session Api Auth Sessions Replace Post"
                 }
               }
             },

@@ -40,6 +40,7 @@ else:
 
     from app.core.db import engine
     from app.modules.access.application import factors
+    from app.modules.access.interface import recovery
 
     if engine.url.database not in {"butler_scn_" + name for name in NAMES}:
         raise RuntimeError("Требуется база сценария")
@@ -51,6 +52,7 @@ else:
             return datetime.fromtimestamp(connection.scalar(text("SELECT step FROM e2e_clock")) * 30, UTC)
 
     factors.clock = clock
+    recovery.now = clock
     if os.getenv("BUTLER_COVERAGE_STATIC"):
         from e2e_coverage_app import app as app
     else:

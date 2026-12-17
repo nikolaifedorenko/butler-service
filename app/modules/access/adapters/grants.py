@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.errors import Conflict, Forbidden, TooManyRequests
 from app.core.identity import FactorChallenge, SecurityContact, SecurityGrant, SecurityLimits, User, UserSession
 from app.core.permissions import principal_permissions
-from app.core.principal import Principal
+from app.core.principal import Principal, SessionLimitReached
 from app.core.security import hash_password, new_session_token, token_digest, verify_password
 from app.core.sessions import active_sessions, limits, replace_verified, session_list
 
@@ -181,7 +181,7 @@ class SqlGrants(SqlAuthStore):
             if (action == "others" and row.id != p.session_id) or (action == "revoke" and row.id == session_id):
                 self.db.delete(row)
 
-    def replace(self, token: str, session_id: int, now: datetime) -> str:
+    def replace(self, token: str, session_id: int, now: datetime) -> str | SessionLimitReached:
         return replace_verified(self.db, token, session_id, now)
 
     def read_limits(self) -> dict:
