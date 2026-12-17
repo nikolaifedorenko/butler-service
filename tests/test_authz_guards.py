@@ -9,6 +9,8 @@ import json
 
 from sqlalchemy import select
 
+from tests.conftest import DEMO_PASSWORD
+
 
 def _emp_id(db, username: str) -> int:
     from app.core.identity import User
@@ -103,14 +105,14 @@ def test_admin_password_reset_revokes_sessions(admin_client, db, app_stack):
 
     victim = TestClient(app_stack["app"])
     assert victim.post("/api/auth/login",
-                       json={"username": "kuznetsova", "password": "demo1234"}).status_code == 200
+                       json={"username": "kuznetsova", "password": DEMO_PASSWORD}).status_code == 200
     emp_id = _emp_id(db, "kuznetsova")
     e = _employee(admin_client, emp_id)
     assert admin_client.put(f"/api/employees/{emp_id}", json=_body(e, password="short")).status_code == 422
     assert admin_client.put(f"/api/employees/{emp_id}",
                             json=_body(e, password="New-Pass-2026")).status_code == 200
     assert victim.get("/api/auth/me").status_code == 401
-    admin_client.put(f"/api/employees/{emp_id}", json=_body(e, password="demo1234"))
+    admin_client.put(f"/api/employees/{emp_id}", json=_body(e, password=DEMO_PASSWORD))
 
 
 def _deny(db, username: str, perm: str):
@@ -127,7 +129,7 @@ def _login(app_stack, username: str):
     from fastapi.testclient import TestClient
 
     c = TestClient(app_stack["app"])
-    assert c.post("/api/auth/login", json={"username": username, "password": "demo1234"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
     return c
 
 

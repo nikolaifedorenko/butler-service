@@ -18,6 +18,8 @@ import os
 import tempfile
 import unittest
 
+from tests.conftest import DEMO_PASSWORD
+
 tmp_db = os.path.join(tempfile.gettempdir(), "tt_settings_ui.db")
 if os.path.exists(tmp_db):
     os.remove(tmp_db)
@@ -42,7 +44,7 @@ client = TestClient(app)
 
 def _login(username: str) -> TestClient:
     c = TestClient(app)
-    r = c.post("/api/auth/login", json={"username": username, "password": "demo1234"})
+    r = c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     return c
 

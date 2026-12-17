@@ -13,9 +13,8 @@ class PasswordWriter:
     expired: Callable[[Commit, int, datetime], bool]
     prepare: Callable[[Commit, str], str]
     validate_login: Callable[[str], None]
-    minimum: int
     hash: Callable[[str], str]
-    initial: Callable[[], str]
+    initial: Callable[[Commit], str]
 
 
 @dataclass(frozen=True)

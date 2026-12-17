@@ -34,6 +34,7 @@ from app.modules.timesheet.models import (
     ShiftType,
     TabelDay,
 )
+from tests.conftest import DEMO_PASSWORD
 
 DAY = dt.date.today() - dt.timedelta(days=40)          # прошедший день, тот же месяц что у FIRST
 FIRST = DAY.replace(day=1)
@@ -115,7 +116,7 @@ def test_sessions_employee_reads_own_history(db):
 
     emp = _emp(db)
     user = User(username="fact_self_" + uuid.uuid4().hex[:8],
-                password_hash=hash_password("demo1234"), employee_id=emp.id)
+                password_hash=hash_password(DEMO_PASSWORD), employee_id=emp.id)
     db.add(user)
     db.commit()
     try:

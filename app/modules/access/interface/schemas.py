@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.schemas import ApiModel
 
@@ -127,3 +127,18 @@ class RoleCreatedOut(ApiModel):
 
 class GroupCreatedOut(ApiModel):
     id: int
+
+
+class PasswordPolicyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    min_length: int = Field(ge=1, le=128)
+    require_lower: bool
+    require_upper: bool
+    require_digit: bool
+    require_special: bool
+    history_count: int = Field(ge=0, le=2147483647)
+    max_age_days: int | None = Field(ge=1, le=2147483647)
+
+
+class PasswordPolicyOut(PasswordPolicyIn):
+    pass
