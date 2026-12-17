@@ -11,13 +11,15 @@
 
 ```bash
 cd butler-service
+read -rs -p 'Демо-пароль (12–128 символов): ' DEMO_PASSWORD
+export DEMO_PASSWORD
 docker compose up -d --build   # приложение, воркер, PostgreSQL и Gotenberg
 docker compose ps
 curl --fail --silent --show-error http://127.0.0.1:8000/api/health
 ```
 
 Когда проверка вернёт HTTP 200 и `"ok":true`, откройте http://127.0.0.1:8000.
-Вход в локальную демо-базу — `admin` / `demo1234`. При первом запуске заполнение базы
+Вход в локальную демо-базу — `admin` / `DEMO_PASSWORD`. При первом запуске заполнение базы
 может занять несколько минут. При ошибке посмотрите `docker compose logs app` и
 [раздел о запуске](docs/03-installation.md#31-локальная-машина).
 

@@ -2,7 +2,7 @@
 # порты слушают 127.0.0.1. Боевой профиль — docker-compose.prod.yml.
 #
 #   docker compose up -d --build     приложение с демо-данными: http://127.0.0.1:8000
-#                                     (вход admin / demo1234)
+#                                     (вход admin / DEMO_PASSWORD)
 #   docker compose up -d db           только PostgreSQL — для тестов и сценариев интерфейса
 #   docker compose down -v            остановить и удалить данные
 services:
@@ -48,6 +48,8 @@ services:
       - "127.0.0.1:${PORT:-8000}:8000"
     environment:
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      SECURITY_ORIGIN: ${SECURITY_ORIGIN:-}
+      FACTOR_ENCRYPTION_KEY: ${FACTOR_ENCRYPTION_KEY:-}
       POSTGRES_HOST: db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: dev
@@ -56,7 +58,8 @@ services:
       TASK_PUSH_VAPID_SUBJECT: ${TASK_PUSH_VAPID_SUBJECT:-}
       APP_TZ: ${APP_TZ:-Europe/Moscow}
       TZ: ${APP_TZ:-Europe/Moscow}
-      # демо-сотрудники с паролем demo1234; 0 — пустая база с администратором ADMIN_PASSWORD
+      # демо-сотрудники с паролем DEMO_PASSWORD; 0 — пустая база с администратором ADMIN_PASSWORD
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       DEMO_SEED: ${DEMO_SEED:-1}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       # демо-вход «как сотрудник» включён по умолчанию (решение владельца); 0 — выключить
@@ -76,6 +79,7 @@ services:
       app:
         condition: service_started
     environment:
+      FACTOR_ENCRYPTION_KEY: ${FACTOR_ENCRYPTION_KEY:-}
       POSTGRES_HOST: db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: dev

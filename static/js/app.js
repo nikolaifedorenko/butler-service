@@ -1,3 +1,4 @@
+import { validatePasswords } from './passwords.js';
 /* ══════════════════════════════════════════════════════════════════════
    TimeTrack — веб-интерфейс (SPA без сборки), светлая тема
    Состав меню и экранов Настроек — из манифестов модулей (app/modules/<имя>/manifest.py,
@@ -559,7 +560,8 @@ function restoreSettingsLink() {
   } catch { /* настройки открываются из меню */ }
 }
 
-$('#login-form').addEventListener('submit', () => {
+$('#login-form').addEventListener('submit', event => {
+  if (!validatePasswords(event.currentTarget)) return event.preventDefault();
   try {
     sessionStorage.setItem(loginSubmitted, '1');
     const taskId = parseTaskId(new URLSearchParams(location.search).get('task'));
@@ -578,17 +580,18 @@ $('#change-pass-btn').onclick = () => openModal({
   title: 'Смена пароля',
   subtitle: 'Потребуется старый пароль для подтверждения',
   body: html`
-    <label class="field"><span>Старый пароль</span><input type="password" id="cp-old" autocomplete="current-password"></label>
-    <label class="field"><span>Новый пароль</span><input type="password" id="cp-new" autocomplete="new-password"></label>
-    <label class="field"><span>Подтверждение нового пароля</span><input type="password" id="cp-new2" autocomplete="new-password"></label>`,
+    <label class="field"><span>Старый пароль</span><input type="password" id="cp-old" autocomplete="current-password" name="old_password" aria-describedby="cp-old-layout"><small class="form-error" id="cp-old-layout" role="alert" hidden></small></label>
+    <label class="field"><span>Новый пароль</span><input type="password" id="cp-new" autocomplete="new-password" name="new_password" aria-describedby="cp-new-layout"><small class="form-error" id="cp-new-layout" role="alert" hidden></small></label>
+    <label class="field"><span>Подтверждение нового пароля</span><input type="password" id="cp-new2" autocomplete="new-password" name="password_confirmation" aria-describedby="cp-new2-layout"><small class="form-error" id="cp-new2-layout" role="alert" hidden></small></label>`,
   footer: html`<button class="btn btn-ghost" data-cancel>Отмена</button>
            <button class="btn btn-primary" data-save>Сменить пароль</button>`,
   onMount(m) {
     m.querySelector('[data-cancel]').onclick = closeModal;
     m.querySelector('[data-save]').onclick = async () => {
+      if (!validatePasswords(m)) return;
       const nw = $('#cp-new').value, nw2 = $('#cp-new2').value;
       if (!$('#cp-old').value) return toast('Введите старый пароль', 'warn');
-      if (nw.length < 8) return toast('Новый пароль слишком короткий (минимум 8 символов)', 'warn');
+      if (!nw) return toast('Введите новый пароль', 'warn');
       if (nw !== nw2) return toast('Новый пароль и подтверждение не совпадают', 'warn');
       const view = state.view;
       try {
@@ -761,6 +764,8 @@ async function showFactor(step) {
   const password = step === 'change_password';
   field.name = password ? 'new_password' : 'code';
   field.type = password ? 'password' : 'text';
+  $("#factor-code-layout").hidden = true;
+  field.removeAttribute("aria-invalid");
   field.autocomplete = password ? 'new-password' : 'one-time-code';
   field.inputMode = ['verify', 'setup'].includes(step) ? 'numeric' : 'text';
   $('#factor-label').textContent = {
@@ -788,6 +793,7 @@ $('#factor-form').addEventListener('submit', async e => {
   const form = e.currentTarget;
   const step = form.dataset.step;
   const field = $('#factor-code');
+  if (step === "change_password" && !validatePasswords(form)) return;
   const body = { [field.name]: field.value };
   field.value = '';
   const paths = {

@@ -478,7 +478,7 @@ async function employeeModal(emp) {
         <label class="field"><span>Роль в системе</span><select id="e-role">
           ${roleOptions.map(r => html`<option value=${r} ?selected=${(emp?.role || 'employee') === r}>${roleTitle(r)}</option>`)}
         </select></label>
-        <label class="field"><span>Логин</span><input type="text" id="e-login" .value=${emp?.username || ''} placeholder="создастся автоматически"></label>
+        <label class="field"><span>Логин</span><input type="text" id="e-login" name="username" autocomplete="username" .value=${emp?.username || ''} placeholder="создастся автоматически"></label>
       </div>
       <div class="opt-group-title">Контакты близких (экстренно) — можно несколько</div>
       <div id="e-contacts"></div>

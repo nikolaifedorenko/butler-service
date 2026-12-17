@@ -35,9 +35,6 @@ class SqlEmployeeStore:
         self.cars = cars
         self.closing = closing
 
-    def password_context(self) -> Session:
-        return self.db
-
     def lock_access(self) -> None:
         lock_access(self.db)
 

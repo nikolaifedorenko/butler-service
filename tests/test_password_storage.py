@@ -43,3 +43,23 @@ def test_history_disabled(db):
     uid = db.scalar(select(User.id).limit(1))
     passwords.install(db, uid, secrets.token_hex(), datetime.now(UTC))
     assert not passwords.store(db).history(uid, 2)
+
+
+def test_install_preserves_pending_account_changes(db):
+    user = db.scalar(select(User).filter_by(username="ivanov"))
+    renamed = secrets.token_hex(8)
+    user.username = renamed
+    passwords.install(db, user.id, secrets.token_hex(), datetime.now(UTC))
+    db.refresh(user)
+    assert user.username == renamed
+
+
+def test_initial_install_obeys_policy(db):
+
+    policy = PasswordPolicy(min_length=128, require_lower=True, require_upper=True,
+                            require_digit=True, require_special=True)
+    passwords.store(db).save(policy)
+    with pytest.raises(Validation):
+        passwords.prepare(db, secrets.token_hex(64))
+    candidate = "Az0!" + secrets.token_hex(62)
+    assert verify_password(candidate, passwords.prepare(db, candidate))

@@ -79,7 +79,7 @@ class SqlFactorStore(SqlAuthStore):
     def sole_owner(self) -> Principal:
         self.db.execute(text("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"))
         ids = self.db.scalars(select(User.id).where(User.role == ROLE_ADMIN)).all()
-        if len(ids) != 1 or not self.owner(ids[0]):
+        if len(ids) != 1:
             raise Forbidden("Требуется единственный исходный администратор")
         return self.lock(ids[0])
 

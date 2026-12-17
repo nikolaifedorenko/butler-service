@@ -316,7 +316,8 @@ function accessUsers() {
   const a = state.access;
   const gname = id => (a.groups.find(g => g.id === id) || {}).name || id;
   const filter = e => $$('#ac-body tr[data-n]').forEach(tr => { tr.style.display = tr.dataset.n.includes(e.target.value.toLowerCase()) ? '' : 'none'; });
-  return html`<div class="panel"><input type="search" id="au-q" placeholder="Поиск по имени или логину" style="width:100%;max-width:360px" @input=${filter}></div>
+  return html`${state.user.role === 'admin' && !state.user.impersonated ? transferPanel(a) : nothing}
+    <div class="panel"><input type="search" id="au-q" placeholder="Поиск по имени или логину" style="width:100%;max-width:360px" @input=${filter}></div>
     <div class="table-wrap" tabindex="0"><table class="data responsive"><thead><tr><th>Пользователь</th><th>Роль</th><th>Группы</th>
       <th>Индивидуально</th><th>Итого прав</th><th></th></tr></thead><tbody>
     ${a.users.map(u => html`<tr data-n=${(u.name + ' ' + u.username).toLowerCase()}>
@@ -329,4 +330,90 @@ function accessUsers() {
         subtitle: `Сейчас действует: ${u.effective.length} прав`, grants: u.grants, baseline: null, prefix: 'au',
         url: `/api/access/users/${u.id}/grants`, ok: 'Права пользователя сохранены',
         hint: '«По умолчанию» оставляет право, которое задают роль и группы.' })}>Права</button></td></tr>`)}</tbody></table></div>`;
+}
+
+function transferPanel(catalog) {
+  let version = 0;
+  const options = users => html`<option value="">Выберите пользователя</option>
+    ${users.map(user => html`<option value=${user.id}>${user.name} (${user.username})</option>`)}`;
+  const rights = catalog.permissions.filter(p => !p.admin_only && p.key !== 'access.manage' && can(p.key));
+  const title = key => rights.find(p => p.key === key).title;
+  const choices = event => {
+    const form = event.currentTarget;
+    if (event.target.name === 'confirmed') {
+      $('#transfer-apply', form).disabled = Boolean($('[name=confirmed]:not(:checked)', form));
+      return;
+    }
+    version++;
+    render(nothing, $('.transfer-result', form));
+    const source = catalog.users.find(u => u.id === Number(form.elements.source_id.value));
+    if (event.target.name === 'source_id') {
+      render(html`${rights.filter(p => source?.effective.includes(p.key)).map(p =>
+        html`<label class="v4-user-check"><input type="checkbox" name="keys" value=${p.key} .checked=${false}>
+          ${p.section} · ${p.title}</label>`)}`, $('.transfer-keys', form));
+      $$('[name=keys]', form).forEach(input => { input.checked = false; });
+    }
+    $('#transfer-preview', form).disabled = !source || !form.elements.recipient_id.value ||
+      Number(form.elements.recipient_id.value) === source.id || !$('[name=keys]:checked', form);
+  };
+  const describe = decisions => Object.entries(decisions).map(([scope, effect]) =>
+    scope + (effect === 'allow' ? ' разрешает' : ' запрещает')).join(', ') || 'нет назначения';
+  const show = async form => {
+    const generation = ++version;
+    const data = new FormData(form);
+    const body = { source_id: Number(data.get('source_id')), recipient_id: Number(data.get('recipient_id')),
+      action: data.get('action'), keys: data.getAll('keys') };
+    const result = $('.transfer-result', form);
+    const current = () => generation === version && form.isConnected;
+    render(html`<p>Проверяем права…</p>`, result);
+    try {
+      const plan = await api('/api/access/transfers/preview', { method: 'POST', body });
+      if (!current()) return;
+      const apply = async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await api('/api/access/transfers/apply', { method: 'POST', body: {
+            ...body, revision: plan.revision, confirmed: new FormData(form).getAll('confirmed'),
+          } });
+          toast('Права обновлены', 'ok');
+          if (current()) await loadAccess();
+        } catch (error) {
+          if (!current()) return;
+          toast(error.message, 'warn');
+          if (error.statusCode === 409) await show(form);
+          else button.disabled = false;
+        }
+      };
+      const status = (keys, key) => keys.includes(key) ? 'есть' : 'нет';
+      const comparison = (side, key) => html`<p><b>${plan[side].name}</b> ·
+        ${status(plan[side].effective, key)} → ${status(plan[side + '_effective'], key)}.
+        До операции — ${describe(plan.origins[key][side])}.
+        После — ${plan[side + '_after'][key] === 'deny' ? 'личный запрет' :
+          plan[side + '_after'][key] === 'allow' ? 'личное разрешение' : 'по роли и группам'}.</p>`;
+      render(html`<h3>Предпросмотр</h3>
+        ${body.keys.map(key => html`<h4>${title(key)}</h4>${comparison('source', key)}${comparison('recipient', key)}`)}
+        ${body.action === 'transfer' ? html`<p>Личный запрет действует до снятия, даже при изменении групп.</p>
+          ${Object.entries(plan.remaining).map(([action, paths]) => html`<p>У источника остаётся доступ к
+            ${action === 'board.read' ? 'просмотру шахматки' : action} через ${paths.join(', ')}.</p>`)}` : nothing}
+        ${plan.confirmations.map(key => html`<label class="v4-user-check">
+          <input type="checkbox" name="confirmed" value=${key}>Подтверждаю исключение из запрета ${key}</label>`)}
+        <button type="button" class="btn btn-primary" id="transfer-apply"
+          ?disabled=${plan.confirmations.length > 0} @click=${apply}>Применить</button>`, result);
+    } catch (error) {
+      if (current()) render(html`<p role="alert">${error.message}</p>`, result);
+    }
+  };
+  return html`<details class="panel" open><summary>Копирование и передача прав</summary>
+    <form @change=${choices} @submit=${event => { event.preventDefault(); show(event.currentTarget); }}>
+      <label class="field"><span>Источник</span><select id="transfer-source" name="source_id" required>
+        ${options(catalog.users)}</select></label>
+      <label class="field"><span>Получатель</span><select id="transfer-recipient" name="recipient_id" required>
+        ${options(catalog.users.filter(u => u.active && u.id !== state.user.id))}</select></label>
+      <label class="field"><span>Действие</span><select id="transfer-action" name="action">
+        <option value="copy">Копировать</option><option value="transfer">Передать</option></select></label>
+      <div class="transfer-keys" style="max-height:32vh;overflow:auto"></div>
+      <button class="btn" id="transfer-preview" disabled>Предпросмотр</button>
+      <div class="transfer-result" aria-live="polite"></div>
+    </form></details>`;
 }

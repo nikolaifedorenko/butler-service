@@ -52,3 +52,18 @@ def test_alternative_access(app_stack):
 def test_invalid_selection(app_stack, keys):
     with pytest.raises(Validation):
         preview(replace(req, keys=keys), snap)
+
+
+def test_alternatives_match_permission_dependencies():
+    import ast
+    from pathlib import Path
+
+    from app.core.permission_catalog import ACTION_KEYS
+
+    actions = set()
+    for path in Path("app/modules").glob("*/interface/*.py"):
+        for call in ast.walk(ast.parse(path.read_text())):
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                    and call.func.id == "require_perm" and len(call.args) > 1):
+                actions.add(frozenset(ast.literal_eval(arg) for arg in call.args))
+    assert actions == {frozenset(keys) for keys in ACTION_KEYS.values()}

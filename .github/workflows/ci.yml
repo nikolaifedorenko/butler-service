@@ -117,6 +117,10 @@ jobs:
         run: |
           DATABASE_URL="$(python tools/scenario_db.py selfcheck)" DEMO_SEED=1 \
           python -c "
+          import os, secrets
+          from cryptography.fernet import Fernet
+          os.environ['FACTOR_ENCRYPTION_KEY'] = Fernet.generate_key().decode()
+          os.environ['DEMO_PASSWORD'] = secrets.token_hex(16)
           from fastapi.testclient import TestClient
           from app.main import app, init_db, schema_report
           init_db()
@@ -223,7 +227,7 @@ jobs:
         # Прод-файл требует секреты (`${VAR:?}`) — подставляем фиктивные.
         run: |
           docker compose -f docker-compose.yml config -q
-          POSTGRES_PASSWORD=ci-check NOTIFY_SECRET_KEY=ci-check \
+          POSTGRES_PASSWORD=ci-check NOTIFY_SECRET_KEY=ci-check FACTOR_ENCRYPTION_KEY=ci-check \
             docker compose -f docker-compose.prod.yml config -q
 
       - name: Сборка
@@ -233,7 +237,9 @@ jobs:
         # адрес базы — заглушка: настройки требуют PostgreSQL, но импорт к базе не подключается
         run: >
           docker run --rm -e DATABASE_URL=postgresql+psycopg2://image:check@127.0.0.1:1/none
-          butler-service:ci python -c "import app.main, psycopg2, cryptography; print('ok')"
+          butler-service:ci python -c "import os; from cryptography.fernet import Fernet;
+          os.environ['FACTOR_ENCRYPTION_KEY'] = Fernet.generate_key().decode();
+          import app.main, psycopg2, cryptography; print('ok')"
 
       - name: Восстановление зашифрованного дампа PostgreSQL 18
         run: |
