@@ -48,7 +48,7 @@ class SqlAuthStore:
         self.db.execute(delete(LoginAttempt).where(LoginAttempt.key == key))
 
     def candidate(self, username: str) -> Principal | None:
-        user = self.db.scalar(select(User).where(User.username == username))
+        user = self.db.scalar(select(User).where(User.username == username).with_for_update(key_share=True))
         return Principal(user, None) if user else None
 
     def employee(self, employee_id: int) -> Employee | None:
@@ -57,9 +57,9 @@ class SqlAuthStore:
     def check_target(self, principal: Principal, employee_id: int) -> None:
         can_manage_user(self.db, principal, self.db.scalar(select(User).where(User.employee_id == employee_id)))
 
-    def issue(self, principal: Principal) -> str:
+    def issue(self, principal: Principal, *, verified_at: dt.datetime) -> str:
         return open_session(self.db, principal.user, principal.employee.id if principal.employee else None,
-                            principal.impersonated)
+                            principal.impersonated, verified_at=verified_at)
 
     def revoke_all(self, user_id: int) -> None:
         revoke_user_sessions(self.db, user_id)

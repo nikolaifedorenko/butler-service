@@ -7,12 +7,13 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.core.db import get_db
+from app.core.passwords import PasswordPolicy
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut, Ok
 
-from ..application import rights
+from ..application import passwords, rights
 from ..application.rights import GrantsIn, GroupIn, MembersIn, RoleIn
-from .schemas import AccessCatalogOut, GroupCreatedOut, RoleCreatedOut
+from .schemas import AccessCatalogOut, GroupCreatedOut, PasswordPolicyIn, PasswordPolicyOut, RoleCreatedOut
 
 router = APIRouter(prefix="/api/access", tags=["access"])
 MANAGE = require_perm("access.manage")
@@ -90,3 +91,14 @@ def put_user_grants(user_id: int, payload: GrantsIn, principal: Principal = Depe
                     db: Session = Depends(get_db)):
     rights.put_user_grants(db, principal, user_id, payload)
     return Ok()
+
+
+@router.get("/password-policy", response_model=PasswordPolicyOut)
+def read_policy(principal: Principal = Depends(MANAGE), db: Session = Depends(get_db)) -> PasswordPolicy:
+    return passwords.read_policy(db, principal)
+
+
+@router.put("/password-policy", response_model=PasswordPolicyOut)
+def update_policy(payload: PasswordPolicyIn, principal: Principal = Depends(MANAGE),
+                  db: Session = Depends(get_db)) -> PasswordPolicy:
+    return passwords.update_policy(db, principal, PasswordPolicy(**payload.model_dump()))

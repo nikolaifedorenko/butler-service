@@ -208,6 +208,7 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
     if emp.user:
         if payload.role and payload.role != emp.user.role:
             changes["role"] = [emp.user.role, payload.role]
+            db.revoke_backup_codes(emp.user.id)
             emp.user.role = payload.role
         if payload.username and payload.username.strip().lower() != emp.user.username:
             new_username = payload.username.strip().lower()

@@ -7,8 +7,6 @@ import secrets
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-MIN_PASSWORD_LEN = 8    # одно правило для смены своего пароля, учёток и администратора сида
-
 # параметры по умолчанию argon2-cffi — профиль RFC 9106 (argon2id); при их ужесточении старые хеши
 # пересчитываются при следующем входе (needs_rehash)
 _HASHER = PasswordHasher()

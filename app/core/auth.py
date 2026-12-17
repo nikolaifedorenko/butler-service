@@ -46,7 +46,7 @@ def current_principal(request: Request, db: Session = Depends(get_db)) -> Princi
     if row.impersonated and (employee is None or not employee.active):
         raise _unauthorized()          # «как сотрудник» за уволенного/удалённого — сессия кончилась
     return Principal(user=user, employee=employee, impersonated=row.impersonated, session_id=row.id,
-                     auth_context=session_context(token))
+                     auth_context=session_context(token), factor_verified_at=row.factor_verified_at)
 
 
 def optional_principal(request: Request, db: Session = Depends(get_db)) -> Principal | None:

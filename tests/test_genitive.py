@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+from tests.conftest import DEMO_PASSWORD
+
 tmp_db = os.path.join(tempfile.gettempdir(), "tt_test.db")
 if "app.main" not in sys.modules and os.path.exists(tmp_db):
     os.remove(tmp_db)
@@ -56,13 +58,13 @@ class TestSuggestGenitive(unittest.TestCase):
 class TestGenitiveApi(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        r = client.post("/api/auth/login", json={"username": "gromova", "password": "demo1234"})
+        r = client.post("/api/auth/login", json={"username": "gromova", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         cls.admin = TestClient(app)
-        r = cls.admin.post("/api/auth/login", json={"username": "admin", "password": "demo1234"})
+        r = cls.admin.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         cls.emp_client = TestClient(app)
-        r = cls.emp_client.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+        r = cls.emp_client.post("/api/auth/login", json={"username": "ivanov", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
 
     def _create(self, full_name, genitive=""):

@@ -11,7 +11,7 @@ import datetime as dt
 from collections.abc import Callable
 
 from app.core import manifest
-from app.core.errors import Forbidden, NotFound, Rejected, TooManyRequests, Unauthorized
+from app.core.errors import Forbidden, NotFound, Rejected, TooManyRequests, Unauthorized, Validation
 from app.core.operation import Commit, atomic
 from app.core.principal import Principal
 from app.core.time import local_iso, local_now, now, to_local
@@ -19,6 +19,8 @@ from app.modules.timesheet.application.punch_plan import plan_for_date
 from app.modules.timesheet.ports.calculations import PlanReader
 
 from ..ports.auth import AuthServices, AuthStore
+from . import factors
+from .passwords import store as password_store
 
 _services: AuthServices
 _factory: Callable[[Commit], AuthStore]
@@ -75,6 +77,11 @@ def _authenticate(db: Commit, ip: str, username: str, password: str) -> Principa
     if _too_many_attempts(db, ip, username):
         raise TooManyRequests("Слишком много неудачных попыток входа. Подождите несколько минут.")
     store = _store(db)
+    try:
+        _services.passwords.validate_login(password)
+    except Validation as exc:
+        _record_failure(db, ip, username)
+        raise Unauthorized(f"Неверный логин или пароль. {exc}") from None
     candidate = store.candidate(username.strip().lower())
     # хеш считается и для несуществующего логина: по времени ответа логин не угадать
     stored = candidate.user.password_hash if candidate and candidate.user.password_hash else _services.dummy_hash
@@ -92,11 +99,15 @@ def _authenticate(db: Commit, ip: str, username: str, password: str) -> Principa
 
 
 @atomic(_store)
-def login(db: Commit, ip: str, username: str, password: str, *, via_form: bool = False) -> tuple[Principal, str]:
-    """Вход по логину и паролю. Возвращает пользователя и токен сессии."""
+def login(db: Commit, ip: str, username: str, password: str, *, via_form: bool = False) -> tuple[str, str]:
     principal = _authenticate(db, ip, username, password)
-    _store(db).audit(principal, "login", f"user:{principal.user.username}" + (" (form)" if via_form else ""))
-    return principal, _store(db).issue(principal)
+    return factors.password_ok(db, principal, factors.clock())
+
+
+def _verified(principal: Principal) -> dt.datetime:
+    if principal.factor_verified_at is None:
+        raise Unauthorized("Требуется второй фактор")
+    return principal.factor_verified_at
 
 
 @atomic(_store)
@@ -111,16 +122,26 @@ def logout(db: Commit, principal: Principal) -> None:
 def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> str:
     """Сменить свой пароль. Прежние сессии отзываются; возвращается новый токен этой сессии."""
     user = principal.user
-    if not user.password_hash or not _services.verify(old_password, user.password_hash):
+    if principal.impersonated:
+        raise Forbidden("Выйдите из режима сотрудника")
+    repo = password_store(db)
+    repo.policy(lock=True)
+    stored, _ = repo.current(user.id, lock=True)
+    try:
+        _services.passwords.validate_login(old_password)
+    except Validation as exc:
+        raise Rejected(f"Неверный текущий пароль. {exc}") from None
+    if not stored or not _services.verify(old_password, stored):
         raise Rejected("Неверный текущий пароль")
-    if len(new_password) < _services.passwords.minimum:
-        raise Rejected(f"Новый пароль слишком короткий (минимум {_services.passwords.minimum} символов)")
-    user.password_hash = _services.passwords.hash(new_password)
+    try:
+        _services.passwords.install(db, user.id, new_password, now())
+    except Validation as exc:
+        raise Rejected(str(exc)) from None
     _store(db).revoke_all(user.id)
     from .contacts import invalidate
     invalidate(db,user.id)
     _store(db).audit(principal, "password_change", f"user:{user.username}")
-    return _store(db).issue(principal)
+    return _store(db).issue(principal, verified_at=_verified(principal))
 
 
 # ─────────────────────────── вход «как сотрудник» ───────────────────────────
@@ -139,7 +160,7 @@ def impersonate(db: Commit, principal: Principal, employee_id: int) -> tuple[Pri
     if principal.session_id is not None:
         _store(db).revoke(principal.session_id)
     target = Principal(principal.user, employee, True)
-    return target, _store(db).issue(target)
+    return target, _store(db).issue(target, verified_at=_verified(principal))
 
 
 @atomic(_store)
@@ -151,7 +172,7 @@ def stop_impersonation(db: Commit, principal: Principal) -> tuple[Principal, str
     if principal.session_id is not None:
         _store(db).revoke(principal.session_id)
     target = Principal(principal.user, employee)
-    return target, _store(db).issue(target)
+    return target, _store(db).issue(target, verified_at=_verified(principal))
 
 
 # ─────────────────────────── текущий пользователь ───────────────────────────

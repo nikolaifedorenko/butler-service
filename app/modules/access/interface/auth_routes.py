@@ -1,5 +1,6 @@
 """Вход, выход, текущий пользователь, смена пароля, вход «как сотрудник».
 Правила — в ``application/auth.py``; здесь — cookie сессии."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request, Response
@@ -13,11 +14,28 @@ from app.core.errors import ServiceError
 from app.core.net import client_ip
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut, Ok
-from app.core.sessions import session_context
+from app.core.sessions import SessionLimitReached, session_context
 
-from ..application import auth
+from ..application import auth, factors
 from . import readers
-from .schemas import AuthContextOut, ChangePasswordIn, ImpersonateIn, LoginIn, MeOut, PasswordChangedOut, SessionOut
+from .schemas import (
+    AuthContextOut,
+    BackupOut,
+    ChangePasswordIn,
+    ChooseSession,
+    ConfirmOut,
+    FactorIn,
+    FactorPasswordIn,
+    FactorStatus,
+    ImpersonateIn,
+    LoginIn,
+    LoginStep,
+    MeOut,
+    PasswordChangedOut,
+    PasswordStep,
+    SessionOut,
+    SetupOut,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -37,20 +55,26 @@ def _set_cookie(response: Response, token: str, hours:int=settings.session_ttl_h
     _set_context_cookie(response, session_context(token),hours)
 
 
-@router.post("/login", response_model=SessionOut, responses={
-    401: {"model": ErrorOut, "description": "Неверный логин или пароль"},
-    403: {"model": ErrorOut, "description": "Учётная запись отключена"},
-    429: {"model": ErrorOut, "description": "Превышен лимит попыток входа"},
-})
+@router.post(
+    "/login",
+    response_model=LoginStep,
+    responses={
+        401: {"model": ErrorOut, "description": "Неверный логин или пароль"},
+        403: {"model": ErrorOut, "description": "Учётная запись отключена"},
+        429: {"model": ErrorOut, "description": "Превышен лимит попыток входа"},
+    },
+)
 def login(payload: LoginIn, response: Response, request: Request, db: Session = Depends(get_db)):
-    principal, token = auth.login(db, client_ip(request), payload.username, payload.password)
-    _set_cookie(response, token,db.info["session_hours"])
-    return {"user": principal.to_dict(), "auth_context": session_context(token)}
+    step, token = auth.login(db, client_ip(request), payload.username, payload.password)
+    set_factor_cookie(response, token)
+    return {"next": step}
 
 
 _FORM_REDIRECT = {
     "description": "Возврат в приложение",
-    "headers": {"Location": {"schema": {"type": "string"}, "description": "Адрес перехода, при отказе с кодом ошибки"}},
+    "headers": {
+        "Location": {"schema": {"type": "string"}, "description": "Адрес перехода, при отказе с кодом ошибки"}
+    },
 }
 
 
@@ -70,7 +94,7 @@ def login_form(request: Request, username: str = Form(""), password: str = Form(
     except ServiceError as exc:
         return RedirectResponse(f"/?login_error={FORM_ERROR_CODES.get(exc.status_code, 'auth')}", status_code=303)
     response = RedirectResponse("/", status_code=303)
-    _set_cookie(response, token,db.info["session_hours"])
+    set_factor_cookie(response, token)
     return response
 
 
@@ -89,17 +113,25 @@ def me(principal: Principal = Depends(current_principal), db: Session = Depends(
     return auth.me(db, principal, readers.plan(db))
 
 
-@router.get("/context", response_model=AuthContextOut, responses={
-    401: {"model": ErrorOut, "description": "Требуется вход"},
-})
+@router.get(
+    "/context",
+    response_model=AuthContextOut,
+    responses={
+        401: {"model": ErrorOut, "description": "Требуется вход"},
+    },
+)
 def context(principal: Principal = Depends(current_principal)):
     """Отпечаток сессии текущего запроса."""
     return {"auth_context": principal.auth_context}
 
 
 @router.post("/change-password", response_model=PasswordChangedOut)
-def change_password(payload: ChangePasswordIn, response: Response,
-                    principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
+def change_password(
+    payload: ChangePasswordIn,
+    response: Response,
+    principal: Principal = Depends(current_principal),
+    db: Session = Depends(get_db),
+):
     """Сменить свой пароль; остальные сессии пользователя перестают действовать."""
     token = auth.change_password(db, principal, payload.old_password, payload.new_password)
     _set_cookie(response, token,db.info["session_hours"])
@@ -107,9 +139,12 @@ def change_password(payload: ChangePasswordIn, response: Response,
 
 
 @router.post("/impersonate", response_model=SessionOut)
-def impersonate(payload: ImpersonateIn, response: Response,
-                principal: Principal = Depends(require_perm("employees.impersonate")),
-                db: Session = Depends(get_db)):
+def impersonate(
+    payload: ImpersonateIn,
+    response: Response,
+    principal: Principal = Depends(require_perm("employees.impersonate")),
+    db: Session = Depends(get_db),
+):
     """Смотреть интерфейс глазами сотрудника."""
     shown, token = auth.impersonate(db, principal, payload.employee_id)
     _set_cookie(response, token,db.info["session_hours"])
@@ -117,8 +152,80 @@ def impersonate(payload: ImpersonateIn, response: Response,
 
 
 @router.post("/impersonate/stop", response_model=SessionOut)
-def stop_impersonate(response: Response, principal: Principal = Depends(current_principal),
-                     db: Session = Depends(get_db)):
+def stop_impersonate(
+    response: Response, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)
+):
     shown, token = auth.stop_impersonation(db, principal)
     _set_cookie(response, token,db.info["session_hours"])
     return {"user": shown.to_dict(), "auth_context": session_context(token)}
+
+
+def set_factor_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        "factor_challenge", token, max_age=300, httponly=True, samesite="lax", secure=settings.cookie_secure, path="/"
+    )
+
+
+def challenge(request: Request) -> str:
+    return request.cookies.get("factor_challenge", "")
+
+
+@router.get("/factor/status", response_model=FactorStatus)
+def factor_status(request: Request, db: Session = Depends(get_db)):
+    return {"next": factors.status(db, challenge(request))}
+
+
+@router.post("/factor/activate", response_model=FactorStatus)
+def factor_activate(payload: FactorIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    set_factor_cookie(response, factors.activate(db, challenge(request), payload.code))
+    return {"next": "setup"}
+
+
+@router.post("/factor/backup", response_model=FactorStatus)
+def factor_backup(payload: FactorIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    set_factor_cookie(response, factors.backup(db, challenge(request), payload.code))
+    return {"next": "setup"}
+
+
+@router.post("/factor/backup/rotate", response_model=BackupOut)
+def factor_rotate(
+    payload: FactorIn, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)
+):
+    return {"backup_codes": factors.rotate(db, principal, payload.code)}
+
+
+@router.post("/factor/setup", response_model=SetupOut)
+def factor_setup(request: Request, db: Session = Depends(get_db)):
+    return factors.setup(db, challenge(request))
+
+
+@router.post("/factor/confirm", response_model=ConfirmOut, response_model_exclude_none=True)
+def factor_confirm(payload: FactorIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    codes = factors.confirm(db, challenge(request), payload.code)
+    response.delete_cookie("factor_challenge")
+    return {"next": "login", "backup_codes": codes}
+
+
+@router.post("/factor/verify", response_model=SessionOut | PasswordStep | ChooseSession)
+def factor_verify(payload: FactorIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    try:
+        principal, token = factors.verify(db, challenge(request), payload.code)
+    except SessionLimitReached as exc:
+        response.delete_cookie("factor_challenge")
+        response.set_cookie(
+            "session_choice", exc.token, max_age=300, httponly=True, samesite="lax", secure=settings.cookie_secure
+        )
+        return {"next": "choose_session", "sessions": exc.sessions}
+    if not principal:
+        set_factor_cookie(response, token)
+        return {"next": "change_password"}
+    response.delete_cookie("factor_challenge")
+    _set_cookie(response, token, db.info["session_hours"])
+    return {"user": principal.to_dict(), "auth_context": session_context(token)}
+
+
+@router.post("/factor/password", response_model=ConfirmOut, response_model_exclude_none=True)
+def factor_password(payload: FactorPasswordIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    factors.password(db, challenge(request), payload.new_password)
+    response.delete_cookie("factor_challenge")
+    return {"next": "login"}
