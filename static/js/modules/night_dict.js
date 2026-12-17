@@ -6,7 +6,7 @@
 
 import { can, navigate } from '../app.js';
 import { registerModule } from '../registry.js';
-import { $, $$, api, closeModal, confirmDialog, openModal, state, toast } from '../core.js';
+import { $, $$, api, closeModal, confirmDialog, dateRu, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { nightState } from './night.js';
 import { settingsHeadView } from './settings.js';
@@ -46,11 +46,12 @@ function startDatePanel() {
     const save = async () => {
       input.disabled = form.elements.save.disabled = true;
       try {
-        const result = await api(url, { method: 'PUT', body: { start_date: day } });
+        const result = await api(url, { method: 'PUT', body: { start_date: day, expected_start_date: saved } });
         saved = result.start_date;
         toast('Дата начала сохранена', 'ok');
       } catch (e) {
         toast(e.message, 'err');
+        if (e.statusCode === 409) await load();
       } finally {
         input.value = saved;
         input.disabled = form.elements.save.disabled = false;
@@ -58,7 +59,7 @@ function startDatePanel() {
     };
     if (day < saved) {
       input.value = saved;
-      confirmDialog('Перенести начало учёта назад?',
+      confirmDialog(`Перенести начало учёта назад на ${dateRu(day)}?`,
         'Система восстановит пропущенные отчёты с выбранной даты, но не более чем за 31 день до текущей смены.',
         save, 'Перенести', false);
     } else {

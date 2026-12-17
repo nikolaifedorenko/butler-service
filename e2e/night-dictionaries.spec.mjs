@@ -436,7 +436,8 @@ test('Дата начала ночных смен обязательна, пер
   await expect(input).toHaveJSProperty('required', true);
   await input.fill('2026-12-31');
   await submit.click();
-  await expect(page.getByRole('dialog')).toContainText(/31 .*д/);
+  await expect(page.getByRole('dialog')).toContainText('31.12.2026');
+  await expect(page.getByRole('dialog')).toContainText('31 день');
   await click(page, '[data-no]');
   await expect(input).toHaveValue('2027-01-01');
   expect(writes).toEqual([]);
@@ -444,7 +445,7 @@ test('Дата начала ночных смен обязательна, пер
   await submit.click();
   await click(page, '[data-yes]');
   await expect(page.getByText('Дата начала сохранена')).toBeVisible();
-  expect(writes).toEqual([{ start_date: '2026-12-31' }]);
+  expect(writes).toEqual([{ start_date: '2026-12-31', expected_start_date: '2027-01-01' }]);
   await expect(host(page)).toContainText('Вилла 1');
   day = '2027-02-01';
   await page.reload();
@@ -497,3 +498,33 @@ for (const mode of ['без права на дату', 'в режиме сотр
     expect(requests).toEqual([]);
   });
 }
+
+test('Дата начала ночных смен обновляется при конфликте с другой вкладкой', async ({ page }) => {
+  const writes = [];
+  let day = '2027-01-01';
+  await openDict(page, { startDate: route => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: { start_date: day } });
+    writes.push(req.postDataJSON());
+    if (writes.length === 1) {
+      day = '2027-01-03';
+      return route.fulfill({ status: 409, json: { detail: 'Дата изменена в другой вкладке' } });
+    }
+    return route.fulfill({ json: { start_date: '2027-01-02' } });
+  } });
+  const input = dateField(page);
+  const submit = page.getByRole('button', { name: 'Сохранить дату' });
+  await input.fill('2027-01-02');
+  await submit.click();
+  await expect(page.getByText('Дата изменена в другой вкладке')).toBeVisible();
+  await expect(input).toHaveValue('2027-01-03');
+  await input.fill('2027-01-02');
+  await submit.click();
+  await expect(page.getByRole('dialog')).toContainText('02.01.2027');
+  await click(page, '[data-yes]');
+  await expect(input).toHaveValue('2027-01-02');
+  expect(writes).toEqual([
+    { start_date: '2027-01-02', expected_start_date: '2027-01-01' },
+    { start_date: '2027-01-02', expected_start_date: '2027-01-03' },
+  ]);
+});
