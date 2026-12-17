@@ -182,8 +182,9 @@ def client(app_stack):
 
 
 def _login(app, username: str):
-    from tests.factor_helpers import login_with_factor
     from fastapi.testclient import TestClient
+
+    from tests.factor_helpers import login_with_factor
 
     c = TestClient(app)
     r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})

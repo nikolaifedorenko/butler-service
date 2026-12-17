@@ -12,6 +12,8 @@ MODE="${3:-}"
 cd "$ROOT"
 DATABASE_URL="$(python3 "$HERE/scenario_db.py" "$DB")"
 export DEMO_SEED=1 DATABASE_URL
+key_name="E2E_FACTOR_$DB"
+export FACTOR_ENCRYPTION_KEY="${!key_name}"
 # Сценарии проверяют сохранение секретов на свежей демо-базе.
 # Ключ этого запуска нужен только тестовому серверу.
 if [ -z "${NOTIFY_SECRET_KEY:-}" ]; then
@@ -49,8 +51,5 @@ with SessionLocal() as db:
         store.save_start_date(local_date() - dt.timedelta(days=2))
 PY
 fi
-target=app.main:app
-if [ -n "${BUTLER_COVERAGE_STATIC:-}" ]; then
-  target=e2e_coverage_app:app
-fi
+target=e2e_factors:app
 exec python3 -m uvicorn "$target" --app-dir "$HERE" --host 127.0.0.1 --port "$PORT" --log-level warning

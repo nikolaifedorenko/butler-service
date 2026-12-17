@@ -43,3 +43,14 @@ def login_with_factor(client, *, json=None, data=None, **kwargs):
             headers={"X-CSRF-Token": client.cookies.get("tt_csrf", "")},
         )
         return response if data and verified.status_code == 200 else verified
+
+
+def next_code(username, monkeypatch):
+    from app.modules.access.application import factors
+
+    prepare(username)
+    with SessionLocal() as db:
+        step = db.scalar(select(UserFactor.last_step).join(User).where(User.username == username))
+    now = max(datetime.now(UTC), datetime.fromtimestamp(((step or 0) + 1) * 30, UTC))
+    monkeypatch.setattr(factors, "clock", lambda: now)
+    return prepare(username, now=now)

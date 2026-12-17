@@ -25,6 +25,7 @@ import tempfile
 import unittest
 
 from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
 
 tmp_db = os.path.join(tempfile.gettempdir(), "tt_timesheet_norm.db")
 if os.path.exists(tmp_db):
@@ -62,7 +63,7 @@ def _payload(db) -> dict:
 class TestTimesheetCodeNorm(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        r = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
+        r = login_with_factor(client, json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
 
     # ── 1. стартовый справочник ──
@@ -221,7 +222,7 @@ class TestDailyShiftExample(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        r = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
+        r = login_with_factor(client, json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         from app.bootstrap.seed import accounting_start
         cls.emp_id = 4
@@ -301,7 +302,7 @@ class TestTimeoffHours(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        r = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
+        r = login_with_factor(client, json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
 
     def test_06_hours_from_employee_window(self):
@@ -397,7 +398,7 @@ class TestPayRulesAndConflicts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        r = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
+        r = login_with_factor(client, json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
 
     def test_08_engine_defaults_exposed(self):

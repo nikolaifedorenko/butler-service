@@ -13,11 +13,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
 
 
 def _login(app, username: str) -> TestClient:
     c = TestClient(app)
-    r = c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
+    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     return c
 

@@ -21,7 +21,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
 from app.core.time import local_date
+from app.core.time import now as factor_now
 from app.modules.timesheet.composition import settings_ports
+from tests.factor_helpers import login_with_factor
 
 NOTE = "P3 гигиена"
 
@@ -43,7 +45,7 @@ def test_generated_password_shown_once_typed_one_not_echoed(app_stack, admin_cli
     generated = r.json()["initial_password"]
     assert generated and len(generated) >= 8
     c = TestClient(app_stack["app"])
-    assert c.post("/api/auth/login", json={"username": "p3_gen", "password": generated}).status_code == 200
+    assert login_with_factor(c, json={"username": "p3_gen", "password": generated}).status_code == 200
 
     r = admin_client.post("/api/employees", json={
         "full_name": "Паролев Введённый", "position": "Батлер", "role": "employee",
@@ -133,8 +135,8 @@ def test_session_requires_known_token(app_stack, db):
     from app.core.sessions import open_session
 
     user = db.scalar(select(User).where(User.username == "ivanov"))
-    good = open_session(db, user, user.employee_id)
-    expired = open_session(db, user, user.employee_id)
+    good = open_session(db, user, user.employee_id, verified_at=factor_now())
+    expired = open_session(db, user, user.employee_id, verified_at=factor_now())
     db.flush()
     db.scalar(select(UserSession).where(UserSession.token_hash == token_digest(expired))).expires_at = \
         dt.datetime(2000, 1, 1, tzinfo=dt.UTC)

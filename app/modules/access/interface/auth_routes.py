@@ -106,7 +106,8 @@ def login_form(request: Request, username: str = Form(""), password: str = Form(
     try:
         _principal, token = auth.login(db, client_ip(request), username, password, via_form=True)
     except ServiceError as exc:
-        return RedirectResponse(f"/?login_error={FORM_ERROR_CODES.get(exc.status_code, 'auth')}", status_code=303)
+        reason = "invite" if "приглашение" in exc.message else FORM_ERROR_CODES.get(exc.status_code, "auth")
+        return RedirectResponse(f"/?login_error={reason}", status_code=303)
     response = RedirectResponse("/", status_code=303)
     set_factor_cookie(response, token)
     return response

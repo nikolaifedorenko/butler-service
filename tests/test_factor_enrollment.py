@@ -7,8 +7,9 @@ from app.core.identity import User
 from app.modules.access.application.factors import begin_enrollment
 
 
-def test_enroll_employee(db, client):
+def test_enroll_employee(db, client, monkeypatch):
     now = datetime.now(UTC)
+    monkeypatch.setattr("app.modules.access.application.factors.clock", lambda: now)
     user = User(username=secrets.token_hex(10), password_hash="!")
     db.add(user)
     db.flush()
@@ -19,7 +20,7 @@ def test_enroll_employee(db, client):
     assert setup.status_code == 200
     key = setup.json()["manual_key"]
     assert "<svg" in setup.json()["qr_svg"]
-    code = pyotp.TOTP(key).now()
+    code = pyotp.TOTP(key).at(now)
     result = client.post("/api/auth/factor/confirm", json={"code": code})
     assert result.json() == {"next": "login"}
     assert client.get("/api/auth/me").status_code == 401

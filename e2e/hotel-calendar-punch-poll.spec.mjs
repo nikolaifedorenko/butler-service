@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.mjs';
-import { DEMO_PASSWORD, login } from './helpers.mjs';
+import { DEMO_PASSWORD, login, apiLogin } from './helpers.mjs';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Los_Angeles' });
 
@@ -8,9 +8,7 @@ const INSTANT = new Date(HOTEL_NOW + '+03:00');
 const status = { today: '2026-12-01', now: HOTEL_NOW, on_shift: false };
 
 test('График и календарь правил открываются на месяце отеля', async ({ page }) => {
-  const loginResult = await page.request.post('/api/auth/login', {
-    data: { username: 'admin', password: DEMO_PASSWORD },
-  });
+  const loginResult = await apiLogin(page.request, 'admin');
   expect(loginResult.ok()).toBe(true);
   await page.clock.setFixedTime(INSTANT);
   const release = Promise.withResolvers();

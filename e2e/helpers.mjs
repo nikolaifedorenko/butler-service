@@ -19,9 +19,33 @@ export function watchErrors(page) {
     enterApp() не закончил, его navigate() перебил бы раздел, открытый сценарием. */
 export async function login(page, username) {
   await page.goto('/');
+  const code = factorCode(username, page);
   await page.locator('#login-username').fill(username);
   await page.locator('#login-password').fill(DEMO_PASSWORD);
   await page.locator('#login-form button[type=submit]').click();
+  await finishFactor(page, code);
   await page.locator('#app:not(.hidden)').waitFor();
   await page.locator('#view-today.active').waitFor();
+}
+
+import { execFileSync } from 'node:child_process';
+
+export function factorCode(username, page) {
+  const offset = page ? Number(new URL(page.url()).port) - Number(process.env.E2E_PORT || 8180) : 0;
+  const db = ['e2e', 'e2e_scn', 'e2e_night'][offset];
+  return execFileSync('python3', ['tools/e2e_factors.py', username, db], { encoding: 'utf8' }).trim();
+}
+
+export async function finishFactor(page, code) {
+  await page.locator('#factor-code').fill(code);
+  await page.locator('#factor-form button[type=submit]').click();
+}
+
+export async function apiLogin(request, username, password = DEMO_PASSWORD) {
+  const code = factorCode(username);
+  const entered = await request.post('/api/auth/login', { data: { username, password } });
+  if (!entered.ok()) return entered;
+  const { cookies } = await request.storageState();
+  const csrf = cookies.find(c => c.name === 'tt_csrf').value;
+  return request.post('/api/auth/factor/verify', { data: { code }, headers: { 'X-CSRF-Token': csrf } });
 }

@@ -837,6 +837,23 @@
         "title": "BackfillSessionIn",
         "type": "object"
       },
+      "BackupOut": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Backup Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "backup_codes"
+        ],
+        "title": "BackupOut",
+        "type": "object"
+      },
       "BankAdjustIn": {
         "properties": {
           "date": {
@@ -3426,6 +3443,29 @@
         "title": "ChecklistAreaOut",
         "type": "object"
       },
+      "ChooseSession": {
+        "additionalProperties": false,
+        "properties": {
+          "next": {
+            "const": "choose_session",
+            "title": "Next",
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SessionChoice"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "next",
+          "sessions"
+        ],
+        "title": "ChooseSession",
+        "type": "object"
+      },
       "ClearMonthIn": {
         "properties": {
           "employee_ids": {
@@ -3763,6 +3803,35 @@
           "config"
         ],
         "title": "ConfigSavedOut",
+        "type": "object"
+      },
+      "ConfirmOut": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Codes"
+          },
+          "next": {
+            "const": "login",
+            "title": "Next",
+            "type": "string"
+          }
+        },
+        "required": [
+          "next"
+        ],
+        "title": "ConfirmOut",
         "type": "object"
       },
       "ContactIn": {
@@ -7803,6 +7872,57 @@
           "sessions"
         ],
         "title": "FactSessionsOut",
+        "type": "object"
+      },
+      "FactorIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "FactorIn",
+        "type": "object"
+      },
+      "FactorPasswordIn": {
+        "additionalProperties": false,
+        "properties": {
+          "new_password": {
+            "minLength": 1,
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_password"
+        ],
+        "title": "FactorPasswordIn",
+        "type": "object"
+      },
+      "FactorStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "next": {
+            "enum": [
+              "verify",
+              "activate",
+              "setup",
+              "change_password"
+            ],
+            "title": "Next",
+            "type": "string"
+          }
+        },
+        "required": [
+          "next"
+        ],
+        "title": "FactorStatus",
         "type": "object"
       },
       "FamilyKinOut": {
@@ -12175,6 +12295,24 @@
         "title": "LoginIn",
         "type": "object"
       },
+      "LoginStep": {
+        "additionalProperties": false,
+        "properties": {
+          "next": {
+            "enum": [
+              "verify",
+              "activate"
+            ],
+            "title": "Next",
+            "type": "string"
+          }
+        },
+        "required": [
+          "next"
+        ],
+        "title": "LoginStep",
+        "type": "object"
+      },
       "LogisticsIn": {
         "properties": {
           "date": {
@@ -15062,6 +15200,135 @@
           "auth_context"
         ],
         "title": "PasswordChangedOut",
+        "type": "object"
+      },
+      "PasswordPolicyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "history_count": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "History Count",
+            "type": "integer"
+          },
+          "max_age_days": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "min_length": {
+            "maximum": 128.0,
+            "minimum": 1.0,
+            "title": "Min Length",
+            "type": "integer"
+          },
+          "require_digit": {
+            "title": "Require Digit",
+            "type": "boolean"
+          },
+          "require_lower": {
+            "title": "Require Lower",
+            "type": "boolean"
+          },
+          "require_special": {
+            "title": "Require Special",
+            "type": "boolean"
+          },
+          "require_upper": {
+            "title": "Require Upper",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "min_length",
+          "require_lower",
+          "require_upper",
+          "require_digit",
+          "require_special",
+          "history_count",
+          "max_age_days"
+        ],
+        "title": "PasswordPolicyIn",
+        "type": "object"
+      },
+      "PasswordPolicyOut": {
+        "additionalProperties": false,
+        "properties": {
+          "history_count": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "History Count",
+            "type": "integer"
+          },
+          "max_age_days": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "min_length": {
+            "maximum": 128.0,
+            "minimum": 1.0,
+            "title": "Min Length",
+            "type": "integer"
+          },
+          "require_digit": {
+            "title": "Require Digit",
+            "type": "boolean"
+          },
+          "require_lower": {
+            "title": "Require Lower",
+            "type": "boolean"
+          },
+          "require_special": {
+            "title": "Require Special",
+            "type": "boolean"
+          },
+          "require_upper": {
+            "title": "Require Upper",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "min_length",
+          "require_lower",
+          "require_upper",
+          "require_digit",
+          "require_special",
+          "history_count",
+          "max_age_days"
+        ],
+        "title": "PasswordPolicyOut",
+        "type": "object"
+      },
+      "PasswordStep": {
+        "additionalProperties": false,
+        "properties": {
+          "next": {
+            "const": "change_password",
+            "title": "Next",
+            "type": "string"
+          }
+        },
+        "required": [
+          "next"
+        ],
+        "title": "PasswordStep",
         "type": "object"
       },
       "PeriodAction": {
@@ -19720,6 +19987,48 @@
         "title": "ServicesOut",
         "type": "object"
       },
+      "SessionChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "impersonated": {
+            "title": "Impersonated",
+            "type": "boolean"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "expires_at",
+          "last_activity_at",
+          "current",
+          "impersonated"
+        ],
+        "title": "SessionChoice",
+        "type": "object"
+      },
       "SessionOut": {
         "additionalProperties": false,
         "properties": {
@@ -19867,6 +20176,25 @@
           "created_at"
         ],
         "title": "SettingsVersionOut",
+        "type": "object"
+      },
+      "SetupOut": {
+        "additionalProperties": false,
+        "properties": {
+          "manual_key": {
+            "title": "Manual Key",
+            "type": "string"
+          },
+          "qr_svg": {
+            "title": "Qr Svg",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manual_key",
+          "qr_svg"
+        ],
+        "title": "SetupOut",
         "type": "object"
       },
       "ShiftArchivedOut": {
@@ -24288,6 +24616,66 @@
         ]
       }
     },
+    "/api/access/password-policy": {
+      "get": {
+        "operationId": "read_policy_api_access_password_policy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordPolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Policy",
+        "tags": [
+          "access"
+        ]
+      },
+      "put": {
+        "operationId": "update_policy_api_access_password_policy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordPolicyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordPolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Policy",
+        "tags": [
+          "access"
+        ]
+      }
+    },
     "/api/access/roles": {
       "post": {
         "description": "Своя роль: права ей выдаются отдельно.",
@@ -24810,6 +25198,305 @@
         ]
       }
     },
+    "/api/auth/factor/activate": {
+      "post": {
+        "operationId": "factor_activate_api_auth_factor_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactorStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Factor Activate",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/factor/backup": {
+      "post": {
+        "operationId": "factor_backup_api_auth_factor_backup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactorStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Factor Backup",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/factor/backup/rotate": {
+      "post": {
+        "operationId": "factor_rotate_api_auth_factor_backup_rotate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Factor Rotate",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/factor/confirm": {
+      "post": {
+        "operationId": "factor_confirm_api_auth_factor_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Factor Confirm",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/factor/password": {
+      "post": {
+        "operationId": "factor_password_api_auth_factor_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorPasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Factor Password",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/factor/setup": {
+      "post": {
+        "operationId": "factor_setup_api_auth_factor_setup_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Factor Setup",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/factor/status": {
+      "get": {
+        "operationId": "factor_status_api_auth_factor_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactorStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Factor Status",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/factor/verify": {
+      "post": {
+        "operationId": "factor_verify_api_auth_factor_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PasswordStep"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChooseSession"
+                    }
+                  ],
+                  "title": "Response Factor Verify Api Auth Factor Verify Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Factor Verify",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/impersonate": {
       "post": {
         "description": "Смотреть интерфейс глазами сотрудника.",
@@ -24891,7 +25578,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionOut"
+                  "$ref": "#/components/schemas/LoginStep"
                 }
               }
             },

@@ -79,7 +79,7 @@ init_db()
 
 def login(username):
     c = TestClient(app)
-    assert c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
+    assert login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
     return c
 
 

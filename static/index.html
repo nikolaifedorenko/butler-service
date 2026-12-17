@@ -50,6 +50,24 @@
       <div id="login-error" class="form-error hidden"></div>
       <button class="btn btn-primary btn-block" type="submit">Войти</button>
     </form>
+    <form id="factor-form" class="hidden">
+      <div id="factor-setup" class="hidden">
+        <p>Отсканируйте QR-код в приложении для одноразовых кодов или введите ключ вручную.</p>
+        <img id="factor-qr" alt="Подключение устройства" width="210" height="210">
+        <p><code id="factor-key"></code></p>
+      </div>
+      <label class="field"><span id="factor-label"></span>
+        <input id="factor-code" name="code" type="text" autocomplete="one-time-code" required>
+      </label>
+      <div id="factor-error" role="alert" class="form-error"></div>
+      <button class="btn btn-primary btn-block" type="submit">Подтвердить</button>
+      <button id="factor-backup" class="btn btn-block" type="button">Использовать резервный код</button>
+      <button id="factor-cancel" class="btn btn-block" type="button">Вернуться ко входу</button>
+    </form>
+    <section id="factor-complete" class="hidden">
+      <p id="factor-message"></p><pre id="factor-codes"></pre>
+      <button id="factor-login" class="btn btn-primary btn-block" type="button">Войти заново</button>
+    </section>
 
   </div>
 </div>
