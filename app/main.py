@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -118,6 +120,17 @@ registry.wire()   # реестр моделей + провайдеры core — 
 # ── ошибки прикладного слоя → HTTP ──────────────────────────────────────────
 # Прикладной слой не знает про FastAPI и бросает наследников ServiceError (core/errors.py):
 # статус задаёт класс ошибки, тело — {"detail": текст или словарь}.
+@app.exception_handler(RequestValidationError)
+async def validation_response(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Ошибки в том числе при пропуске поля могут включать всё тело команды."""
+    if request.url.path.startswith(("/api/auth/", "/api/employees", "/api/access/")):
+        return JSONResponse(status_code=422, content={"detail": [
+            {"loc": issue["loc"], "type": issue["type"], "msg": issue["msg"], "input": None}
+            for issue in exc.errors()
+        ]})
+    return await request_validation_exception_handler(request, exc)
+
+
 @app.exception_handler(ServiceError)
 async def _service_error_handler(request: Request, exc: ServiceError):
     return JSONResponse(exc.body, status_code=exc.status_code)

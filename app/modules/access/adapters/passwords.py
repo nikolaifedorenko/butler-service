@@ -21,8 +21,9 @@ class SqlPasswordStore:
         self.db.execute(update(PasswordPolicyRow).where(PasswordPolicyRow.id == 1).values(**asdict(policy)))
 
     def current(self, user_id: int, *, lock: bool) -> tuple[str | None, datetime]:
-        q = select(User).where(User.id == user_id).execution_options(populate_existing=True)
-        user = self.db.scalars(q.with_for_update() if lock else q).one()
+        user = self.db.get_one(User, user_id)
+        # Не сбрасываем незаписанные изменения логина и роли из карточки.
+        self.db.refresh(user, ["password_hash", "password_changed_at"], with_for_update=lock)
         return user.password_hash, user.password_changed_at
 
     def history(self, user_id: int, count: int) -> list[str]:
