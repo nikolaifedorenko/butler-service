@@ -14,6 +14,7 @@ from app.core.identity import User, UserSession
 from app.core.security import token_digest
 from app.core.sessions import open_session
 from app.core.time import now as factor_now
+from tests.activation_helpers import activate_employee
 from tests.conftest import DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 
@@ -77,8 +78,9 @@ def test_context_from_form_login_is_available_in_me(client):
 def test_password_change_returns_replacement_context(app_stack, admin_client):
     username = "password.context.test"
     created = admin_client.post("/api/employees", json={
-        "full_name": "Смена Контекста", "username": username, "password": DEMO_PASSWORD, "role": "employee"})
+        "full_name": "Смена Контекста", "username": username, "role": "employee"})
     assert created.status_code == 200, created.text
+    activate_employee(admin_client,created.json()["id"])
     current = _login(app_stack, username)
     old = TestClient(app_stack["app"])
     old.cookies.set(settings.cookie_name, current.cookies.get(settings.cookie_name))

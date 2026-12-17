@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 
+from tests.activation_helpers import activate_employee
 from tests.conftest import DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 
@@ -47,8 +48,9 @@ def setUpModule() -> None:
     r = client.post("/api/employees", json={
         "full_name": "Тестов Тест Тестович", "position": "Батлер (тест PDF и просмотра)",
         "hired_at": (TODAY - dt.timedelta(days=90)).isoformat(), "schedule_group": "Смена 1",
-        "role": "employee", "username": "ro_butler_pdf", "password": DEMO_PASSWORD})
+        "role": "employee", "username": "ro_butler_pdf"})
     assert r.status_code == 200, r.text
+    activate_employee(client,r.json()["id"])
     EMP.update(r.json())
     _login(emp_client, "ro_butler_pdf")
 

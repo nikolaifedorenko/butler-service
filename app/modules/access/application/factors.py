@@ -9,7 +9,7 @@ from typing import Never
 from app.core.errors import Forbidden, TooManyRequests, Unauthorized
 from app.core.operation import Commit, atomic
 from app.core.passwords import PasswordWriter
-from app.core.principal import Principal
+from app.core.principal import Principal, SessionLimitReached
 from app.core.time import now as clock
 
 from ..ports.factors import Challenge, Crypto, FactorStore
@@ -236,7 +236,7 @@ def owner_command(db: Commit, command: str, key: str = "", password: str = "") -
 
 
 @atomic(store)
-def verify(db: Commit, token: str, code: str) -> tuple[Principal | None, str]:
+def verify(db: Commit, token: str, code: str) -> tuple[Principal | None, str] | SessionLimitReached:
     s = store(db)
     now = clock()
     p, row = resolve(s, token, now, "verify")
@@ -245,8 +245,12 @@ def verify(db: Commit, token: str, code: str) -> tuple[Principal | None, str]:
     s.clear(uid)
     if _passwords.expired(db, uid, now):
         return None, issue(s, p, "change_password", now)
+    result = s.issue_verified(p, now, row.expires_at)
+    if isinstance(result, SessionLimitReached):
+        s.audit(p, "session_limit", f"user:{uid}")
+        return result
     s.audit(p, "login", f"user:{p.user.username}")
-    return p, s.issue_verified(p, now, row.expires_at)
+    return p, result
 
 
 @atomic(store)

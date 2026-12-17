@@ -18,7 +18,7 @@ from .audit import audit
 from .config import settings
 from .errors import Conflict, Forbidden
 from .identity import SecurityGrant, SecurityLimits, User, UserSession
-from .principal import Account, Principal
+from .principal import Account, Principal, SessionLimitReached
 from .security import new_session_token, token_digest
 from .time import now
 
@@ -58,15 +58,17 @@ def open_session(
 
 def find_session(db: Session, token: str) -> UserSession | None:
     """Действующая сессия по токену из cookie либо None (нет записи или срок вышел)."""
-    row = db.scalar(select(UserSession).where(UserSession.token_hash == token_digest(token)))
     moment = now()
-    idle = limits(db).idle_minutes
-    if (
-        row is None
-        or row.factor_verified_at is None
-        or row.expires_at <= moment
-        or (idle and row.last_activity_at + dt.timedelta(minutes=idle) <= moment)
-    ):
+    result = db.execute(
+        select(UserSession, SecurityLimits.idle_minutes)
+        .outerjoin(SecurityLimits, SecurityLimits.id == 1)
+        .where(UserSession.token_hash == token_digest(token), UserSession.factor_verified_at.is_not(None),
+               UserSession.expires_at > moment)
+    ).one_or_none()
+    if result is None:
+        return None
+    row, idle = result
+    if idle is not None and row.last_activity_at + dt.timedelta(minutes=idle) <= moment:
         return None
     return row
 
@@ -115,17 +117,11 @@ def session_list(db: Session, p: Principal, moment: dt.datetime) -> list[dict]:
     ]
 
 
-class SessionLimitReached(Exception):
-    def __init__(self, token: str, sessions: list[dict]) -> None:
-        self.token = token
-        self.sessions = sessions
-
-
 def issue_verified(
     db: Session, principal: Principal, verified_at: dt.datetime, challenge_expires_at: dt.datetime
-) -> str:
+) -> str | SessionLimitReached:
     uid = principal.user.id
-    user = db.get(User, uid, with_for_update=True, populate_existing=True)
+    user = db.get(User, uid, with_for_update={"key_share": True}, populate_existing=True)
     if not user or not user.is_active or challenge_expires_at <= verified_at:
         raise Forbidden("Вход недоступен")
     maximum = limits(db).devices
@@ -142,15 +138,14 @@ def issue_verified(
             )
         )
         sessions = session_list(db, principal, verified_at)
-        db.commit()
-        raise SessionLimitReached(token, sessions)
+        return SessionLimitReached(token, sessions)
     return open_session(db, user, user.employee_id, verified_at=verified_at)
 
 
 def replace_verified(db: Session, token: str, session_id: int, moment: dt.datetime) -> str:
     digest = token_digest(token)
     uid = db.scalar(select(SecurityGrant.user_id).where(SecurityGrant.digest == digest))
-    user = db.scalar(select(User).where(User.id == uid).with_for_update().execution_options(populate_existing=True))
+    user = db.scalar(select(User).where(User.id == uid).with_for_update(key_share=True).execution_options(populate_existing=True))
     grant = db.get(SecurityGrant, digest, populate_existing=True)
     if (
         not user
@@ -173,7 +168,7 @@ def replace_verified(db: Session, token: str, session_id: int, moment: dt.dateti
 
 
 def block_access(db: Session, user_id: int, employee_id: int) -> None:
-    db.scalar(select(User.id).where(User.id == user_id).with_for_update())
+    db.scalar(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
     db.execute(delete(SecurityGrant).where(SecurityGrant.user_id == user_id))
     db.execute(
         delete(UserSession).where(

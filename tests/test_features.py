@@ -43,7 +43,7 @@ def _create_employee(username: str, full_name: str, hired: dt.date, group: str =
     r = client.post("/api/employees", json={
         "full_name": full_name, "position": "Батлер (тест)",
         "hired_at": hired.isoformat(), "schedule_group": group,
-        "role": "employee", "username": username, "password": DEMO_PASSWORD,
+        "role": "employee", "username": username,
         "nationality": "Российская Федерация", "subdivision": "Служба управления виллами"})
     assert r.status_code == 200, r.text
     return r.json()

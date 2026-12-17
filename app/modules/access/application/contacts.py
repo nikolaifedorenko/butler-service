@@ -86,3 +86,12 @@ def approve(
     verify_admin_factor(db, actor, code, now)
     row.approved_at = now
     repo.audit(actor, "contact_approve", f"user:{uid}", {"channel": channel, "version": version})
+
+
+def review(db: Commit, actor: Principal, employee_id: int, channel: str) -> dict:
+    repo = store(db)
+    uid = repo.target(actor, employee_id).id
+    row = repo.contact(uid, channel)
+    if not row.value or not row.verified_at:
+        raise Conflict("Сотрудник ещё не подтвердил контакт")
+    return {"value": row.value, "version": row.version}
