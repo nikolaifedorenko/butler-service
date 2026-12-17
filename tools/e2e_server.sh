@@ -10,7 +10,8 @@ PORT="${1:-8180}"
 DB="${2:-e2e}"
 MODE="${3:-}"
 cd "$ROOT"
-export DEMO_SEED=1 DATABASE_URL="$(python3 "$HERE/scenario_db.py" "$DB")"
+DATABASE_URL="$(python3 "$HERE/scenario_db.py" "$DB")"
+export DEMO_SEED=1 DATABASE_URL
 # Сценарии проверяют сохранение секретов на свежей демо-базе.
 # Ключ этого запуска нужен только тестовому серверу.
 if [ -z "${NOTIFY_SECRET_KEY:-}" ]; then
@@ -29,6 +30,25 @@ PY
 )"
 fi
 export APP_TZ PYTHONPATH="$ROOT"
+if [ "$DB" = "e2e" ]; then
+  # Сценарии архива берут реальную закрытую смену. На свежей установке
+  # истории нет. Только для этой тестовой базы сдвигаем начало учёта
+  # на два дня назад, чтобы при старте uvicorn прошла обычная синхронизация.
+  python3 - <<'PY'
+import datetime as dt
+
+from app.core.time import local_date
+from app.main import SessionLocal, init_db
+from app.modules.night.application.night import report_store
+
+init_db()
+with SessionLocal() as db:
+    store = report_store(db)
+    with store.transaction():
+        store.lock_schedule()
+        store.save_start_date(local_date() - dt.timedelta(days=2))
+PY
+fi
 target=app.main:app
 if [ -n "${BUTLER_COVERAGE_STATIC:-}" ]; then
   target=e2e_coverage_app:app
