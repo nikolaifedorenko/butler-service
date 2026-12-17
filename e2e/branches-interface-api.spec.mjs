@@ -86,7 +86,7 @@ test('форма смены пароля проверяет все три пол
   await expect(toasts).toContainText('Введите старый пароль');
   await page.locator('#cp-old').fill('sample');
   await button.click();
-  await expect(toasts).toContainText('Новый пароль слишком короткий');
+  await expect(toasts).toContainText('Введите новый пароль');
   await page.locator('#cp-new').fill('test-password');
   await button.click();
   await expect(toasts).toContainText('Новый пароль и подтверждение не совпадают');
