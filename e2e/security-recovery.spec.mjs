@@ -12,6 +12,7 @@ test('приглашение очищает адрес и не отправля�
   expect(new URL(page.url()).hash).toBe('');
   expect(sends).toEqual([]);
   await button.click();
+  await expect(page.getByText('Проверьте личный чат Telegram')).toBeVisible();
   await expect.poll(() => sends).toEqual([{ token: 'synthetic' }]);
 });
 
@@ -25,6 +26,10 @@ for (const scenario of ['invite', 'recover', 'email']) {
     if (scenario === 'invite') await form.locator('[autocomplete=one-time-code]').fill('12345678');
     const sent = page.waitForRequest('**/api/auth/' + path);
     await form.locator('button[type=submit]').click();
+    if (scenario === 'email') {
+      await expect(page.getByText('Почта подтверждена. Сообщите администратору')).toBeVisible();
+      await expect(page.locator('#security-entry form')).toHaveCount(0);
+    }
     expect((await sent).postDataJSON()).toEqual(scenario === 'invite'
       ? { token: 'synthetic', code: '12345678' } : { token: 'synthetic' });
   });
@@ -250,4 +255,71 @@ test('администратор сверяет контакт и выдаёт �
   await page.getByRole('button', { name: 'Ограничения доступа' }).click();
   await modal.getByRole('button', { name: 'Сохранить' }).click();
   await expect(modal).toBeHidden();
+});
+
+test('подстановка пароля и повторное подтверждение восстановления проверяются до запроса', async ({ page }) => {
+  const pending = Promise.withResolvers();
+  let writes = 0;
+  await page.route('**/api/auth/recovery/complete', async route => {
+    writes++;
+    await pending.promise;
+    await route.fulfill({ status: 422, json: { detail: 'Разрешение истекло' } });
+  });
+  await page.goto('/#recover=synthetic');
+  const form = page.locator('#security-entry form');
+  const field = form.locator('input[type=password]');
+  const submit = form.locator('button[type=submit]');
+  try {
+    await field.evaluate(input => { input.value = 'неверная раскладка'; });
+    await submit.click();
+    await expect(form.getByRole('alert')).toBeVisible();
+    expect(writes).toBe(0);
+    await field.fill('Valid-ASCII-2026');
+    await submit.click();
+    await expect(submit).toBeDisabled();
+    await submit.evaluate(button => button.form.requestSubmit(button));
+  } finally { pending.resolve(); }
+  await expect(page.locator('.toast.err').filter({ hasText: 'Разрешение истекло' })).toBeVisible();
+  await expect(submit).toBeEnabled();
+  expect(writes).toBe(1);
+});
+
+test('список сеансов обрабатывает ошибку чтения, завершение просмотра и выход с текущего устройства', async ({ page }) => {
+  await login(page, 'ivanov');
+  const rows = [true, false].map((current, i) => ({
+    id: i + 1, current, impersonated: !current, created_at: new Date().toISOString(), last_activity_at: new Date().toISOString(),
+  }));
+  await page.route('**/api/auth/sessions', r => r.fulfill({ json: rows }));
+  await page.route('**/api/auth/sessions', r => r.fulfill({ status: 409, json: { detail: 'Список изменился' } }), { times: 1 });
+  await page.route(/\/api\/auth\/sessions\/\d+$/, r => {
+    const id = Number(r.request().url().split('/').pop());
+    expect(r.request().method()).toBe('DELETE');
+    rows.splice(rows.findIndex(row => row.id === id), 1);
+    return r.fulfill({ json: { ok: true } });
+  });
+  await page.evaluate(() => window.navigate('me'));
+  const open = page.locator('#view-me').getByText('Активные сеансы');
+  await open.click();
+  await expect(page.locator('.toast.err').filter({ hasText: 'Список изменился' })).toBeVisible();
+  await open.click();
+  const cards = page.locator('#modal .kv');
+  await cards.filter({ hasText: 'Как сотрудник' }).getByRole('button').click();
+  await expect(cards).toHaveCount(1);
+  expect(rows.map(r => r.id)).toEqual([1]);
+  await Promise.all([page.waitForEvent('domcontentloaded'), cards.filter({ hasText: 'Этот сеанс' }).getByRole('button').click()]);
+  expect(rows).toEqual([]);
+});
+
+test('выдача приглашений и проверка контактов доступны по отдельности', async ({ page }) => {
+  await login(page, 'admin');
+  await page.evaluate(async () => (await import('/static/js/modules/recovery.js')).employeeAccess(1, false));
+  const modal = page.locator('#modal');
+  await expect(modal.getByText('Подтверждение контактов')).toBeVisible();
+  await expect(modal.getByText('Выдать приглашение')).toHaveCount(0);
+  await page.context().clearCookies();
+  await login(page, 'smirnov');
+  await page.evaluate(async () => (await import('/static/js/modules/recovery.js')).employeeAccess(1, true));
+  await expect(modal.getByText('Выдать приглашение')).toBeVisible();
+  await expect(modal.getByText('Подтверждение контактов')).toHaveCount(0);
+  await expect(modal.getByText('Восстановить доступ')).toHaveCount(0);
 });

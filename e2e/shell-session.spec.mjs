@@ -60,22 +60,25 @@ test('после переключения профиля недоступный 
   await expect(page.locator('#view-today.active')).toBeVisible();
 });
 
-test('при смене пароля после потери профиля ошибка повторного чтения возвращает ко входу', async ({ page }) => {
+test('после смены пароля во время фоновой проверки не запрашивается прежний профиль', async ({ page }) => {
   await login(page, 'admin');
   await page.route('**/api/auth/change-password', async r => {
     // Метка меняется раньше, чем вкладка получает тело ответа. Проверка в фоне закрывает старую оболочку.
     await page.evaluate(async () => {
       const { authContextIsCurrent, authContextSnapshot } = await import('/static/js/core.js');
-      document.cookie = 'tt_auth_context=rotated; path=/';
+      document.cookie = 'tt_auth_context=signed-out; path=/';
       authContextIsCurrent(authContextSnapshot());
     });
-    await r.fulfill({ json: { auth_context: 'rotated' } });
+    await r.fulfill({ json: { auth_context: 'signed-out' } });
   });
-  await page.route('**/api/auth/me', r => r.abort());
+  const reads = [];
+  await page.route('**/api/auth/me', r => { reads.push(r.request().method()); return r.abort(); });
   await rejectContext(page);
   await page.locator('#change-pass-btn').click();
   await page.locator('#cp-old').fill(ADMIN_PASSWORD);
   for (const selector of ['#cp-new', '#cp-new2']) await page.locator(selector).fill('test-replacement');
-  await Promise.all([page.waitForResponse('**/api/auth/context'), page.locator('#modal [data-save]').click()]);
+  await page.locator('#modal [data-save]').click();
+  await expect(page.locator('.toast').filter({ hasText: 'Пароль изменён' })).toBeVisible();
   await expectSignedOut(page);
+  expect(reads).toEqual([]);
 });
