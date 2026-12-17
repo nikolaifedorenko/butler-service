@@ -209,15 +209,19 @@ def factor_confirm(payload: FactorIn, request: Request, response: Response, db: 
     return {"next": "login", "backup_codes": codes}
 
 
+def choose_session(response: Response, result: SessionLimitReached) -> ChooseSession:
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie("session_choice", result.token, max_age=result.remaining_seconds,
+                        httponly=True, samesite="lax", secure=settings.cookie_secure)
+    return ChooseSession.model_validate({"next": "choose_session", "sessions": result.sessions})
+
+
 @router.post("/factor/verify", response_model=SessionOut | PasswordStep | ChooseSession)
 def factor_verify(payload: FactorIn, request: Request, response: Response, db: Session = Depends(get_db)):
     result = factors.verify(db, challenge(request), payload.code)
     if isinstance(result, SessionLimitReached):
         response.delete_cookie("factor_challenge")
-        response.set_cookie(
-            "session_choice", result.token, max_age=300, httponly=True, samesite="lax", secure=settings.cookie_secure
-        )
-        return {"next": "choose_session", "sessions": result.sessions}
+        return choose_session(response, result)
     principal, token = result
     if not principal:
         set_factor_cookie(response, token)

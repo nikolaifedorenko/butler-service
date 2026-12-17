@@ -4,12 +4,14 @@ from sqlalchemy.orm import Session
 from app.core.auth import Principal, current_principal
 from app.core.config import settings
 from app.core.db import get_db
+from app.core.principal import SessionLimitReached
 from app.core.schemas import Ok
 from app.core.time import now
 
 from ..application import contacts, invitations, recovery, sessions
 from . import recovery_schemas as schema
-from .auth_routes import _set_cookie
+from .auth_routes import _set_cookie, choose_session
+from .schemas import ChooseSession
 
 
 def private(response: Response) -> None:
@@ -122,8 +124,10 @@ def activity(db: Session = DB, p: Principal = ACTOR) -> Ok:
 
 
 @router.post("/sessions/replace")
-def replace_session(body: schema.Selection, request: Request, response: Response, db: Session = DB) -> Ok:
+def replace_session(body: schema.Selection, request: Request, response: Response, db: Session = DB) -> Ok | ChooseSession:
     token = sessions.replace(db, request.cookies.get("session_choice", ""), body.session_id, now())
+    if isinstance(token, SessionLimitReached):
+        return choose_session(response, token)
     _set_cookie(response, token, db.info["session_hours"])
     response.delete_cookie("session_choice")
     return Ok()

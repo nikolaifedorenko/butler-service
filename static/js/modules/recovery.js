@@ -80,8 +80,12 @@ function sessionRows(rows, choose) {
       <div>Вход ${new Date(row.created_at).toLocaleString('ru')}</div>
       <div>Активность ${new Date(row.last_activity_at).toLocaleString('ru')}</div></div>
     ${action(choose ? 'Заменить' : 'Завершить', handle(async () => {
-      if (choose) await api('/api/auth/sessions/replace', { method: 'POST', allow401: true, body: { session_id: row.id } });
-      else await api(`/api/auth/sessions/${row.id}`, { method: 'DELETE' });
+      if (choose) {
+        const result = await api('/api/auth/sessions/replace', {
+          method: 'POST', allow401: true, body: { session_id: row.id },
+        });
+        if (result.next === 'choose_session') return chooseSession(result.sessions, true);
+      } else await api(`/api/auth/sessions/${row.id}`, { method: 'DELETE' });
       if (choose || row.current) location.reload();
       else await showSessions();
     }))}
@@ -99,14 +103,19 @@ export async function showSessions() {
   } catch (error) { toast(error.message, 'err'); }
 }
 
+function chooseSession(rows, repeat) {
+  const host = $('#security-entry');
+  host.classList.remove('hidden');
+  render(html`<h3>Достигнут лимит устройств. Выберите сеанс для замены</h3>
+    <p role="status">${repeat ? 'Сеанс завершён. Для входа завершите ещё один.' :
+      'При снижении лимита может понадобиться несколько подтверждений.'}</p>
+    ${sessionRows(rows, true)}`, host);
+}
+
 export function initRecovery() {
   const pending = globalThis.takeSecurityLink();
   entry(pending?.mode || 'menu', pending?.token);
-  window.addEventListener('security-replace', event => {
-    $('#security-entry').classList.remove('hidden');
-    render(html`<h3>Достигнут лимит устройств. Выберите сеанс для замены</h3>
-      ${sessionRows(event.detail.sessions, true)}`, $('#security-entry'));
-  });
+  window.addEventListener('security-replace', event => chooseSession(event.detail.sessions, false));
   let last = 0;
   const activity = event => {
     if (!event.isTrusted || !state.user || state.user.impersonated || Date.now() - last < 15000) return;

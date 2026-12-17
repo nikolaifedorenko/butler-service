@@ -4,7 +4,7 @@ from datetime import datetime
 
 from app.core.errors import Forbidden
 from app.core.operation import Commit, atomic
-from app.core.principal import Principal
+from app.core.principal import Principal, SessionLimitReached
 
 from .contacts import store
 
@@ -32,7 +32,7 @@ def modify(db: Commit, p: Principal, action: str, now: datetime, session_id: int
 
 
 @atomic(store)
-def replace(db: Commit, token: str, session_id: int, now: datetime) -> str:
+def replace(db: Commit, token: str, session_id: int, now: datetime) -> str | SessionLimitReached:
     repo = store(db)
     return repo.replace(token, session_id, now)
 
