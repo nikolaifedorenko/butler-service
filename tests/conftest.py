@@ -28,11 +28,13 @@ import uuid
 from contextlib import contextmanager
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, text
 
 # ── окружение задаётся ДО импорта app.* ────────────────────────────────────────
 TEST_SERVER = os.environ.get("TEST_DATABASE_SERVER", "postgresql+psycopg2://postgres:dev@127.0.0.1:54329")
 WORKER = os.environ.get("PYTEST_XDIST_WORKER", "main")
+os.environ["FACTOR_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 
 
 def _admin():

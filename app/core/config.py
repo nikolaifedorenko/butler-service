@@ -28,6 +28,7 @@ class Settings(TimezoneSettings):
     csrf_enabled: bool = True
     # ставьте 1, когда сайт работает по HTTPS: cookie будет передаваться только по TLS
     cookie_secure: bool = False
+    factor_encryption_key: str = ""
     # demo-режим: разрешить менеджеру «войти как сотрудник» без пароля.
     # Включён ПО УМОЛЧАНИЮ: функция нужна
     # в повседневной работе (демонстрация интерфейса, поддержка сотрудников).
