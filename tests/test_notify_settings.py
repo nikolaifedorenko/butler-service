@@ -4,7 +4,7 @@
 «Настройках» (право settings.edit), а не в справочнике ночного обхода.
 
 Что проверяется:
-  * права: параметры доставки видят и меняют только admin/manager (settings.edit);
+  * права: параметры доставки видят admin/manager, меняет администратор с кодом;
     каталог чатов доступен и старшему батлеру — он закрепляет чаты за службами;
   * секреты не покидают сервер: в ответах маска, в аудит пишутся имена ключей;
     пустое поле секрета = «не менять», явное "clear" = очистить;
@@ -27,6 +27,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from tests.notify_factor import put_config
 
 TOKEN = "1234567890:AAEtestTESTtestTESTtestTESTtestTEST"
 
@@ -71,7 +73,7 @@ def _config(client) -> dict:
 
 
 def _put(client, **values) -> dict:
-    r = client.put("/api/notify/config", json=values)
+    r = put_config(client, json=values)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -86,7 +88,7 @@ def _service(client, name: str = "Техническая служба") -> dict:
 
 def test_parametry_dostavki_tolko_s_pravom_settings_edit(employee_client, manager_client,
                                                          admin_client):
-    """Токены и пароли — администратору и менеджеру объекта; супервайзеру нельзя."""
+    """Просмотр параметров — администратору и менеджеру объекта; супервайзеру нельзя."""
     for c in (employee_client, manager_client):
         assert c.get("/api/notify/config").status_code == 403
         assert c.put("/api/notify/config", json={"notify_smtp_host": "x"}).status_code == 403
@@ -127,7 +129,7 @@ def test_sekrety_maskiruyutsya_i_ne_popadayut_v_audit(admin_client, db):
 
 
 def test_parametry_pochty_i_validaciya(admin_client):
-    r = admin_client.put("/api/notify/config", json={"notify_smtp_security": "tls-или-что-то"})
+    r = put_config(admin_client, json={"notify_smtp_security": "tls-или-что-то"})
     assert r.status_code == 400 and "none" in r.json()["detail"], r.text
 
     _put(admin_client, notify_smtp_host="smtp.resort.local", notify_smtp_port="2525",
@@ -374,7 +376,7 @@ def test_otsutstvie_httpx_daet_ponyatnuyu_oshibku_ne_500(admin_client, monkeypat
     assert r.status_code == 502, r.text
     detail = r.json()["detail"]
     assert "httpx" in detail and "uv sync" in detail
-    assert admin_client.put("/api/notify/config",
+    assert put_config(admin_client,
                             json={"notify_telegram_token": TOKEN}).status_code == 200
     r = admin_client.post("/api/notify/telegram/test", json={"chat_id": -1})
     assert r.status_code == 502, r.text
@@ -393,3 +395,39 @@ def test_httpx_obyavlen_v_obyazatelnyh_zavisimostyah():
     project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
     names = {re.split(r"[<>=!~;\[]", d, maxsplit=1)[0].strip().lower() for d in project["project"]["dependencies"]}
     assert "httpx" in names
+
+
+def test_manager_can_use_delivery_but_cannot_reconfigure(manager_role_client, monkeypatch, fake_telegram):
+    from tests.factor_helpers import next_code
+
+    client = manager_role_client
+    before = _config(client)["config"]
+    code = next_code("smirnov", monkeypatch)
+    body = {"notify_timeout": "47", "code": code}
+    assert client.put("/api/notify/config", json=body).status_code == 403
+    assert client.put("/api/settings", json=[{"key": "notify_timeout", "value": "47"}]).status_code == 422
+    assert _config(client)["config"] == before
+    assert client.get("/api/notify/chats").status_code == 200
+    templates = client.get("/api/notify/templates").json()["templates"]
+    night = next(t for t in templates if t["domain"] == "night")
+    assert client.put("/api/notify/templates/night", json={"text": night["text"]}).status_code == 200
+    fake_telegram["queue"]["getMe"] = {"ok": True, "result": {"id": 77, "username": "bot"}}
+    assert client.post("/api/notify/telegram/check", json={"token": TOKEN}).status_code == 200
+    assert _config(client)["config"] == before
+
+
+def test_notify_requires_fresh_factor_on_each_save(admin_client, monkeypatch):
+    from tests.factor_helpers import next_code
+
+    client = admin_client
+    before = _config(client)["config"]
+    body = {"notify_timeout": str(before["timeout"])}
+    path = "/api/notify/config"
+    code = next_code("admin", monkeypatch)
+    for fields in ({}, {"code": None}, {"code": code, "unexpected": True}):
+        assert client.put(path, json={**body, **fields}).status_code == 422
+    wrong = str((int(code) + 1) % 1000000).zfill(6)
+    assert client.put(path, json={"notify_timeout": "47", "code": wrong}).status_code == 401
+    assert client.put(path, json={**body, "code": code}).status_code == 200
+    assert client.put(path, json={"notify_timeout": "47", "code": code}).status_code == 401
+    assert _config(client)["config"] == before

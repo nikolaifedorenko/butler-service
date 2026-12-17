@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from tests.conftest import DEMO_PASSWORD, login_password
 from tests.factor_helpers import login_with_factor
+from tests.notify_factor import put_config
 
 
 def _emp_id(db, username: str) -> int:
@@ -100,8 +101,8 @@ def test_put_employee_without_role_keeps_role(admin_client, db):
     admin_client.put(f"/api/employees/{emp_id}", json=_body(e, role="employee"))
 
 
-def test_admin_password_reset_revokes_sessions(admin_client, db, app_stack):
-    """AUTHZ-04: новый пароль от руководителя отзывает прежние сессии; короткий — 422."""
+def test_employee_editor_cannot_reset_password(admin_client, db, app_stack):
+    """AUTHZ-04. Даже администратор не может задать пароль через карточку сотрудника."""
     from fastapi.testclient import TestClient
 
     victim = TestClient(app_stack["app"])
@@ -111,9 +112,10 @@ def test_admin_password_reset_revokes_sessions(admin_client, db, app_stack):
     e = _employee(admin_client, emp_id)
     assert admin_client.put(f"/api/employees/{emp_id}", json=_body(e, password="short")).status_code == 422
     assert admin_client.put(f"/api/employees/{emp_id}",
-                            json=_body(e, password="New-Pass-2026")).status_code == 200
-    assert victim.get("/api/auth/me").status_code == 401
-    admin_client.put(f"/api/employees/{emp_id}", json=_body(e, password=DEMO_PASSWORD))
+                            json=_body(e, password="New-Pass-2026")).status_code == 422
+    assert victim.get("/api/auth/me").status_code == 200
+    fresh = TestClient(app_stack["app"])
+    assert login_with_factor(fresh, json={"username": "kuznetsova", "password": DEMO_PASSWORD}).status_code == 200
 
 
 def _deny(db, username: str, perm: str):
@@ -176,7 +178,7 @@ def test_bot_api_address_is_not_set_from_ui(admin_client, monkeypatch):
         return {"ok": True, "result": {"username": "bot"}}
 
     monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", sender)
-    r = admin_client.put("/api/notify/config", json={"notify_telegram_api": "https://evil.example"})
+    r = put_config(admin_client, json={"notify_telegram_api": "https://evil.example"})
     assert r.status_code == 400 and "NOTIFY_TELEGRAM_API" in r.json()["detail"], r.text
     r = admin_client.post("/api/notify/telegram/check",
                           json={"token": "1:secret-token", "api": "https://evil.example"})
@@ -186,7 +188,7 @@ def test_bot_api_address_is_not_set_from_ui(admin_client, monkeypatch):
 
 def test_smtp_host_change_requires_password(admin_client):
     """SEC-03: при смене сервера SMTP сохранённый пароль не уходит на новый адрес."""
-    put = lambda **kw: admin_client.put("/api/notify/config", json=kw)  # noqa: E731
+    put = lambda **kw: put_config(admin_client, json=kw)  # noqa: E731
     assert put(notify_smtp_host="smtp.resort.local", notify_smtp_password="p@ss-1").status_code == 200
     try:
         r = put(notify_smtp_host="smtp.evil.example")
@@ -231,3 +233,12 @@ def test_photo_of_closed_night_report_cannot_be_deleted(app_stack, db, open_shif
         rep.status = "open"
         db.commit()
         assert c.delete(f"/api/photos/{photo.id}").status_code == 200
+
+
+def test_notify_config_denied_when_impersonating(admin_client, db, monkeypatch):
+    from tests.factor_helpers import next_code
+
+    code = next_code("admin", monkeypatch)
+    employee = _emp_id(db, "smirnov")
+    assert admin_client.post("/api/auth/impersonate", json={"employee_id": employee}).status_code == 200
+    assert admin_client.put("/api/notify/config", json={"code": code, "notify_timeout": "47"}).status_code == 403

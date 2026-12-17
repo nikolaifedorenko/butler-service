@@ -123,7 +123,7 @@ registry.wire()   # реестр моделей + провайдеры core — 
 @app.exception_handler(RequestValidationError)
 async def validation_response(request: Request, exc: RequestValidationError) -> JSONResponse:
     """Ошибки в том числе при пропуске поля могут включать всё тело команды."""
-    if request.url.path.startswith(("/api/auth/", "/api/employees", "/api/access/")):
+    if request.url.path.startswith(("/api/auth/", "/api/employees", "/api/access/", "/api/notify/config")):
         return JSONResponse(status_code=422, content={"detail": [
             {"loc": issue["loc"], "type": issue["type"], "msg": issue["msg"], "input": None}
             for issue in exc.errors()

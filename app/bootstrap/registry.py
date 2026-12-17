@@ -63,6 +63,7 @@ def wire() -> None:
     from app.modules.access.adapters.factors import FactorCrypto, SqlFactorStore
     from app.modules.access.adapters.grants import SqlGrants
     from app.modules.access.adapters.rights import SqlRightsStore
+    from app.modules.access.application import factors
     from app.modules.access.application.auth import set_auth_store
     from app.modules.access.application.contacts import configure as configure_contacts
     from app.modules.access.application.factors import configure as configure_factors
@@ -109,6 +110,7 @@ def wire() -> None:
     from app.modules.notify.adapters.store import SqlNotifyStore
     from app.modules.notify.application.chats import set_chat_confirmation
     from app.modules.notify.application.dispatch import set_notify_store
+    from app.modules.notify.application.settings import set_config_verifier
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
@@ -212,6 +214,7 @@ def wire() -> None:
     wire_delivery()
     set_chat_confirmation(confirm_telegram)
     set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
+    set_config_verifier(lambda db, actor, code: factors.verify_admin_factor(db, actor, code, factors.clock()))
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)

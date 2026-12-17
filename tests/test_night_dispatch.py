@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.notify_factor import put_config
+
 
 def test_background_delivery_retains_originating_request(
         employee_client, app_stack, open_shift, channels, fake_telegram, monkeypatch, caplog):
@@ -124,7 +126,7 @@ def channels(admin_client):
         return r.json()["service"]
 
     before = {n: _svc(n) for n in ("Техническая служба", "Хозяйственная служба", "Служба безопасности")}
-    admin_client.put("/api/notify/config", json={
+    put_config(admin_client, json={
         "notify_telegram_token": TOKEN, "notify_smtp_host": "smtp.resort.local",
         "notify_smtp_port": "25", "notify_smtp_security": "none",
         "notify_email_from": "butler@resort.local"})
@@ -137,7 +139,7 @@ def channels(admin_client):
     yield {"tech": CHAT_TECH, "hoz": "hoz@resort.example", "sec": CHAT_SEC}
     for svc in before.values():
         _put(svc)
-    admin_client.put("/api/notify/config", json={
+    put_config(admin_client, json={
         "notify_telegram_token": "clear", "notify_smtp_host": "", "notify_email_from": ""})
 
 
@@ -325,7 +327,7 @@ def test_ispravlennoe_posle_otpravki_bolshe_ne_ushlo(employee_client, admin_clie
 
 
 def test_bez_nastroennoy_dostavki_otpravka_409(employee_client, admin_client, open_shift):
-    admin_client.put("/api/notify/config", json={
+    put_config(admin_client, json={
         "notify_telegram_token": "clear", "notify_smtp_host": "", "notify_email_from": ""})
     with open_shift() as rep:
         items = _report_item_ids(employee_client, rep, "Вилла 4003")

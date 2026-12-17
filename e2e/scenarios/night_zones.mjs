@@ -386,6 +386,7 @@ const $ = (s, root) => (root || window.document).querySelector(s);
       check('лимиты медиа ведут в правила объекта', !!$('#nt-rules') && /50 МБ/.test(text('#st-body')));
   
       input($('#nt-token'), 'SCENARIO-TOKEN-9876543210');
+      input($('#nt-code'), await window.notifyCode());
       click($('#nt-save'));
       check('токен сохранён', await waitFor(() => /токен сохранён/i.test(text('#st-body'))),
         text('#st-body').slice(0, 120));
@@ -409,7 +410,7 @@ const $ = (s, root) => (root || window.document).querySelector(s);
   
       /* возвращаем демо-состояние: шаблон по умолчанию и пустой токен */
       await api('PUT', '/api/notify/templates/night', { text: '' });
-      await api('PUT', '/api/notify/config', { notify_telegram_token: 'clear' });
+      await api('PUT', '/api/notify/config', { notify_telegram_token: 'clear', code: await window.notifyCode() });
       const cfg2 = await (await api('GET', '/api/notify/config')).json();
       check('токен очищается явной командой', cfg2.config.telegram.token_set === false);
     }

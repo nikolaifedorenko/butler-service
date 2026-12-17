@@ -97,8 +97,38 @@ for (const { input, save, field, confirmation } of [
     await page.locator('#st-nav [data-st=notify]').click();
     const secret = page.locator(input);
     await secret.fill('browser-test-1234');
-    await page.locator(save).click();
+    const otp = page.locator(save.replace('-save', '-code'));
+    await otp.fill('012345');
+    const [request] = await Promise.all([
+      page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/notify/config')),
+      page.locator(save).click(),
+    ]);
+    expect(request.postDataJSON().code).toBe('012345');
+    await expect(otp).toHaveValue('');
     await expect(page.getByText(confirmation)).toBeVisible();
     await expect(secret).toHaveValue('');
   });
 }
+
+test('менеджер ведёт каталог и шаблоны без доступа к записи каналов', async ({ page }) => {
+  await login(page, 'smirnov');
+  await page.goto('/#/settings/notify');
+  await expect(page.locator('#nt-chats')).toBeEnabled();
+  await expect(page.locator('#np-save')).toBeEnabled();
+  await expect(page.locator('#nt-token')).toBeDisabled();
+  await expect(page.locator('#ne-host')).toBeDisabled();
+  await expect(page.locator('#nt-save,#ne-save,#nt-code,#ne-code')).toHaveCount(0);
+});
+
+test('ошибка кода оставляет администратора в настройках и требует новый ввод', async ({ page }) => {
+  await login(page, 'admin');
+  await page.goto('/#/settings/notify');
+  await page.fill('#nt-code', '012345');
+  await page.route('**/api/notify/config', route => route.fulfill({
+    status: 401, json: { detail: 'Неверный код' },
+  }), { times: 1 });
+  await page.locator('#nt-save').click();
+  await expect(page.locator('#toast-host')).toContainText('Неверный код');
+  await expect(page.locator('#nt-code')).toBeVisible();
+  await expect(page.locator('#nt-code')).toHaveValue('');
+});

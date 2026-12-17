@@ -164,6 +164,7 @@ test('обработка недоступного токена, неполног
   await expect(page.locator('#ne-result')).toContainText('Укажите адрес');
   await click(page, '#nt-check');
   await expect(page.locator('#nt-result')).toContainText('@—');
+  await page.fill('#nt-code', '012345');
   await click(page, '#nt-save');
   await toast(page, 'Настройки Telegram сохранены');
 });

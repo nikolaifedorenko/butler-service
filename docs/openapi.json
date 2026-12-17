@@ -3704,8 +3704,15 @@
         "type": "object"
       },
       "ConfigIn": {
+        "additionalProperties": false,
         "description": "Параметры доставки. Пустая строка у секрета означает «не менять».",
         "properties": {
+          "code": {
+            "pattern": "^[0-9]{6}$",
+            "title": "Code",
+            "type": "string",
+            "writeOnly": true
+          },
           "notify_email_from": {
             "anyOf": [
               {
@@ -3817,6 +3824,9 @@
             "title": "Notify Timeout"
           }
         },
+        "required": [
+          "code"
+        ],
         "title": "ConfigIn",
         "type": "object"
       },
@@ -25920,7 +25930,7 @@
     },
     "/api/auth/change-password": {
       "post": {
-        "description": "Сменить свой пароль; остальные сессии пользователя перестают действовать.",
+        "description": "Сменить пароль, завершить все сеансы и потребовать новый вход с кодом.",
         "operationId": "change_password_api_auth_change_password_post",
         "requestBody": {
           "content": {
@@ -32459,7 +32469,7 @@
         ]
       },
       "put": {
-        "description": "Сохранить параметры доставки.",
+        "description": "Сохранить параметры доставки от имени администратора с новым кодом приложения.",
         "operationId": "put_config_api_notify_config_put",
         "requestBody": {
           "content": {

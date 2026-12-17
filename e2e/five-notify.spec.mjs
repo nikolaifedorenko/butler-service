@@ -71,8 +71,13 @@ test('ошибки настроек, тест почты и выгрузка ж�
   await expect(page.locator('#st-body')).toContainText('Ошибка чтения');
   await page.reload();
   await click(page, '#nt-save');
+  await toast(page, 'Введите шестизначный код');
+  await page.fill('#nt-code', '012345');
+  await click(page, '#nt-save');
+  await expect(page.locator('#nt-code')).toHaveValue('');
   await toast(page, 'Отказ config');
   await page.route('**/api/notify/config', route => fail(route, 'Ошибка почты'), { times: 1 });
+  await page.fill('#ne-code', '012345');
   await click(page, '#ne-save');
   await toast(page, 'Ошибка почты');
   await page.locator('#ne-test-to').fill('test@example.invalid');

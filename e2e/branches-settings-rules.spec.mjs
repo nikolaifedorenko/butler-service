@@ -111,6 +111,7 @@ for (const [button, field] of [['#nt-save', '#nt-token'], ['#ne-save', '#ne-pass
     await page.route('**/api/notify/templates', response({ templates: [] }));
     await open(page, 'notify');
     await page.fill(field, 'первый ввод');
+    await page.fill(button.replace('-save', '-code'), '012345');
     try {
       await Promise.all([page.waitForRequest(url), click(page, button)]);
       await page.fill(field, 'новый ввод');

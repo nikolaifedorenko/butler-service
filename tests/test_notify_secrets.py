@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet
 from app.core.config import settings
 from app.core.settings_store import Setting
 from app.modules.notify.adapters.store import SqlNotifyStore
+from tests.notify_factor import put_config
 
 TOKEN = "123456:SECRET-TOKEN-abcdefghijklmnop"
 KEY = "notify_telegram_token"
@@ -43,7 +44,7 @@ def _stored(db) -> str:
 def test_saved_secret_is_ciphertext_and_readable(admin_client, db, clean_token):
     from app.modules.notify.application.config import load_config
 
-    r = admin_client.put("/api/notify/config", json={KEY: TOKEN})
+    r = put_config(admin_client, json={KEY: TOKEN})
     assert r.status_code == 200, r.text
     stored = _stored(db)
     assert stored.startswith("enc:v1:") and TOKEN not in stored and "SECRET" not in stored
@@ -68,7 +69,7 @@ def test_legacy_plaintext_secret_is_encrypted_at_startup(db, clean_token):
 def test_wrong_key_makes_secret_unreadable(admin_client, db, clean_token, monkeypatch):
     from app.modules.notify.application.config import load_config, public_config
 
-    assert admin_client.put("/api/notify/config", json={KEY: TOKEN}).status_code == 200
+    assert put_config(admin_client, json={KEY: TOKEN}).status_code == 200
     monkeypatch.setattr(settings, "notify_secret_key", Fernet.generate_key().decode())
     cfg = load_config(SqlNotifyStore(db))
     assert cfg.telegram_token == "" and cfg.unreadable == (KEY,)
@@ -81,7 +82,7 @@ def test_key_rotation_reencrypts_with_new_key(admin_client, db, clean_token, mon
     from app.modules.notify.application.secrets import encrypt_stored_secrets
 
     old = settings.notify_secret_key
-    assert admin_client.put("/api/notify/config", json={KEY: TOKEN}).status_code == 200
+    assert put_config(admin_client, json={KEY: TOKEN}).status_code == 200
     new = Fernet.generate_key().decode()
     monkeypatch.setattr(settings, "notify_secret_key", f"{new},{old}")
     before = _stored(db)
@@ -98,7 +99,7 @@ def test_no_key_refuses_to_store_secret(admin_client, db, clean_token, monkeypat
     from app.modules.notify.application.secrets import encrypt_stored_secrets
 
     monkeypatch.setattr(settings, "notify_secret_key", "")
-    r = admin_client.put("/api/notify/config", json={KEY: TOKEN})
+    r = put_config(admin_client, json={KEY: TOKEN})
     assert r.status_code == 400 and "NOTIFY_SECRET_KEY" in r.json()["detail"], r.text
     assert _stored(db) == ""
     db.add(Setting(key=KEY, value=TOKEN))

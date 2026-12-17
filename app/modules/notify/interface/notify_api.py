@@ -3,7 +3,7 @@
 Параметры доставки, проверки бота и почты, шаблоны сообщений и общий журнал отправок.
 Настройки общие для приложения; разделы подключаются к доставке со своими шаблонами.
 
-Права: ``settings.edit`` — здесь токены и пароли. Каталог чатов доступен и с правом
+Права: ``settings.edit``. Параметры меняет лично администратор с кодом приложения. Каталог чатов доступен и с правом
 ``night.edit``: по нему закрепляют чаты за службами ночного обхода.
 Правила — в ``application/settings.py``.
 """
@@ -98,8 +98,9 @@ def get_config(principal: Principal = Depends(EDIT), db: Session = Depends(get_d
 
 @router.put("/config", response_model=ConfigSavedOut)
 def put_config(payload: ConfigIn, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
-    """Сохранить параметры доставки."""
-    return settings.save(db, principal, {k: v for k, v in payload.model_dump().items() if v is not None})
+    """Сохранить параметры доставки от имени администратора с новым кодом приложения."""
+    values = payload.model_dump(exclude={"code"}, exclude_none=True)
+    return settings.save(db, principal, values, code=payload.code)
 
 
 @router.post("/telegram/check", response_model=BotCheckedOut)

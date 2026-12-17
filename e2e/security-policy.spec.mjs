@@ -27,7 +27,7 @@ test('Изменение политики', async ({ page }) => {
   await Promise.all([page.waitForResponse('**/password-policy'), page.locator('#security-policy button').click()]);
 });
 
-test('Поля смены пароля и карточки сотрудника не отправляют недопустимый ввод', async ({ page }) => {
+test('Форма смены пароля отклоняет нелатинские буквы, карточка сотрудника не запрашивает пароль', async ({ page }) => {
   await login(page, 'admin');
   const writes = [];
   await page.route(/\/api\/(auth\/change-password|employees(?:\/\d+)?)$/, route => {
@@ -58,7 +58,7 @@ test('Поля смены пароля и карточки сотрудника 
   await page.locator('#sidenav').getByRole('button', { name: 'Сотрудники', exact: true }).click();
   await page.locator('#view-employees').getByRole('button', { name: 'Добавить сотрудника' }).click();
   await page.locator('#e-full').fill('Проверка Пароля');
-  await checkFields(['e-pass', 'e-pass2']);
+  await expect(page.locator('#modal input[type=password]')).toHaveCount(0);
 });
 
 test('Безопасность показывает ошибки чтения и сохраняет черновик при отказе записи', async ({ page }) => {

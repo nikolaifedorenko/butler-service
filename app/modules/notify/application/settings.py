@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from app.core.errors import Conflict, NotFound, Rejected, UpstreamError
 from app.core.operation import Commit, atomic
@@ -48,6 +48,14 @@ CSV_HEADER = ["Время", "Раздел", "Кто отправил", "Полу
 
 # ─────────────────────────── параметры доставки ───────────────────────────
 
+_verify_config: Callable[[Commit, Principal, str], None]
+
+
+def set_config_verifier(verify: Callable[[Commit, Principal, str], None]) -> None:
+    global _verify_config
+    _verify_config = verify
+
+
 # Точки входа для потребителей, передающих открытую сессию.
 def load_config(db: Commit) -> config.NotifyConfig:
     return config.load_config(notify_store(db))
@@ -84,8 +92,9 @@ def config_view(db: Commit) -> dict:
 
 
 @atomic(notify_store)
-def save(db: Commit, principal: Principal, values: dict) -> dict:
+def save(db: Commit, principal: Principal, values: dict, *, code: str) -> dict:
     """Сохранить параметры доставки; пустое значение секрета — «не менять»."""
+    _verify_config(db, principal, code)
     try:
         changed = save_config(db, values)["changed"]
     except ValueError as exc:
