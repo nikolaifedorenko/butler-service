@@ -9,7 +9,7 @@ import json
 
 from sqlalchemy import select
 
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import DEMO_PASSWORD, login_password
 from tests.factor_helpers import login_with_factor
 
 
@@ -130,7 +130,7 @@ def _login(app_stack, username: str):
     from fastapi.testclient import TestClient
 
     c = TestClient(app_stack["app"])
-    assert login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
+    assert login_with_factor(c, json={"username": username, "password": login_password(username)}).status_code == 200
     return c
 
 

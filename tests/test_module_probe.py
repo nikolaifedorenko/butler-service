@@ -81,7 +81,7 @@ init_db()
 
 def login(username):
     c = TestClient(app)
-    assert login_with_factor(c, json={"username": username, "password": settings.demo_password}).status_code == 200
+    assert login_with_factor(c, json={"username": username, "password": settings.admin_password if username == "admin" else settings.demo_password}).status_code == 200
     return c
 
 

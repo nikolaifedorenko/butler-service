@@ -121,6 +121,7 @@ jobs:
           from cryptography.fernet import Fernet
           os.environ['FACTOR_ENCRYPTION_KEY'] = Fernet.generate_key().decode()
           os.environ['DEMO_PASSWORD'] = secrets.token_hex(16)
+          os.environ['ADMIN_PASSWORD'] = secrets.token_hex(16)
           from fastapi.testclient import TestClient
           from app.main import app, init_db, schema_report
           init_db()

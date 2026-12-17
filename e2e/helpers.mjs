@@ -1,5 +1,7 @@
 /* Общие помощники сценариев: вход под демо-учёткой и сбор ошибок. */
 export const DEMO_PASSWORD = process.env.DEMO_PASSWORD;
+export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+export const loginPassword = username => username === 'admin' ? ADMIN_PASSWORD : DEMO_PASSWORD;
 
 /** Ошибки с момента вызова: исключения страницы, ошибки консоли и ответы сервера 5xx.
     Ответы 4xx (401 до входа, 403/404 для роли без данных раздела) — штатные ответы API, их
@@ -21,7 +23,7 @@ export async function login(page, username) {
   await page.goto('/');
   const code = factorCode(username, page);
   await page.locator('#login-username').fill(username);
-  await page.locator('#login-password').fill(DEMO_PASSWORD);
+  await page.locator('#login-password').fill(loginPassword(username));
   await page.locator('#login-form button[type=submit]').click();
   await finishFactor(page, code);
   await page.locator('#app:not(.hidden)').waitFor();
@@ -29,11 +31,14 @@ export async function login(page, username) {
 }
 
 import { execFileSync } from 'node:child_process';
+import { test } from '@playwright/test';
 
-export function factorCode(username, page) {
-  const offset = page ? Number(new URL(page.url()).port) - Number(process.env.E2E_PORT || 8180) : 0;
+export function factorCode(username, page, mode = 'current') {
+  const origin = page ? page.url() : test.info().project.use.baseURL;
+  const offset = Number(new URL(origin).port) - Number(process.env.E2E_PORT || 8180);
   const db = ['e2e', 'e2e_scn', 'e2e_night'][offset];
-  return execFileSync('python3', ['tools/e2e_factors.py', username, db], { encoding: 'utf8' }).trim();
+  if (!db) throw new Error('Неизвестная база сценария');
+  return execFileSync('python3', ['tools/e2e_factors.py', username, db, mode], { encoding: 'utf8' }).trim();
 }
 
 export async function finishFactor(page, code) {
@@ -41,7 +46,7 @@ export async function finishFactor(page, code) {
   await page.locator('#factor-form button[type=submit]').click();
 }
 
-export async function apiLogin(request, username, password = DEMO_PASSWORD) {
+export async function apiLogin(request, username, password = loginPassword(username)) {
   const code = factorCode(username);
   const entered = await request.post('/api/auth/login', { data: { username, password } });
   if (!entered.ok()) return entered;

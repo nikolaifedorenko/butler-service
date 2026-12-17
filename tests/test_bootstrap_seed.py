@@ -48,3 +48,11 @@ def test_empty_base_gets_only_admin_from_env(fresh_database):
     assert r.returncode == 0, r.stderr[-2000:]
     # только admin, ни одного сотрудника, словарь смен на месте, демо-пароль не подходит
     assert r.stdout.strip().splitlines()[-1] == "['admin'] 0 True False True"
+
+
+def test_demo_requires_independent_admin_password(fresh_database):
+    r=_run(fresh_database,DEMO_SEED="1",ADMIN_PASSWORD=os.environ["DEMO_PASSWORD"])
+    assert r.returncode!=0 and "ADMIN_PASSWORD" in r.stderr
+    r=_run(fresh_database,DEMO_SEED="1",ADMIN_PASSWORD=secrets.token_hex(16))
+    assert r.returncode==0, r.stderr[-1000:]
+    assert r.stdout.strip().endswith("True False True")

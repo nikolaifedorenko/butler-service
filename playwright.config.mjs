@@ -6,6 +6,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 import { randomBytes } from 'node:crypto';
 process.env.DEMO_PASSWORD ??= randomBytes(16).toString('hex');
+process.env.ADMIN_PASSWORD ??= randomBytes(16).toString('hex');
 for (const db of ["e2e", "e2e_scn", "e2e_night"]) {
   process.env["E2E_FACTOR_" + db] ??= randomBytes(32).toString("base64url") + "=";
 }

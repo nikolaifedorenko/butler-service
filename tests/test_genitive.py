@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import ADMIN_PASSWORD, DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 
 tmp_db = os.path.join(tempfile.gettempdir(), "tt_test.db")
@@ -62,7 +62,7 @@ class TestGenitiveApi(unittest.TestCase):
         r = login_with_factor(client, json={"username": "gromova", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         cls.admin = TestClient(app)
-        r = login_with_factor(cls.admin, json={"username": "admin", "password": DEMO_PASSWORD})
+        r = login_with_factor(cls.admin, json={"username": "admin", "password": ADMIN_PASSWORD})
         assert r.status_code == 200, r.text
         cls.emp_client = TestClient(app)
         r = login_with_factor(cls.emp_client, json={"username": "ivanov", "password": DEMO_PASSWORD})

@@ -248,21 +248,18 @@ def _fill_empty(db: Session) -> None:
     db.flush()
 
     from app.core.identity import OwnerRecovery
-    if not settings.demo_seed:
-        # боевой старт: справочники выше + администратор, без демо-людей и известного пароля
-        try:
-            encoded = prepare(db, settings.admin_password)
-        except Validation as exc:
-            raise RuntimeError(f"Пустая база: задайте ADMIN_PASSWORD. {exc}") from None
-        db.add(User(username="admin", password_hash=encoded, role=ROLE_ADMIN))
-        db.flush()
-        db.add(OwnerRecovery(user_id=db.scalar(select(User.id).where(User.username=="admin"))))
-        return
-
-    # администратор: полный доступ, сам в график не встаёт
-    db.add(User(username="admin", password_hash=prepare(db, settings.demo_password), role=ROLE_ADMIN))
+    if settings.demo_seed and settings.admin_password == settings.demo_password:
+        raise RuntimeError("Задайте ADMIN_PASSWORD отдельно от DEMO_PASSWORD")
+    try:
+        encoded = prepare(db, settings.admin_password)
+    except Validation as exc:
+        raise RuntimeError(f"Пустая база: задайте ADMIN_PASSWORD. {exc}") from None
+    admin = User(username="admin", password_hash=encoded, role=ROLE_ADMIN)
+    db.add(admin)
     db.flush()
-    db.add(OwnerRecovery(user_id=db.scalar(select(User.id).where(User.username=="admin"))))
+    db.add(OwnerRecovery(user_id=admin.id))
+    if not settings.demo_seed:
+        return
 
     employees = []
     for (full_name, position, tab, hired, group, color, pattern, offset, balance, role, login,

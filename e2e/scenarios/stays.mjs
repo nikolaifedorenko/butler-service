@@ -27,7 +27,7 @@
 /* Сценарий выполняется ВНУТРИ страницы настоящего браузера (page.evaluate): функция сериализуется,
    поэтому не обращается к внешним именам. Вход выполняет вызывающий тест; сеть — настоящий fetch
    страницы (cookie и CSRF-заголовок ставит браузер и api() приложения). */
-export async function staysScenario({ DEMO_PASSWORD, LOGIN = 'admin' } = {}) {
+export async function staysScenario({ DEMO_PASSWORD, ADMIN_PASSWORD, LOGIN = 'admin' } = {}) {
   /* внутренние имена интерфейса — из тех же модулей, что исполняет страница */
   const MODS = {
     core: await import('/static/js/core.js'), app: await import('/static/js/app.js'),
@@ -1911,7 +1911,7 @@ const $ = s => window.document.querySelector(s);
        менял cookie под старой вкладкой, поэтому защита её перезагружала. */
     const code = await window.scenarioCode(username);
     await MODS.core.api('/api/auth/login', { method: 'POST',
-      body: { username, password: DEMO_PASSWORD } });
+      body: { username, password: username === 'admin' ? ADMIN_PASSWORD : DEMO_PASSWORD } });
     const result = await MODS.core.api('/api/auth/factor/verify', { method: 'POST', body: { code } });
     if (!result.auth_context) return false;
     await MODS.app.bootApp();

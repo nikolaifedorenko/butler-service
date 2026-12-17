@@ -11,7 +11,7 @@
 Фикстуры
 --------
 ``client`` / ``manager_client`` / ``admin_client`` / ``employee_client``
-    TestClient с выполненным входом (демо-пароль ``DEMO_PASSWORD``).
+    TestClient с выполненным входом и отдельным паролем владельца.
 ``db``
     Сессия SQLAlchemy для прямых проверок состояния.
 ``fresh_database``
@@ -82,7 +82,12 @@ os.environ.setdefault("ALLOW_IMPERSONATION", "1")
 # сохраняют токен бота и пароль SMTP — нужен ключ. Только для тестов.
 os.environ.setdefault("NOTIFY_SECRET_KEY", "qX4m2HcV8sRw0yE1nK6tPzL9bJ3uA7dF5gTiOoMlYe0=")
 
-DEMO_PASSWORD = os.environ.setdefault("DEMO_PASSWORD", secrets.token_hex(16))
+DEMO_PASSWORD = os.environ["DEMO_PASSWORD"] = secrets.token_hex(16)
+ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"] = secrets.token_hex(16)
+
+
+def login_password(username: str) -> str:
+    return ADMIN_PASSWORD if username == "admin" else DEMO_PASSWORD
 
 
 def run_migrate(url: str, **env: str):
@@ -187,7 +192,7 @@ def _login(app, username: str):
     from tests.factor_helpers import login_with_factor
 
     c = TestClient(app)
-    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
+    r = login_with_factor(c, json={"username": username, "password": login_password(username)})
     assert r.status_code == 200, f"не удалось войти как {username}: {r.text}"
     return c
 
