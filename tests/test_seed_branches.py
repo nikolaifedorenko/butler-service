@@ -2,6 +2,7 @@
 без демо-данных (свежая база в процессе), демо-кары и ночные справочники без объектов."""
 from __future__ import annotations
 
+import secrets
 import uuid
 
 import pytest
@@ -46,10 +47,10 @@ def test_fill_empty_production_start(fresh_database, app_stack, monkeypatch):
     with Session(engine) as db:
         with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
             seed._fill_empty(db)
-        monkeypatch.setattr(settings, "admin_password", "Admin-Pass-2026")
+        monkeypatch.setattr(settings, "admin_password", secrets.token_hex(16))
         seed._fill_empty(db)
         users = list(db.scalars(select(User)))
-        assert [u.username for u in users] == ["admin"]     # без демо-людей и demo1234
+        assert [u.username for u in users] == ["admin"]     # без демо-людей и демо-пароля
     engine.dispose()
 
 

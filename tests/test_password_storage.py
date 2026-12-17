@@ -43,3 +43,21 @@ def test_history_disabled(db):
     uid = db.scalar(select(User.id).limit(1))
     passwords.install(db, uid, secrets.token_hex(), datetime.now(UTC))
     assert not passwords.store(db).history(uid, 2)
+
+
+def test_install_preserves_pending_account_changes(db):
+    user = db.scalar(select(User).filter_by(username="ivanov"))
+    renamed = secrets.token_hex(8)
+    user.username = renamed
+    passwords.install(db, user.id, secrets.token_hex(), datetime.now(UTC))
+    db.refresh(user)
+    assert user.username == renamed
+
+
+def test_generated_password_obeys_policy(db):
+    from app.modules.access.domain.passwords import validate_new
+
+    policy = PasswordPolicy(min_length=128, require_lower=True, require_upper=True,
+                            require_digit=True, require_special=True)
+    passwords.store(db).save(policy)
+    validate_new(passwords.initial(db), policy)

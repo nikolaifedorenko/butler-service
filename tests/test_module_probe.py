@@ -71,9 +71,9 @@ app.modules.__path__.append(sys.argv[1])          # модуль-проба ря
 
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.core.db import Base
 from app.main import app, init_db
-from app.core.config import settings
 from tests.factor_helpers import login_with_factor
 
 init_db()

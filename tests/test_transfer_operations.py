@@ -90,3 +90,50 @@ def test_double_transfer(admin_client, pair, app_stack):
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(apply, range(2))) == [200, 409]
+
+
+def test_delegation_does_not_allow_transfer_or_policy(pair, db):
+    from app.core.errors import Forbidden
+    from app.modules.access.application import passwords, rights
+    from app.modules.access.domain.transfer import TransferRequest
+
+    user = db.get(User, pair["source_id"])
+    db.add(AccessGrant(user_id=user.id, permission="access.manage", effect="allow"))
+    db.flush()
+    admin = db.scalar(select(User).filter_by(username="admin"))
+    for principal in (Principal(user, None), Principal(admin, None, impersonated=True)):
+        with pytest.raises(Forbidden):
+            rights.preview_transfer(db, principal, TransferRequest(**pair))
+        with pytest.raises(Forbidden):
+            passwords.read_policy(db, principal)
+
+
+def test_transfer_rank_and_permissions(admin_client, pair, db):
+    from app.core.identity import Role
+
+    role = db.get(Role, "admin")
+    previous = role.max_assignable_rank
+    role.max_assignable_rank = -1
+    db.commit()
+    try:
+        assert admin_client.post(URL + "preview", json=pair).status_code == 403
+    finally:
+        role.max_assignable_rank = previous
+        db.commit()
+    admin = db.scalar(select(User).filter_by(username="admin"))
+    denied = AccessGrant(user_id=admin.id, permission=KEY, effect="deny")
+    db.add(denied)
+    db.commit()
+    try:
+        assert admin_client.post(URL + "preview", json=pair).status_code == 403
+    finally:
+        db.delete(denied)
+        db.commit()
+
+
+def test_copy_and_unknown_recipient(admin_client, pair):
+    unknown = dict(pair, recipient_id=10**9)
+    assert admin_client.post(URL + "preview", json=unknown).status_code == 404
+    body = proposal(admin_client, dict(pair, action="copy"))
+    assert admin_client.post(URL + "apply", json=body).status_code == 200
+    assert proposal(admin_client, pair)["confirmed"] == []

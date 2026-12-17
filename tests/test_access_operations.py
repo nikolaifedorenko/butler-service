@@ -183,3 +183,9 @@ def test_logout_rollback_keeps_session(app_stack, db, admin, monkeypatch):
         if row:
             revoke_session(db, row.id)
             db.commit()
+
+
+def test_change_password_forbidden_in_employee_mode(db, admin):
+    admin.impersonated = True
+    with pytest.raises(errors.Forbidden):
+        auth.change_password(db, admin, DEMO_PASSWORD, DEMO_PASSWORD)

@@ -49,3 +49,11 @@ def test_all_password_writers(admin_client):
     for n, status in ((11, 422), (12, 200)):
         payload["password"] = secrets.token_hex()[:n]
         assert admin_client.put(f"/api/employees/{uid}", json=payload).status_code == status
+
+
+def test_validation_errors_do_not_echo_credentials(client):
+    value = secrets.token_hex()
+    for body in ({"password": value}, {"username": "x", "password": [value]}):
+        response = client.post("/api/auth/login", json=body)
+        assert response.status_code == 422
+        assert value not in response.text

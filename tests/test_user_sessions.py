@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import secrets
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -84,7 +85,7 @@ def test_password_change_returns_replacement_context(app_stack, admin_client):
     old.cookies.set(settings.cookie_name, current.cookies.get(settings.cookie_name))
     before = current.get("/api/auth/context")
     replaced = current.post("/api/auth/change-password", json={
-        "old_password": DEMO_PASSWORD, "new_password": "new-demo1234"})
+        "old_password": DEMO_PASSWORD, "new_password": secrets.token_hex(16)})
     assert replaced.status_code == 200, replaced.text
     assert old.get("/api/auth/context").status_code == 401
     assert before.status_code == 200, before.text
