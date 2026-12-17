@@ -128,7 +128,7 @@ def replace_session(body: schema.Selection, request: Request, response: Response
     token = sessions.replace(db, request.cookies.get("session_choice", ""), body.session_id, now())
     if isinstance(token, SessionLimitReached):
         return choose_session(response, token)
-    _set_cookie(response, token, db.info["session_hours"])
+    _set_cookie(response, token, db.info["session_seconds"])
     response.delete_cookie("session_choice")
     return Ok()
 

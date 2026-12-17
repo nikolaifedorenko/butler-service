@@ -61,19 +61,19 @@ class SqlAuthStore:
     def check_target(self, principal: Principal, employee_id: int) -> None:
         can_manage_user(self.db, principal, self.db.scalar(select(User).where(User.employee_id == employee_id)))
 
-    def issue(self, principal: Principal, *, verified_at: dt.datetime) -> str:
+    def issue(self, principal: Principal, *, verified_at: dt.datetime, expires_at: dt.datetime) -> str:
         return open_session(self.db, principal.user, principal.employee.id if principal.employee else None,
-                            principal.impersonated, verified_at=verified_at)
+                            principal.impersonated, verified_at=verified_at, expires_at=expires_at)
 
     def revoke_all(self, user_id: int) -> None:
         self.db.get_one(User, user_id, with_for_update={"key_share": True})
         revoke_user_sessions(self.db, user_id)
 
-    def consume_session(self, principal: Principal) -> bool:
+    def consume_session(self, principal: Principal) -> dt.datetime | None:
         # Порядок блокировок един для смены режима, роли и второго фактора.
         user = self.db.get(User, principal.user.id, with_for_update={"key_share": True}, populate_existing=True)
         if not user or not user.is_active or principal.session_id is None or principal.factor_verified_at is None:
-            return False
+            return None
         idle = limits(self.db).idle_minutes
         moment = now()
         statement = delete(UserSession).where(
@@ -82,10 +82,10 @@ class SqlAuthStore:
             UserSession.impersonated == principal.impersonated,
             UserSession.factor_verified_at == principal.factor_verified_at,
             UserSession.expires_at > moment,
-        ).returning(UserSession.id)
+        ).returning(UserSession.expires_at)
         if idle is not None:
             statement = statement.where(UserSession.last_activity_at > moment - dt.timedelta(minutes=idle))
-        return self.db.scalar(statement) is not None
+        return self.db.scalar(statement)
 
     def permissions(self, principal: Principal) -> set[str]:
         return principal_permissions(self.db, principal)

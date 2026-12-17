@@ -166,3 +166,42 @@ def test_deactivated_user_session_is_refused(app_stack, db):
     finally:
         user.is_active = True
         db.commit()
+
+
+def test_mode_switch_preserves_deadline_and_cookie_lifetime(admin_client, db, monkeypatch):
+    from http.cookies import SimpleCookie
+
+    def current():
+        return sessions.find_session(db, admin_client.cookies.get(settings.cookie_name))
+
+    original = current()
+    target = db.scalar(select(User.employee_id).where(User.username == "ivanov"))
+    for path, body, seconds in (
+        ("/api/auth/impersonate", {"employee_id": target}, 125),
+        ("/api/auth/impersonate/stop", {}, 31),
+    ):
+        moment = original.expires_at - dt.timedelta(seconds=seconds, microseconds=750000)
+        monkeypatch.setattr(sessions, "now", lambda moment=moment: moment)
+        monkeypatch.setattr("app.modules.access.adapters.auth.now", lambda moment=moment: moment)
+        response = admin_client.post(path, json=body)
+        assert response.status_code == 200
+        assert current().expires_at == original.expires_at
+        cookies = SimpleCookie()
+        for header in response.headers.get_list("set-cookie"):
+            cookies.load(header)
+        for name in (settings.cookie_name, "tt_auth_context"):
+            assert cookies[name]["max-age"] == str(seconds)
+    monkeypatch.setattr(sessions, "now", lambda: original.expires_at)
+    assert admin_client.get("/api/auth/me").status_code == 401
+
+
+def test_session_without_second_factor_does_not_count_as_active(admin_client, db):
+    moment = factor_now()
+    active = sessions.find_session(db, admin_client.cookies.get(settings.cookie_name))
+    legacy = UserSession(user_id=active.user_id, token_hash=token_digest(secrets.token_hex(32)),
+                         expires_at=moment + dt.timedelta(hours=1), factor_verified_at=None)
+    db.add(legacy)
+    db.flush()
+    ids = {row.id for row in sessions.active_sessions(db, active.user_id, moment)}
+    assert active.id in ids
+    assert legacy.id not in ids

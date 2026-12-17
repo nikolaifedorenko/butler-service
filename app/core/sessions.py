@@ -36,10 +36,14 @@ def open_session(
     impersonated: bool = False,
     *,
     verified_at: dt.datetime,
+    expires_at: dt.datetime | None = None,
 ) -> str:
     """Новая сессия пользователя; возвращает токен для cookie. Коммитит вызывающий."""
     moment = now()
-    db.info["session_hours"] = limits(db).hours
+    deadline = moment + dt.timedelta(hours=limits(db).hours)
+    if expires_at is not None:
+        deadline = min(deadline, expires_at)
+    db.info["session_seconds"] = max(0, int((deadline - moment).total_seconds()))
     db.execute(delete(UserSession).where(UserSession.expires_at < moment))
     token = new_session_token()
     db.add(
@@ -51,7 +55,7 @@ def open_session(
             created_at=moment,
             last_activity_at=moment,
             factor_verified_at=verified_at,
-            expires_at=moment + dt.timedelta(hours=db.info["session_hours"]),
+            expires_at=deadline,
         )
     )
     return token
@@ -98,7 +102,9 @@ def limits(db: Session) -> SecurityLimits:
 
 def active_sessions(db: Session, uid: int, moment: dt.datetime) -> list[UserSession]:
     idle = limits(db).idle_minutes
-    stmt = select(UserSession).where(UserSession.user_id == uid, UserSession.expires_at > moment)
+    stmt = select(UserSession).where(
+        UserSession.user_id == uid, UserSession.factor_verified_at.is_not(None), UserSession.expires_at > moment
+    )
     if idle is not None:
         stmt = stmt.where(UserSession.last_activity_at > moment - dt.timedelta(minutes=idle))
     return list(db.scalars(stmt.order_by(UserSession.id).execution_options(populate_existing=True)))

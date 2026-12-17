@@ -157,24 +157,26 @@ def impersonate(db: Commit, principal: Principal, employee_id: int) -> tuple[Pri
     employee = _store(db).employee(employee_id)
     if not employee or not employee.active:
         raise NotFound("Сотрудник не найден")
-    if not _store(db).consume_session(principal):
+    expires_at = _store(db).consume_session(principal)
+    if expires_at is None:
         raise Unauthorized("Сеанс завершён")
     _store(db).check_target(principal, employee.id)
     _store(db).audit(principal, "impersonate", f"employee:{employee.id}", {"employee": employee.full_name})
     target = Principal(principal.user, employee, True)
-    return target, _store(db).issue(target, verified_at=_verified(principal))
+    return target, _store(db).issue(target, verified_at=_verified(principal), expires_at=expires_at)
 
 
 @atomic(_store)
 def stop_impersonation(db: Commit, principal: Principal) -> tuple[Principal, str]:
     if not principal.impersonated:
         raise Rejected("Вы не в режиме просмотра от имени сотрудника")
-    if not _store(db).consume_session(principal):
+    expires_at = _store(db).consume_session(principal)
+    if expires_at is None:
         raise Unauthorized("Сеанс завершён")
     employee = _store(db).employee(principal.user.employee_id) if principal.user.employee_id else None
     _store(db).audit(principal, "impersonate_stop", "")
     target = Principal(principal.user, employee)
-    return target, _store(db).issue(target, verified_at=_verified(principal))
+    return target, _store(db).issue(target, verified_at=_verified(principal), expires_at=expires_at)
 
 
 # ─────────────────────────── текущий пользователь ───────────────────────────

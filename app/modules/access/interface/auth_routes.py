@@ -44,16 +44,16 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 FORM_ERROR_CODES = {429: "rate", 401: "auth", 403: "disabled"}
 
 
-def _set_context_cookie(response: Response, context: str, hours:int=settings.session_ttl_hours) -> None:
+def _set_context_cookie(response: Response, context: str, seconds: int = settings.session_ttl_hours * 3600) -> None:
     # A readable notification for the UI. Authentication only consumes the HttpOnly session cookie.
-    response.set_cookie("tt_auth_context", context, max_age=hours * 3600,
+    response.set_cookie("tt_auth_context", context, max_age=seconds,
                         httponly=False, samesite="lax", path="/", secure=settings.cookie_secure)
 
 
-def _set_cookie(response: Response, token: str, hours:int=settings.session_ttl_hours) -> None:
-    response.set_cookie(settings.cookie_name, token, max_age=hours * 3600,
+def _set_cookie(response: Response, token: str, seconds: int = settings.session_ttl_hours * 3600) -> None:
+    response.set_cookie(settings.cookie_name, token, max_age=seconds,
                         httponly=True, samesite="lax", path="/", secure=settings.cookie_secure)
-    _set_context_cookie(response, session_context(token),hours)
+    _set_context_cookie(response, session_context(token), seconds)
 
 
 @router.post(
@@ -150,7 +150,7 @@ def impersonate(
 ):
     """Смотреть интерфейс глазами сотрудника."""
     shown, token = auth.impersonate(db, principal, payload.employee_id)
-    _set_cookie(response, token,db.info["session_hours"])
+    _set_cookie(response, token, db.info["session_seconds"])
     return {"user": shown.to_dict(), "auth_context": session_context(token)}
 
 
@@ -159,7 +159,7 @@ def stop_impersonate(
     response: Response, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)
 ):
     shown, token = auth.stop_impersonation(db, principal)
-    _set_cookie(response, token,db.info["session_hours"])
+    _set_cookie(response, token, db.info["session_seconds"])
     return {"user": shown.to_dict(), "auth_context": session_context(token)}
 
 
@@ -227,7 +227,7 @@ def factor_verify(payload: FactorIn, request: Request, response: Response, db: S
         set_factor_cookie(response, token)
         return {"next": "change_password"}
     response.delete_cookie("factor_challenge")
-    _set_cookie(response, token, db.info["session_hours"])
+    _set_cookie(response, token, db.info["session_seconds"])
     return {"user": principal.to_dict(), "auth_context": session_context(token)}
 
 
