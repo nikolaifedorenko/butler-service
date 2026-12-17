@@ -48,5 +48,5 @@ def list_chats(store: Chats) -> list[dict]:
     for svc in store.services():
         for cid in svc.chat_ids:
             usage.setdefault(int(cid), []).append(svc.name)
-    rows = store.chats(ordered=True)
+    rows = store.chats()
     return [chat_dict(c, used_by=usage.get(c.chat_id, [])) for c in rows]
