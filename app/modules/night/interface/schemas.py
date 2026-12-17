@@ -221,6 +221,7 @@ class ServiceOut(ApiModel):
     email_to: str
     email_copy: str
     chat_ids: list[int]
+    unavailable_chat_ids: list[int]
     note: str
     items_total: int
     ready_telegram: bool        # канал включён и получатель заполнен
@@ -514,6 +515,7 @@ class DefectGroupOut(ApiModel):
     use_telegram: bool
     use_email: bool
     chat_ids: list[int]
+    unavailable_chat_ids: list[int]
     email_to: list[str]
     email_copy: list[str]
     note: str
@@ -581,6 +583,7 @@ class PreviewMessageOut(ApiModel):
     service_id: int | None
     service_name: str
     channels: list[str]
+    unavailable_chat_ids: list[int]
     problems: list[str]
     defects: int
     message: str

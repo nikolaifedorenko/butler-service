@@ -742,3 +742,33 @@ def test_duplicate_chat_receives_once_per_service(employee_client, admin_client,
         assert response["sent"] == 3 and response["marked"] == 2
         assert sorted(call["payload"]["chat_id"] for call in fake_telegram["calls"]) == sorted([common, common, other])
         assert not fake_smtp["sent"]
+
+
+def test_unavailable_group_skipped_without_blocking_others(
+    db, employee_client, admin_client, open_shift, channels, fake_telegram, fake_smtp,
+):
+    from app.modules.notify.models import NotifyChat
+
+    missing = NotifyChat(chat_id=-81504, available=False)
+    db.add(missing)
+    db.commit()
+    try:
+        services = admin_client.get("/api/night/services").json()["services"]
+        svc = next(s for s in services if s["name"] == "Техническая служба")
+        update = {k: svc[k] for k in SERVICE_FIELDS}
+        update["chat_ids"] = [channels["tech"], -81504]
+        response = admin_client.put(f"/api/night/services/{svc['id']}", json=update)
+        assert response.json()["service"]["unavailable_chat_ids"] == [-81504]
+        with open_shift() as rep:
+            item = _report_item_ids(employee_client, rep, "Вилла 4003")[TECH_IDX]
+            _answer(employee_client, item["id"], "bad", "Лампа")
+            body = {"mode": "selected", "item_ids": [item["id"]]}
+            base = f"/api/night/reports/{rep.id}"
+            preview = employee_client.post(f"{base}/defects/preview", json=body).json()["messages"]
+            assert preview[0]["unavailable_chat_ids"] == [-81504] and not preview[0]["problems"]
+            result = employee_client.post(f"{base}/dispatch", json=body).json()
+            assert result["sent"] == 1 and result["failed"] == 0 and not result["skipped"]
+            assert [call["payload"]["chat_id"] for call in fake_telegram["calls"]] == [channels["tech"]]
+    finally:
+        db.delete(missing)
+        db.commit()

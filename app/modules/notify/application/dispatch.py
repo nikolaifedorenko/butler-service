@@ -319,6 +319,8 @@ def deliver_row(db: Commit, row: Delivery, *, cfg: NotifyConfig | None = None,
                 raise _ClaimLost
 
     try:
+        if telegram and int(row.target) in store.unavailable_chat_ids():
+            raise TransportError("Бот удалён из группы")
         external_id = deliver(cfg=conf, channel=row.channel, target=row.target,
                               message=row.message, subject=row.subject, attachments=attachments,
                               cc=tuple(row.cc), bot=bot, mailer=mailer, telegram_progress=row.telegram_progress,

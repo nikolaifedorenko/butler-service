@@ -31,6 +31,7 @@ from .settings import (  # noqa: F401
     save_template,
     template_of,
     templates_payload,
+    unavailable_chat_ids,
 )
 from .templates import (  # noqa: F401
     DEFAULT_TEMPLATES,

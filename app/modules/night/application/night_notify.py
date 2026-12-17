@@ -120,6 +120,7 @@ def preview_messages(db: Commit, principal: Principal, report_id: int, *, mode: 
     out = []
     for group in group_by_service(db, _selected(defects_of(db, rep), mode, item_ids, service_ids)):
         out.append({"service_id": group["service_id"], "service_name": group["service_name"],
+                    "unavailable_chat_ids": group["unavailable_chat_ids"],
                     "channels": group["channels"], "problems": group["problems"],
                     "defects": group["counts"]["sendable"],
                     "message": preview_message(db, rep, group, principal.name)})

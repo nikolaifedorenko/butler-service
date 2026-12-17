@@ -69,6 +69,10 @@ def group_by_service(db: Commit, rows: list[dict]) -> list[dict]:
     return recipients.group_by_service(notify_store(db), rows)
 
 
+def unavailable_chat_ids(db: Commit) -> set[int]:
+    return notify_store(db).unavailable_chat_ids()
+
+
 def list_chats(db: Commit) -> list[dict]:
     return chats.list_chats(notify_store(db))
 
@@ -132,6 +136,8 @@ def send_test_message(db: Commit, principal: Principal, chat_id: int, text: str 
     """Тестовое сообщение в чат: проверка, что бот добавлен и пишет. Возвращает id сообщения."""
     if chat_id >= 0:
         raise Rejected("Для тестовой отправки выберите служебную группу")
+    if chat_id in unavailable_chat_ids(db):
+        raise Rejected("Бот удалён из группы")
     cfg = load_config(db)
     text = text.strip() or (f"Тестовое сообщение butler-service · {local_now():%d.%m.%Y %H:%M}\n"
                             "Если вы видите это сообщение, бот настроен и добавлен в чат.")

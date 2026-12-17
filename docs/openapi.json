@@ -4839,6 +4839,13 @@
             "title": "Sort Order",
             "type": "integer"
           },
+          "unavailable_chat_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unavailable Chat Ids",
+            "type": "array"
+          },
           "use_email": {
             "title": "Use Email",
             "type": "boolean"
@@ -4856,6 +4863,7 @@
           "use_telegram",
           "use_email",
           "chat_ids",
+          "unavailable_chat_ids",
           "email_to",
           "email_copy",
           "note",
@@ -16231,12 +16239,20 @@
           "service_name": {
             "title": "Service Name",
             "type": "string"
+          },
+          "unavailable_chat_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unavailable Chat Ids",
+            "type": "array"
           }
         },
         "required": [
           "service_id",
           "service_name",
           "channels",
+          "unavailable_chat_ids",
           "problems",
           "defects",
           "message"
@@ -20388,6 +20404,13 @@
             "title": "Sort Order",
             "type": "integer"
           },
+          "unavailable_chat_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unavailable Chat Ids",
+            "type": "array"
+          },
           "use_email": {
             "title": "Use Email",
             "type": "boolean"
@@ -20407,6 +20430,7 @@
           "email_to",
           "email_copy",
           "chat_ids",
+          "unavailable_chat_ids",
           "note",
           "items_total",
           "ready_telegram",

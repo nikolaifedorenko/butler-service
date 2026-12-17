@@ -447,3 +447,25 @@ def test_retry_after_unknown_waits_for_success(db, rows, admin_client, monkeypat
     final = admin_client.post(url).json()["dispatch"]
     assert final["status"] == "sent" and not final["error"] and not final["can_retry"]
     assert pending[-1] == (["other@example.invalid"] if channel == "email" else [])
+
+
+def test_queued_group_lost_bot_before_delivery(db, rows, calls, admin_client, monkeypatch):
+    from app.modules.notify.application.dispatch import run_outbox
+    from app.modules.notify.models import NotifyChat
+
+    chat = NotifyChat(chat_id=-81503, available=False)
+    db.add(chat)
+    rid = rows("queued", target="-81503")
+    try:
+        monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender",
+                            lambda *a: pytest.fail("Запрещена попытка отправки в недоступную группу"))
+        run_outbox(db, ids=[rid], cfg=object())
+        assert not calls and _row(db, rid).status == "failed"
+        assert admin_client.post("/api/notify/telegram/test", json={"chat_id": -81503}).status_code == 400
+        chat.available = True
+        db.commit()
+        assert admin_client.post(f"/api/notify/dispatches/{rid}/resend").status_code == 200
+        assert calls == ["-81503"]
+    finally:
+        db.delete(chat)
+        db.commit()

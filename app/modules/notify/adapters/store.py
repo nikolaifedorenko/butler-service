@@ -22,6 +22,11 @@ class SqlNotifyStore(SqlOutbox):
     def services_by_id(self, ids: set[int]) -> Iterable[ResponsibilityService]:
         return self.db.scalars(select(ResponsibilityService).where(ResponsibilityService.id.in_(ids)))
 
+    def unavailable_chat_ids(self) -> set[int]:
+        # Старые группы без записи в каталоге остаются получателями до события о выходе.
+        return set(self.db.scalars(select(NotifyChat.chat_id).where(
+            NotifyChat.chat_id < 0, NotifyChat.available.is_(False))))
+
     def active_services(self) -> Iterable[ResponsibilityService]:
         return self.db.scalars(select(ResponsibilityService)
                                .where(ResponsibilityService.active.is_(True))
