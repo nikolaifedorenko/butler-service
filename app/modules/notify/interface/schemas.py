@@ -83,6 +83,7 @@ class ChatOut(ApiModel):
     chat_id: int
     title: str
     username: str
+    available: bool
     kind: str
     first_seen: str | None
     last_seen: str | None

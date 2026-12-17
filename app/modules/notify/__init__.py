@@ -8,7 +8,7 @@
 ``domain/``       тексты разделов, плейсхолдеры, подстановка (чистые, R1);
 ``application/``  config (учётные данные транспорта), templates (переопределения
                   из БД), recipients (порт «кто получает»), chats (каталог чатов
-                  Telegram, getUpdates), dispatch (отправка и общий журнал);
+                  Telegram, Webhook), dispatch (отправка и общий журнал);
 ``ports/``        контракты хранилища и ошибок доставки;
 ``adapters/``     store.py (справочники, настройки и чтение журнала), orm.py
                   (модели notify_*) и transports/ (Telegram Bot API, SMTP/MS Exchange);

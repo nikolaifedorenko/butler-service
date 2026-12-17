@@ -85,8 +85,6 @@ def fake_telegram(monkeypatch):
         calls.append({"method": method, "payload": payload, "files": files})
         if state["fail"] is True or state["fail"] == method:
             return {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
-        if method == "getUpdates":
-            return {"ok": True, "result": []}
         return {"ok": True, "result": {"message_id": 1000 + len(calls)}}
 
     monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", sender)

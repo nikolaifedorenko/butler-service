@@ -73,6 +73,7 @@ class Settings(TimezoneSettings):
     notify_telegram_api: str = ""
     # ключ Fernet шифрования секретов уведомлений в БД (токен бота, пароль SMTP);
     # "новый,старый" — смена ключа
+    telegram_webhook_secret: SecretStr = SecretStr("")
     notify_secret_key: str = ""
     # Web Push для задач: 32 байта закрытого ключа P-256 в base64url и контакт VAPID.
     task_push_vapid_private_key: SecretStr = SecretStr("")

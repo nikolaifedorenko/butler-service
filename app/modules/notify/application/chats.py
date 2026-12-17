@@ -1,60 +1,40 @@
-"""Общий каталог чатов Telegram (этап 4).
-
-Список чатов не вводится руками: бота добавляют в группы служб, пишут в группе
-хотя бы одно сообщение — и чат появляется в каталоге после «Обновить список чатов»
-(getUpdates). Закрепление чата за службой делается в карточке службы
-(ResponsibilityService.chat_ids): один и тот же чат может быть получателем
-недостатков ночного обхода и замечаний по электрокарам.
-
-Каталог хранится в БД (notify_chats), поэтому интерфейс показывает названия и
-последнюю активность даже тогда, когда Telegram недоступен.
-"""
+"""Каталог служб и подтверждение личного чата через единый Webhook."""
 from __future__ import annotations
 
-from app.core.time import local_iso, local_now
+import datetime as dt
+from collections.abc import Callable
 
+from app.core.operation import Commit, atomic
+from app.core.time import local_iso, now
+
+from ..domain.telegram import Group, PrivateStart
 from ..ports.store import Chat, Chats
-from ..ports.transports import Telegram
-from .config import NotifyConfig
-from .services import delivery_services
+from .dispatch import notify_store
 
-# из каких полей обновления Telegram достаём чат (личные сообщения, группы, каналы)
-_CHAT_SOURCES = ("message", "edited_message", "channel_post", "edited_channel_post",
-                 "my_chat_member", "chat_member")
+type ConfirmChat = Callable[[Commit, str, int, dt.datetime], bool]
+_confirm: ConfirmChat
 
 
-def chats_from_updates(updates: list[dict]) -> list[dict]:
-    """Уникальные чаты из ответа getUpdates (порядок — как встретились)."""
-    out: dict[int, dict] = {}
-    for upd in updates or []:
-        if not isinstance(upd, dict):
-            continue
-        for key in _CHAT_SOURCES:
-            payload = upd.get(key)
-            if not isinstance(payload, dict):
-                continue
-            chat = payload.get("chat")
-            if not isinstance(chat, dict):
-                continue
-            cid = chat.get("id")
-            if not isinstance(cid, int):
-                continue
-            row = out.setdefault(cid, {"chat_id": cid, "title": "", "username": "",
-                                       "kind": chat.get("type") or "group"})
-            # название: у групп title, у людей — имя/фамилия, у канала — title
-            title = chat.get("title") or " ".join(
-                str(chat.get(p) or "") for p in ("first_name", "last_name")).strip()
-            if title:
-                row["title"] = title
-            if chat.get("username"):
-                row["username"] = str(chat["username"])
-            break
-    return list(out.values())
+def set_chat_confirmation(confirm: ConfirmChat) -> None:
+    global _confirm
+    _confirm = confirm
+
+
+@atomic(notify_store)
+def receive(db: Commit, update_id: int, event: Group | PrivateStart) -> None:
+    """Отказ обработчика откатывает и отметку о приёме события."""
+    store = notify_store(db)
+    if not store.accept_update(update_id):
+        return
+    if isinstance(event, Group):
+        store.record_group(update_id, event, now())
+    else:
+        _confirm(db, event.token, event.chat_id, now())
 
 
 def chat_dict(c: Chat, *, used_by: list[str] | None = None) -> dict:
     return {
-        "id": c.id, "chat_id": c.chat_id, "title": c.title or f"чат {c.chat_id}",
+        "available": c.available, "id": c.id, "chat_id": c.chat_id, "title": c.title or f"чат {c.chat_id}",
         "username": c.username or "", "kind": c.kind or "group",
         "first_seen": local_iso(c.first_seen, "seconds"),
         "last_seen": local_iso(c.last_seen, "seconds"),
@@ -70,31 +50,3 @@ def list_chats(store: Chats) -> list[dict]:
             usage.setdefault(int(cid), []).append(svc.name)
     rows = store.chats(ordered=True)
     return [chat_dict(c, used_by=usage.get(c.chat_id, [])) for c in rows]
-
-
-def refresh_chats(store: Chats, cfg: NotifyConfig, *, bot: Telegram | None = None) -> dict:
-    """Обновить каталог: getUpdates → новые чаты добавить, у известных обновить название.
-
-    Обновления НЕ подтверждаются offset'ом: приложение не обрабатывает команды бота,
-    а Telegram хранит последние обновления сутки — повторное обновление каталога
-    видит те же чаты и ничего не ломает.
-    """
-    client = bot or delivery_services().telegram(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
-    updates = client.get_updates()
-    found = chats_from_updates(updates)
-    known = {c.chat_id: c for c in store.chats(ordered=False)}
-    ts = local_now()
-    added = 0
-    for row in found:
-        existing = known.get(row["chat_id"])
-        if existing is None:
-            store.add_chat(row["chat_id"], row["title"], row["username"], row["kind"], ts)
-            added += 1
-        else:
-            existing.title = row["title"] or existing.title
-            existing.username = row["username"] or existing.username
-            existing.kind = row["kind"] or existing.kind
-            existing.last_seen = ts
-    store.flush()
-    return {"added": added, "seen": len(found), "total": len(known) + added,
-            "chats": list_chats(store)}

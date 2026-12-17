@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from app.core.config import settings as app_settings
 from app.modules.notify.adapters import secrets
 from app.modules.notify.adapters.store import SqlNotifyStore
-from app.modules.notify.application import chats, config, recipients, settings, templates
+from app.modules.notify.application import config, recipients, settings, templates
 from app.modules.notify.application.secrets import encrypt_stored_secrets
 from app.modules.notify.ports.transports import TransportError
 
@@ -97,16 +97,12 @@ def test_encrypt_stored_secrets_skips_foreign_ciphertext(db, monkeypatch):
 
 # ── Каталог чатов: разбор обновлений ────────────────────────────────────────
 
-def test_chats_from_updates_skips_malformed_and_untitled():
-    updates = [
-        "не словарь",
-        {"message": {"chat": "не словарь"}},
-        {"message": {"chat": {"title": "без id"}}},
-        {"message": {"chat": {"id": 5, "type": "group"}}},          # без названия
-        {"channel_post": {"chat": {"id": 5, "title": "Канал", "username": "chan"}}},
-    ]
-    assert chats.chats_from_updates(updates) == [
-        {"chat_id": 5, "title": "Канал", "username": "chan", "kind": "group"}]
+def test_group_title_rejects_malformed_values():
+    from app.modules.notify.domain.telegram import parse_update
+
+    for title in (None, 5, "имя\x00"):
+        chat = {"id": -45, "type": "group", "title": title}
+        assert parse_update({"message": {"chat": chat, "date": 5}}) is None
 
 
 # ── Шаблоны: разделы и значения по умолчанию ────────────────────────────────

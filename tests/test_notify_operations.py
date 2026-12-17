@@ -151,19 +151,17 @@ def test_journal_preserves_session_identity_and_order_on_equal_times(db):
 def test_public_chat_catalog_uses_callers_session(db):
     from uuid import uuid4
 
-    from app.modules.notify.application import NotifyConfig, list_chats, refresh_chats
+    from app.core.time import now
+    from app.modules.notify.adapters.store import SqlNotifyStore
+    from app.modules.notify.application import list_chats
+    from app.modules.notify.domain.telegram import Group
 
     chat_id = -(uuid4().int % (2**52 - 1) + 1)
 
-    class Bot:
-        def get_updates(self):
-            return [{"message": {"chat": {"id": chat_id, "title": "Проверка каталога", "type": "group"}}}]
-
     try:
-        result = refresh_chats(db=db, cfg=NotifyConfig(), bot=Bot())
-        assert result["added"] == 1
+        store = SqlNotifyStore(db)
+        store.record_group(1, Group(chat_id, "group", "Проверка каталога", "", 1, True), now())
         chats = list_chats(db=db)
-        assert result["chats"] == chats
         assert [row["title"] for row in chats if row["chat_id"] == chat_id] == ["Проверка каталога"]
     finally:
         db.rollback()

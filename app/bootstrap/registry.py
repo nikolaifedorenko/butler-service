@@ -65,6 +65,7 @@ def wire() -> None:
     from app.modules.access.application.rights import set_rights_store
     from app.modules.access.interface import readers as access_readers
     from app.modules.access.ports.auth import AuthServices
+    from app.modules.access.public import confirm_telegram
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
     from app.modules.board.adapters.bookings import SqlBookingReader
@@ -103,6 +104,7 @@ def wire() -> None:
     from app.modules.night.application.night_notify import register_dispatch_hooks, set_dispatch_lock
     from app.modules.night.interface import night_dicts_api
     from app.modules.notify.adapters.store import SqlNotifyStore
+    from app.modules.notify.application.chats import set_chat_confirmation
     from app.modules.notify.application.dispatch import set_notify_store
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
@@ -199,6 +201,7 @@ def wire() -> None:
         allow_impersonation=lambda: settings.allow_impersonation,
     ))
     wire_delivery()
+    set_chat_confirmation(confirm_telegram)
     set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
