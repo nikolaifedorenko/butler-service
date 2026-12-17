@@ -93,3 +93,26 @@ test('Копирование сбрасывает просмотр при сме
   await expect(preview).toBeDisabled();
   await expect(key).toHaveCount(0);
 });
+
+test('Делегат может править права вручную, но не переносить их или менять политику', async ({ page, browser, baseURL }) => {
+  const admin = await browser.newPage({ baseURL });
+  await login(admin, 'admin');
+  const { users } = await (await admin.request.get('/api/access')).json();
+  const delegate = users.find(user => user.username === 'smirnov');
+  const assign = grants => admin.evaluate(async ({ id, grants }) => {
+    const { api } = await import('/static/js/core.js');
+    await api('/api/access/users/' + id + '/grants', { method: 'PUT', body: { grants } });
+  }, { id: delegate.id, grants });
+  try {
+    await assign({ ...delegate.grants, 'access.manage': 'allow' });
+    await login(page, delegate.username);
+    await page.goto('/#/settings/access/users');
+    await expect(page.locator('#ac-body [data-u]').first()).toBeVisible();
+    await expect(page.locator('#transfer-source')).toHaveCount(0);
+    await expect(page.locator('[data-st=security]')).toHaveCount(0);
+    expect((await page.request.get('/api/access/password-policy')).status()).toBe(403);
+  } finally {
+    await assign(delegate.grants);
+    await admin.close();
+  }
+});
