@@ -593,27 +593,10 @@ $('#change-pass-btn').onclick = () => openModal({
       if (!$('#cp-old').value) return toast('Введите старый пароль', 'warn');
       if (!nw) return toast('Введите новый пароль', 'warn');
       if (nw !== nw2) return toast('Новый пароль и подтверждение не совпадают', 'warn');
-      const view = state.view;
       try {
-        const res = await api('/api/auth/change-password', { method: 'POST',
+        await api('/api/auth/change-password', { method: 'POST',
           body: { old_password: $('#cp-old').value, new_password: nw } });
-        const started = authContextSnapshot();
-        if (started.context !== res.auth_context || !authContextIsCurrent(started)) return;
-        closeModal();
-        if (state.user) navigate(view);
-        else {
-          // Foreground validation may have cleared the shell while the issuer body was in flight.
-          try {
-            const me = await api('/api/auth/me');
-            if (!authContextIsCurrent(started) || me.auth_context !== started.context) {
-              await expireAuthContext(started);
-              return;
-            }
-            state.user = me.user;
-            await enterApp(me, view);
-          } catch { await expireAuthContext(started); return; }
-        }
-        toast('Пароль изменён', 'ok');
+        toast('Пароль изменён. Войдите снова', 'ok');
       } catch (e) { toast(e.message, 'err'); }
     };
   },

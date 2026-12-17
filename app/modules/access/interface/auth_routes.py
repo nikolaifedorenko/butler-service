@@ -134,10 +134,11 @@ def change_password(
     principal: Principal = Depends(current_principal),
     db: Session = Depends(get_db),
 ):
-    """Сменить свой пароль; остальные сессии пользователя перестают действовать."""
-    token = auth.change_password(db, principal, payload.old_password, payload.new_password)
-    _set_cookie(response, token,db.info["session_hours"])
-    return PasswordChangedOut(auth_context=session_context(token))
+    """Сменить пароль, завершить все сеансы и потребовать новый вход с кодом."""
+    auth.change_password(db, principal, payload.old_password, payload.new_password)
+    response.delete_cookie(settings.cookie_name, path="/")
+    _set_context_cookie(response, "signed-out")
+    return PasswordChangedOut(auth_context="signed-out")
 
 
 @router.post("/impersonate", response_model=SessionOut)

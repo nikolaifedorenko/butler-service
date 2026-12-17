@@ -119,8 +119,8 @@ def logout(db: Commit, principal: Principal) -> None:
 
 
 @atomic(_store)
-def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> str:
-    """Сменить свой пароль. Прежние сессии отзываются; возвращается новый токен этой сессии."""
+def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> None:
+    """Сменить пароль и завершить все сеансы, включая текущий."""
     user = principal.user
     if principal.impersonated:
         raise Forbidden("Выйдите из режима сотрудника")
@@ -139,9 +139,9 @@ def change_password(db: Commit, principal: Principal, old_password: str, new_pas
         raise Rejected(str(exc)) from None
     _store(db).revoke_all(user.id)
     from .contacts import invalidate
-    invalidate(db,user.id)
+
+    invalidate(db, user.id)
     _store(db).audit(principal, "password_change", f"user:{user.username}")
-    return _store(db).issue(principal, verified_at=_verified(principal))
 
 
 # ─────────────────────────── вход «как сотрудник» ───────────────────────────

@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { DEMO_PASSWORD, login, apiLogin } from './helpers.mjs';
+import { DEMO_PASSWORD, login, apiLogin, factorCode, finishFactor } from './helpers.mjs';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -444,10 +444,21 @@ const passwordTest = test.extend({
       expect((await passwordLogin(admin, 'admin')).status()).toBe(200);
       const username = `password-fixture-${randomUUID()}`;
       const created = await admin.post('/api/employees', { headers: await csrfHeaders(admin),
-        data: { full_name: 'Password rotation fixture', username, password: DEMO_PASSWORD } });
+        data: { full_name: 'Password rotation fixture', username } });
       expect(created.status()).toBe(200);
       employee = await created.json();
       expect(employee.username).toBe(username);
+      const invitation = await admin.post('/api/auth/invitations', {
+        headers: await csrfHeaders(admin),
+        data: { employee_id: employee.id, personal: true, identity_checked: true },
+      });
+      expect(invitation.status()).toBe(200);
+      const { token, code } = await invitation.json();
+      const activated = await admin.post('/api/auth/invitations/activate', {
+        headers: await csrfHeaders(admin), data: { token, code, password: DEMO_PASSWORD },
+      });
+      expect(activated.status()).toBe(200);
+      expect((await activated.json()).enrollment).toBe(true);
       await use({ id: employee.id, username, admin, journal: `/api/punches?employee_id=${employee.id}` });
     } finally {
       try {
@@ -491,21 +502,20 @@ for (const winner of ['issuer', 'peer cookie', 'peer event']) {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations.push(request.url());
     });
     await page.locator('#change-pass-btn').click();
-    for (const id of ['old', 'new', 'new2']) await page.locator(`#cp-${id}`).fill(DEMO_PASSWORD);
+    await page.locator('#cp-old').fill(DEMO_PASSWORD);
+    for (const id of ['new', 'new2']) await page.locator(`#cp-${id}`).fill(temporaryPassword);
     await page.locator('#modal [data-save]').click();
     let expectedEvent = initial;
-    let replacement;
     try {
       await held.promise;
-      replacement = await serverContext(page);
-      expect(replacement).not.toBe(before);
+      expect((await page.request.get('/api/auth/context')).status()).toBe(401);
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(frames(page)).toHaveCount(0);
       if (winner !== 'issuer') {
-        const other = await apiLogin(peer.request, employee.username);
+        const other = await apiLogin(peer.request, employee.username, temporaryPassword);
         expect(other.ok()).toBe(true);
         const context = (await other.json()).auth_context;
-        expect(context).not.toBe(replacement);
+        expect(context).not.toBe(before);
         if (winner === 'peer event') {
           await peer.evaluate(async context => (await import('/static/js/core.js')).publishAuthContext(context), context);
           expectedEvent = await stored(peer);
@@ -513,10 +523,11 @@ for (const winner of ['issuer', 'peer cookie', 'peer event']) {
       }
     } finally { release.resolve(); }
     if (winner === 'issuer') {
-      await expect.poll(async () => JSON.parse(await stored(page))?.context).toBe(replacement);
-      await expect(page.locator('#view-today.active')).toBeVisible();
+      await expect.poll(async () => JSON.parse(await stored(page))?.context).toBeNull();
+      await expect(page.locator('#login-form')).toBeVisible();
+      await expect(peer.locator('#login-form')).toBeVisible();
       await expect(frames(peer)).toHaveCount(0);
-      expect(publications).toEqual([replacement]);
+      await expect.poll(() => publications).toEqual([null]);
       expect(navigations).toEqual([]);
     } else {
       await expect.poll(() => navigations.length).toBeGreaterThan(0);
@@ -543,9 +554,9 @@ test('a suspended generation accepts exactly one matching issuer response', asyn
     const wrongMethod = send('/api/auth/change-password', 'GET');
     const first = send('/api/auth/change-password', 'POST');
     const duplicate = send('/api/auth/change-password', 'POST');
-    document.cookie = 'tt_auth_context=next; path=/';
+    document.cookie = 'tt_auth_context=signed-out; path=/';
     const current = authContextIsCurrent(started);
-    const reply = () => Response.json({ auth_context: 'next' });
+    const reply = () => Response.json({ auth_context: 'signed-out' });
     for (const resolve of responses.slice(0, 2)) resolve(reply());
     const rejected = await Promise.all([ordinary, wrongMethod]);
     responses[2](reply());
@@ -553,7 +564,7 @@ test('a suspended generation accepts exactly one matching issuer response', asyn
     responses[3](reply());
     return { current, rejected, accepted, duplicate: await duplicate, publications };
   });
-  expect(result).toEqual({ current: false, rejected: [false, false], accepted: true, duplicate: false, publications: ['next'] });
+  expect(result).toEqual({ current: false, rejected: [false, false], accepted: true, duplicate: false, publications: [null] });
 });
 
 test('a rejected issuer releases its own reconciliation wait', async ({ page }) => {
@@ -593,7 +604,7 @@ for (const marker of ['winner', 'different']) {
         }
         return new Promise(resolve => replies.push(resolve));
       };
-      const send = () => api('/api/auth/change-password', { method: 'POST', silent: true }).then(() => true, () => false);
+      const send = () => api('/api/auth/impersonate', { method: 'POST', silent: true }).then(() => true, () => false);
       const first = send(), second = send();
       document.cookie = 'tt_auth_context=winner; path=/';
       replies[0](Response.json({ auth_context: 'winner' }));
@@ -632,13 +643,13 @@ for (const verdict of ['live', 'revoked']) {
         }
         return new Promise(resolve => replies.push({ path, resolve }));
       };
-      const late = api('/api/auth/change-password', { method: 'POST', silent: true }).then(() => true, () => false);
+      const late = api('/api/auth/impersonate', { method: 'POST', silent: true }).then(() => true, () => false);
       const logout = api('/api/auth/logout', { method: 'POST', silent: true }).then(() => true, () => false);
       document.cookie = 'tt_auth_context=signed-out; path=/';
       replies.find(reply => reply.path === '/api/auth/logout').resolve(Response.json({ ok: true }));
       const loggedOut = await logout;
       document.cookie = 'tt_auth_context=late; path=/';
-      replies.find(reply => reply.path === '/api/auth/change-password')
+      replies.find(reply => reply.path === '/api/auth/impersonate')
         .resolve(Response.json({ auth_context: 'late' }));
       return { loggedOut, lateRejected: !await late };
     });
@@ -869,11 +880,13 @@ async function exercisePasswordRotation({ page, context, request, playwright, ba
         if (captureBeforeClose) {
           expect(outgoing.url()).toBe(browserUrl);
           expect(method, 'Password change must use POST').toBe('POST');
-          expect(outgoing.postDataJSON()).toEqual({ old_password: DEMO_PASSWORD, new_password: temporaryPassword });
+          const body = outgoing.postDataJSON();
+          expect(Object.keys(body).sort()).toEqual(['new_password', 'old_password']);
+          expect(body.old_password === DEMO_PASSWORD && body.new_password === temporaryPassword).toBe(true);
           expect(headers['content-type']).toContain('application/json');
-          expect(headers.cookie).toContain('tt_session=');
+          expect(headers.cookie.includes('tt_session=')).toBe(true);
           expect(headers['x-csrf-token']).toBeTruthy();
-          expect(headers.cookie).toContain(`tt_csrf=${headers['x-csrf-token']}`);
+          expect(headers.cookie.includes(`tt_csrf=${headers['x-csrf-token']}`)).toBe(true);
         }
         response = await sendIssuer(() => {
           if (!canSend) throw new Error('The password fixture can dispatch only one request');
@@ -903,12 +916,28 @@ async function exercisePasswordRotation({ page, context, request, playwright, ba
     expect(response.request().method(), 'Password change must use POST').toBe('POST');
     expect(response.ok()).toBe(true);
     await checkpoint('response');
+    expect((await response.json()).auth_context).toBe('signed-out');
+    await expect.poll(async () => JSON.parse(await stored(page))?.context).toBeNull();
+    expect(JSON.parse(await stored(page))).toEqual({ context: null, eventId: expect.any(String) });
+    await expect(frames(peer)).toHaveCount(0);
+    await expect(peer.locator('#login-form')).toBeVisible();
+    await expect(page.locator('#modal-backdrop')).toBeHidden();
+    await expect(page.locator('#login-form')).toBeVisible();
+    expect((await page.request.get('/api/auth/context')).status()).toBe(401);
+    expect(navigations).toEqual([]);
+    expect(requests).toEqual([]);
+
+    const code = factorCode(employee.username, page);
+    await page.locator('#login-username').fill(employee.username);
+    await page.locator('#login-password').fill(temporaryPassword);
+    await page.locator('#login-form button[type=submit]').click();
+    await expect(page.locator('#factor-code')).toBeVisible();
+    expect((await page.request.get('/api/auth/me')).status()).toBe(401);
+    await finishFactor(page, code);
+    await expect(page.locator('#view-today.active')).toBeVisible();
     const after = await serverContext(page);
     expect(after).not.toBe(before);
     await expect.poll(async () => JSON.parse(await stored(page))?.context).toBe(after);
-    expect(JSON.parse(await stored(page))).toEqual({ context: after, eventId: expect.any(String) });
-    await expect(frames(peer)).toHaveCount(0);
-    await expect(page.locator('#modal-backdrop')).toBeHidden();
     await expect(page.locator('#user-name')).toHaveText(name);
     await expect(punch).toBeVisible();
 
@@ -926,7 +955,7 @@ async function exercisePasswordRotation({ page, context, request, playwright, ba
     await check.poll(() => statusReads.slice(beforeTick), { message: 'Today status read on interval' }).toEqual([200]);
 
     expect(await page.evaluate(() => window.state.timers.length)).toBe(1);
-    expect(navigations).toEqual([]);
+    expect(navigations).toHaveLength(1); // The native form redirects once, before MFA.
     expect(punchStatuses()).toEqual([200]);
     expect(statusReads).toEqual([200, 200, 200]); // Reload, foreground and interval.
     expect(requests).toEqual(['GET /api/punches/status', 'POST /api/punches',
@@ -959,7 +988,7 @@ async function exercisePasswordRotation({ page, context, request, playwright, ba
 passwordTest.describe('password rotation fixture', () => {
   passwordTest.describe.configure({ mode: 'serial', retries: 0 });
 
-  passwordTest('rotating a password publishes the replacement context and keeps Today live', async ({ page, context, request, playwright, baseURL, employee }) => {
+  passwordTest('password rotation signs out both tabs and restores Today only after MFA', async ({ page, context, request, playwright, baseURL, employee }) => {
     await exercisePasswordRotation({ page, context, request, playwright, baseURL, employee });
   });
 

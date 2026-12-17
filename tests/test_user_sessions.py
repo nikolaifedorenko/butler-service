@@ -76,7 +76,7 @@ def test_context_from_form_login_is_available_in_me(client):
     assert client.cookies.get("tt_auth_context") == context.json()["auth_context"]
 
 
-def test_password_change_returns_replacement_context(app_stack, admin_client):
+def test_password_change_requires_new_login(app_stack, admin_client):
     username = "password.context.test"
     created = admin_client.post("/api/employees", json={
         "full_name": "Смена Контекста", "username": username, "role": "employee"})
@@ -95,7 +95,9 @@ def test_password_change_returns_replacement_context(app_stack, admin_client):
     after = replaced.json()["auth_context"]
     assert current.cookies.get("tt_auth_context") == after
     assert after != before.json()["auth_context"]
-    assert current.get("/api/auth/context").json() == {"auth_context": after}
+    assert after == "signed-out"
+    assert settings.cookie_name not in current.cookies
+    assert current.get("/api/auth/context").status_code == 401
 
 
 def test_logout_revokes_all_devices(app_stack, db):

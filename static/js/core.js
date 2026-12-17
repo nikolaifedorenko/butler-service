@@ -394,7 +394,7 @@ export async function api(path, opts = {}) {
         throw new Error('Сессия изменилась');
       }
       // Commit while we still own both the initiating generation and the response cookie.
-      publishAuthContext(path === '/api/auth/logout' ? null : expected);
+      publishAuthContext(expected === 'signed-out' ? null : expected);
     } else if (started.context && !authContextIsCurrent(started)) throw new Error('Сессия изменилась');
     return data;
   } finally {
