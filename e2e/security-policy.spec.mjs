@@ -60,3 +60,46 @@ test('Поля смены пароля и карточки сотрудника 
   await page.locator('#e-full').fill('Проверка Пароля');
   await checkFields(['e-pass', 'e-pass2']);
 });
+
+test('Безопасность показывает ошибки чтения и сохраняет черновик при отказе записи', async ({ page }) => {
+  await login(page, 'admin');
+  const url = '**/api/access/password-policy';
+  await page.route(url, route => route.fulfill({
+    status: 403, json: { detail: 'Чтение политики недоступно' },
+  }), { times: 1 });
+  await page.goto('/#/settings/security');
+  await expect(page.locator('.toast.err')).toHaveText('Чтение политики недоступно');
+  await expect(page.locator('#security-policy')).toHaveCount(0);
+  await page.goto('/#/settings/access');
+  await expect(page.locator('#ac-tabs')).toBeVisible();
+  await page.goto('/#/settings/security');
+  const form = page.locator('#security-policy');
+  const age = form.locator('[name=max_age_days]');
+  await age.fill('30');
+  await form.locator('[name=require_upper]').check();
+  await page.route(url, route => route.fulfill({
+    status: 403, json: { detail: 'Запись политики недоступна' },
+  }), { times: 1 });
+  const [request] = await Promise.all([page.waitForRequest(url), form.locator('button').click()]);
+  expect(request.postDataJSON()).toMatchObject({ max_age_days: 30, require_upper: true });
+  await expect(page.getByText('Запись политики недоступна')).toBeVisible();
+  await expect(form.locator('button')).toBeEnabled();
+  await expect(age).toHaveValue('30');
+  await expect(form.locator('[name=require_upper]')).toBeChecked();
+});
+
+test('Запоздалое чтение политики не заменяет новый экран настроек', async ({ page }) => {
+  await login(page, 'admin');
+  const url = '**/api/access/password-policy';
+  const pending = Promise.withResolvers();
+  await page.route(url, route => pending.resolve(route), { times: 1 });
+  await page.goto('/#/settings/security');
+  const held = await pending.promise;
+  await page.goto('/#/settings/access');
+  await expect(page.locator('#ac-tabs')).toBeVisible();
+  const [response] = await Promise.all([page.waitForResponse(url), held.continue()]);
+  await response.finished();
+  await expect(page.locator('#loading')).toBeHidden();
+  await expect(page.locator('#security-policy')).toHaveCount(0);
+  await expect(page.locator('#ac-tabs')).toBeVisible();
+});
