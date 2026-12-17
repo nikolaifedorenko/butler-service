@@ -58,7 +58,10 @@ test('пустые реквизиты и выключенный флаг отп�
     { key: 'label', type: 'str', value: null }, { key: 'enabled', type: 'bool', value: false },
   ] })(r) : fail(r, 'Отказ записи'));
   await open(page, 'docs');
-  const [req] = await Promise.all([page.waitForRequest(settings), click(page, '#dc-save')]);
+  const [req] = await Promise.all([
+    page.waitForRequest(r => r.method() === 'PUT' && new URL(r.url()).pathname === '/api/settings'),
+    click(page, '#dc-save'),
+  ]);
   expect(req.postDataJSON()).toEqual([{ key: 'label', value: '' }, { key: 'enabled', value: '0' }]);
   await click(page, '#d-kind-help');
   await expect(page.locator('#modal')).toBeVisible();
