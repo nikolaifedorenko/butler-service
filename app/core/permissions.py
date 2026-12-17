@@ -54,13 +54,13 @@ def user_group_ids(db: Session, user_id: int) -> list[int]:
 
 def effective_permissions(db: Session, user_id: int, role: str) -> set[str]:
     gids = user_group_ids(db, user_id)
-    groups: dict[int, dict[str, str]] = {}
-    for grant in db.scalars(select(AccessGrant).where(AccessGrant.group_id.in_(gids))):
-        if grant.group_id is not None:
-            groups.setdefault(grant.group_id, {})[grant.permission] = grant.effect
+    groups: list[dict[str, str]] = []
+    if gids:
+        grants = db.scalars(select(AccessGrant).where(AccessGrant.group_id.in_(gids)))
+        groups = [{grant.permission: grant.effect} for grant in grants]
     personal = {g.permission: g.effect for g in db.scalars(select(AccessGrant).filter_by(user_id=user_id))}
     overrides = {g.permission: g.effect for g in db.scalars(select(AccessGrant).filter_by(role=role))}
-    return resolve(ROLE_DEFAULTS.get(role, set()), overrides, list(groups.values()), personal, admin=role == ROLE_ADMIN)
+    return resolve(ROLE_DEFAULTS.get(role, set()), overrides, groups, personal, admin=role == ROLE_ADMIN)
 
 
 def principal_permissions(db: Session, principal: Principal) -> set[str]:

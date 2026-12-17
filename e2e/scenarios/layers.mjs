@@ -18,7 +18,7 @@
 /* Сценарий выполняется ВНУТРИ страницы настоящего браузера (page.evaluate): функция сериализуется,
    поэтому не обращается к внешним именам. Вход выполняет вызывающий тест; сеть — настоящий fetch
    страницы (cookie и CSRF-заголовок ставит браузер и api() приложения). */
-export async function layersScenario({ LOGIN = 'admin' } = {}) {
+export async function layersScenario({ DEMO_PASSWORD, LOGIN = 'admin' } = {}) {
   /* внутренние имена интерфейса — из тех же модулей, что исполняет страница */
   const MODS = {
     core: await import('/static/js/core.js'), app: await import('/static/js/app.js'),
@@ -95,7 +95,7 @@ const $ = s => window.document.querySelector(s);
        воспроизводим тем же путём — JSON-вход (кука в браузере) + перезапуск SPA */
     const code = await window.scenarioCode(username);
     await MODS.core.api('/api/auth/login', { method: 'POST',
-      body: { username, password: await window.scenarioPassword() } });
+      body: { username, password: DEMO_PASSWORD } });
     const result = await MODS.core.api('/api/auth/factor/verify', { method: 'POST', body: { code } });
     if (!result.auth_context) return false;
     await MODS.app.bootApp();
@@ -131,7 +131,7 @@ const $ = s => window.document.querySelector(s);
     let emp = await jsend('POST', '/api/employees', {
       full_name: 'Сеточкин Сеть Сетевич', position: 'Батлер (слой 2)',
       hired_at: first, schedule_group: 'Смена 1',
-      role: 'employee', username: 'layers_grid', password: await window.scenarioPassword() });
+      role: 'employee', username: 'layers_grid', password: DEMO_PASSWORD });
     check('сотрудник для сетки создан', emp.ok, JSON.stringify(emp.json).slice(0, 160));
     const empId = emp.json?.id;
     let r = await jsend('POST', `/api/employees/${empId}/bank-adjust`, {

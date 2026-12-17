@@ -39,13 +39,25 @@ def test_legacy_login_and_rehash(client, db):
     assert client.post("/api/auth/login-form", data=payload, follow_redirects=False).is_redirect
 
 
-def test_all_password_writers(admin_client):
+def test_only_invitation_can_set_employee_password(admin_client):
     payload = {"full_name": "Проверка Пароля", "username": "policy_check", "role": "employee"}
+    for n in [11, 12]:
+        body = dict(payload, password=secrets.token_hex()[:n])
+        assert admin_client.post("/api/employees", json=body).status_code == 422
+    uid = admin_client.post("/api/employees", json=payload).json()["id"]
+    assert admin_client.put(f"/api/employees/{uid}", json=body).status_code == 422
+    response = admin_client.post("/api/auth/invitations",
+                                 json={"employee_id": uid, "identity_checked": True, "personal": True})
+    assert response.status_code == 200
+    grant = response.json()
     for n, status in ((11, 422), (12, 200)):
-        payload["password"] = secrets.token_hex()[:n]
-        response = admin_client.post("/api/employees", json=payload)
-        assert response.status_code == status
-    uid = response.json()["id"]
-    for n, status in ((11, 422), (12, 200)):
-        payload["password"] = secrets.token_hex()[:n]
-        assert admin_client.put(f"/api/employees/{uid}", json=payload).status_code == status
+        activation = {"token": grant["token"], "code": grant["code"], "password": secrets.token_hex()[:n]}
+        assert admin_client.post("/api/auth/invitations/activate", json=activation).status_code == status
+
+
+def test_validation_errors_do_not_echo_credentials(client):
+    value = secrets.token_hex()
+    for body in ({"password": value}, {"username": "x", "password": [value]}):
+        response = client.post("/api/auth/login", json=body)
+        assert response.status_code == 422
+        assert value not in response.text

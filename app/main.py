@@ -121,9 +121,13 @@ registry.wire()   # реестр моделей + провайдеры core — 
 # Прикладной слой не знает про FastAPI и бросает наследников ServiceError (core/errors.py):
 # статус задаёт класс ошибки, тело — {"detail": текст или словарь}.
 @app.exception_handler(RequestValidationError)
-async def _private_auth_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
-    if request.url.path.startswith("/api/auth/"):
-        return JSONResponse({"detail": "Проверьте поля запроса входа"}, status_code=422)
+async def validation_response(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Ошибки в том числе при пропуске поля могут включать всё тело команды."""
+    if request.url.path.startswith(("/api/auth/", "/api/employees", "/api/access/")):
+        return JSONResponse(status_code=422, content={"detail": [
+            {"loc": issue["loc"], "type": issue["type"], "msg": issue["msg"], "input": None}
+            for issue in exc.errors()
+        ]})
     return await request_validation_exception_handler(request, exc)
 
 

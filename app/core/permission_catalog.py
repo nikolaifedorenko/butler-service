@@ -37,6 +37,8 @@ def load_catalog(perms: Iterable[Perm]) -> None:
 ACTION_KEYS = {
     "board.read": ("stays.view", "stays.occupancy"),
     "board.export": ("stays.view", "stays.occupancy", "stays.export"),
+    "fund.snapshot": ("stays.view", "stays.occupancy", "stays.setup", "stays.mine",
+                      "stays.guests", "stays.edit", "stays.mine_guest_edit"),
     "fund.read": ("stays.view", "stays.occupancy", "stays.setup", "stays.mine"),
     "guests.card": ("stays.guests", "stays.mine", "stays.mine_guest_edit"),
     "guests.read": ("stays.view", "stays.guests", "stays.mine_guest_edit"),
