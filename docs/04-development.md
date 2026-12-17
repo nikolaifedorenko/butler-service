@@ -16,14 +16,24 @@ npx playwright install chromium  # один раз
 На чистом Linux для системных библиотек браузера используйте `npx playwright install --with-deps chromium`.
 
 Для запуска приложения без контейнера поднимите локальную демо-базу.
+Подготовьте [ключ шифрования](03-installation.md#31-локальная-машина) и разные пароли.
+Команды ниже рассчитаны на Bash.
 
 ```bash
 docker compose up -d --wait db
-read -rs -p 'Демо-пароль (12–128 символов): ' DEMO_PASSWORD
-POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=54329 POSTGRES_USER=postgres POSTGRES_PASSWORD=dev \
-POSTGRES_DB=postgres DEMO_SEED=1 DEMO_PASSWORD="$DEMO_PASSWORD" \
+read -rs -p 'Ключ Fernet для второго фактора: ' FACTOR_ENCRYPTION_KEY
+read -rs -p 'Пароль владельца (12–128 символов): ' ADMIN_PASSWORD
+read -rs -p 'Другой пароль для демо-сотрудников: ' DEMO_PASSWORD
+export FACTOR_ENCRYPTION_KEY ADMIN_PASSWORD DEMO_PASSWORD
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=54329 POSTGRES_USER=postgres POSTGRES_PASSWORD=dev
+export POSTGRES_DB=postgres DEMO_SEED=1
 python -m uvicorn app.main:app --port 8000
 ```
+
+После первого запуска остановите сервер сочетанием Ctrl+C. В том же терминале
+[получите аварийный ключ и код подключения](03-installation.md#подключение-второго-фактора).
+Снова запустите `python -m uvicorn app.main:app --port 8000`, войдите как `admin`
+с паролем из `ADMIN_PASSWORD` и подключите устройство.
 
 ## 4.2 Тесты
 
