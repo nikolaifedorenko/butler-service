@@ -280,3 +280,8 @@ def test_change_password_rejects_already_revoked_session(db, app_stack):
     db.refresh(user)
     assert user.password_hash == original_hash
     assert db.scalar(select(UserSession.id).where(UserSession.user_id == user.id)) is None
+
+
+def test_session_renewal_requires_second_factor(admin):
+    with pytest.raises(errors.Unauthorized):
+        auth._verified(admin)

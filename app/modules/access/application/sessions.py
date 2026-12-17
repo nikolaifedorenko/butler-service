@@ -5,6 +5,7 @@ from datetime import datetime
 from app.core.errors import Forbidden
 from app.core.operation import Commit, atomic
 from app.core.principal import Principal, SessionLimitReached
+from app.core.role_policy import is_personal_admin
 
 from .contacts import store
 
@@ -13,7 +14,7 @@ def check(db: Commit, p: Principal, admin: bool = False) -> None:
     if p.impersonated:
         raise Forbidden("Выйдите из режима сотрудника")
     store(db).lock_actor(p)
-    if admin and not p.is_admin:
+    if admin and not is_personal_admin(p):
         raise Forbidden("Требуется администратор")
 
 

@@ -11,6 +11,7 @@ from app.core.errors import Conflict, Forbidden, TooManyRequests
 from app.core.identity import FactorChallenge, SecurityContact, SecurityGrant, SecurityLimits, User, UserSession
 from app.core.permissions import principal_permissions
 from app.core.principal import Principal, SessionLimitReached
+from app.core.role_policy import is_personal_admin
 from app.core.security import hash_password, new_session_token, token_digest, verify_password
 from app.core.sessions import active_sessions, limits, replace_verified, session_list
 
@@ -43,7 +44,7 @@ class SqlGrants(SqlAuthStore):
             or not target.is_active
             or target.id == actor.user.id
             or (invite and "employees.invite" not in principal_permissions(self.db, actor))
-            or (not invite and not actor.is_admin)
+            or (not invite and not is_personal_admin(actor))
         ):
             raise Forbidden("Операция недоступна")
         can_manage_user(self.db, actor, target)

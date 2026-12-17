@@ -51,7 +51,7 @@ def test_backup_replacement(client, db, monkeypatch):
     assert post("backup", codes[1]).status_code == 401
 
 
-def test_owner_emergency(app_stack, monkeypatch):
+def test_owner_emergency(app_stack, client, monkeypatch):
     import secrets
     from datetime import UTC, datetime, timedelta
 
@@ -60,7 +60,7 @@ def test_owner_emergency(app_stack, monkeypatch):
     from sqlalchemy import select, update
     from sqlalchemy.orm import Session
 
-    from app.core.db import engine
+    from app.core.db import engine, get_db
     from app.core.errors import Forbidden, Unauthorized
     from app.core.identity import OwnerRecovery, User, UserFactor
     from app.core.principal import Principal
@@ -114,7 +114,15 @@ def test_owner_emergency(app_stack, monkeypatch):
             with pytest.raises(Unauthorized):
                 factors.confirm(db, old, pyotp.TOTP(secret).at(now))
             now += timedelta(seconds=899)
-            token = start(code)
+            monkeypatch.setitem(app_stack["app"].dependency_overrides, get_db, lambda: db)
+            _, pending = factors.password_ok(db, Principal(admin, None), now)
+            db.commit()
+            client.cookies.set("factor_challenge", pending, domain="testserver.local")
+            response = client.post("/api/auth/factor/activate", json={"code": code})
+            assert response.json() == {"next": "setup"}
+            token = client.cookies["factor_challenge"]
+            assert token != pending
+            assert client.get("/api/auth/me").status_code == 401
             secret = factors.setup(db, token)["manual_key"]
             assert len(factors.confirm(db, token, pyotp.TOTP(secret).at(now))) == 10
             with pytest.raises(Forbidden):

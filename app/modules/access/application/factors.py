@@ -10,6 +10,7 @@ from app.core.errors import Forbidden, TooManyRequests, Unauthorized
 from app.core.operation import Commit, atomic
 from app.core.passwords import PasswordWriter
 from app.core.principal import Principal, SessionLimitReached
+from app.core.role_policy import is_personal_admin
 from app.core.time import now as clock
 
 from ..ports.factors import Challenge, Crypto, FactorStore
@@ -49,7 +50,7 @@ def password_ok(db: Commit, p: Principal, now: datetime) -> tuple[str, str]:
     uid = p.user.id
     if s.secret(uid):
         purpose = "verify"
-    elif p.is_admin and s.owner(uid):
+    elif is_personal_admin(p) and s.owner(uid):
         purpose = "activate"
     else:
         raise Forbidden("Для подключения запросите приглашение")
@@ -110,7 +111,7 @@ def activate(db: Commit, token: str, code: str) -> str:
     limit(s, uid, "activate", now)
     row = s.challenge(digest(code))
     if (
-        not p.is_admin
+        not is_personal_admin(p)
         or not s.owner(uid)
         or not row
         or row.user_id != uid
@@ -133,7 +134,7 @@ def setup(db: Commit, token: str) -> dict[str, str]:
 def rotate_backup_codes(db: Commit, user_id: int, now: datetime) -> list[str]:
     s = store(db)
     p = s.lock(user_id)
-    if not p.is_admin:
+    if not is_personal_admin(p):
         raise Forbidden("Требуется администратор")
     codes = [token_urlsafe(18) for _ in range(10)]
     s.backups(user_id, [digest(c) for c in codes])
@@ -161,7 +162,7 @@ def confirm(db: Commit, token: str, code: str) -> list[str] | None:
     if owner:
         owner.activated = True
     s.audit(p, "factor_confirm", f"user:{uid}")
-    return rotate_backup_codes(db, uid, now) if p.is_admin else None
+    return rotate_backup_codes(db, uid, now) if is_personal_admin(p) else None
 
 
 def check(s: FactorStore, uid: int, purpose: str, code: str, now: datetime) -> None:
@@ -175,7 +176,7 @@ def check(s: FactorStore, uid: int, purpose: str, code: str, now: datetime) -> N
 def verify_admin_factor(db: Commit, principal: Principal, code: str, now: datetime) -> None:
     s = store(db)
     uid = principal.user.id
-    if not principal.is_admin or not s.lock(uid).is_admin:
+    if not is_personal_admin(principal) or not is_personal_admin(s.lock(uid)):
         raise Forbidden("Требуется личный сеанс администратора")
     check(s, uid, "admin", code, now)
 
@@ -193,7 +194,7 @@ def backup(db: Commit, token: str, code: str) -> str:
     now = clock()
     p, _ = resolve(s, token, now, "verify")
     uid = p.user.id
-    if not p.is_admin:
+    if not is_personal_admin(p):
         raise Forbidden("Требуется администратор")
     limit(s, uid, "backup", now)
     if not s.spend(uid, digest(code)):

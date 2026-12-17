@@ -40,6 +40,11 @@ def check_role(principal: Principal, roles: Mapping[str, RankedRole], role: Rank
         raise Forbidden(f"Права роли «{role.title}» вам менять нельзя")
 
 
+def is_personal_admin(principal: Principal) -> bool:
+    """Для личного второго фактора важна роль владельца сеанса, без делегирования."""
+    return principal.is_admin and principal.user.is_active
+
+
 def check_admin(principal: Principal, permissions: set[str]) -> None:
-    if not principal.is_admin or not principal.user.is_active or "access.manage" not in permissions:
+    if not is_personal_admin(principal) or "access.manage" not in permissions:
         raise Forbidden("Доступно только администратору от своего имени")
