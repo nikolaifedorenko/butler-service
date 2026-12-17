@@ -323,3 +323,28 @@ test('выдача приглашений и проверка контактов
   await expect(modal.getByText('Подтверждение контактов')).toHaveCount(0);
   await expect(modal.getByText('Восстановить доступ')).toHaveCount(0);
 });
+
+for (const status of [409, 503]) {
+  test('возврат ко входу при отказе замены сеанса ' + status, async ({ page }) => {
+    await page.route('**/api/auth/factor/status', r => r.fulfill({ json: { next: 'verify' } }), { times: 1 });
+    await page.route('**/api/auth/factor/verify', r => r.fulfill({ json: {
+      next: 'choose_session', sessions: [{ id: 41, created_at: new Date().toISOString(), last_activity_at: new Date().toISOString() }],
+    } }));
+    await page.route('**/api/auth/sessions/replace', r => r.fulfill({ status, json: { detail: 'Выбор недоступен' } }));
+    await page.goto('/');
+    await page.locator('#factor-code').fill('000000');
+    await page.locator('#factor-form [type=submit]').click();
+    const replace = page.getByRole('button', { name: 'Заменить', exact: true });
+    await replace.click();
+    if (status === 409) {
+      await expect(replace).toHaveCount(0);
+      await expect(page.locator('#security-entry')).toContainText('Повторите вход');
+    } else {
+      await expect(page.locator('.toast.err')).toContainText('Выбор недоступен');
+      await expect(replace).toBeEnabled();
+    }
+    await page.locator('#security-entry').getByRole('button', { name: 'Вернуться ко входу' }).click();
+    await expect(page.locator('#login-form')).toBeVisible();
+    await expect(page.locator('#app')).toBeHidden();
+  });
+}
