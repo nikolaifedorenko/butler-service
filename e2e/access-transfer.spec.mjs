@@ -37,3 +37,59 @@ test('Передача после конфликта и доступ в откр
     await grants(recipient, recipient.grants);
   }
 });
+
+test('Копирование сбрасывает просмотр при смене выбора и показывает ошибки', async ({ page }) => {
+  await login(page, 'admin');
+  const { users } = await (await page.request.get('/api/access')).json();
+  const id = name => String(users.find(u => u.username === name).id);
+  await page.goto('/#/settings/access/users');
+  const source = page.locator('#transfer-source');
+  const recipient = page.locator('#transfer-recipient');
+  const preview = page.locator('#transfer-preview');
+  const apply = page.locator('#transfer-apply');
+  const key = page.locator('[name=keys][value="stays.edit"]');
+  await source.selectOption(id('smirnov'));
+  await recipient.selectOption(id('smirnov'));
+  await key.check();
+  await expect(preview).toBeDisabled();
+  await recipient.selectOption(id('ivanov'));
+  await expect(page.locator('#transfer-action')).toHaveValue('copy');
+  const previewUrl = '**/transfers/preview', applyUrl = '**/transfers/apply';
+  const fail = detail => route => route.fulfill({ status: 403, json: { detail } });
+  await page.route(previewUrl, fail('Просмотр недоступен'), { times: 1 });
+  await preview.click();
+  await expect(page.locator('.transfer-result [role=alert]')).toHaveText('Просмотр недоступен');
+  await expect(apply).toHaveCount(0);
+
+  const delayed = async (url, button, respond) => {
+    const pending = Promise.withResolvers();
+    await page.route(url, route => pending.resolve(route), { times: 1 });
+    await button.click();
+    const held = await pending.promise;
+    await recipient.selectOption(id('kuznetsova'));
+    const [response] = await Promise.all([page.waitForResponse(url), respond(held)]);
+    await response.finished();
+    await expect(page.locator('#loading')).toBeHidden();
+    await expect(page.locator('.transfer-result')).toBeEmpty();
+    await expect(apply).toHaveCount(0);
+    await recipient.selectOption(id('ivanov'));
+  };
+  await delayed(previewUrl, preview, route => route.continue());
+  await delayed(previewUrl, preview, fail('Запоздалая ошибка просмотра'));
+  await preview.click();
+  await expect(apply).toBeEnabled();
+  await expect(page.locator('.transfer-result')).toContainText('личное разрешение');
+  await page.route(applyUrl, fail('Копирование отклонено'), { times: 1 });
+  await apply.click();
+  await expect(page.getByText('Копирование отклонено')).toBeVisible();
+  await expect(apply).toBeEnabled();
+  await delayed(applyUrl, apply, fail('Устаревший отказ записи'));
+  await expect(page.getByText('Устаревший отказ записи')).toHaveCount(0);
+  await preview.click();
+  await expect(apply).toBeEnabled();
+  await delayed(applyUrl, apply, route => route.fulfill({ json: { ok: true } }));
+  await expect(recipient).toHaveValue(id('ivanov'));
+  await source.selectOption('');
+  await expect(preview).toBeDisabled();
+  await expect(key).toHaveCount(0);
+});

@@ -941,18 +941,29 @@ async function exercisePasswordRotation({ page, context, request, playwright, ba
     await expect(page.locator('#user-name')).toHaveText(name);
     await expect(punch).toBeVisible();
 
-    const check = expect.configure({ soft: true, timeout: 3000 });
-    await punch.click();
-    await check.poll(punchStatuses, { message: 'Today punch POST after rotation' }).toEqual([200]);
+    // Wait for the replacement Today view to install its poller. Visibility
+    // changes deliberately skip refresh while a punch or status read is pending.
+    await expect.poll(() => page.evaluate(() => window.state.timers.length)).toBe(1);
+    const [posted] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/punches' && r.request().method() === 'POST'),
+      punch.click(),
+    ]);
+    expect(posted.status(), 'Today punch POST after rotation').toBe(200);
     await checkpoint('punch');
+    await expect(punch).toHaveText(initialAction === 'Пришёл' ? 'Ушёл' : 'Пришёл');
+    await expect(punch).toBeEnabled();
 
-    const beforeForeground = statusReads.length;
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await check.poll(() => statusReads.slice(beforeForeground), { message: 'Today status read on foreground' }).toEqual([200]);
-
-    const beforeTick = statusReads.length;
-    await page.clock.runFor(30_000);
-    await check.poll(() => statusReads.slice(beforeTick), { message: 'Today status read on interval' }).toEqual([200]);
+    const refresh = async (trigger, message) => {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === '/api/punches/status'),
+        trigger(),
+      ]);
+      expect(response.status(), message).toBe(200);
+      await response.finished();
+    };
+    await refresh(() => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+      'Today status read on foreground');
+    await refresh(() => page.clock.runFor(30_000), 'Today status read on interval');
 
     expect(await page.evaluate(() => window.state.timers.length)).toBe(1);
     expect(navigations).toHaveLength(1); // The native form redirects once, before MFA.
