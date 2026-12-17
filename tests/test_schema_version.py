@@ -171,7 +171,9 @@ def test_security_upgrade_preserves_owner_and_history(fresh_database, monkeypatc
     monkeypatch.setattr(core_db, "engine", engine)
     token = token_urlsafe()
     owners = "SELECT id, username, role, employee_id, password_hash FROM users ORDER BY id"
-    reports = "SELECT id, date, shift_label, result FROM night_reports ORDER BY id"
+    # При старте синхронизация штатно создаёт новые смены от первой даты истории.
+    # Сверяем все исходные записи по их первичным ключам.
+    reports = "SELECT id, date, shift_label, status, close_reason, result FROM night_reports ORDER BY id"
     try:
         command.upgrade(config(), "0010_job_failed_at")
         with engine.begin() as con:
@@ -183,12 +185,13 @@ def test_security_upgrade_preserves_owner_and_history(fresh_database, monkeypatc
                 "SELECT id, %s, false, now(), now() + interval '1 hour' FROM users", (token_digest(token),))
             con.exec_driver_sql(
                 "INSERT INTO night_reports (date, shift_label, status, close_reason, result, cars_step_done, created_at) "
-                "VALUES ('2026-05-01', 'Ночь', 'closed', 'manual', 'ok', true, now())")
+                "VALUES (CURRENT_DATE - 2, 'Ночь', 'closed', 'manual', 'ok', true, now())")
         original = rows(fresh_database, owners), rows(fresh_database, reports)
         for _ in range(2):
             result = run_migrate(fresh_database)
             assert result.returncode == 0, result.stderr[-800:]
-            assert (rows(fresh_database, owners), rows(fresh_database, reports)) == original
+            assert rows(fresh_database, owners) == original[0]
+            assert set(original[1]).issubset(rows(fresh_database, reports))
             assert rows(fresh_database, "SELECT user_id, activated FROM owner_recovery") == [(original[0][0][0], False)]
             assert not rows(fresh_database, "SELECT 1 FROM factor_challenges")
             with Session(engine) as db:

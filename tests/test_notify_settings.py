@@ -193,7 +193,7 @@ def test_katalog_chatov_iz_webhook(admin_client, manager_client, fake_telegram, 
     assert 555 not in by_id
     assert admin_client.post("/api/notify/telegram/test", json={"chat_id": 555}).status_code == 400
     body = admin_client.post("/api/notify/telegram/chats").json()
-    assert body == {"added": 0, "seen": len(chats), "total": len(chats), "chats": chats}
+    assert body == {"ok": True, "added": 0, "seen": len(chats), "total": len(chats), "chats": chats}
     assert not fake_telegram["calls"]
 
 
