@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.core.identity import AccessGrant, User
+from app.core.permission_catalog import GRANTABLE_KEYS
 from app.core.permissions import effective_permissions
 
 
@@ -37,9 +38,9 @@ def manager(admin_client, manager_role_client, db):
 
 
 def _lacking(db, user: User) -> str:
-    """Право, которого у пользователя нет (у менеджера — из админских)."""
+    """Передаваемое право, которого у пользователя нет."""
     have = effective_permissions(db, user.id, user.role)
-    return sorted(k for k in effective_permissions(db, _user(db, "admin").id, "admin") if k not in have)[0]
+    return min(GRANTABLE_KEYS - have)
 
 
 def test_cannot_touch_senior_role(manager, db):
