@@ -191,7 +191,12 @@ def wire() -> None:
     time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
     set_rights_store(lambda db: SqlRightsStore(session_of(db)))
-    passwords = PasswordWriter(security.MIN_PASSWORD_LEN, security.hash_password, security.initial_password)
+    from app.modules.access.adapters.passwords import SqlPasswordStore
+    from app.modules.access.application import passwords as pw
+    from app.modules.access.domain.passwords import validate_login
+    pw.set_password_store(lambda db: SqlPasswordStore(session_of(db)))
+    passwords = PasswordWriter(pw.install, pw.expired, pw.prepare, validate_login,
+                               security.MIN_PASSWORD_LEN, security.hash_password, security.initial_password)
     set_password_writer(passwords)
     set_auth_store(lambda db: SqlAuthStore(session_of(db)), AuthServices(
         passwords=passwords, verify=security.verify_password, needs_rehash=security.needs_rehash,
