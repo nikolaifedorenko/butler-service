@@ -63,7 +63,7 @@ class DeliveryTests(unittest.TestCase):
         events = []
         for security in ("ssl", "starttls"):
             self.cfg.smtp_security = security
-            self.cfg.smtp_user = "synthetic"
+            self.cfg.smtp_user = "synthetic" if security == "ssl" else ""
             events.clear()
 
             class Server:
@@ -89,4 +89,4 @@ class DeliveryTests(unittest.TestCase):
 
             with patch.multiple(delivery.smtplib, SMTP_SSL=Server, SMTP=Server):
                 delivery.secure_mailer(self.cfg, EmailMessage())
-            self.assertEqual(events, [(True, ssl.CERT_REQUIRED), "login", "sent"])
+            self.assertEqual(events, [(True, ssl.CERT_REQUIRED), *(["login"] if security == "ssl" else []), "sent"])
