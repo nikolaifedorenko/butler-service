@@ -66,3 +66,14 @@ def test_parallel_login(client, app_stack, monkeypatch):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(submit, range(2))) == [200, 401]
+
+
+def test_code_validation_is_private(client):
+    import secrets
+
+    secret = secrets.token_urlsafe(20)
+    for body in ({}, {"code": None}, {"code": ""}, {"code": secret, "extra": secret}, {"code": [secret]}):
+        response = client.post("/api/auth/factor/verify", json=body)
+        assert response.status_code == 422
+        assert secret not in response.text
+        assert response.headers["cache-control"] == "no-store"
