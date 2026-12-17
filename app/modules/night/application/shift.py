@@ -131,11 +131,13 @@ def read_start_date(db: Commit, principal: Principal) -> dt.date:
 
 
 @atomic(report_store)
-def change_start_date(db: Commit, principal: Principal, day: dt.date) -> dt.date:
+def change_start_date(db: Commit, principal: Principal, day: dt.date, *, expected: dt.date | None = None) -> dt.date:
     _check_start_date_access(principal)
     store = report_store(db)
     store.lock_schedule()
     old = _effective_start_date(db)
+    if expected is not None and old != expected:
+        raise Conflict("Дата начала уже изменилась. Проверьте её и повторите сохранение.")
     store.save_start_date(day)
     store.audit(principal, "night_start_date_update", "night_start_date",
                 {"old": old.isoformat(), "new": day.isoformat()})

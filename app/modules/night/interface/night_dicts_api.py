@@ -22,6 +22,7 @@ from .schemas import (
     AreaChecklistOut,
     AreasCreatedOut,
     AreasOut,
+    ChangeStartDate,
     CreatedOut,
     ItemAddedOut,
     OverrideSetOut,
@@ -70,12 +71,14 @@ def get_start_date(principal: Principal = Depends(START_DATE), db: Session = Dep
 
 @router.put("/start-date", response_model=StartDate, responses={
     **_START_ERRORS,
+    409: {"model": ErrorOut, "description": "Другой администратор уже изменил дату"},
     422: {"model": ValidationErrorOut, "description": "Требуется календарная дата в формате YYYY-MM-DD"},
 })
-def put_start_date(payload: StartDate, principal: Principal = Depends(START_DATE),
+def put_start_date(payload: ChangeStartDate, principal: Principal = Depends(START_DATE),
                    db: Session = Depends(get_db)) -> StartDate:
     """Изменить дату начала без удаления существующих отчётов. Только для администратора."""
-    return StartDate(start_date=shift.change_start_date(db, principal, payload.start_date))
+    return StartDate(start_date=shift.change_start_date(db, principal, payload.start_date,
+                                                       expected=payload.expected_start_date))
 
 
 # ─────────────────────────── объекты и свои пункты ───────────────────────────

@@ -11,8 +11,6 @@ from app.core.schemas import ApiModel, PhotoOut
 from app.modules.cars.application.schemas import NightCarCheckSavedOut
 from app.modules.notify.application.schemas import DispatchOut
 
-# ── объекты и свои пункты ────────────────────────────────────────────────────
-
 
 class StartDate(ApiModel):
     """Дата начала первой ночной смены по времени объекта (YYYY-MM-DD)."""
@@ -27,6 +25,20 @@ class StartDate(ApiModel):
         if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
             raise ValueError("Укажите дату в формате YYYY-MM-DD")
         return dt.date.fromisoformat(value)
+
+
+class ChangeStartDate(StartDate):
+    """Исходная дата из формы. Пропуск или null означает запись без сравнения."""
+
+    expected_start_date: dt.date | None = None
+
+    @field_validator("expected_start_date", mode="before")
+    @classmethod
+    def expected_date(cls, value: object) -> dt.date | None:
+        return None if value is None else cls.calendar_date(value)
+
+
+# ── объекты и свои пункты ────────────────────────────────────────────────────
 
 
 class OwnItemOut(ApiModel):

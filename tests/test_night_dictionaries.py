@@ -85,6 +85,22 @@ START_DATE = "/api/night/start-date"
 START_KEY = "night_start_date"
 
 
+def test_start_date_guest(client):
+    assert client.get(START_DATE).status_code == 401
+    assert client.put(START_DATE, json={"start_date": "2027-01-01"}).status_code == 401
+
+
+def test_start_date_concurrent_change(admin_client, restore_start_date):
+    old = admin_client.get(START_DATE).json()["start_date"]
+    new = "2027-01-10" if old != "2027-01-10" else "2027-01-11"
+    change = {"start_date": new, "expected_start_date": old}
+    assert admin_client.put(START_DATE, json=change).status_code == 200
+    stale = {**change, "start_date": "2027-01-05"}
+    assert admin_client.put(START_DATE, json=stale).status_code == 409
+    assert admin_client.get(START_DATE).json() == {"start_date": new}
+    assert admin_client.put(START_DATE, json={**change, "expected_start_date": None}).status_code == 200
+
+
 def test_start_date_access(admin_client, manager_client, employee_client, restore_start_date):
     assert "night.edit" in manager_client.get("/api/auth/me").json()["permissions"]
     employee = employee_client.get("/api/auth/me").json()["user"]
