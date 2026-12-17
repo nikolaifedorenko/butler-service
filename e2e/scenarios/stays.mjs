@@ -27,7 +27,7 @@
 /* Сценарий выполняется ВНУТРИ страницы настоящего браузера (page.evaluate): функция сериализуется,
    поэтому не обращается к внешним именам. Вход выполняет вызывающий тест; сеть — настоящий fetch
    страницы (cookie и CSRF-заголовок ставит браузер и api() приложения). */
-export async function staysScenario({ LOGIN = 'admin' } = {}) {
+export async function staysScenario({ DEMO_PASSWORD, LOGIN = 'admin' } = {}) {
   /* внутренние имена интерфейса — из тех же модулей, что исполняет страница */
   const MODS = {
     core: await import('/static/js/core.js'), app: await import('/static/js/app.js'),
@@ -1910,7 +1910,7 @@ const $ = s => window.document.querySelector(s);
        публикует новый auth context до запуска оболочки. Прямой fetch
        менял cookie под старой вкладкой, поэтому защита её перезагружала. */
     const r = await MODS.core.api('/api/auth/login', { method: 'POST',
-      body: { username, password: process.env.DEMO_PASSWORD } });
+      body: { username, password: DEMO_PASSWORD } });
     if (!r?.auth_context) return false;
     await MODS.app.bootApp();
     return !$('#app').classList.contains('hidden');

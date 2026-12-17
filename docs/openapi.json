@@ -1790,7 +1790,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1848,7 +1847,6 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
-                "format": "binary",
                 "type": "string"
               },
               {
@@ -1891,7 +1889,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -1955,7 +1952,6 @@
             "anyOf": [
               {
                 "contentMediaType": "application/octet-stream",
-                "format": "binary",
                 "type": "string"
               },
               {
@@ -2007,7 +2003,6 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -2027,7 +2022,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -15045,6 +15039,96 @@
         "title": "PartIn",
         "type": "object"
       },
+      "Participant": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "base": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Base",
+            "type": "array"
+          },
+          "effective": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Effective",
+            "type": "array"
+          },
+          "groups": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Groups",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "inherited": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Inherited",
+            "type": "array"
+          },
+          "max_assignable_rank": {
+            "title": "Max Assignable Rank",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Overrides",
+            "type": "object"
+          },
+          "personal": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Personal",
+            "type": "object"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "active",
+          "role",
+          "rank",
+          "max_assignable_rank",
+          "base",
+          "overrides",
+          "groups",
+          "personal",
+          "inherited",
+          "effective"
+        ],
+        "title": "Participant",
+        "type": "object"
+      },
       "PasswordChangedOut": {
         "additionalProperties": false,
         "properties": {
@@ -15062,6 +15146,120 @@
           "auth_context"
         ],
         "title": "PasswordChangedOut",
+        "type": "object"
+      },
+      "PasswordPolicyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "history_count": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "History Count",
+            "type": "integer"
+          },
+          "max_age_days": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "min_length": {
+            "maximum": 128.0,
+            "minimum": 1.0,
+            "title": "Min Length",
+            "type": "integer"
+          },
+          "require_digit": {
+            "title": "Require Digit",
+            "type": "boolean"
+          },
+          "require_lower": {
+            "title": "Require Lower",
+            "type": "boolean"
+          },
+          "require_special": {
+            "title": "Require Special",
+            "type": "boolean"
+          },
+          "require_upper": {
+            "title": "Require Upper",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "min_length",
+          "require_lower",
+          "require_upper",
+          "require_digit",
+          "require_special",
+          "history_count",
+          "max_age_days"
+        ],
+        "title": "PasswordPolicyIn",
+        "type": "object"
+      },
+      "PasswordPolicyOut": {
+        "additionalProperties": false,
+        "properties": {
+          "history_count": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "History Count",
+            "type": "integer"
+          },
+          "max_age_days": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "min_length": {
+            "maximum": 128.0,
+            "minimum": 1.0,
+            "title": "Min Length",
+            "type": "integer"
+          },
+          "require_digit": {
+            "title": "Require Digit",
+            "type": "boolean"
+          },
+          "require_lower": {
+            "title": "Require Lower",
+            "type": "boolean"
+          },
+          "require_special": {
+            "title": "Require Special",
+            "type": "boolean"
+          },
+          "require_upper": {
+            "title": "Require Upper",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "min_length",
+          "require_lower",
+          "require_upper",
+          "require_digit",
+          "require_special",
+          "history_count",
+          "max_age_days"
+        ],
+        "title": "PasswordPolicyOut",
         "type": "object"
       },
       "PeriodAction": {
@@ -16037,7 +16235,7 @@
           "transfers": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/TransferIn"
+              "$ref": "#/components/schemas/app__modules__fund__application__fund_forms__TransferIn"
             },
             "maxItems": 500,
             "title": "Transfers",
@@ -22455,22 +22653,142 @@
         "title": "TodayReportOut",
         "type": "object"
       },
-      "TransferIn": {
+      "TransferApplyIn": {
+        "additionalProperties": false,
         "properties": {
-          "category_id": {
-            "title": "Category Id",
+          "action": {
+            "enum": [
+              "copy",
+              "transfer"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "confirmed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Confirmed",
+            "type": "array"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "recipient_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Recipient Id",
             "type": "integer"
           },
-          "reservation_id": {
-            "title": "Reservation Id",
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "source_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Source Id",
             "type": "integer"
           }
         },
         "required": [
-          "reservation_id",
-          "category_id"
+          "source_id",
+          "recipient_id",
+          "action",
+          "keys",
+          "revision",
+          "confirmed"
         ],
-        "title": "TransferIn",
+        "title": "TransferApplyIn",
+        "type": "object"
+      },
+      "TransferPreviewOut": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Confirmations",
+            "type": "array"
+          },
+          "origins": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            "title": "Origins",
+            "type": "object"
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/Participant"
+          },
+          "recipient_after": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Recipient After",
+            "type": "object"
+          },
+          "recipient_effective": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recipient Effective",
+            "type": "array"
+          },
+          "remaining": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Remaining",
+            "type": "object"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Participant"
+          },
+          "source_after": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Source After",
+            "type": "object"
+          },
+          "source_effective": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Effective",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "source",
+          "recipient",
+          "source_after",
+          "recipient_after",
+          "source_effective",
+          "recipient_effective",
+          "origins",
+          "confirmations",
+          "remaining"
+        ],
+        "title": "TransferPreviewOut",
         "type": "object"
       },
       "TransportOut": {
@@ -23288,6 +23606,44 @@
         "title": "GroupIn",
         "type": "object"
       },
+      "app__modules__access__interface__schemas__TransferIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "copy",
+              "transfer"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "recipient_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Recipient Id",
+            "type": "integer"
+          },
+          "source_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Source Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_id",
+          "recipient_id",
+          "action",
+          "keys"
+        ],
+        "title": "TransferIn",
+        "type": "object"
+      },
       "app__modules__cars__interface__schemas__StatusIn": {
         "properties": {
           "note": {
@@ -23452,6 +23808,24 @@
           "daily_limit"
         ],
         "title": "SettingsIn",
+        "type": "object"
+      },
+      "app__modules__fund__application__fund_forms__TransferIn": {
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "category_id"
+        ],
+        "title": "TransferIn",
         "type": "object"
       },
       "app__modules__guests__application__guest_forms__MergeIn": {
@@ -24288,6 +24662,66 @@
         ]
       }
     },
+    "/api/access/password-policy": {
+      "get": {
+        "operationId": "read_policy_api_access_password_policy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordPolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Policy",
+        "tags": [
+          "access"
+        ]
+      },
+      "put": {
+        "operationId": "update_policy_api_access_password_policy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordPolicyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordPolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Policy",
+        "tags": [
+          "access"
+        ]
+      }
+    },
     "/api/access/roles": {
       "post": {
         "description": "Своя роль: права ей выдаются отдельно.",
@@ -24472,6 +24906,88 @@
           }
         },
         "summary": "Put Role",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/access/transfers/apply": {
+      "post": {
+        "operationId": "apply_transfer_api_access_transfers_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferApplyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Transfer",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/access/transfers/preview": {
+      "post": {
+        "operationId": "preview_transfer_api_access_transfers_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__modules__access__interface__schemas__TransferIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Transfer",
         "tags": [
           "access"
         ]

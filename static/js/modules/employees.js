@@ -3,6 +3,7 @@
    Вынесено из app.js без изменения логики.
    Модуль на lit-html (ADR-0013, раздел 7). */
 
+import { validatePasswords } from '../passwords.js';
 import { can, loadDirectory, navigate, switchImpersonation } from '../app.js';
 import { registerModule } from '../registry.js';
 import {
@@ -475,7 +476,7 @@ async function employeeModal(emp) {
         <label class="field"><span>Роль в системе</span><select id="e-role">
           ${roleOptions.map(r => html`<option value=${r} ?selected=${(emp?.role || 'employee') === r}>${roleTitle(r)}</option>`)}
         </select></label>
-        <label class="field"><span>Логин</span><input type="text" id="e-login" .value=${emp?.username || ''} placeholder="создастся автоматически"></label>
+        <label class="field"><span>Логин</span><input type="text" id="e-login" name="username" autocomplete="username" .value=${emp?.username || ''} placeholder="создастся автоматически"></label>
       </div>
       <div class="opt-group-title">Контакты близких (экстренно) — можно несколько</div>
       <div id="e-contacts"></div>
@@ -490,9 +491,9 @@ async function employeeModal(emp) {
       </div>
       <div class="grid-2">
         <label class="field"><span>${isNew ? 'Пароль (пусто — сгенерируется случайный)' : 'Новый пароль (оставьте пустым, чтобы не менять)'}</span>
-          <input type="password" id="e-pass" placeholder="••••••••" autocomplete="new-password"></label>
+          <input type="password" id="e-pass" placeholder="••••••••" autocomplete="new-password" name="password" aria-describedby="e-pass-layout"><small class="form-error" id="e-pass-layout" role="alert" hidden></small></label>
         <label class="field"><span>Подтверждение пароля</span>
-          <input type="password" id="e-pass2" placeholder="••••••••" autocomplete="new-password"></label>
+          <input type="password" id="e-pass2" placeholder="••••••••" autocomplete="new-password" name="password_confirmation" aria-describedby="e-pass2-layout"><small class="form-error" id="e-pass2-layout" role="alert" hidden></small></label>
       </div>`,
     footer: html`
       <div style="flex:1"></div>
@@ -512,6 +513,7 @@ async function employeeModal(emp) {
       };
       m.querySelector('[data-cancel]').onclick = closeModal;
       m.querySelector('[data-save]').onclick = async () => {
+        if (!validatePasswords(m)) return;
         const pass = m.querySelector('#e-pass').value;
         const pass2 = m.querySelector('#e-pass2').value;
         if (pass && pass !== pass2) return toast('Пароли не совпадают', 'warn');

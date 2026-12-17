@@ -115,7 +115,7 @@ jobs:
 
       - name: Самодиагностика схемы (/api/selfcheck)
         run: |
-          DATABASE_URL="$(python tools/scenario_db.py selfcheck)" DEMO_SEED=1 \
+          DATABASE_URL="$(python tools/scenario_db.py selfcheck)" DEMO_SEED=1 DEMO_PASSWORD="$(openssl rand -hex 16)" \
           python -c "
           from fastapi.testclient import TestClient
           from app.main import app, init_db, schema_report

@@ -39,7 +39,7 @@ test('норматив: Табель и График — код смены из 
 
 test('«График = 4 слоя»: один пункт меню, слои 0–3, «Номера», права по слоям', async ({ page }) => {
   await login(page, 'admin');
-  await run(page, layersScenario, { LOGIN: 'admin' });
+  await run(page, layersScenario, { DEMO_PASSWORD: process.env.DEMO_PASSWORD, LOGIN: 'admin' });
 });
 
 /* Шахматка: путь менеджера (admin), «Мои гости» (ivanov), занятость без данных гостей (sluzhba) и просмотр (rukovod) */
@@ -48,6 +48,6 @@ for (const who of ['admin', 'ivanov', 'sluzhba', 'rukovod']) {
     test.setTimeout(900_000);
     if (who === 'ivanov') await page.setViewportSize({ width: 375, height: 812 });   // «Мои гости» — телефонный сценарий
     await login(page, who);
-    await run(page, staysScenario, { LOGIN: who });
+    await run(page, staysScenario, { DEMO_PASSWORD: process.env.DEMO_PASSWORD, LOGIN: who });
   });
 }

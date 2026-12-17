@@ -66,7 +66,7 @@ curl --fail --silent --show-error https://butler.example.org/api/health
 Если сайт не отвечает, проверьте `docker compose -f docker-compose.prod.yml logs migrate app nginx`.
 
 **Обязательно после первого входа:** если база создавалась до 21.10.2026 или с `DEMO_SEED=1`,
-в ней есть демо-учётки с паролем `demo1234` (`admin`, `smirnov` и другие). Проверьте вход под
+в ней могут быть демо-учётки с общим паролем (`admin`, `smirnov` и другие). Проверьте вход под
 ними и смените пароли («Сотрудники» → «Изменить») или увольте лишние учётки. На новой базе без
 `DEMO_SEED` создаётся только `admin` с паролем из `ADMIN_PASSWORD`.
 
@@ -404,7 +404,9 @@ sudo certbot --nginx -d time.example.ru        # выпустит сертифи
 
 ### 7.6. Docker (альтернатива)
 ```bash
-docker compose up -d --build   # локальный профиль с демо-данными: порт 8000, пароль demo1234
+read -rs -p 'Демо-пароль (12–128 символов): ' DEMO_PASSWORD
+export DEMO_PASSWORD
+docker compose up -d --build   # локальный профиль с демо-данными: порт 8000, пароль DEMO_PASSWORD
 ```
 Приложение в контейнере работает не от root (пользователь `app`). Тома, созданные до
 22.10.2026, нужно один раз передать этому пользователю — команда в `deploy/README.md` §6.
