@@ -1,9 +1,11 @@
 """Модели запросов и ответов входа и экрана «Права доступа»."""
+
 from __future__ import annotations
 
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.schemas import ApiModel
 
@@ -62,20 +64,20 @@ class TodayPlanOut(ApiModel):
     """План сотрудника на сегодня."""
 
     date: str
-    shift: dict[str, Any] | None     # отрезок Графика; нет — выходной
+    shift: dict[str, Any] | None  # отрезок Графика; нет — выходной
     planned_start: str | None
     planned_end: str | None
-    expected: list[list[str]]           # отрезки «с — по», в которые ждут на работе
+    expected: list[list[str]]  # отрезки «с — по», в которые ждут на работе
 
 
 class MeOut(AuthContextOut):
     user: UserOut
-    server_time_local: str             # местное время объекта в ISO без смещения
-    today: TodayPlanOut | None       # нет у учётной записи без сотрудника
+    server_time_local: str  # местное время объекта в ISO без смещения
+    today: TodayPlanOut | None  # нет у учётной записи без сотрудника
     permissions: list[str]
     roles: list[RoleTitleOut]
-    assignable_roles: list[str]         # роли, которые пользователь может назначать
-    menu: list[dict[str, Any]]          # пункты меню по правам — из манифестов модулей
+    assignable_roles: list[str]  # роли, которые пользователь может назначать
+    menu: list[dict[str, Any]]  # пункты меню по правам — из манифестов модулей
     settings_screens: list[dict[str, Any]]
 
 
@@ -85,12 +87,12 @@ class MeOut(AuthContextOut):
 class RoleOut(ApiModel):
     role: str
     title: str
-    rank: int                           # уровень роли в иерархии
-    max_assignable_rank: int            # до какого уровня её обладатель управляет учётными записями
+    rank: int  # уровень роли в иерархии
+    max_assignable_rank: int  # до какого уровня её обладатель управляет учётными записями
     builtin: bool
     users: int
-    defaults: list[str]                 # права встроенной роли по умолчанию
-    overrides: dict[str, str]           # право → allow | deny
+    defaults: list[str]  # права встроенной роли по умолчанию
+    overrides: dict[str, str]  # право → allow | deny
     effective: list[str]
 
 
@@ -114,7 +116,7 @@ class AccessUserOut(ApiModel):
 
 
 class AccessCatalogOut(ApiModel):
-    permissions: list[dict[str, Any]]   # каталог прав из манифестов модулей
+    permissions: list[dict[str, Any]]  # каталог прав из манифестов модулей
     roles: list[RoleOut]
     groups: list[GroupOut]
     users: list[AccessUserOut]
@@ -127,3 +129,51 @@ class RoleCreatedOut(ApiModel):
 
 class GroupCreatedOut(ApiModel):
     id: int
+
+
+class FactorIn(BaseModel, extra="forbid"):
+    code: str = Field(min_length=1, max_length=128)
+
+
+class FactorPasswordIn(BaseModel, extra="forbid"):
+    new_password: str = Field(min_length=1)
+
+
+class LoginStep(ApiModel):
+    next: Literal["verify", "activate"]
+
+
+class FactorStatus(ApiModel):
+    next: Literal["verify", "activate", "setup", "change_password"]
+
+
+class SetupOut(ApiModel):
+    manual_key: str
+    qr_svg: str
+
+
+class BackupOut(ApiModel):
+    backup_codes: list[str]
+
+
+class ConfirmOut(ApiModel):
+    next: Literal["login"]
+    backup_codes: list[str] | None = None
+
+
+class PasswordStep(ApiModel):
+    next: Literal["change_password"]
+
+
+class SessionChoice(ApiModel):
+    id: int
+    created_at: datetime
+    expires_at: datetime
+    last_activity_at: datetime
+    current: bool
+    impersonated: bool
+
+
+class ChooseSession(ApiModel):
+    next: Literal["choose_session"]
+    sessions: list[SessionChoice]

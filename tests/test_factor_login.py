@@ -1,0 +1,67 @@
+from tests.conftest import DEMO_PASSWORD
+
+
+def test_two_steps(client):
+    from tests.factor_helpers import prepare
+
+    code = prepare("admin")
+    login = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
+    assert login.json() == {"next": "verify"}
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.post("/api/auth/factor/verify", json={"code": code}).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_retry_after_password(client, monkeypatch):
+    import secrets
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.db import SessionLocal
+    from app.core.identity import User
+    from app.core.security import hash_password
+    from app.modules.access.application import factors
+    from tests.factor_helpers import prepare
+
+    username = secrets.token_hex(10)
+    with SessionLocal.begin() as db:
+        db.add(User(username=username, password_hash=hash_password(DEMO_PASSWORD)))
+    now = datetime.now(UTC)
+    monkeypatch.setattr(factors, "clock", lambda: now)
+    prepare(username)
+
+    def enter():
+        return client.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
+
+    def check(code):
+        return client.post("/api/auth/factor/verify", json={"code": code})
+
+    assert enter().status_code == 200
+    for _ in range(5):
+        assert check("bad").status_code == 401
+    assert enter().status_code == 200
+    assert check(prepare(username, now=now)).status_code == 429
+    assert client.post("/api/auth/factor/backup", json={"code": "bad"}).status_code == 403
+    now += timedelta(seconds=300)
+    assert check("bad").status_code == 401
+    assert enter().status_code == 200
+    assert check(prepare(username, now=now)).status_code == 200
+
+
+def test_parallel_login(client, app_stack):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from tests.factor_helpers import prepare
+
+    code = prepare("smirnov")
+    assert client.post("/api/auth/login", json={"username": "smirnov", "password": DEMO_PASSWORD}).status_code == 200
+    token = client.cookies["factor_challenge"]
+
+    def submit(_):
+        c = TestClient(app_stack["app"])
+        c.cookies.set("factor_challenge", token)
+        return c.post("/api/auth/factor/verify", json={"code": code}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(submit, range(2))) == [200, 401]

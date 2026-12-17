@@ -156,6 +156,7 @@ class FactorBackupCode(Base):
 
 class OwnerRecovery(Base):
     __tablename__ = "owner_recovery"
+    __table_args__ = (CheckConstraint("id = 1"),)
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False, default=1)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     digest: Mapped[str | None]

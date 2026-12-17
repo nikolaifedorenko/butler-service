@@ -6,14 +6,14 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Unpack
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.auth_guards import can_manage_user
 from app.core.db import transaction
-from app.core.identity import User
+from app.core.identity import FactorBackupCode, FactorChallenge, User
 from app.core.sessions import revoke_user_sessions
 from app.modules.cars.ports.store import CarAssignments
 from app.modules.people.models import Department, EmergencyContact, Employee, PositionHistory, Subdivision
@@ -47,8 +47,12 @@ class SqlEmployeeStore:
         user = self.db.get_one(User, target.id) if target is not None else None
         can_manage_user(self.db, principal, user, role)
 
+    def revoke_backup_codes(self, user_id: int) -> None:
+        self.db.execute(delete(FactorBackupCode).where(FactorBackupCode.user_id == user_id))
+
     def revoke_sessions(self, user_id: int) -> None:
         revoke_user_sessions(self.db, user_id)
+        self.db.execute(delete(FactorChallenge).where(FactorChallenge.user_id == user_id))
 
     def username_taken(self, username: str, exclude: int | None = None) -> bool:
         stmt = select(User).where(User.username == username)

@@ -23,6 +23,9 @@ import sys
 # экспорт не подключается), но Settings требует адрес PostgreSQL
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg2://openapi:export@127.0.0.1:1/none")
 os.environ.setdefault("CSRF_ENABLED", "0")
+from cryptography.fernet import Fernet
+
+os.environ["FACTOR_ENCRYPTION_KEY"]=Fernet.generate_key().decode()
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))

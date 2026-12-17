@@ -181,10 +181,11 @@ def client(app_stack):
 
 
 def _login(app, username: str):
+    from tests.factor_helpers import login_with_factor
     from fastapi.testclient import TestClient
 
     c = TestClient(app)
-    r = c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
+    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, f"не удалось войти как {username}: {r.text}"
     return c
 

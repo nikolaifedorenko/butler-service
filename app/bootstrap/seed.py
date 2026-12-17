@@ -248,6 +248,7 @@ def _fill_empty(db: Session) -> None:
         shifts[code] = st
     db.flush()
 
+    from app.core.identity import OwnerRecovery
     if not settings.demo_seed:
         # боевой старт: справочники выше + администратор, без демо-людей и известного пароля
         if len(settings.admin_password) < MIN_PASSWORD_LEN:
@@ -257,10 +258,14 @@ def _fill_empty(db: Session) -> None:
                 "или DEMO_SEED=1 для демо-данных")
         db.add(User(username="admin", password_hash=hash_password(settings.admin_password),
                     role=ROLE_ADMIN))
+        db.flush()
+        db.add(OwnerRecovery(user_id=db.scalar(select(User.id).where(User.username=="admin"))))
         return
 
     # администратор: полный доступ, сам в график не встаёт
     db.add(User(username="admin", password_hash=hash_password(DEFAULT_PASSWORD), role=ROLE_ADMIN))
+    db.flush()
+    db.add(OwnerRecovery(user_id=db.scalar(select(User.id).where(User.username=="admin"))))
 
     employees = []
     for (full_name, position, tab, hired, group, color, pattern, offset, balance, role, login,
