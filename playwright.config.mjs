@@ -28,7 +28,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
-    trace: "off",
+    trace: 'off', // Трассировка содержит тела запросов авторизации.
     locale: 'ru-RU',
     timezoneId: 'Europe/Moscow',
   },

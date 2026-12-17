@@ -43,7 +43,11 @@ class SqlAuthStore:
         self.db.execute(delete(LoginAttempt).where(LoginAttempt.key == key))
 
     def candidate(self, username: str) -> Principal | None:
-        user = self.db.scalar(select(User).where(User.username == username).with_for_update(key_share=True))
+        # До выдачи сеанса и пересчёта хеша смена пароля ждёт завершения входа.
+        user = self.db.scalar(
+            select(User).where(User.username == username)
+            .with_for_update(key_share=True).execution_options(populate_existing=True)
+        )
         return Principal(user, None) if user else None
 
     def employee(self, employee_id: int) -> Employee | None:

@@ -189,3 +189,67 @@ def test_change_password_forbidden_in_employee_mode(db, admin):
     admin.impersonated = True
     with pytest.raises(errors.Forbidden):
         auth.change_password(db, admin, DEMO_PASSWORD, DEMO_PASSWORD)
+
+
+def test_login_locks_credentials_until_transaction_ends(db, app_stack):
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app.modules.access.adapters.auth import SqlAuthStore
+
+    candidate = SqlAuthStore(db).candidate("admin")
+    with app_stack["SessionLocal"]() as other:
+        other.execute(text("SET LOCAL lock_timeout = '200ms'"))
+        with pytest.raises(OperationalError) as exc:
+            other.execute(select(User).filter_by(id=candidate.user.id).with_for_update())
+        assert exc.value.orig.pgcode == "55P03"
+        other.rollback()
+        db.rollback()
+        assert other.scalar(select(User).filter_by(username="admin").with_for_update(nowait=True))
+
+
+def test_login_reloads_credentials_after_password_change(db, app_stack, attempts):
+    import secrets
+
+    from argon2 import PasswordHasher
+
+    from app.core.identity import UserSession
+    from app.core.security import hash_password, verify_password
+
+    previous = secrets.token_hex(16)
+    replacement = secrets.token_hex(16)
+    user = User(username=secrets.token_hex(8), password_hash=PasswordHasher(time_cost=1).hash(previous))
+    db.add(user)
+    db.commit()
+    with app_stack["SessionLocal"]() as other:
+        other.get(User, user.id).password_hash = hash_password(replacement)
+        other.commit()
+
+    with pytest.raises(errors.Unauthorized):
+        auth.login(db, IP, user.username, previous)
+    db.refresh(user)
+    assert verify_password(replacement, user.password_hash)
+    assert db.scalar(select(UserSession).filter_by(user_id=user.id)) is None
+
+
+@pytest.mark.parametrize("change", [{"is_active": False}, {"role": "employee"}])
+def test_policy_update_rechecks_admin_after_access_change(db, app_stack, change):
+    import secrets
+
+    from app.core.access_lock import lock_access
+    from app.core.passwords import PasswordPolicy
+    from app.core.principal import Principal
+    from app.modules.access.application import passwords
+
+    account = User(username=secrets.token_hex(8), role="admin", password_hash="disabled")
+    db.add(account)
+    db.commit()
+    principal = Principal(account, None)
+    with app_stack["SessionLocal"]() as other:
+        lock_access(other)
+        other.execute(User.__table__.update().where(User.id == account.id).values(**change))
+        other.commit()
+
+    with pytest.raises(errors.Forbidden):
+        passwords.update_policy(db, principal, PasswordPolicy(min_length=13))
+    assert passwords.store(db).policy() == PasswordPolicy()
