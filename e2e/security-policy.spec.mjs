@@ -3,6 +3,10 @@ import { login } from './helpers.mjs';
 
 test('Пароль при вставке и автозаполнении', async ({ page }) => {
   await page.goto('/');
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/auth/login-form') writes.push('login');
+  });
   const field = page.locator('#login-password');
   await page.locator('#login-username').fill('admin');
   for (const original of [' пробел ', 'λ']) {
@@ -12,7 +16,10 @@ test('Пароль при вставке и автозаполнении', async
     await expect(page.getByText('Переключите раскладку на английскую')).toBeVisible();
   }
   await field.fill('я');
+  await page.locator('#login-form button[type=submit]').click();
   await expect(field).toHaveValue('я');
+  await expect(page.locator('#login-password-layout')).toHaveText('Переключите раскладку на английскую');
+  expect(writes).toEqual([]);
 });
 
 test('Изменение политики', async ({ page }) => {
@@ -35,7 +42,7 @@ test('Форма смены пароля отклоняет нелатински
     writes.push(route.request().method());
     return route.fulfill({ status: 422, json: { detail: 'Запись не ожидалась' } });
   });
-  const checkFields = async ids => {
+  const checkFields = async (ids, mismatch) => {
     for (const id of ids) await page.locator('#' + id).fill('x'.repeat(12));
     for (const id of ids) {
       const field = page.locator('#' + id);
@@ -50,14 +57,27 @@ test('Форма смены пароля отклоняет нелатински
       await expect(field).toHaveValue(' λ ');
       await field.fill('x'.repeat(12));
     }
+    await page.locator('#' + ids.at(-1)).fill('y'.repeat(12));
+    const warnings = page.locator('.toast.warn').filter({ hasText: mismatch });
+    await expect(warnings).toHaveCount(0, { timeout: 7000 });
+    await page.locator('#modal [data-save]').click();
+    await expect(warnings).toBeVisible();
     expect(writes).toEqual([]);
   };
   await page.locator('#change-pass-btn').click();
-  await checkFields(['cp-old', 'cp-new', 'cp-new2']);
+  await page.locator('#cp-old').fill('x'.repeat(12));
+  await page.locator('#modal [data-save]').click();
+  await expect(page.locator('#toast-host')).toContainText('Введите новый пароль');
+  await checkFields(['cp-old', 'cp-new', 'cp-new2'], 'Новый пароль и подтверждение не совпадают');
   await page.locator('#modal [data-cancel]').click();
   await page.locator('#sidenav').getByRole('button', { name: 'Сотрудники', exact: true }).click();
   await page.locator('#view-employees').getByRole('button', { name: 'Добавить сотрудника' }).click();
   await page.locator('#e-full').fill('Проверка Пароля');
+  await expect(page.locator('#modal input[type=password]')).toHaveCount(0);
+  await page.locator('#modal [data-cancel]').click();
+  await page.locator('#view-employees [data-card]').first().click();
+  await page.locator('#modal [data-edit]').click();
+  await expect(page.locator('#e-login')).not.toHaveValue('');
   await expect(page.locator('#modal input[type=password]')).toHaveCount(0);
 });
 
