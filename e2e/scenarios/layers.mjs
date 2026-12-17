@@ -131,7 +131,7 @@ const $ = s => window.document.querySelector(s);
     let emp = await jsend('POST', '/api/employees', {
       full_name: 'Сеточкин Сеть Сетевич', position: 'Батлер (слой 2)',
       hired_at: first, schedule_group: 'Смена 1',
-      role: 'employee', username: 'layers_grid', password: DEMO_PASSWORD });
+      role: 'employee', username: 'layers_grid' });
     check('сотрудник для сетки создан', emp.ok, JSON.stringify(emp.json).slice(0, 160));
     const empId = emp.json?.id;
     let r = await jsend('POST', `/api/employees/${empId}/bank-adjust`, {
@@ -413,13 +413,6 @@ const $ = s => window.document.querySelector(s);
     check('плашка держится, пока её не закроют', !$('#schema-banner').classList.contains('hidden'));
     click($('#schema-banner [data-schema-close]'));
     check('✕ скрывает плашку', $('#schema-banner').classList.contains('hidden'));
-    /* сгенерированный пароль новой учётки — в окне до кнопки, а не в тосте на 5 с */
-    MODS.employees.initialPasswordModal({ full_name: 'Тестов Т.', username: 'testov', initial_password: 'Gen-Pass-123' });
-    check('сгенерированный пароль — в окне с «Скопировать»',
-      /Учётная запись создана/.test(text('#modal h3')) && text('#ip-pass') === 'Gen-Pass-123'
-      && !!$('#modal [data-copy]'), text('#modal h3'));
-    click($('#modal [data-done]'));
-    check('окно пароля закрывается кнопкой', await waitFor(() => $('#modal-backdrop').classList.contains('hidden')));
     const access = await jget('/api/access');
     const gromova = (access.users || []).find(u => u.username === 'gromova');
     check('админ запрещает gromova employees.edit',

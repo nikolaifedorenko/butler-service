@@ -13,6 +13,7 @@ import { $, $$, adoptAuthContext, api, authContextIsCurrent, authContextSnapshot
   expireAuthContext, initials, loadMediaLimits, openDrawer, openModal, publishAuthContext, roleTitle, setLoginHandler, state,
   subscribeAuthContext, subscribeSessionRejection, syncServerClock, toast, todayISO } from './core.js';
 import { html, mount, nothing, render } from './ui/html.js';
+import { initRecovery } from './modules/recovery.js';
 import { MODULE_VIEWS } from './registry.js';
 import { close as closePalette, paletteBoot, paletteInit, togglePalette } from './ui/palette.js';
 /* ───────────────────────────── вкладки ───────────────────────────── */
@@ -342,6 +343,7 @@ function deactivateShell() {
 }
 
 export function showLogin() {
+  $('#security-entry').classList.remove('hidden');
   clearFactor();
   $("#login-form").classList.remove("hidden");
   deactivateShell();
@@ -734,6 +736,7 @@ export function startApp(reset, loadTasks) {
   loadTaskActions = loadTasks;
   subscribeAuthContext(event => { if (event.external && event.context) deactivateShell(); });
   subscribeSessionRejection(deactivateShell);
+  initRecovery();
   setLoginHandler(showLogin);
   return bootApp();
 }
@@ -750,6 +753,7 @@ function clearFactor() {
 
 async function showFactor(step) {
   clearFactor();
+  $('#security-entry').classList.add('hidden');
   $('#login-form').classList.add('hidden');
   const form = $('#factor-form');
   form.dataset.step = step;

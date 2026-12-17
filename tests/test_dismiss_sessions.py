@@ -10,6 +10,7 @@ import datetime as dt
 
 from fastapi.testclient import TestClient
 
+from tests.activation_helpers import activate_employee
 from tests.conftest import DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 
@@ -19,8 +20,9 @@ def _new_employee(admin_client, username: str) -> int:
         "full_name": f"Сессиев {username}", "position": "Батлер (тест сессий)",
         "hired_at": (dt.date.today() - dt.timedelta(days=30)).isoformat(),
         "schedule_group": "Смена 1", "role": "employee", "username": username,
-        "password": DEMO_PASSWORD})
+        })
     assert r.status_code == 200, r.text
+    activate_employee(admin_client,r.json()["id"])
     return r.json()["id"]
 
 

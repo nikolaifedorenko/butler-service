@@ -117,3 +117,8 @@ class SessionInfo(ApiModel):
     expires_at: datetime
     impersonated: bool
     current: bool
+
+
+class ContactReview(ApiModel):
+    value: str
+    version: int

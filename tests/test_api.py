@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 
+from tests.activation_helpers import activate_employee
 from tests.conftest import DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 
@@ -280,8 +281,9 @@ class TestApi(unittest.TestCase):
         created = client.post("/api/employees", json={
             "full_name": "Смена Пароля", "position": "Батлер (тест пароля)",
             "hired_at": (local_date() - dt.timedelta(days=30)).isoformat(),
-            "schedule_group": "Смена 1", "role": "employee", "username": "pwchange", "password": DEMO_PASSWORD})
+            "schedule_group": "Смена 1", "role": "employee", "username": "pwchange"})
         self.assertEqual(created.status_code, 200, created.text)
+        activate_employee(self.admin, created.json()["id"])
         mine = TestClient(app)
         self.assertEqual(login_with_factor(mine, json={"username": "pwchange", "password": DEMO_PASSWORD}).status_code, 200)
         old_session = TestClient(app)

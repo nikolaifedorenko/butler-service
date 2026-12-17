@@ -30,7 +30,7 @@ class SqlGrants(SqlAuthStore):
                 select(User)
                 .where((User.id == actor.user.id) | (User.employee_id == employee_id))
                 .order_by(User.id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
         )
@@ -69,7 +69,7 @@ class SqlGrants(SqlAuthStore):
         digest = token_digest(token)
         uid = self.db.scalar(select(SecurityGrant.user_id).where(SecurityGrant.digest == digest))
         user = self.db.scalar(
-            select(User).where(User.id == uid).with_for_update().execution_options(populate_existing=True)
+            select(User).where(User.id == uid).with_for_update(key_share=True).execution_options(populate_existing=True)
         )
         grant = self.db.get(SecurityGrant, digest, populate_existing=True)
         if (
@@ -155,7 +155,7 @@ class SqlGrants(SqlAuthStore):
         return bool(self.db.scalar(text("SELECT EXISTS(SELECT FROM user_factors WHERE user_id=:uid)"), {"uid": uid}))
 
     def lock_actor(self, p: Principal) -> None:
-        user = self.db.get(User, p.user.id, with_for_update=True, populate_existing=True)
+        user = self.db.get(User, p.user.id, with_for_update={"key_share": True}, populate_existing=True)
         if not user or not user.is_active:
             raise Forbidden("Нет доступа")
 

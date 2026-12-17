@@ -26,7 +26,7 @@ test('архив смен открывается и восстанавливае
   })).toBeOK();
   const employeeResponse = await request.post('/api/employees', {
     headers, data: { full_name: `Редактор Смен ${suffix}`, position: 'Батлер',
-      schedule_group: 'Смена 1', role, username, password: DEMO_PASSWORD },
+      schedule_group: 'Смена 1', role, username },
   });
   await expect(employeeResponse).toBeOK();
   const { id: employeeId } = await employeeResponse.json();
@@ -39,6 +39,14 @@ test('архив смен открывается и восстанавливае
     const { id } = await shiftResponse.json();
     await expect(await request.delete(`/api/shift-types/${id}`, { headers })).toBeOK();
 
+    const invitation = await request.post('/api/auth/invitations', {
+      headers, data: { employee_id: employeeId, personal: true, identity_checked: true },
+    });
+    await expect(invitation).toBeOK();
+    const { token, code } = await invitation.json();
+    await expect(await request.post('/api/auth/invitations/activate', {
+      headers, data: { token, code, password: DEMO_PASSWORD },
+    })).toBeOK();
     await login(page, username);
     expect((await page.request.get('/api/employees')).status()).toBe(403);
     const view = await openShifts(page);

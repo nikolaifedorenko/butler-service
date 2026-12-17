@@ -320,7 +320,9 @@ function httpError(msg, status) {
   }
   return Object.assign(new Error(String(msg)), { statusCode: status });
 }
-const publicFactor = new Set(['/api/auth/factor/status', '/api/auth/factor/verify',
+const publicFactor = new Set(['/api/auth/contacts/verify-email', '/api/auth/invitations/send-code',
+  '/api/auth/invitations/activate', '/api/auth/recovery/request', '/api/auth/recovery/complete',
+  '/api/auth/sessions/replace', '/api/auth/factor/status', '/api/auth/factor/verify',
   '/api/auth/factor/activate', '/api/auth/factor/backup', '/api/auth/factor/setup',
   '/api/auth/factor/confirm', '/api/auth/factor/password']);
 

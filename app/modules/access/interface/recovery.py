@@ -127,3 +127,9 @@ def replace_session(body: schema.Selection, request: Request, response: Response
     _set_cookie(response, token, db.info["session_hours"])
     response.delete_cookie("session_choice")
     return Ok()
+
+
+@router.get("/contacts/{employee_id}/{channel}")
+def review_contact(employee_id: int, channel: schema.Channel, db: Session = DB,
+                   p: Principal = ACTOR) -> schema.ContactReview:
+    return schema.ContactReview(**contacts.review(db, p, employee_id, channel))

@@ -86,3 +86,9 @@ class Principal:
             "employee_id": self.employee.id if self.employee else None,
             "impersonated": self.impersonated,
         }
+
+
+@dataclass(frozen=True)
+class SessionLimitReached:
+    token: str = field(repr=False)
+    sessions: list[dict]
