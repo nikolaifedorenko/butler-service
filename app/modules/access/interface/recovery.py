@@ -95,7 +95,7 @@ def get_limits(db: Session = DB, p: Principal = ACTOR) -> schema.Limits:
 
 @router.put("/limits")
 def save_limits(body: schema.Limits, db: Session = DB, p: Principal = ACTOR) -> schema.Limits:
-    return schema.Limits(**sessions.save_limits(db, p, body.model_dump()))
+    return schema.Limits(**sessions.save_limits(db, p, body.model_dump(), now()))
 
 
 @router.get("/sessions")

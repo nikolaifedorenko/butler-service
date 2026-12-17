@@ -29,3 +29,17 @@ for (const scenario of ['invite', 'recover', 'email']) {
       ? { token: 'synthetic', code: '12345678' } : { token: 'synthetic' });
   });
 }
+
+for (const mode of ['invite', 'recover']) {
+  test('проверка раскладки перед отправкой ' + mode, async ({ page }) => {
+    await page.goto('/#' + mode + '=synthetic');
+    const form = page.locator('#security-entry form');
+    const password = form.locator('input[type=password]');
+    await password.fill('Пароль');
+    await expect(form.getByRole('alert')).toContainText('Переключите раскладку на английскую');
+    await expect(password).toHaveAttribute('aria-invalid', 'true');
+    await password.fill('ValidASCII!');
+    await expect(password).toHaveAttribute('aria-invalid', 'false');
+    await expect(form.getByRole('alert')).toHaveCount(0);
+  });
+}

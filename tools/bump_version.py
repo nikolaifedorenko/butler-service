@@ -52,7 +52,7 @@ def local_assets() -> list[str]:
     return out
 
 
-CLASSIC_SCRIPTS = {"/static/js/ui/theme.js", PRINT_CHILD}  # обычные скрипты (не модули): версия — в адресе
+CLASSIC_SCRIPTS = {"/static/js/ui/theme.js", "/static/js/security-fragment.js", PRINT_CHILD}  # обычные скрипты (не модули): версия — в адресе
 
 
 def versioned(asset: str) -> bool:

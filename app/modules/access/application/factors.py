@@ -82,13 +82,13 @@ def revoke_factor(db: Commit, user_id: int) -> None:
     s.backups(user_id, [])
 
 
-def begin_enrollment(db: Commit, user_id: int, now: datetime) -> str:
+def begin_enrollment(db: Commit, user_id: int, now: datetime, *, invited: bool = False) -> str:
     s = store(db)
     p = s.lock(user_id)
     if s.secret(user_id):
         raise Forbidden("Устройство уже подключено")
     s.clear(user_id, True)
-    return issue(s, p, "setup", now)
+    return issue(s, p, "invite_setup" if invited else "setup", now)
 
 
 def limit(s: FactorStore, uid: int, purpose: str, now: datetime) -> None:
@@ -124,7 +124,7 @@ def activate(db: Commit, token: str, code: str) -> str:
 @atomic(store)
 def setup(db: Commit, token: str) -> dict[str, str]:
     s = store(db)
-    p, row = resolve(s, token, clock(), "setup", "replace")
+    p, row = resolve(s, token, clock(), "setup", "invite_setup", "replace")
     if not row.candidate:
         row.candidate = _crypto.generate()
     return _crypto.setup(row.candidate, p.user.username)
@@ -145,7 +145,7 @@ def rotate_backup_codes(db: Commit, user_id: int, now: datetime) -> list[str]:
 def confirm(db: Commit, token: str, code: str) -> list[str] | None:
     s = store(db)
     now = clock()
-    p, row = resolve(s, token, now, "setup", "replace")
+    p, row = resolve(s, token, now, "setup", "invite_setup", "replace")
     uid = p.user.id
     limit(s, uid, "confirm", now)
     value = row.candidate
@@ -269,5 +269,5 @@ def password(db: Commit, token: str, new_password: str) -> None:
 
 
 def status(db: Commit, token: str) -> str:
-    _, row = resolve(store(db), token, clock(), "activate", "verify", "setup", "replace", "change_password")
-    return "setup" if row.purpose == "replace" else row.purpose
+    _, row = resolve(store(db), token, clock(), "activate", "verify", "setup", "invite_setup", "replace", "change_password")
+    return "setup" if row.purpose in ("replace", "invite_setup") else row.purpose

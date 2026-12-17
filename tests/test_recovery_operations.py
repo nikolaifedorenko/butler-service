@@ -287,3 +287,185 @@ def test_limit_audit_failure_leaves_no_grant(admin_client, db, client, monkeypat
         assert settings.cookie_name not in client.cookies
     finally:
         assert admin_client.put(url, json=previous).status_code == 200
+
+
+def test_code_failure_rolls_back_outer_changes_and_counts_once(person, db, admin_client):
+    from app.core.errors import Conflict
+    from app.core.identity import FactorAttempt
+    from app.modules.access.application.invitations import activate
+
+    uid, target = person
+    grant = personal_invite(admin_client, target)
+    user = db.get(User, uid)
+    before = user.role
+    user.role = "supervisor"
+    db.flush()
+    wrong = "00000000" if grant["code"] != "00000000" else "11111111"
+    now = datetime.now(UTC)
+    with pytest.raises(Conflict):
+        activate(db, grant["token"], wrong, None, now)
+    db.expire_all()
+    assert user.role == before
+    assert list(
+        db.scalars(select(FactorAttempt.ts).where(FactorAttempt.user_id == uid, FactorAttempt.purpose == "invite"))
+    ) == [now]
+
+
+def test_revoke_does_not_cancel_unrelated_factor_steps(person, admin_client, db):
+    from app.core.identity import FactorChallenge
+
+    uid, target = person
+    moment = datetime.now(UTC)
+    for purpose in ("setup", "change_password", "verify", "invite_setup"):
+        db.add(
+            FactorChallenge(
+                user_id=uid,
+                token_hash=secrets.token_hex(32),
+                purpose=purpose,
+                role="employee",
+                expires_at=moment + timedelta(minutes=5),
+            )
+        )
+    db.commit()
+    assert admin_client.post(INVITE + "/revoke", json=target).status_code == 200
+    assert set(db.scalars(select(FactorChallenge.purpose).where(FactorChallenge.user_id == uid))) == {
+        "setup",
+        "change_password",
+        "verify",
+    }
+
+
+def test_revoke_refused_for_enrolled_employee(person, admin_client, db):
+    from tests.factor_helpers import prepare
+
+    uid, target = person
+    prepare(db.get(User, uid).username)
+    assert admin_client.post(INVITE, json=target | {"personal": True, "identity_checked": True}).status_code == 409
+    assert admin_client.post(INVITE + "/revoke", json=target).status_code == 409
+
+
+def test_admin_cannot_bypass_invite_denial(person, admin_client, monkeypatch):
+    _, target = person
+    monkeypatch.setattr("app.modules.access.adapters.grants.principal_permissions", lambda *_: set())
+    assert admin_client.post(INVITE, json=target | {"personal": True, "identity_checked": True}).status_code == 403
+    assert admin_client.post(INVITE + "/revoke", json=target).status_code == 403
+
+
+def test_expired_session_not_reactivated_when_relaxing_limits(person, db, admin_client):
+    from app.core.sessions import find_session, open_session
+
+    uid, _ = person
+    url = API + "limits"
+    previous = admin_client.get(url).json()
+    try:
+        moment = datetime.now(UTC)
+        token = open_session(db, db.get(User, uid), None, verified_at=moment)
+        db.commit()
+        row = find_session(db, token)
+        row.last_activity_at = moment - timedelta(minutes=6)
+        db.commit()
+        assert admin_client.put(url, json=previous | {"idle_minutes": 5}).status_code == 200
+        assert find_session(db, token) is None
+        assert admin_client.put(url, json=previous | {"idle_minutes": None}).status_code == 200
+        assert find_session(db, token) is None
+    finally:
+        assert admin_client.put(url, json=previous).status_code == 200
+
+
+def test_untrusted_contact_and_mismatched_version(person, db, admin_client, client, monkeypatch, delivery):
+    from app.core.errors import Conflict
+
+    uid, target = person
+    assert admin_client.post(CONTACT + "request", json=target | {"channel": "email"}).status_code == 422
+    assert admin_client.post(INVITE, json=target | {"personal": True}).status_code == 422
+    with monkeypatch.context() as scope:
+        scope.setattr(settings, "security_origin", "http://example.org")
+        assert (
+            admin_client.post(
+                CONTACT + "request", json=target | {"channel": "email", "email": "test@example.org"}
+            ).status_code
+            == 400
+        )
+    assert not delivery
+    req = target | {"channel": "telegram"}
+    response = admin_client.post(CONTACT + "request", json=req)
+    token = response.json()["start"].split()[1]
+    row = db.get(SecurityContact, (uid, "telegram"))
+    row.version += 1
+    db.commit()
+    assert not confirm_telegram(db, token, 42, recovery.now())
+    db.rollback()
+    assert admin_client.post(INVITE, json=target | {"personal": False}).status_code == 409
+    with pytest.raises(Conflict):
+        SqlGrants(db).consume("unused", "invite", recovery.now())
+    db.rollback()
+    second = db.scalar(select(User).where(User.username == "admin"))
+    db.add(SecurityContact(user_id=second.id, channel="telegram", value="123", version=1, verified_at=recovery.now()))
+    db.commit()
+    try:
+        token = admin_client.post(CONTACT + "request", json=req).json()["start"].split()[1]
+        assert not confirm_telegram(db, token, 123, recovery.now())
+        db.rollback()
+        assert not row.value and not row.verified_at
+    finally:
+        db.delete(db.get(SecurityContact, (second.id, "telegram")))
+        db.commit()
+    assert client.post(SESSIONS + "/replace", json={"session_id": 1}).status_code == 409
+
+
+def test_session_invalidation_denials(person, db):
+    from app.core.errors import Forbidden
+    from app.modules.access.application import sessions
+
+    uid, _ = person
+    user = db.get(User, uid)
+    moment = datetime.now(UTC)
+    with pytest.raises(Forbidden):
+        issue_verified(db, Principal(user, None), moment, moment)
+    with pytest.raises(Forbidden):
+        sessions.sessions(db, Principal(user, None, True), moment)
+    with pytest.raises(Forbidden):
+        sessions.modify(db, Principal(user, None), "activity", moment)
+    user.is_active = False
+    db.flush()
+    with pytest.raises(Forbidden):
+        SqlGrants(db).lock_actor(Principal(user, None))
+    db.rollback()
+
+
+def test_incorrect_codes_and_recovery_without_first_decision(person, admin_client, client, monkeypatch):
+    _, target = person
+    data = personal_invite(admin_client, target)
+    data["code"] = "00000000" if data["code"] != "00000000" else "11111111"
+    for status in (409, 409, 409, 409, 409, 429):
+        assert client.post(INVITE + "/activate", json=data).status_code == status
+    command = target | {
+        "purpose": "both",
+        "personal": True,
+        "decision": "finish",
+        "second_identity_checked": True,
+        "code": admin_code(monkeypatch),
+        "identity_checked": True,
+    }
+    assert admin_client.post(RECOVER + "approve", json=command).status_code == 409
+
+
+def test_recovery_email_delivery(person, admin_client, db, monkeypatch, delivery):
+    uid, target = person
+    now = datetime.now(UTC)
+    address = secrets.token_hex(8) + "@example.org"
+    db.add(SecurityContact(user_id=uid, channel="email", value=address, version=1, verified_at=now, approved_at=now))
+    db.commit()
+    command = target | {
+        "purpose": "password",
+        "identity_checked": True,
+        "personal": False,
+        "code": admin_code(monkeypatch),
+    }
+    response = admin_client.post(RECOVER + "approve", json=command)
+    assert response.status_code == 200 and response.json()["token"] is None
+    assert (
+        len(delivery) == 1
+        and delivery[0][0] == address
+        and delivery[0][1].startswith("https://example.org/#recover=")
+    )

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.auth_guards import can_manage_user
 from app.core.config import settings
 from app.core.errors import Conflict, Forbidden, TooManyRequests
-from app.core.identity import SecurityContact, SecurityGrant, SecurityLimits, User
+from app.core.identity import FactorChallenge, SecurityContact, SecurityGrant, SecurityLimits, User, UserSession
 from app.core.permissions import principal_permissions
 from app.core.principal import Principal
 from app.core.security import hash_password, new_session_token, token_digest, verify_password
@@ -17,6 +17,7 @@ from app.core.sessions import active_sessions, limits, replace_verified, session
 from ..ports.grants import DeliveryError, Grant
 from .auth import SqlAuthStore
 from .delivery import Delivery, link
+from .factors import SqlFactorStore
 
 
 class SqlGrants(SqlAuthStore):
@@ -41,9 +42,8 @@ class SqlGrants(SqlAuthStore):
             or not target
             or not target.is_active
             or target.id == actor.user.id
-            or (
-                not actor.is_admin and (not invite or "employees.invite" not in principal_permissions(self.db, actor))
-            )
+            or (invite and "employees.invite" not in principal_permissions(self.db, actor))
+            or (not invite and not actor.is_admin)
         ):
             raise Forbidden("Операция недоступна")
         can_manage_user(self.db, actor, target)
@@ -69,7 +69,10 @@ class SqlGrants(SqlAuthStore):
         digest = token_digest(token)
         uid = self.db.scalar(select(SecurityGrant.user_id).where(SecurityGrant.digest == digest))
         user = self.db.scalar(
-            select(User).where(User.id == uid).with_for_update(key_share=True).execution_options(populate_existing=True)
+            select(User)
+            .where(User.id == uid)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
         )
         grant = self.db.get(SecurityGrant, digest, populate_existing=True)
         if (
@@ -137,9 +140,8 @@ class SqlGrants(SqlAuthStore):
         return code
 
     def check_code(self, grant: Grant, code: str, now: datetime) -> None:
-        key = f"activate:{grant.user_id}"
-        since = now - timedelta(minutes=5)
-        if self.attempts(since, key) >= limits(self.db).code_attempts:
+        attempts = SqlFactorStore(self.db)
+        if attempts.limited(grant.user_id, "invite", now - timedelta(minutes=5)):
             raise TooManyRequests("Превышен лимит попыток")
         if (
             not grant.code_hash
@@ -147,9 +149,14 @@ class SqlGrants(SqlAuthStore):
             or grant.code_until <= now
             or not verify_password(code, grant.code_hash)
         ):
-            self.record_failure(since, key)
-            self.db.commit()
+            attempts.failure(grant.user_id, "invite", now)
             raise Conflict("Код недействителен")
+
+    def cancel_invite(self, uid: int) -> None:
+        self.revoke(uid, "invite")
+        self.db.execute(
+            delete(FactorChallenge).where(FactorChallenge.user_id == uid, FactorChallenge.purpose == "invite_setup")
+        )
 
     def has_factor(self, uid: int) -> bool:
         return bool(self.db.scalar(text("SELECT EXISTS(SELECT FROM user_factors WHERE user_id=:uid)"), {"uid": uid}))
@@ -184,12 +191,17 @@ class SqlGrants(SqlAuthStore):
             for k in ("hours", "idle_minutes", "devices", "pair_attempts", "ip_attempts", "code_attempts")
         }
 
-    def save_limits(self, values: dict[str, int | None]) -> None:
+    def save_limits(self, values: dict[str, int | None], now: datetime) -> None:
         from sqlalchemy.dialects.postgresql import insert
 
-        self.db.execute(
-            insert(SecurityLimits).values(id=1, **values).on_conflict_do_update(index_elements=["id"], set_=values)
-        )
+        # Сериализовать также первую настройку, когда строки параметров ещё нет.
+        self.db.execute(insert(SecurityLimits).values(id=1, **values).on_conflict_do_nothing())
+        row = self.db.get_one(SecurityLimits, 1, with_for_update=True, populate_existing=True)
+        idle = row.idle_minutes
+        if idle is not None:
+            self.db.execute(delete(UserSession).where(UserSession.last_activity_at <= now - timedelta(minutes=idle)))
+        for name, value in values.items():
+            setattr(row, name, value)
 
     def consume_decision(self, uid: int, actor_id: int, personal: bool, now: datetime) -> None:
         g = SecurityGrant
