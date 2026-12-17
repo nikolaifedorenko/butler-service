@@ -198,7 +198,7 @@ def wire() -> None:
     from app.modules.access.domain.passwords import validate_login
     pw.set_password_store(lambda db: SqlPasswordStore(session_of(db)))
     passwords = PasswordWriter(pw.install, pw.expired, pw.prepare, validate_login,
-                               security.MIN_PASSWORD_LEN, security.hash_password, security.initial_password)
+                               security.hash_password, pw.initial)
     set_password_writer(passwords)
     configure_factors(lambda db: SqlFactorStore(session_of(db)), FactorCrypto(settings.factor_encryption_key), passwords)
     set_auth_store(lambda db: SqlAuthStore(session_of(db)), AuthServices(

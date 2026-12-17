@@ -21,9 +21,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.db import transactional
+from app.core.errors import Validation
 from app.core.identity import User
 from app.core.roles import ROLE_ADMIN, ROLE_EMPLOYEE, ROLE_MANAGER, ROLE_SUPERVISOR
 from app.core.settings_store import Setting
+from app.modules.access.application.passwords import prepare
 from app.modules.people.models import (
     Department,
     Employee,
@@ -39,12 +41,9 @@ from app.modules.timesheet.models import (
     ShiftType,
 )
 
-from ..core.security import MIN_PASSWORD_LEN, hash_password
 from ..core.time import from_local, local_date, local_midnight, local_now
 from ..modules.timesheet.application.base_schedule import save_base_config
 from ..modules.timesheet.application.schedule_helpers import DEFAULT_RULES, RULE_DESCRIPTIONS
-
-DEFAULT_PASSWORD = "demo1234"
 
 # цвета должностей: батлер — серый, старший — оранжевый, менеджеры/документооборот — жёлтый
 COLOR_BUTLER = "#8a94a6"
@@ -251,19 +250,17 @@ def _fill_empty(db: Session) -> None:
     from app.core.identity import OwnerRecovery
     if not settings.demo_seed:
         # боевой старт: справочники выше + администратор, без демо-людей и известного пароля
-        if len(settings.admin_password) < MIN_PASSWORD_LEN:
-            raise RuntimeError(
-                "Пустая база: задайте ADMIN_PASSWORD (не короче "
-                f"{MIN_PASSWORD_LEN} символов) — пароль администратора admin, "
-                "или DEMO_SEED=1 для демо-данных")
-        db.add(User(username="admin", password_hash=hash_password(settings.admin_password),
-                    role=ROLE_ADMIN))
+        try:
+            encoded = prepare(db, settings.admin_password)
+        except Validation as exc:
+            raise RuntimeError(f"Пустая база: задайте ADMIN_PASSWORD. {exc}") from None
+        db.add(User(username="admin", password_hash=encoded, role=ROLE_ADMIN))
         db.flush()
         db.add(OwnerRecovery(user_id=db.scalar(select(User.id).where(User.username=="admin"))))
         return
 
     # администратор: полный доступ, сам в график не встаёт
-    db.add(User(username="admin", password_hash=hash_password(DEFAULT_PASSWORD), role=ROLE_ADMIN))
+    db.add(User(username="admin", password_hash=prepare(db, settings.demo_password), role=ROLE_ADMIN))
     db.flush()
     db.add(OwnerRecovery(user_id=db.scalar(select(User.id).where(User.username=="admin"))))
 
@@ -285,7 +282,7 @@ def _fill_empty(db: Session) -> None:
         emp.telegram = {"ivanov": "@ivanov_butler", "gromova": "@gromova_senior",
                         "smirnov": "@smirnov_mgr"}.get(login, "")
         emp.email = f"{login}@butler.service"
-        db.add(User(username=login, password_hash=hash_password(DEFAULT_PASSWORD),
+        db.add(User(username=login, password_hash=prepare(db, settings.demo_password),
                     role=role, employee_id=emp.id))
         # история должностей: принят на позицию ниже текущей, затем повышение/перевод
         if position == "Старший батлер":

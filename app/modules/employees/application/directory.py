@@ -15,7 +15,7 @@ from app.core.format import normalize_hex_color
 from app.core.passwords import PasswordWriter
 from app.core.principal import Principal
 from app.core.roles import ROLE_EMPLOYEE
-from app.core.time import local_date
+from app.core.time import local_date, now
 from app.modules.cars.application import catalog as car_catalog
 from app.modules.cars.ports.store import Car
 from app.modules.people.application import (
@@ -36,12 +36,6 @@ _passwords: PasswordWriter
 def set_password_writer(writer: PasswordWriter) -> None:
     global _passwords
     _passwords = writer
-
-
-def _check_password(password: str | None) -> None:
-    """Пароль, который задаёт руководитель, — по тому же правилу, что смена своего."""
-    if password and len(password) < _passwords.minimum:
-        raise Validation(f"Пароль слишком короткий (минимум {_passwords.minimum} символов)")
 
 
 _CAR_UNSET = object()      # «кар не предзагружен» — отличается от «кара нет» (None)
@@ -136,7 +130,6 @@ def list_employees(db: Directory, include_deleted: bool = False) -> list[dict]:
 def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) -> dict:
     role = payload.role or ROLE_EMPLOYEE
     db.check_access(principal, None, role)
-    _check_password(payload.password)
     hired = parse_date(payload.hired_at) or local_date()
     department_id = None
     if payload.department_id:
@@ -168,8 +161,8 @@ def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) ->
     username = (payload.username or slugify_username(emp.full_name)).strip().lower()
     if db.username_taken(username):
         username = f"{username}{emp.id}"
-    password = payload.password or _passwords.initial()
-    db.add_user(username, _passwords.hash(password), role, emp.id)
+    password = payload.password or _passwords.initial(db.password_context())
+    db.add_user(username, _passwords.prepare(db.password_context(), password), role, emp.id)
     _sync_contacts(db, emp, payload.contacts)
     db.audit(principal, "employee_create", f"employee:{emp.id}",
           {"full_name": emp.full_name, "username": username, "role": role})
@@ -187,7 +180,6 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
     if not emp:
         raise NotFound("Сотрудник не найден")
     db.check_access(principal, emp.user, payload.role)
-    _check_password(payload.password)
     changes: dict = {}
 
     today = local_date()
@@ -233,7 +225,7 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
             changes["username"] = [emp.user.username, new_username]
             emp.user.username = new_username
         if payload.password:
-            emp.user.password_hash = _passwords.hash(payload.password)
+            _passwords.install(db.password_context(), emp.user.id, payload.password, now())
             changes["password_changed"] = True
         if "role" in changes or "password_changed" in changes:
             # прежние сессии (в том числе украденная cookie) больше не действуют

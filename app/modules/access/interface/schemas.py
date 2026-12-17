@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.schemas import ApiModel
 
@@ -177,3 +177,16 @@ class SessionChoice(ApiModel):
 class ChooseSession(ApiModel):
     next: Literal["choose_session"]
     sessions: list[SessionChoice]
+class PasswordPolicyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    min_length: int = Field(ge=1, le=128)
+    require_lower: bool
+    require_upper: bool
+    require_digit: bool
+    require_special: bool
+    history_count: int = Field(ge=0, le=2147483647)
+    max_age_days: int | None = Field(ge=1, le=2147483647)
+
+
+class PasswordPolicyOut(PasswordPolicyIn):
+    pass

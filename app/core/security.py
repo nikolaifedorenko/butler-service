@@ -8,7 +8,7 @@ import string
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-MIN_PASSWORD_LEN = 8    # одно правило для смены своего пароля, учёток и администратора сида
+from app.core.passwords import PasswordPolicy
 
 # параметры по умолчанию argon2-cffi — профиль RFC 9106 (argon2id); при их ужесточении старые хеши
 # пересчитываются при следующем входе (needs_rehash)
@@ -42,9 +42,17 @@ _INITIAL_CHARS = "".join(c for c in string.ascii_lowercase + string.ascii_upperc
                          if c not in _LOOKALIKE)
 
 
-def initial_password() -> str:
+def initial_password(policy: PasswordPolicy = PasswordPolicy()) -> str:
     """Случайный пароль новой учётной записи: показывается один раз — в ответе на приём."""
-    return "".join(secrets.choice(_INITIAL_CHARS) for _ in range(12))
+    chars = [secrets.choice(pool) for required, pool in (
+        (policy.require_upper, "ABCDEFGHJKLMNPQRSTUVWXYZ"),
+        (policy.require_lower, "abcdefghijkmnpqrstuvwxyz"),
+        (policy.require_digit, "23456789"),
+        (policy.require_special, string.punctuation),
+    ) if required]
+    chars.extend(secrets.choice(_INITIAL_CHARS) for _ in range(max(12, policy.min_length) - len(chars)))
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
 
 
 def new_csrf_token() -> str:

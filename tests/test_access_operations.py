@@ -8,6 +8,7 @@ from app.core import errors
 from app.core.audit import AuditLog
 from app.core.identity import AccessGroup, LoginAttempt, User
 from app.modules.access.application import auth, rights
+from tests.conftest import DEMO_PASSWORD
 
 IP = "203.0.113.77"
 
@@ -49,16 +50,16 @@ def test_login_limit_and_reset_on_success(app_stack, db, attempts):
         with pytest.raises(errors.Unauthorized):
             auth.login(db, IP, "ivanov", "не тот")
     with pytest.raises(errors.TooManyRequests) as exc:
-        auth.login(db, IP, "ivanov", "demo1234")           # верный пароль уже не помогает
+        auth.login(db, IP, "ivanov", DEMO_PASSWORD)           # верный пароль уже не помогает
     assert exc.value.status_code == 429
-    principal, token = auth.login(db, IP, "smirnov", "demo1234")     # другой логин с того же адреса входит
+    principal, token = auth.login(db, IP, "smirnov", DEMO_PASSWORD)     # другой логин с того же адреса входит
     assert principal.user.username == "smirnov" and token
     assert _failures(app_stack, "ivanov") == auth.LOGIN_MAX_ATTEMPTS
 
 
 def test_successful_login_is_audited_and_opens_session(db, attempts):
     before = db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "login"))
-    principal, token = auth.login(db, IP, " Smirnov ", "demo1234", via_form=True)
+    principal, token = auth.login(db, IP, " Smirnov ", DEMO_PASSWORD, via_form=True)
     from app.core.sessions import find_session
 
     row = find_session(db, token)
@@ -78,7 +79,7 @@ def test_change_password_refusals_do_not_touch_sessions(db):
     token = open_session(db, user, None)
     db.commit()
     for old, new, text in (("не тот", "NewPass-2026", "Неверный текущий пароль"),
-                           ("demo1234", "123", "слишком короткий")):
+                           (DEMO_PASSWORD, "123", "слишком короткий")):
         with pytest.raises(errors.Rejected, match=text):
             auth.change_password(db, Principal(user, None), old, new)
     db.expire_all()

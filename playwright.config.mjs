@@ -4,6 +4,9 @@
    чтобы шла ночная смена). Запуск: npm run e2e. */
 import { defineConfig, devices } from '@playwright/test';
 
+import { randomBytes } from 'node:crypto';
+process.env.DEMO_PASSWORD ??= randomBytes(16).toString('hex');
+
 const PORT = Number(process.env.E2E_PORT || 8180);
 const SCN_PORT = PORT + 1;
 const NIGHT_PORT = PORT + 2;

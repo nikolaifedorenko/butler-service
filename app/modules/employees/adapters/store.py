@@ -34,6 +34,9 @@ class SqlEmployeeStore:
         self.cars = cars
         self.closing = closing
 
+    def password_context(self) -> Session:
+        return self.db
+
     def transaction(self) -> AbstractContextManager[None]:
         return transaction(self.db)
 

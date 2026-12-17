@@ -11,7 +11,7 @@
 Фикстуры
 --------
 ``client`` / ``manager_client`` / ``admin_client`` / ``employee_client``
-    TestClient с выполненным входом (демо-пароль ``demo1234``).
+    TestClient с выполненным входом (демо-пароль ``DEMO_PASSWORD``).
 ``db``
     Сессия SQLAlchemy для прямых проверок состояния.
 ``fresh_database``
@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import uuid
 from contextlib import contextmanager
 
@@ -67,7 +68,7 @@ def drop_database(name: str) -> None:
 
 # свежая база на каждый прогон: сид создаётся при первом init_db()
 os.environ["DATABASE_URL"] = create_database(f"butler_test_{WORKER}")
-# тесты опираются на демо-сотрудников и пароль demo1234 (см. app/bootstrap/seed.py)
+# тесты опираются на демо-сотрудников и пароль DEMO_PASSWORD (см. app/bootstrap/seed.py)
 os.environ.setdefault("DEMO_SEED", "1")
 os.environ.setdefault("APP_TZ", "Europe/Moscow")
 # CSRF-защита — браузерный механизм (cookie + заголовок); TestClient её не имитирует,
@@ -81,7 +82,7 @@ os.environ.setdefault("ALLOW_IMPERSONATION", "1")
 # сохраняют токен бота и пароль SMTP — нужен ключ. Только для тестов.
 os.environ.setdefault("NOTIFY_SECRET_KEY", "qX4m2HcV8sRw0yE1nK6tPzL9bJ3uA7dF5gTiOoMlYe0=")
 
-DEMO_PASSWORD = "demo1234"
+DEMO_PASSWORD = os.environ.setdefault("DEMO_PASSWORD", secrets.token_hex(16))
 
 
 def run_migrate(url: str, **env: str):

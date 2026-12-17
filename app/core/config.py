@@ -65,8 +65,9 @@ class Settings(TimezoneSettings):
     # DOCX и Excel работают
     gotenberg_url: str = ""
     gotenberg_timeout_seconds: float = 60.0
-    # пустая база: DEMO_SEED=1 — демо-сотрудники с паролем demo1234 (локально, тесты, сценарии);
+    # пустая база: DEMO_SEED=1 — демо-сотрудники с паролем DEMO_PASSWORD (локально, тесты, сценарии);
     # иначе только справочники и администратор admin с паролем ADMIN_PASSWORD
+    demo_password: str = ""
     demo_seed: bool = False
     admin_password: str = ""
     # адрес Telegram Bot API (корпоративный прокси); из UI не меняется — иначе токен бота
