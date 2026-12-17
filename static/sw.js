@@ -1,14 +1,14 @@
 /* Service Worker «Батлер Сервис».
    Статика (оболочка приложения) — из кэша, с фоновым обновлением; API — всегда сеть:
    отметки и табель никогда не берутся из кэша. Версию меняйте вместе с ?v= в index.html. */
-const VERSION = 'tt-2026-12-18a';
-// содержимое оболочки: 23c8b6634b053820
+const VERSION = 'tt-2026-12-18b';
+// содержимое оболочки: 68f2f312538ea94b
 const SHELL = [
   '/',
-  '/static/css/app.css?v=2026-12-18a',
-  '/static/css/base.css?v=2026-12-18a',
-  '/static/css/components.css?v=2026-12-18a',
-  '/static/css/tokens.css?v=2026-12-18a',
+  '/static/css/app.css?v=2026-12-18b',
+  '/static/css/base.css?v=2026-12-18b',
+  '/static/css/components.css?v=2026-12-18b',
+  '/static/css/tokens.css?v=2026-12-18b',
   '/static/js/app.js',
   '/static/js/bootstrap.js',
   '/static/js/core.js',
@@ -71,9 +71,9 @@ const SHELL = [
   '/static/js/modules/timesheet_layers.js',
   '/static/js/modules/today.js',
   '/static/js/passwords.js',
-  '/static/js/print-page.js?v=2026-12-18a',
+  '/static/js/print-page.js?v=2026-12-18b',
   '/static/js/registry.js',
-  '/static/js/security-fragment.js?v=2026-12-18a',
+  '/static/js/security-fragment.js?v=2026-12-18b',
   '/static/js/ui/data_state.js',
   '/static/js/ui/design_demo.js',
   '/static/js/ui/form.js',
@@ -81,7 +81,7 @@ const SHELL = [
   '/static/js/ui/html.js',
   '/static/js/ui/palette.js',
   '/static/js/ui/period_nav.js',
-  '/static/js/ui/theme.js?v=2026-12-18a',
+  '/static/js/ui/theme.js?v=2026-12-18b',
   '/static/vendor/lit-html/directive.js',
   '/static/vendor/lit-html/lit-html.js',
   '/manifest.webmanifest',
