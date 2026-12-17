@@ -118,6 +118,8 @@ for (const failed of [false, true]) {
     await held(page, detail, () => open(page), () => close(page), response);
     await expect(page.locator('#drawer-backdrop')).toBeHidden();
     await open(page);
+    // GET и PATCH идут на один адрес. Перехватываем смену статуса только после загрузки карточки.
+    await expect(button(page, 'Выполнить')).toBeEnabled();
     await held(page, detail, () => button(page, 'Выполнить').click(), () => close(page), response);
     await expect(page.locator('#drawer-backdrop')).toBeHidden();
   });
@@ -148,6 +150,7 @@ test('в личном списке изменение статуса отраж�
   await setup(page, data, 'ivanov');
   await page.locator('.task-mine-more').click();
   await page.locator('[data-team-task="7"]').click();
+  await expect(button(page, 'Выполнить')).toBeEnabled();
   const updated = { ...data, status: 'done' };
   await page.route(detail, r => r.fulfill({ json: updated }));
   await page.route(list, r => r.fulfill({ json: { today: day, tasks: [updated] } }));
@@ -190,6 +193,7 @@ test('повторная проверка задачи после конфлик
 test('при отправке статуса переход к гостю заблокирован, фокус остаётся у кнопки закрытия', async ({ page }) => {
   await setup(page, { ...task, source: { kind: 'guest', guest_id: 75 } });
   await open(page);
+  await expect(button(page, 'Выполнить')).toBeEnabled();
   const exit = page.locator('#drawer .x');
   await held(page, detail, () => button(page, 'Выполнить').click(), async () => {
     await page.locator('[data-task-source]').click();
@@ -279,6 +283,7 @@ test.describe('Источник задачи исчезает во время з
 test('запрос отправки формы во время загрузки исполнителей не изменяет задачу', async ({ page }) => {
   await setup(page);
   await open(page);
+  await expect(button(page, 'Переназначить')).toBeEnabled();
   const updates = [];
   await page.route(detail, r => { updates.push(r.request().method()); return fail(r); });
   await held(page, people, () => button(page, 'Переназначить').click(), async () => {
