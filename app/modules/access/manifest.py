@@ -12,6 +12,8 @@ MODULE = ModuleManifest(
     ),
     audit_actions={
         "password_policy_update": "Изменение политики паролей",
+        "access_copy": "Копирование прав",
+        "access_transfer": "Передача прав",
         "login": "Вход",
         "logout": "Выход",
         "access_role": "Права роли",
@@ -25,5 +27,6 @@ MODULE = ModuleManifest(
         "access_role_update": "Роль: изменена",
         "access_role_delete": "Роль: удалена",
     },
-    settings_screens=(Screen("access", "Права доступа", 510, "Администрирование", "access.manage"),),
+    settings_screens=(Screen("security", "Безопасность", 505, "Администрирование", "access.manage"),
+                      Screen("access", "Права доступа", 510, "Администрирование", "access.manage"),),
 )

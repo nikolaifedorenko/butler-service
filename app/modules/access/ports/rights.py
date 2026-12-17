@@ -7,6 +7,8 @@ from typing import Literal, Protocol
 from app.core.operation import OperationStore
 from app.core.principal import Principal
 
+from ..domain.transfer import TransferRequest, TransferSnapshot
+
 type Target = tuple[Literal["role"], str] | tuple[Literal["user_id", "group_id"], int]
 
 
@@ -33,6 +35,8 @@ class UserRow(Protocol):
 
 
 class RightsStore(OperationStore, Protocol):
+    def lock_access(self) -> None: ...
+    def snapshot(self, operator_id: int, request: TransferRequest) -> TransferSnapshot: ...
     def groups(self) -> Iterable[GroupRow]: ...
     def memberships(self) -> Iterable[tuple[int, int]]: ...
     def users(self) -> Sequence[UserRow]: ...

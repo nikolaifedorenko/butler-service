@@ -9,6 +9,7 @@ from typing import Unpack
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core.access_lock import lock_access
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.auth_guards import can_manage_user
@@ -36,6 +37,9 @@ class SqlEmployeeStore:
 
     def password_context(self) -> Session:
         return self.db
+
+    def lock_access(self) -> None:
+        lock_access(self.db)
 
     def transaction(self) -> AbstractContextManager[None]:
         return transaction(self.db)
