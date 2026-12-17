@@ -13,6 +13,9 @@ MODULE = ModuleManifest(
              "Управление правами доступа", ADMIN_ONLY),
     ),
     audit_actions={
+        "password_policy_update": "Изменение политики паролей",
+        "access_copy": "Копирование прав",
+        "access_transfer": "Передача прав",
         "login": "Вход",
         "logout": "Выход",
         "access_role": "Права роли",

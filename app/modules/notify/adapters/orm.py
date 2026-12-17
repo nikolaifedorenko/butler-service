@@ -37,7 +37,7 @@ class ResponsibilityService(Base):
 
     Каналы доставки — чекбоксы «чат» и/или «письмо» (можно оба,
     можно один). Чаты закрепляются за службой из ОБЩЕГО каталога чатов Telegram
-    (NotifyChat, получается через getUpdates в «Настройки → Чаты и Почта»); ящик
+    (NotifyChat, получается через Webhook в «Настройки → Чаты и Почта»); ящик
     службы — основной получатель письма, email_copy — копия (несколько адресов
     через запятую).
 
@@ -62,11 +62,18 @@ class ResponsibilityService(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(Moment, default=now, onupdate=now)
 
 
+class NotifyUpdate(Base):
+    """Идентификатор принятого события. Содержимое не сохраняем."""
+
+    __tablename__ = "notify_updates"
+    update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+
+
 class NotifyChat(Base):
     """Общий каталог чатов Telegram (этап 4).
 
     Список чатов НЕ вводится руками: бота добавляют в группы служб, и каталог
-    обновляется через getUpdates («Настройки → Чаты и Почта»). Закрепление чата
+    обновляется через Webhook («Настройки → Чаты и Почта»). Закрепление чата
     за службой — в карточке службы (ResponsibilityService.chat_ids), поэтому здесь
     только справочные данные: id, название, тип и когда чат видели последний раз.
 
@@ -82,6 +89,9 @@ class NotifyChat(Base):
     title: Mapped[str] = mapped_column(String(255), default="")
     username: Mapped[str] = mapped_column(String(120), default="")            # @username, если есть
     kind: Mapped[str] = mapped_column(String(24), default="group")            # group | supergroup | channel | private
+    available: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    title_order: Mapped[str] = mapped_column(String(32), server_default="")
+    member_order: Mapped[str] = mapped_column(String(32), server_default="")
     first_seen: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     last_seen: Mapped[dt.datetime] = mapped_column(Moment, default=now)
 

@@ -9,6 +9,9 @@ import os
 import tempfile
 import unittest
 
+from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
+
 # если модуль запущен отдельно — своя тестовая БД; если вместе с остальными —
 # app.main уже импортирован и использует общую тестовую базу
 _tmp_db = os.path.join(tempfile.gettempdir(), "tt_features.db")
@@ -32,7 +35,7 @@ DATES_AT_RUN_TIME = ("TODAY",)
 
 
 def _login(c: TestClient, username: str) -> None:
-    r = c.post("/api/auth/login", json={"username": username, "password": "demo1234"})
+    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
 
 
@@ -40,7 +43,7 @@ def _create_employee(username: str, full_name: str, hired: dt.date, group: str =
     r = client.post("/api/employees", json={
         "full_name": full_name, "position": "Батлер (тест)",
         "hired_at": hired.isoformat(), "schedule_group": group,
-        "role": "employee", "username": username, "password": "demo1234",
+        "role": "employee", "username": username, "password": DEMO_PASSWORD,
         "nationality": "Российская Федерация", "subdivision": "Служба управления виллами"})
     assert r.status_code == 200, r.text
     return r.json()

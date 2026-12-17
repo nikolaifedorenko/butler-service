@@ -88,7 +88,7 @@ def test_unknown_login_verifies_dummy_and_commits_failure(monkeypatch):
         events.append(("verify", stored))
         return True
 
-    services = AuthServices(PasswordWriter(8, str, str), verify, lambda _: False, "dummy", lambda: False)
+    services = AuthServices(PasswordWriter(str, str, str, str, str, str), verify, lambda _: False, "dummy", lambda: False)
     monkeypatch.setattr(auth, "_factory", lambda db: db, raising=False)
     monkeypatch.setattr(auth, "_services", services, raising=False)
     with pytest.raises(Unauthorized, match="Неверный логин или пароль"):

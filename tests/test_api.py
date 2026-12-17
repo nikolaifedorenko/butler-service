@@ -6,6 +6,9 @@ import os
 import tempfile
 import unittest
 
+from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
+
 tmp_db = os.path.join(tempfile.gettempdir(), "tt_test.db")
 if os.path.exists(tmp_db):
     os.remove(tmp_db)
@@ -24,13 +27,13 @@ client = TestClient(app)
 class TestApi(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.manager = client.post("/api/auth/login", json={"username": "gromova", "password": "demo1234"})
+        cls.manager = login_with_factor(client, json={"username": "gromova", "password": DEMO_PASSWORD})
         assert cls.manager.status_code == 200, cls.manager.text
         cls.admin = TestClient(app)
-        r = cls.admin.post("/api/auth/login", json={"username": "admin", "password": "demo1234"})
+        r = login_with_factor(cls.admin, json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         cls.emp_client = TestClient(app)
-        r = cls.emp_client.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+        r = login_with_factor(cls.emp_client, json={"username": "ivanov", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         # демо-цепочка: последовательно закрыть месяцы от старта учёта до прошлого
         # (RUL-SEQUENTIAL-CLOSING) — иначе view/close текущего месяца отклоняются
@@ -277,21 +280,21 @@ class TestApi(unittest.TestCase):
         created = client.post("/api/employees", json={
             "full_name": "Смена Пароля", "position": "Батлер (тест пароля)",
             "hired_at": (local_date() - dt.timedelta(days=30)).isoformat(),
-            "schedule_group": "Смена 1", "role": "employee", "username": "pwchange", "password": "demo1234"})
+            "schedule_group": "Смена 1", "role": "employee", "username": "pwchange", "password": DEMO_PASSWORD})
         self.assertEqual(created.status_code, 200, created.text)
         mine = TestClient(app)
-        self.assertEqual(mine.post("/api/auth/login", json={"username": "pwchange", "password": "demo1234"}).status_code, 200)
+        self.assertEqual(login_with_factor(mine, json={"username": "pwchange", "password": DEMO_PASSWORD}).status_code, 200)
         old_session = TestClient(app)
-        self.assertEqual(old_session.post("/api/auth/login",
-                                          json={"username": "pwchange", "password": "demo1234"}).status_code, 200)
-        r = mine.post("/api/auth/change-password", json={"old_password": "demo1234", "new_password": "temp-pass-1"})
+        self.assertEqual(login_with_factor(old_session,
+                                          json={"username": "pwchange", "password": DEMO_PASSWORD}).status_code, 200)
+        r = mine.post("/api/auth/change-password", json={"old_password": DEMO_PASSWORD, "new_password": "temp-pass-11"})
         self.assertEqual(r.status_code, 200, r.text)
         r = mine.post("/api/auth/change-password", json={"old_password": "wrong", "new_password": "temp-pass-2"})
         self.assertEqual(r.status_code, 400)
         fresh = TestClient(app)
-        self.assertEqual(fresh.post("/api/auth/login", json={"username": "pwchange", "password": "demo1234"}).status_code, 401)
+        self.assertEqual(login_with_factor(fresh, json={"username": "pwchange", "password": DEMO_PASSWORD}).status_code, 401)
         ok = TestClient(app)
-        self.assertEqual(ok.post("/api/auth/login", json={"username": "pwchange", "password": "temp-pass-1"}).status_code, 200)
+        self.assertEqual(login_with_factor(ok, json={"username": "pwchange", "password": "temp-pass-11"}).status_code, 200)
         # сессия, открытая до смены пароля, больше не действует; текущая — переоформлена
         self.assertEqual(old_session.get("/api/auth/me").status_code, 401)
         self.assertEqual(mine.get("/api/auth/me").status_code, 200)
@@ -659,7 +662,7 @@ if __name__ == "__main__":
 class TestImpersonationRights(unittest.TestCase):
     def test_impersonated_manager_has_employee_rights(self):
         mgr = TestClient(app)
-        self.assertEqual(mgr.post("/api/auth/login", json={"username": "gromova", "password": "demo1234"}).status_code, 200)
+        self.assertEqual(login_with_factor(mgr, json={"username": "gromova", "password": DEMO_PASSWORD}).status_code, 200)
         emps = mgr.get("/api/employees").json()
         target = next(e for e in emps if e["full_name"].startswith("Иванов"))
         r = mgr.post("/api/auth/impersonate", json={"employee_id": target["id"]})

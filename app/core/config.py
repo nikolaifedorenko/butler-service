@@ -29,6 +29,7 @@ class Settings(TimezoneSettings):
     csrf_enabled: bool = True
     # ставьте 1, когда сайт работает по HTTPS: cookie будет передаваться только по TLS
     cookie_secure: bool = False
+    factor_encryption_key: str = ""
     # demo-режим: разрешить менеджеру «войти как сотрудник» без пароля.
     # Включён ПО УМОЛЧАНИЮ: функция нужна
     # в повседневной работе (демонстрация интерфейса, поддержка сотрудников).
@@ -65,8 +66,9 @@ class Settings(TimezoneSettings):
     # DOCX и Excel работают
     gotenberg_url: str = ""
     gotenberg_timeout_seconds: float = 60.0
-    # пустая база: DEMO_SEED=1 — демо-сотрудники с паролем demo1234 (локально, тесты, сценарии);
+    # пустая база: DEMO_SEED=1 — демо-сотрудники с паролем DEMO_PASSWORD (локально, тесты, сценарии);
     # иначе только справочники и администратор admin с паролем ADMIN_PASSWORD
+    demo_password: str = ""
     demo_seed: bool = False
     admin_password: str = ""
     # адрес Telegram Bot API (корпоративный прокси); из UI не меняется — иначе токен бота
@@ -74,6 +76,7 @@ class Settings(TimezoneSettings):
     notify_telegram_api: str = ""
     # ключ Fernet шифрования секретов уведомлений в БД (токен бота, пароль SMTP);
     # "новый,старый" — смена ключа
+    telegram_webhook_secret: SecretStr = SecretStr("")
     notify_secret_key: str = ""
     # Web Push для задач: 32 байта закрытого ключа P-256 в base64url и контакт VAPID.
     task_push_vapid_private_key: SecretStr = SecretStr("")

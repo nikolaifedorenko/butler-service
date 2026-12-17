@@ -38,3 +38,8 @@ def check_account(principal: Principal, roles: Mapping[str, RankedRole], target_
 def check_role(principal: Principal, roles: Mapping[str, RankedRole], role: RankedRole) -> None:
     if role.rank > assignment_limit(principal, roles):
         raise Forbidden(f"Права роли «{role.title}» вам менять нельзя")
+
+
+def check_admin(principal: Principal, permissions: set[str]) -> None:
+    if not principal.is_admin or not principal.user.is_active or "access.manage" not in permissions:
+        raise Forbidden("Доступно только администратору от своего имени")

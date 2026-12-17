@@ -10,20 +10,23 @@ import datetime as dt
 
 from fastapi.testclient import TestClient
 
+from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
+
 
 def _new_employee(admin_client, username: str) -> int:
     r = admin_client.post("/api/employees", json={
         "full_name": f"Сессиев {username}", "position": "Батлер (тест сессий)",
         "hired_at": (dt.date.today() - dt.timedelta(days=30)).isoformat(),
         "schedule_group": "Смена 1", "role": "employee", "username": username,
-        "password": "demo1234"})
+        "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
 
 def _session(app_stack, username: str) -> TestClient:
     c = TestClient(app_stack["app"])
-    assert c.post("/api/auth/login", json={"username": username, "password": "demo1234"}).status_code == 200
+    assert login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
     assert c.get("/api/auth/me").status_code == 200
     return c
 

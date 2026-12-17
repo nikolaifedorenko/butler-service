@@ -4,13 +4,19 @@
    чтобы шла ночная смена). Запуск: npm run e2e. */
 import { defineConfig, devices } from '@playwright/test';
 
+import { randomBytes } from 'node:crypto';
+process.env.DEMO_PASSWORD ??= randomBytes(16).toString('hex');
+for (const db of ["e2e", "e2e_scn", "e2e_night"]) {
+  process.env["E2E_FACTOR_" + db] ??= randomBytes(32).toString("base64url") + "=";
+}
+
 const PORT = Number(process.env.E2E_PORT || 8180);
 const SCN_PORT = PORT + 1;
 const NIGHT_PORT = PORT + 2;
 const server = (port, db, mode = '') => ({
   command: `./tools/e2e_server.sh ${port} ${db} ${mode}`,
   url: `http://127.0.0.1:${port}/api/health`,
-  reuseExistingServer: !process.env.CI && !process.env.BUTLER_COVERAGE_STATIC,
+  reuseExistingServer: false,
   timeout: 120_000,
 });
 
@@ -22,7 +28,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
-    trace: 'retain-on-failure',
+    trace: "off",
     locale: 'ru-RU',
     timezoneId: 'Europe/Moscow',
   },

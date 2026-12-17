@@ -196,7 +196,7 @@ async function settingsScreenNotify(host) {
         <button class="btn btn-sm btn-primary" id="nt-save" @click=${saveTelegram}>Сохранить</button>
         <button class="btn btn-sm" id="nt-check" @click=${checkBot}>Проверить бота</button>
         <span class="hint" style="margin:0" id="nt-result" role="status"></span></div>
-      <p class="hint">Добавьте бота в группы служб и обновите каталог ниже. Назначьте чат в карточке нужной службы.</p>`)}
+      <p class="hint">После подключения Webhook группы появляются автоматически. Добавьте бота в группу и назначьте её в карточке службы.</p>`)}
 
     ${settingsPanelView('Каталог чатов Telegram', html`
       <div class="row-actions" style="margin-bottom:8px">
@@ -207,11 +207,11 @@ async function settingsScreenNotify(host) {
         <tbody>${chats.length ? chats.map(c => html`<tr>
           <td>${c.title}${c.username ? html` <small class="muted">@${c.username}</small>` : nothing}</td>
           <td><code>${String(c.chat_id)}</code></td>
-          <td>${c.kind}</td>
+          <td>${c.available === false ? 'Бот удалён' : c.kind}</td>
           <td>${c.last_seen ? dateRu(c.last_seen) : '—'}</td>
           <td>${c.used_by.length ? c.used_by.join(', ') : html`<span class="muted">—</span>`}</td>
-          <td class="num"><button class="btn btn-sm btn-ghost" data-tg-test=${c.chat_id} @click=${() => testChat(c)}>тест</button></td></tr>`)
-          : html`<tr><td colspan="6"><div class="empty">Чатов пока нет: добавьте бота в группу и напишите в ней сообщение, затем обновите список</div></td></tr>`}</tbody></table></div>
+          <td class="num"><button class="btn btn-sm btn-ghost" data-tg-test=${c.chat_id} ?disabled=${c.available === false} @click=${() => testChat(c)}>тест</button></td></tr>`)
+          : html`<tr><td colspan="6"><div class="empty">Добавьте бота в группу и обновите список</div></td></tr>`}</tbody></table></div>
       <p id="nt-test-result" class="hint" role="status" aria-label="Результат отправки в чат"></p>
       <p class="hint">Обновления не подтверждаются offset: приложение не обрабатывает команды бота,
       а каталог собирается из последних обновлений (Telegram хранит их сутки).</p>`)}

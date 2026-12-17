@@ -7,7 +7,9 @@ from sqlalchemy import delete, func, select
 from app.core import errors
 from app.core.audit import AuditLog
 from app.core.identity import AccessGroup, LoginAttempt, User
+from app.core.time import now as factor_now
 from app.modules.access.application import auth, rights
+from tests.conftest import DEMO_PASSWORD
 
 IP = "203.0.113.77"
 
@@ -49,16 +51,22 @@ def test_login_limit_and_reset_on_success(app_stack, db, attempts):
         with pytest.raises(errors.Unauthorized):
             auth.login(db, IP, "ivanov", "не тот")
     with pytest.raises(errors.TooManyRequests) as exc:
-        auth.login(db, IP, "ivanov", "demo1234")           # верный пароль уже не помогает
+        auth.login(db, IP, "ivanov", DEMO_PASSWORD)           # верный пароль уже не помогает
     assert exc.value.status_code == 429
-    principal, token = auth.login(db, IP, "smirnov", "demo1234")     # другой логин с того же адреса входит
-    assert principal.user.username == "smirnov" and token
+    from tests.factor_helpers import prepare
+    prepare("smirnov")
+    step, token = auth.login(db, IP, "smirnov", DEMO_PASSWORD)     # другой логин с того же адреса входит
+    assert step == "verify" and token
     assert _failures(app_stack, "ivanov") == auth.LOGIN_MAX_ATTEMPTS
 
 
-def test_successful_login_is_audited_and_opens_session(db, attempts):
+def test_successful_login_is_audited_and_opens_session(db, attempts, monkeypatch):
     before = db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "login"))
-    principal, token = auth.login(db, IP, " Smirnov ", "demo1234", via_form=True)
+    from app.modules.access.application.factors import verify
+    from tests.factor_helpers import next_code
+    code = next_code("smirnov", monkeypatch)
+    _, challenge = auth.login(db, IP, " Smirnov ", DEMO_PASSWORD, via_form=True)
+    principal, token = verify(db, challenge, code)
     from app.core.sessions import find_session
 
     row = find_session(db, token)
@@ -66,7 +74,7 @@ def test_successful_login_is_audited_and_opens_session(db, attempts):
     db.rollback()
     assert db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "login")) == before + 1
     last = db.scalar(select(AuditLog).where(AuditLog.action == "login").order_by(AuditLog.id.desc()))
-    assert last.target == "user:smirnov (form)"
+    assert last.target == "user:smirnov"
 
 
 def test_change_password_refusals_do_not_touch_sessions(db):
@@ -75,10 +83,10 @@ def test_change_password_refusals_do_not_touch_sessions(db):
     user = db.scalar(select(User).where(User.username == "smirnov"))
     from app.core.sessions import open_session
 
-    token = open_session(db, user, None)
+    token = open_session(db, user, None, verified_at=factor_now())
     db.commit()
     for old, new, text in (("не тот", "NewPass-2026", "Неверный текущий пароль"),
-                           ("demo1234", "123", "слишком короткий")):
+                           (DEMO_PASSWORD, "123", "слишком короткий")):
         with pytest.raises(errors.Rejected, match=text):
             auth.change_password(db, Principal(user, None), old, new)
     db.expire_all()
@@ -156,7 +164,7 @@ def test_logout_rollback_keeps_session(app_stack, db, admin, monkeypatch):
     from app.core.sessions import find_session, open_session, revoke_session
     from app.modules.access.adapters.auth import SqlAuthStore
 
-    token = open_session(db, admin.user, None)
+    token = open_session(db, admin.user, None, verified_at=factor_now())
     db.commit()
 
     def reject_audit(self, principal, action, target, payload=None):

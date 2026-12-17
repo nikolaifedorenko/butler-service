@@ -125,6 +125,7 @@ def list_employees(db: Directory, include_deleted: bool = False) -> list[dict]:
 
 @operation
 def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) -> dict:
+    db.lock_access()
     role = payload.role or ROLE_EMPLOYEE
     db.check_access(principal, None, role)
     hired = parse_date(payload.hired_at) or local_date()
@@ -168,6 +169,7 @@ def create_employee(db: Directory, principal: Principal, payload: EmployeeIn) ->
 
 @operation
 def update_employee(db: Directory, principal: Principal, employee_id: int, payload: EmployeeIn) -> dict:
+    db.lock_access()
     emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")
@@ -208,6 +210,7 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
     if emp.user:
         if payload.role and payload.role != emp.user.role:
             changes["role"] = [emp.user.role, payload.role]
+            db.revoke_backup_codes(emp.user.id)
             emp.user.role = payload.role
         if payload.username and payload.username.strip().lower() != emp.user.username:
             new_username = payload.username.strip().lower()
@@ -249,6 +252,7 @@ def employee_history(db: Directory, employee_id: int) -> dict:
 def delete_employee(db: Directory, principal: Principal, employee_id: int) -> dict:
     """«Полное удаление»: сотрудник исчезает из списков и графика, но ВСЯ история
  сохраняется — записи помечаются deleted_at."""
+    db.lock_access()
     emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")

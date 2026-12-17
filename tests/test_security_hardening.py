@@ -8,6 +8,9 @@
 """
 from __future__ import annotations
 
+from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
+
 
 def test_password_hash_is_argon2id():
     from argon2 import PasswordHasher
@@ -37,13 +40,13 @@ def test_login_rehashes_weak_password(app_stack):
     db = app_stack["SessionLocal"]()
     try:
         user = db.scalar(select(User).where(User.username == "ivanov"))
-        user.password_hash = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash("demo1234")
+        user.password_hash = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(DEMO_PASSWORD)
         db.commit()
     finally:
         db.close()
 
     c = TestClient(app_stack["app"])
-    r = c.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+    r = login_with_factor(c, json={"username": "ivanov", "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
 
     db = app_stack["SessionLocal"]()
@@ -52,7 +55,7 @@ def test_login_rehashes_weak_password(app_stack):
         assert not needs_rehash(user.password_hash), "хеш не обновлён при входе"
     finally:
         db.close()
-    assert c.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"}).status_code == 200
+    assert login_with_factor(c, json={"username": "ivanov", "password": DEMO_PASSWORD}).status_code == 200
 
 
 def test_security_headers_present(app_stack):
@@ -116,7 +119,7 @@ def test_impersonation_flag_respected(app_stack):
         "демо-вход нужен по умолчанию (решение владельца 15.10.2026)"
 
     c = TestClient(app_stack["app"])
-    assert c.post("/api/auth/login", json={"username": "gromova", "password": "demo1234"}).status_code == 200
+    assert login_with_factor(c, json={"username": "gromova", "password": DEMO_PASSWORD}).status_code == 200
     settings.allow_impersonation = False
     try:
         r = c.post("/api/auth/impersonate", json={"employee_id": 1})

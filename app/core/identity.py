@@ -18,6 +18,7 @@ import datetime as dt
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     ForeignKey,
     Index,
     Integer,
@@ -38,6 +39,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str | None] = mapped_column(String(256))
+    password_changed_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     role: Mapped[str] = mapped_column(String(20), default=ROLE_EMPLOYEE)
     employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -161,3 +163,64 @@ class SecurityLimits(Base):
     pair_attempts: Mapped[int]
     ip_attempts: Mapped[int]
     code_attempts: Mapped[int]
+
+
+class UserFactor(Base):
+    __tablename__ = "user_factors"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    secret: Mapped[str]
+    last_step: Mapped[int | None]
+
+
+class FactorChallenge(Base):
+    __tablename__ = "factor_challenges"
+    token_hash: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str]
+    role: Mapped[str]
+    expires_at: Mapped[dt.datetime] = mapped_column(Moment)
+    candidate: Mapped[str | None]
+
+
+class FactorAttempt(Base):
+    __tablename__ = "factor_attempts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str]
+    ts: Mapped[dt.datetime] = mapped_column(Moment)
+
+
+class FactorBackupCode(Base):
+    __tablename__ = "factor_backup_codes"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    digest: Mapped[str] = mapped_column(primary_key=True)
+
+
+class OwnerRecovery(Base):
+    __tablename__ = "owner_recovery"
+    __table_args__ = (CheckConstraint("id = 1"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False, default=1)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    digest: Mapped[str | None]
+    activated: Mapped[bool] = mapped_column(default=False)
+
+
+class PasswordPolicyRow(Base):
+    __tablename__ = "password_policy"
+    __table_args__ = (CheckConstraint("id = 1"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    min_length: Mapped[int]
+    require_lower: Mapped[bool]
+    require_upper: Mapped[bool]
+    require_digit: Mapped[bool]
+    require_special: Mapped[bool]
+    history_count: Mapped[int]
+    max_age_days: Mapped[int | None]
+
+
+class PasswordHistory(Base):
+    __tablename__ = "password_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    replaced_at: Mapped[dt.datetime] = mapped_column(Moment)

@@ -130,6 +130,8 @@ def deliver(*, cfg: NotifyConfig, channel: str, target: str, message: str,
     в интернет. Ошибка доставки — TransportError с текстом для журнала.
     """
     if channel == "telegram":
+        if int(target) >= 0:
+            raise TransportError("Служебное сообщение нельзя отправить в личный чат")
         client = bot or delivery_services().telegram(cfg.telegram_token, cfg.telegram_api, cfg.timeout)
         return _deliver_telegram(client, int(target), message, attachments, telegram_progress, confirm_telegram)
     if channel == "email":

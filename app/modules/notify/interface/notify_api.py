@@ -9,17 +9,21 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
+from app.core.config import settings as runtime
 from app.core.db import get_db
 from app.core.permissions import require_perm
 from app.modules.exchange.application.tables import CSV_MEDIA_TYPE, attachment
 
-from ..application import checks, settings
+from ..application import chats, checks, settings
 from ..application.dispatch import notify_store
+from ..domain.telegram import parse_update
 from .schemas import (
     BotCheckedOut,
     ChatsOut,
@@ -46,6 +50,44 @@ EDIT = require_perm("settings.edit")
 
 def overview_checks(db: Session) -> list[dict]:
     return checks.overview_checks(notify_store(db))
+
+
+async def telegram_update(request: Request) -> dict:
+    """До чтения содержимого проверить единственный заголовок Telegram."""
+    expected = runtime.telegram_webhook_secret.get_secret_value()
+    supplied = request.headers.getlist("x-telegram-bot-api-secret-token")
+    if not expected or len(supplied) != 1 or not secrets.compare_digest(expected.encode(), supplied[0].encode()):
+        raise HTTPException(403, "Доступ запрещён")
+    try:
+        update = await request.json()
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(400, "Некорректный JSON") from exc
+    if not isinstance(update, dict) or type(update.get("update_id")) is not int or not 0 <= update["update_id"] < 2**52:
+        raise HTTPException(400, "Некорректный номер события")
+    return update
+
+
+@router.post(
+    "/telegram/webhook", status_code=204, response_class=Response,
+    responses={400: {"description": "Некорректный JSON или update_id"},
+               403: {"description": "Нет действующего секрета Webhook"}},
+    openapi_extra={
+        "parameters": [{"name": "X-Telegram-Bot-Api-Secret-Token", "in": "header", "required": True,
+                        "schema": {"type": "string", "writeOnly": True}}],
+        "requestBody": {"required": True, "content": {"application/json": {"schema": {
+            "type": "object", "required": ["update_id"], "additionalProperties": True,
+            "properties": {"update_id": {"type": "integer", "minimum": 0, "exclusiveMaximum": 2**52}},
+            "description": "Telegram Update. Обрабатываются message, channel_post и my_chat_member.",
+            "externalDocs": {"url": "https://core.telegram.org/bots/api#update"},
+        }}}},
+    },
+)
+def webhook(update: dict = Depends(telegram_update), db: Session = Depends(get_db)) -> Response:
+    """Событие Telegram с заголовком X-Telegram-Bot-Api-Secret-Token."""
+    event = parse_update(update)
+    if event is not None:
+        chats.receive(db, update["update_id"], event)
+    return Response(status_code=204)
 
 
 @router.get("/config", response_model=ConfigOut)

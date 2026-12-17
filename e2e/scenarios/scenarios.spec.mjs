@@ -1,7 +1,7 @@
 /* Длинные пользовательские пути разделов (бывшие сценарии jsdom, tools/*_scenario.mjs): каждая
    проверка сценария — отдельная строка отчёта; тест падает, если провалена хоть одна. */
 import { expect, test } from '../fixtures.mjs';
-import { login } from '../helpers.mjs';
+import { login, DEMO_PASSWORD, factorCode } from '../helpers.mjs';
 import { fundScenario } from './fund.mjs';
 import { layersScenario } from './layers.mjs';
 import { normsScenario } from './norms.mjs';
@@ -12,6 +12,8 @@ import { settingsScenario } from './settings.mjs';
 async function run(page, scenario, opts) {
   const lines = [];
   page.on('console', m => lines.push(m.text()));
+  await page.exposeFunction('scenarioCode', username => factorCode(username, page));
+  await page.exposeFunction('scenarioPassword', () => DEMO_PASSWORD);
   const result = await page.evaluate(scenario, opts);
   const failed = lines.filter(l => l.includes('❌'));
   expect(failed, `проверок пройдено ${result.passed}`).toEqual([]);

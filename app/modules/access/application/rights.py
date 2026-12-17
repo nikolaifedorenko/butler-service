@@ -7,7 +7,10 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
+from dataclasses import asdict
 
 from pydantic import BaseModel
 
@@ -15,9 +18,10 @@ from app.core.errors import Conflict, Forbidden, NotFound, Validation
 from app.core.operation import Commit, atomic
 from app.core.permission_catalog import GRANTABLE_KEYS, PERMISSIONS, ROLE_DEFAULTS
 from app.core.principal import Principal
-from app.core.role_policy import check_account, check_role
+from app.core.role_policy import check_account, check_admin, check_role
 
 from ..domain import rights as rules
+from ..domain.transfer import TransferPreview, TransferRequest, TransferSnapshot, preview
 from ..ports.rights import RightsStore, RoleRow, Target
 
 _rights_store: Callable[[Commit], RightsStore]
@@ -88,6 +92,7 @@ def _check_role(store: RightsStore, payload: RoleIn, code: str = "") -> str:
 def create_role(db: Commit, principal: Principal, payload: RoleIn) -> str:
     """Своя роль: прав по умолчанию у неё нет, они выдаются отдельно. Возвращает код роли."""
     store = rights_store(db)
+    store.lock_access()
     title = _check_role(store, payload)
     taken = store.role_codes()
     code = next(f"role_{n}" for n in range(1, len(taken) + 2) if f"role_{n}" not in taken)
@@ -108,6 +113,7 @@ def _custom_role(store: RightsStore, code: str) -> RoleRow:
 @atomic(rights_store)
 def update_role(db: Commit, principal: Principal, code: str, payload: RoleIn) -> None:
     store = rights_store(db)
+    store.lock_access()
     role = _custom_role(store, code)
     role.title = _check_role(store, payload, code)
     role.rank, role.max_assignable_rank = payload.rank, payload.max_assignable_rank
@@ -117,6 +123,7 @@ def update_role(db: Commit, principal: Principal, code: str, payload: RoleIn) ->
 @atomic(rights_store)
 def delete_role(db: Commit, principal: Principal, code: str) -> None:
     store = rights_store(db)
+    store.lock_access()
     role = _custom_role(store, code)
     used = store.user_count(code)
     if used:
@@ -129,6 +136,7 @@ def delete_role(db: Commit, principal: Principal, code: str) -> None:
 @atomic(rights_store)
 def put_role(db: Commit, principal: Principal, role: str, payload: GrantsIn) -> None:
     store = rights_store(db)
+    store.lock_access()
     target = store.role(role)
     if target is None:
         raise NotFound("Неизвестная роль")
@@ -146,6 +154,7 @@ class GroupIn(BaseModel):
 @atomic(rights_store)
 def create_group(db: Commit, principal: Principal, payload: GroupIn) -> int:
     store = rights_store(db)
+    store.lock_access()
     name = payload.name.strip()
     if not name:
         raise Validation("Укажите название группы")
@@ -159,6 +168,7 @@ def create_group(db: Commit, principal: Principal, payload: GroupIn) -> int:
 @atomic(rights_store)
 def update_group(db: Commit, principal: Principal, group_id: int, payload: GroupIn) -> None:
     store = rights_store(db)
+    store.lock_access()
     g = store.group(group_id)
     if not g:
         raise NotFound("Группа не найдена")
@@ -173,6 +183,7 @@ def update_group(db: Commit, principal: Principal, group_id: int, payload: Group
 @atomic(rights_store)
 def delete_group(db: Commit, principal: Principal, group_id: int) -> None:
     store = rights_store(db)
+    store.lock_access()
     g = store.group(group_id)
     if not g:
         raise NotFound("Группа не найдена")
@@ -187,6 +198,7 @@ def delete_group(db: Commit, principal: Principal, group_id: int) -> None:
 @atomic(rights_store)
 def put_group_grants(db: Commit, principal: Principal, group_id: int, payload: GrantsIn) -> None:
     store = rights_store(db)
+    store.lock_access()
     if not store.group(group_id):
         raise NotFound("Группа не найдена")
     # права группы действуют на всех её участников — каждым надо уметь управлять
@@ -205,6 +217,7 @@ class MembersIn(BaseModel):
 @atomic(rights_store)
 def put_members(db: Commit, principal: Principal, group_id: int, payload: MembersIn) -> None:
     store = rights_store(db)
+    store.lock_access()
     if not store.group(group_id):
         raise NotFound("Группа не найдена")
     ids = sorted(set(payload.user_ids))
@@ -253,6 +266,7 @@ def _guard_members(store: RightsStore, principal: Principal, group_id: int, ids:
 @atomic(rights_store)
 def put_user_grants(db: Commit, principal: Principal, user_id: int, payload: GrantsIn) -> None:
     store = rights_store(db)
+    store.lock_access()
     u = store.user(user_id)
     if not u:
         raise NotFound("Пользователь не найден")
@@ -263,3 +277,43 @@ def put_user_grants(db: Commit, principal: Principal, user_id: int, payload: Gra
     _guard_widening(store, principal, ("user_id", user_id), payload.grants)
     clean = _replace_grants(store, ("user_id", user_id), payload.grants)
     store.audit(principal, "access_user_grants", f"user:{u.username}", clean)
+
+
+def _snapshot(store: RightsStore, principal: Principal, request: TransferRequest) -> tuple[TransferSnapshot, str]:
+    store.lock_access()
+    check_admin(principal, store.principal_permissions(principal))
+    if request.source_id == request.recipient_id or request.recipient_id == principal.user.id:
+        raise Forbidden("Выберите двух разных пользователей. Нельзя назначить права себе")
+    snapshot = store.snapshot(principal.user.id, request)
+    if not snapshot.recipient.active:
+        raise Forbidden("Получатель отключён")
+    roles = {r.code: r for r in store.roles()}
+    for member in (snapshot.source, snapshot.recipient):
+        check_account(principal, roles, member.role)
+    if not set(request.keys).issubset(snapshot.operator.effective):
+        raise Forbidden("Нет выбранного разрешения")
+    data = json.dumps([asdict(request), asdict(snapshot)], sort_keys=True, separators=(",", ":"))
+    return snapshot, hashlib.sha256(data.encode()).hexdigest()
+
+
+def preview_transfer(db: Commit, principal: Principal, request: TransferRequest) -> tuple[TransferPreview, str]:
+    snapshot, revision = _snapshot(rights_store(db), principal, request)
+    return preview(request, snapshot), revision
+
+
+@atomic(rights_store)
+def apply_transfer(db: Commit, principal: Principal, request: TransferRequest, revision: str,
+                   confirmed: list[str]) -> None:
+    store = rights_store(db)
+    snapshot, current = _snapshot(store, principal, request)
+    if revision != current:
+        raise Conflict("Данные изменились. Обновите предпросмотр")
+    result = preview(request, snapshot)
+    if sorted(confirmed) != result.confirmations:
+        raise Conflict("Подтвердите каждое исключение")
+    for member, grants in ((snapshot.source, result.source_after), (snapshot.recipient, result.recipient_after)):
+        if member.personal != grants:
+            store.replace_grants(("user_id", member.id), grants)
+    store.audit(principal, "access_" + request.action, f"user:{request.recipient_id}",
+                {**asdict(request), "confirmed": confirmed, "source_after": result.source_after,
+                 "recipient_after": result.recipient_after, "remaining": result.remaining})

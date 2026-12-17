@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures.mjs';
-import { DEMO_PASSWORD, login } from './helpers.mjs';
+import { DEMO_PASSWORD, login, apiLogin } from './helpers.mjs';
 
 async function openShifts(page) {
   await page.evaluate(() => window.navigate('settings'));
@@ -10,9 +10,7 @@ async function openShifts(page) {
 
 test('архив смен открывается и восстанавливает записи без доступа к справочнику сотрудников', async ({ page, request }) => {
   await request.get('/');
-  await expect(await request.post('/api/auth/login', {
-    data: { username: 'admin', password: DEMO_PASSWORD },
-  })).toBeOK();
+  await expect(await apiLogin(request, 'admin')).toBeOK();
   const { cookies } = await request.storageState();
   const headers = { 'X-CSRF-Token': cookies.find(cookie => cookie.name === 'tt_csrf').value };
   const suffix = randomUUID().slice(0, 8);

@@ -34,7 +34,7 @@ def open_session(
     employee_id: int | None,
     impersonated: bool = False,
     *,
-    verified_at: dt.datetime | None = None,
+    verified_at: dt.datetime,
 ) -> str:
     """Новая сессия пользователя; возвращает токен для cookie. Коммитит вызывающий."""
     moment = now()

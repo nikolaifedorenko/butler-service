@@ -20,7 +20,7 @@ from app.modules.exchange.application.tables import raw, write_csv
 from ..domain.messages import split_addresses, text_chunks
 from ..ports.outbox import Delivery
 from ..ports.store import Template
-from ..ports.transports import Telegram, TransportError
+from ..ports.transports import TransportError
 from . import chats, config, recipients, templates
 from .config import public_config
 from .dispatch import claim, deliver_row, dispatch_dict, journal_of, notify_store
@@ -63,10 +63,6 @@ def group_by_service(db: Commit, rows: list[dict]) -> list[dict]:
 
 def list_chats(db: Commit) -> list[dict]:
     return chats.list_chats(notify_store(db))
-
-
-def refresh_chats(db: Commit, cfg: config.NotifyConfig, *, bot: Telegram | None = None) -> dict:
-    return chats.refresh_chats(notify_store(db), cfg, bot=bot)
 
 
 def save_template(db: Commit, domain: str, text: str) -> Template:
@@ -116,18 +112,17 @@ def check_bot(db: Commit, principal: Principal, token: str = "") -> dict:
 
 @atomic(notify_store)
 def refresh_chat_catalog(db: Commit, principal: Principal) -> dict:
-    """Обновить каталог чатов из обновлений бота. Чат появляется, когда бота добавили в
-    группу и в ней написали хотя бы одно сообщение."""
-    try:
-        result = refresh_chats(db, load_config(db))
-    except TransportError as exc:
-        raise UpstreamError(str(exc)) from exc
+    """Сохранить прежний формат ответа при перечитывании каталога из базы."""
+    rows = list_chats(db)
+    result = {"added": 0, "seen": len(rows), "total": len(rows), "chats": rows}
     notify_store(db).audit(principal, "notify_chats_refresh", "notify", {"added": result["added"], "seen": result["seen"]})
     return result
 
 
 def send_test_message(db: Commit, principal: Principal, chat_id: int, text: str = "") -> int:
     """Тестовое сообщение в чат: проверка, что бот добавлен и пишет. Возвращает id сообщения."""
+    if chat_id >= 0:
+        raise Rejected("Для тестовой отправки выберите служебную группу")
     cfg = load_config(db)
     text = text.strip() or (f"Тестовое сообщение butler-service · {local_now():%d.%m.%Y %H:%M}\n"
                             "Если вы видите это сообщение, бот настроен и добавлен в чат.")

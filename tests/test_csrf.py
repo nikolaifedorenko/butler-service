@@ -9,6 +9,9 @@ TestClient не имитирует браузерную отправку cookie+
 """
 from __future__ import annotations
 
+from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
+
 
 def _punch_count(app_stack) -> int:
     from app.modules.timesheet.models import Punch
@@ -28,7 +31,7 @@ def test_csrf_requires_token_header(app_stack):
     settings.csrf_enabled = True
     try:
         c = TestClient(app_stack["app"])
-        r = c.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+        r = login_with_factor(c, json={"username": "ivanov", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         csrf = c.cookies.get("tt_csrf")
         assert csrf, "CSRF-cookie не выставлена при входе"
@@ -74,7 +77,7 @@ def test_csrf_cookie_issued_on_denied_request(app_stack):
     settings.csrf_enabled = True
     try:
         c = TestClient(app_stack["app"])
-        r = c.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+        r = login_with_factor(c, json={"username": "ivanov", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
         c.cookies.clear()   # имитация «cookie ещё нет» (первый визит/очистка)
         r = c.post("/api/punches", json={"kind": "auto"})
@@ -129,12 +132,12 @@ def test_login_rate_limit_is_shared_between_workers(app_stack):
             s.add_all([LoginAttempt(key=auth_routes.attempt_key("testclient", "admin"), ts=old)
                        for _ in range(auth_routes.LOGIN_MAX_ATTEMPTS)])
             s.commit()
-        assert c.post("/api/auth/login", json={"username": "admin", "password": "demo1234"}).status_code == 200
+        assert login_with_factor(c, json={"username": "admin", "password": DEMO_PASSWORD}).status_code == 200
         with app_stack["SessionLocal"]() as s:
             s.add_all([LoginAttempt(key=auth_routes.attempt_key("testclient", "admin"))
                        for _ in range(auth_routes.LOGIN_MAX_ATTEMPTS)])
             s.commit()
-        r = c.post("/api/auth/login", json={"username": "admin", "password": "demo1234"})
+        r = login_with_factor(c, json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 429, r.text
     finally:
         _clear_login_attempts(app_stack)
@@ -152,11 +155,11 @@ def test_own_login_does_not_reset_others_failures(app_stack):
         c = TestClient(app_stack["app"])
         for _ in range(auth_routes.LOGIN_MAX_ATTEMPTS - 1):
             c.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
-        assert c.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"}).status_code == 200
+        assert login_with_factor(c, json={"username": "ivanov", "password": DEMO_PASSWORD}).status_code == 200
         c.post("/api/auth/login", json={"username": "admin", "password": "wrong"})       # десятая
         assert c.post("/api/auth/login", json={"username": "admin", "password": "wrong"}).status_code == 429
         # чужие ошибки с того же адреса не блокируют вход другим сотрудникам
-        assert c.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"}).status_code == 200
+        assert login_with_factor(c, json={"username": "ivanov", "password": DEMO_PASSWORD}).status_code == 200
     finally:
         _clear_login_attempts(app_stack)
 
@@ -175,7 +178,7 @@ def test_spray_over_many_logins_hits_ip_limit(app_stack):
                        for i in range(auth_routes.LOGIN_MAX_PER_IP)])
             s.commit()
         r = TestClient(app_stack["app"]).post("/api/auth/login",
-                                             json={"username": "admin", "password": "demo1234"})
+                                             json={"username": "admin", "password": DEMO_PASSWORD})
         assert r.status_code == 429, r.text
     finally:
         _clear_login_attempts(app_stack)

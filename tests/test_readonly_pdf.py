@@ -7,6 +7,9 @@ import os
 import tempfile
 import unittest
 
+from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
+
 # если модуль запущен отдельно — своя тестовая БД; если вместе с остальными —
 # app.main уже импортирован и использует общую тестовую базу
 _tmp_db = os.path.join(tempfile.gettempdir(), "tt_readonly_pdf.db")
@@ -32,7 +35,7 @@ MANAGER_ONLY_KEYS = ("note", "id")
 
 
 def _login(c: TestClient, username: str) -> None:
-    r = c.post("/api/auth/login", json={"username": username, "password": "demo1234"})
+    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
 
 
@@ -44,7 +47,7 @@ def setUpModule() -> None:
     r = client.post("/api/employees", json={
         "full_name": "Тестов Тест Тестович", "position": "Батлер (тест PDF и просмотра)",
         "hired_at": (TODAY - dt.timedelta(days=90)).isoformat(), "schedule_group": "Смена 1",
-        "role": "employee", "username": "ro_butler_pdf", "password": "demo1234"})
+        "role": "employee", "username": "ro_butler_pdf", "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     EMP.update(r.json())
     _login(emp_client, "ro_butler_pdf")

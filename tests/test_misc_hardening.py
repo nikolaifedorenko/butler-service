@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
 from app.core.time import local_date
+from app.core.time import now as factor_now
 from app.modules.timesheet.composition import settings_ports
 
 NOTE = "P3 гигиена"
@@ -133,8 +134,8 @@ def test_session_requires_known_token(app_stack, db):
     from app.core.sessions import open_session
 
     user = db.scalar(select(User).where(User.username == "ivanov"))
-    good = open_session(db, user, user.employee_id)
-    expired = open_session(db, user, user.employee_id)
+    good = open_session(db, user, user.employee_id, verified_at=factor_now())
+    expired = open_session(db, user, user.employee_id, verified_at=factor_now())
     db.flush()
     db.scalar(select(UserSession).where(UserSession.token_hash == token_digest(expired))).expires_at = \
         dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
