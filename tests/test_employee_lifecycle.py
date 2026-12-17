@@ -12,6 +12,7 @@ from app.core.auth import Principal
 from app.core.errors import Conflict, NotFound, Validation
 from app.core.identity import User
 from app.core.sessions import find_session, open_session, revoke_user_sessions
+from app.core.time import now as factor_now
 from app.modules.cars.adapters.orm import Car, CarHistory
 from app.modules.employees.adapters.store import SqlEmployeeStore
 from app.modules.employees.application import lifecycle as lc
@@ -215,7 +216,7 @@ def test_dismiss_revokes_all_sessions_only_on_commit(db, app_stack, admin, monke
     user = User(username="dismiss" + uuid.uuid4().hex[:10], employee_id=emp.id, password_hash="x")
     db.add(user)
     db.flush()
-    tokens = [open_session(db, user, emp.id) for _ in range(2)]
+    tokens = [open_session(db, user, emp.id, verified_at=factor_now()) for _ in range(2)]
     db.commit()
     try:
         def broken_audit(*args, **kwargs):

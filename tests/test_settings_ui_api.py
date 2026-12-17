@@ -19,6 +19,7 @@ import tempfile
 import unittest
 
 from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
 
 tmp_db = os.path.join(tempfile.gettempdir(), "tt_settings_ui.db")
 if os.path.exists(tmp_db):
@@ -44,7 +45,7 @@ client = TestClient(app)
 
 def _login(username: str) -> TestClient:
     c = TestClient(app)
-    r = c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
+    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     return c
 

@@ -1,10 +1,11 @@
 from tests.conftest import DEMO_PASSWORD
 
 
-def test_two_steps(client):
-    from tests.factor_helpers import prepare
+def test_two_steps(client, monkeypatch):
 
-    code = prepare("admin")
+    from tests.factor_helpers import next_code
+
+    code = next_code("admin", monkeypatch)
     login = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
     assert login.json() == {"next": "verify"}
     assert client.get("/api/auth/me").status_code == 401
@@ -47,14 +48,14 @@ def test_retry_after_password(client, monkeypatch):
     assert check(prepare(username, now=now)).status_code == 200
 
 
-def test_parallel_login(client, app_stack):
+def test_parallel_login(client, app_stack, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
     from fastapi.testclient import TestClient
 
-    from tests.factor_helpers import prepare
+    from tests.factor_helpers import next_code
 
-    code = prepare("smirnov")
+    code = next_code("smirnov", monkeypatch)
     assert client.post("/api/auth/login", json={"username": "smirnov", "password": DEMO_PASSWORD}).status_code == 200
     token = client.cookies["factor_challenge"]
 

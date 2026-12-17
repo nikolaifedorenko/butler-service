@@ -1,3 +1,4 @@
+import { factorCode, finishFactor } from './helpers.mjs';
 import { expect, test } from './fixtures.mjs';
 import { DEMO_PASSWORD, login } from './helpers.mjs';
 
@@ -32,7 +33,9 @@ test('ссылка из push сохраняется после входа с р�
   await page.goto('/?task=71');
   await page.locator('#login-username').fill('ivanov');
   await page.locator('#login-password').fill(DEMO_PASSWORD);
+  const code = factorCode('ivanov', page);
   await page.locator('#login-form button[type=submit]').click();
+  await finishFactor(page, code);
   await expect(drawer(page)).toBeVisible();
 });
 

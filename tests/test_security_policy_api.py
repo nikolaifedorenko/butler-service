@@ -30,6 +30,8 @@ def test_legacy_login_and_rehash(client, db):
     db.add(user)
     db.commit()
     changed = user.password_changed_at
+    from tests.factor_helpers import prepare
+    prepare(user.username)
     payload = {"username": user.username, "password": password}
     assert client.post("/api/auth/login", json=payload).status_code == 200
     db.refresh(user)

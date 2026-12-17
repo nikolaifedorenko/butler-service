@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from tests.conftest import DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
 
 # если модуль запущен отдельно — своя тестовая БД; если вместе с остальными —
 # app.main уже импортирован и использует общую тестовую базу
@@ -34,7 +35,7 @@ MANAGER_ONLY_KEYS = ("note", "id")
 
 
 def _login(c: TestClient, username: str) -> None:
-    r = c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
+    r = login_with_factor(c, json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
 
 

@@ -93,8 +93,11 @@ const $ = s => window.document.querySelector(s);
   async function login(username) {
     /* форма логина теперь отправляется нативно (менеджеры паролей): в браузере
        воспроизводим тем же путём — JSON-вход (кука в браузере) + перезапуск SPA */
-    const r = await jsend('POST', '/api/auth/login', { username, password: process.env.DEMO_PASSWORD });
-    if (!r.ok) return false;
+    const code = await window.scenarioCode(username);
+    await MODS.core.api('/api/auth/login', { method: 'POST',
+      body: { username, password: await window.scenarioPassword() } });
+    const result = await MODS.core.api('/api/auth/factor/verify', { method: 'POST', body: { code } });
+    if (!result.auth_context) return false;
     await MODS.app.bootApp();
     return waitFor(() => !$('#app').classList.contains('hidden'), 30000);
   }
@@ -128,7 +131,7 @@ const $ = s => window.document.querySelector(s);
     let emp = await jsend('POST', '/api/employees', {
       full_name: 'Сеточкин Сеть Сетевич', position: 'Батлер (слой 2)',
       hired_at: first, schedule_group: 'Смена 1',
-      role: 'employee', username: 'layers_grid', password: process.env.DEMO_PASSWORD });
+      role: 'employee', username: 'layers_grid', password: await window.scenarioPassword() });
     check('сотрудник для сетки создан', emp.ok, JSON.stringify(emp.json).slice(0, 160));
     const empId = emp.json?.id;
     let r = await jsend('POST', `/api/employees/${empId}/bank-adjust`, {

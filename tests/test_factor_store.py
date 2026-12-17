@@ -55,3 +55,32 @@ def test_parallel_step(app_stack):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(consume, range(2))) == [False, True]
+
+
+def test_upgrade_and_replay(fresh_database, monkeypatch):
+    from alembic import command
+    from sqlalchemy import create_engine, text
+
+    from app.bootstrap.schema_version import config
+    from app.core import db as core_db
+    from tests.conftest import rows
+
+    engine = create_engine(fresh_database)
+    monkeypatch.setattr(core_db, "engine", engine)
+    try:
+        cfg = config()
+        command.upgrade(cfg, "0011_security_policy")
+        with engine.begin() as connection:
+            connection.execute(
+                text("""INSERT INTO users(username,password_hash,role,is_active,created_at,password_changed_at)
+              VALUES ('old','oldhash','admin',true,now(),now());
+              INSERT INTO user_sessions(user_id,token_hash,impersonated,created_at,expires_at)
+              SELECT id,'legacy',false,now(),now()+interval '1 hour' FROM users""")
+            )
+        command.upgrade(cfg, "0012_security_factor")
+        assert rows(
+            fresh_database,
+            "SELECT username,password_hash,factor_verified_at FROM users JOIN owner_recovery ON users.id=owner_recovery.user_id JOIN user_sessions ON users.id=user_sessions.user_id",
+        ) == [("old", "oldhash", None)]
+    finally:
+        engine.dispose()

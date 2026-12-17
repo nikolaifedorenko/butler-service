@@ -22,7 +22,7 @@ let showLogin = () => {};
 export function setLoginHandler(fn) { showLogin = fn; }
 
 const AUTH_EVENT_KEY = 'butler.auth-context.v1';
-const SESSION_CHANGES = new Set(['/api/auth/login', '/api/auth/logout', '/api/auth/change-password',
+const SESSION_CHANGES = new Set(['/api/auth/factor/verify', '/api/auth/logout', '/api/auth/change-password',
   '/api/auth/impersonate', '/api/auth/impersonate/stop']);
 const authListeners = new Set();
 const beforeAuthChangeListeners = new Set();
@@ -320,11 +320,15 @@ function httpError(msg, status) {
   }
   return Object.assign(new Error(String(msg)), { statusCode: status });
 }
+const publicFactor = new Set(['/api/auth/factor/status', '/api/auth/factor/verify',
+  '/api/auth/factor/activate', '/api/auth/factor/backup', '/api/auth/factor/setup',
+  '/api/auth/factor/confirm', '/api/auth/factor/password']);
+
 export async function api(path, opts = {}) {
   const started = auth;
   const method = (opts.method || 'GET').toUpperCase();
   const bootRead = method === 'GET' && opts.allow401 && (path === '/api/auth/me' || path === '/api/health');
-  if (started.context || !(bootRead || method === 'POST' && path === '/api/auth/login')) requireAuthOwnership(started);
+  if (started.context || !(bootRead || publicFactor.has(path) || method === 'POST' && path === '/api/auth/login')) requireAuthOwnership(started);
   const init = { method: opts.method || 'GET', credentials: 'same-origin', headers: {} };
   if (opts.keepalive) init.keepalive = true;
   if (opts.body !== undefined) {

@@ -1,3 +1,4 @@
+import { factorCode, finishFactor } from './helpers.mjs';
 import { expect, test } from './fixtures.mjs';
 import { DEMO_PASSWORD, login } from './helpers.mjs';
 
@@ -186,7 +187,9 @@ test('прямая ссылка на правила задач сохраняе�
   await page.goto('/#/settings/access/task-rules');
   await page.locator('#login-username').fill('admin');
   await page.locator('#login-password').fill(DEMO_PASSWORD);
+  const code = factorCode('admin', page);
   await page.locator('#login-form button[type=submit]').click();
+  await finishFactor(page, code);
   await expect(page.locator('#view-access [data-t=task-rules]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page).toHaveURL(/#\/settings\/access\/task-rules$/);
 });
