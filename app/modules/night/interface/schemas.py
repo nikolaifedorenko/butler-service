@@ -1,13 +1,32 @@
 """Модели ответов API ночного обхода: справочники, ход смены, замечания и отправка."""
 from __future__ import annotations
 
+import datetime as dt
+import re
 from typing import Literal
+
+from pydantic import field_validator
 
 from app.core.schemas import ApiModel, PhotoOut
 from app.modules.cars.application.schemas import NightCarCheckSavedOut
 from app.modules.notify.application.schemas import DispatchOut
 
 # ── объекты и свои пункты ────────────────────────────────────────────────────
+
+
+class StartDate(ApiModel):
+    """Дата начала первой ночной смены по времени объекта (YYYY-MM-DD)."""
+
+    start_date: dt.date
+
+    @field_validator("start_date", mode="before")
+    @classmethod
+    def calendar_date(cls, value: object) -> dt.date:
+        if isinstance(value, dt.date):
+            return value
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("Укажите дату в формате YYYY-MM-DD")
+        return dt.date.fromisoformat(value)
 
 
 class OwnItemOut(ApiModel):

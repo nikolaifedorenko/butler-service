@@ -7,9 +7,10 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Sequence
 
-from app.core.errors import ConfirmationRequired, Conflict, NotFound, Rejected, Validation
+from app.core.errors import ConfirmationRequired, Conflict, Forbidden, NotFound, Rejected, Validation
 from app.core.media_types import UploadRef
 from app.core.operation import Commit, atomic
 from app.core.principal import Principal
@@ -18,7 +19,7 @@ from app.modules.cars.application.cars import CarOpError, check_car_night, finis
 from app.modules.exchange.application.documents import docx_to_pdf
 from app.modules.notify.application.dispatch import dispatch_dict, journal_of
 
-from ..domain.shift import reopen
+from ..domain.shift import initial_start_date, reopen
 from ..ports.reports import CheckItem, Report, ReportExport, ReportSection
 from .night import (
     apply_outcome,
@@ -114,6 +115,33 @@ def report_payload(db: Commit, rep: Report) -> dict:
     return data
 
 
+def _check_start_date_access(principal: Principal) -> None:
+    if "night.start_date" not in principal.gate_permissions:
+        raise Forbidden("Дату начала ночных отчётов может менять только администратор")
+
+
+def _effective_start_date(db: Commit) -> dt.date:
+    store = report_store(db)
+    return store.start_date() or initial_start_date(local_now(), store.earliest_date())
+
+
+def read_start_date(db: Commit, principal: Principal) -> dt.date:
+    _check_start_date_access(principal)
+    return _effective_start_date(db)
+
+
+@atomic(report_store)
+def change_start_date(db: Commit, principal: Principal, day: dt.date) -> dt.date:
+    _check_start_date_access(principal)
+    store = report_store(db)
+    store.lock_schedule()
+    old = _effective_start_date(db)
+    store.save_start_date(day)
+    store.audit(principal, "night_start_date_update", "night_start_date",
+                {"old": old.isoformat(), "new": day.isoformat()})
+    return day
+
+
 def current_report(db: Commit) -> dict:
     """Отчёт текущей ночной смены. Чтение без записи: отчёт создаёт и закрывает фоновая
     синхронизация. Пока отчёта нет — пояснение, почему."""
@@ -121,7 +149,10 @@ def current_report(db: Commit) -> dict:
     rep = report_store(db).by_date(shift_d, with_areas=True)
     if rep is not None:
         return {"available": True, "report": report_payload(db, rep)}
-    if local_now() < shift_start(shift_d):
+    first = _effective_start_date(db)
+    if shift_d < first:
+        note = f"Первая ночная смена начнётся {first:%d.%m.%Y} в 20:00."
+    elif local_now() < shift_start(shift_d):
         note = (f"Ночная смена {shift_d.strftime('%d.%m.%Y')} ещё не началась — "
                 f"отчёт появится в 20:00. Прошлые смены — в «Архиве».")
     else:
