@@ -21,7 +21,7 @@ class Account(Protocol):
     def employee_id(self) -> int | None: ...
     @property
     def is_active(self) -> bool: ...
-    password_hash: str
+    password_hash: str | None
 
 
 class StaffMember(Protocol):

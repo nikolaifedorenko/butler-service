@@ -7,4 +7,3 @@ from dataclasses import dataclass
 class PasswordWriter:
     minimum: int
     hash: Callable[[str], str]
-    initial: Callable[[], str]

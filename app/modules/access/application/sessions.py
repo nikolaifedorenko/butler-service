@@ -1,0 +1,51 @@
+"""Управление собственными сеансами и административными ограничениями."""
+
+from datetime import datetime
+
+from app.core.errors import Forbidden
+from app.core.operation import Commit, atomic
+from app.core.principal import Principal
+
+from .contacts import store
+
+
+def check(db: Commit, p: Principal, admin: bool = False) -> None:
+    if p.impersonated:
+        raise Forbidden("Выйдите из режима сотрудника")
+    store(db).lock_actor(p)
+    if admin and not p.is_admin:
+        raise Forbidden("Требуется администратор")
+
+
+def sessions(db: Commit, p: Principal, now: datetime) -> list[dict]:
+    check(db, p)
+    return store(db).sessions(p, now)
+
+
+@atomic(store)
+def modify(db: Commit, p: Principal, action: str, now: datetime, session_id: int | None = None) -> None:
+    check(db, p)
+    repo = store(db)
+    repo.modify(p, action, session_id, now)
+    if action != "activity":
+        repo.audit(p, "session_" + action, f"user:{p.user.id}", {"session_id": session_id})
+
+
+@atomic(store)
+def replace(db: Commit, token: str, session_id: int, now: datetime) -> str:
+    repo = store(db)
+    return repo.replace(token, session_id, now)
+
+
+def get_limits(db: Commit, p: Principal) -> dict:
+    check(db, p, True)
+    return store(db).read_limits()
+
+
+@atomic(store)
+def save_limits(db: Commit, p: Principal, values: dict[str, int | None]) -> dict:
+    check(db, p, True)
+    repo = store(db)
+    repo.save_limits(values)
+    repo.audit(p, "security_limits", "security", values)
+    return values

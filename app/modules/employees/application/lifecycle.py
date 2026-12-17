@@ -187,7 +187,7 @@ def dismiss(db: Directory, principal: Principal, employee_id: int,
         emp.user.is_active = False
         # сессии завершаются: иначе после повторного приёма в пределах срока жизни токена
         # старая cookie снова работала бы
-        db.revoke_sessions(emp.user.id)
+        db.block_access(emp.user.id,emp.id)
     # При увольнении все закрепления электрокаров снимаются автоматически (ТЗ, ч.3)
     release_assignments(db.cars, emp.id)
     close_period(db.periods, emp, until=since, note="увольнение")

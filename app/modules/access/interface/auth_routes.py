@@ -25,16 +25,16 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 FORM_ERROR_CODES = {429: "rate", 401: "auth", 403: "disabled"}
 
 
-def _set_context_cookie(response: Response, context: str) -> None:
+def _set_context_cookie(response: Response, context: str, hours:int=settings.session_ttl_hours) -> None:
     # A readable notification for the UI. Authentication only consumes the HttpOnly session cookie.
-    response.set_cookie("tt_auth_context", context, max_age=settings.session_ttl_hours * 3600,
+    response.set_cookie("tt_auth_context", context, max_age=hours * 3600,
                         httponly=False, samesite="lax", path="/", secure=settings.cookie_secure)
 
 
-def _set_cookie(response: Response, token: str) -> None:
-    response.set_cookie(settings.cookie_name, token, max_age=settings.session_ttl_hours * 3600,
+def _set_cookie(response: Response, token: str, hours:int=settings.session_ttl_hours) -> None:
+    response.set_cookie(settings.cookie_name, token, max_age=hours * 3600,
                         httponly=True, samesite="lax", path="/", secure=settings.cookie_secure)
-    _set_context_cookie(response, session_context(token))
+    _set_context_cookie(response, session_context(token),hours)
 
 
 @router.post("/login", response_model=SessionOut, responses={
@@ -44,7 +44,7 @@ def _set_cookie(response: Response, token: str) -> None:
 })
 def login(payload: LoginIn, response: Response, request: Request, db: Session = Depends(get_db)):
     principal, token = auth.login(db, client_ip(request), payload.username, payload.password)
-    _set_cookie(response, token)
+    _set_cookie(response, token,db.info["session_hours"])
     return {"user": principal.to_dict(), "auth_context": session_context(token)}
 
 
@@ -70,7 +70,7 @@ def login_form(request: Request, username: str = Form(""), password: str = Form(
     except ServiceError as exc:
         return RedirectResponse(f"/?login_error={FORM_ERROR_CODES.get(exc.status_code, 'auth')}", status_code=303)
     response = RedirectResponse("/", status_code=303)
-    _set_cookie(response, token)
+    _set_cookie(response, token,db.info["session_hours"])
     return response
 
 
@@ -102,7 +102,7 @@ def change_password(payload: ChangePasswordIn, response: Response,
                     principal: Principal = Depends(current_principal), db: Session = Depends(get_db)):
     """Сменить свой пароль; остальные сессии пользователя перестают действовать."""
     token = auth.change_password(db, principal, payload.old_password, payload.new_password)
-    _set_cookie(response, token)
+    _set_cookie(response, token,db.info["session_hours"])
     return PasswordChangedOut(auth_context=session_context(token))
 
 
@@ -112,7 +112,7 @@ def impersonate(payload: ImpersonateIn, response: Response,
                 db: Session = Depends(get_db)):
     """Смотреть интерфейс глазами сотрудника."""
     shown, token = auth.impersonate(db, principal, payload.employee_id)
-    _set_cookie(response, token)
+    _set_cookie(response, token,db.info["session_hours"])
     return {"user": shown.to_dict(), "auth_context": session_context(token)}
 
 
@@ -120,5 +120,5 @@ def impersonate(payload: ImpersonateIn, response: Response,
 def stop_impersonate(response: Response, principal: Principal = Depends(current_principal),
                      db: Session = Depends(get_db)):
     shown, token = auth.stop_impersonation(db, principal)
-    _set_cookie(response, token)
+    _set_cookie(response, token,db.info["session_hours"])
     return {"user": shown.to_dict(), "auth_context": session_context(token)}
