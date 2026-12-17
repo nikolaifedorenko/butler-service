@@ -54,6 +54,9 @@ class SqlEmployeeStore:
         user = self.db.get_one(User, target.id) if target is not None else None
         can_manage_user(self.db, principal, user, role)
 
+    def lock_account(self, user_id: int) -> None:
+        self.db.get_one(User, user_id, with_for_update={"key_share": True}, populate_existing=True)
+
     def revoke_backup_codes(self, user_id: int) -> None:
         self.db.execute(delete(FactorBackupCode).where(FactorBackupCode.user_id == user_id))
 

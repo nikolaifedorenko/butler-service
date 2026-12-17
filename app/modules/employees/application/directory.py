@@ -181,6 +181,8 @@ def update_employee(db: Directory, principal: Principal, employee_id: int, paylo
     emp = db.employee(employee_id)
     if not emp:
         raise NotFound("Сотрудник не найден")
+    if emp.user and payload.role:
+        db.lock_account(emp.user.id)
     db.check_access(principal, emp.user, payload.role)
     changes: dict = {}
 

@@ -180,3 +180,32 @@ def test_demote_promote(db, admin_client, client, monkeypatch):
     finally:
         change(employee["role"])
     assert db.scalar(select(User.role).where(User.username == "sokolova")) == employee["role"]
+
+
+def test_role_change_holds_user_lock_before_revocation(admin_client, db, app_stack, monkeypatch):
+    import pytest
+    from sqlalchemy import select
+    from sqlalchemy.exc import OperationalError
+
+    from app.core.identity import User
+    from app.modules.employees.adapters.store import SqlEmployeeStore
+
+    target = next(e for e in admin_client.get("/api/employees").json() if e.get("username") == "sokolova")
+    path = f"/api/employees/{target['id']}"
+    body = {key: target[key] for key in ("full_name", "position", "schedule_group", "hired_at")}
+    original = SqlEmployeeStore.revoke_backup_codes
+    checked = []
+
+    def probe(store, uid):
+        with app_stack["SessionLocal"]() as concurrent:
+            with pytest.raises(OperationalError) as exc:
+                concurrent.scalar(select(User).filter_by(id=uid).with_for_update(key_share=True, nowait=True))
+            assert exc.value.orig.pgcode == "55P03"
+            checked.append(uid)
+        original(store, uid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SqlEmployeeStore, "revoke_backup_codes", probe)
+        assert admin_client.put(path, json={**body, "role": "supervisor"}).status_code == 200
+    assert admin_client.put(path, json={**body, "role": target["role"]}).status_code == 200
+    assert checked == [db.scalar(select(User.id).filter_by(username="sokolova"))]
