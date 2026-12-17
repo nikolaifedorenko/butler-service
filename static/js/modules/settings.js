@@ -25,6 +25,7 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
+import { configureLimits, showSessions } from './recovery.js';
 import { can, navigate } from '../app.js';
 import { MODULE_SCREENS, registerModule } from '../registry.js';
 import {
@@ -234,6 +235,9 @@ export async function loadSettings() {
   render(html`
     <div class="page-head settings-heading">
       <h2>Настройки</h2>
+      ${!state.user.impersonated ? html`<button class="btn btn-sm" @click=${showSessions}>Активные сеансы</button>` : nothing}
+      ${state.user.role === 'admin' && !state.user.impersonated
+        ? html`<button class="btn btn-sm" @click=${configureLimits}>Ограничения доступа</button>` : nothing}
       <button class="settings-search" id="st-search" aria-label="Поиск по настройкам" @click=${() => settingsSearchPalette()}>
         <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span>Поиск по настройкам…</span></button>

@@ -131,7 +131,7 @@ const $ = s => window.document.querySelector(s);
     let emp = await jsend('POST', '/api/employees', {
       full_name: 'Сеточкин Сеть Сетевич', position: 'Батлер (слой 2)',
       hired_at: first, schedule_group: 'Смена 1',
-      role: 'employee', username: 'layers_grid', password: await window.scenarioPassword() });
+      role: 'employee', username: 'layers_grid' });
     check('сотрудник для сетки создан', emp.ok, JSON.stringify(emp.json).slice(0, 160));
     const empId = emp.json?.id;
     let r = await jsend('POST', `/api/employees/${empId}/bank-adjust`, {

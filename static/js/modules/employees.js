@@ -3,6 +3,7 @@
    Вынесено из app.js без изменения логики.
    Модуль на lit-html (ADR-0013, раздел 7). */
 
+import { employeeAccess } from './recovery.js';
 import { can, loadDirectory, navigate, switchImpersonation } from '../app.js';
 import { registerModule } from '../registry.js';
 import {
@@ -141,6 +142,8 @@ async function employeeCard(emp, started = authContextSnapshot()) {
       ${canEdit ? html`<button class="btn btn-ghost" data-block>Перевод в блок</button>` : nothing}
       ${canEdit ? html`<button class="btn btn-ghost" data-pos>Перевод на должность</button>` : nothing}
       ${can('employees.impersonate') ? html`<button class="btn btn-ghost" data-imp>Войти как сотрудник</button>` : nothing}
+      ${!state.user.impersonated && emp.active && (state.user.role === 'admin' || can('employees.invite'))
+        ? html`<button class="btn" @click=${() => employeeAccess(emp.id, can('employees.invite'))}>Доступ</button>` : nothing}
       ${canEdit ? html`<button class="btn btn-primary" data-edit>Изменить</button>` : nothing}`,
     onMount(m) {
       const on = (sel, fn) => { const b = m.querySelector(sel); if (b) b.onclick = fn; };
@@ -488,12 +491,7 @@ async function employeeModal(emp) {
             </label>`)}
         </div>
       </div>
-      <div class="grid-2">
-        <label class="field"><span>${isNew ? 'Пароль (пусто — сгенерируется случайный)' : 'Новый пароль (оставьте пустым, чтобы не менять)'}</span>
-          <input type="password" id="e-pass" placeholder="••••••••" autocomplete="new-password"></label>
-        <label class="field"><span>Подтверждение пароля</span>
-          <input type="password" id="e-pass2" placeholder="••••••••" autocomplete="new-password"></label>
-      </div>`,
+      `,
     footer: html`
       <div style="flex:1"></div>
       <button class="btn btn-ghost" data-cancel>Отмена</button>
@@ -512,9 +510,6 @@ async function employeeModal(emp) {
       };
       m.querySelector('[data-cancel]').onclick = closeModal;
       m.querySelector('[data-save]').onclick = async () => {
-        const pass = m.querySelector('#e-pass').value;
-        const pass2 = m.querySelector('#e-pass2').value;
-        if (pass && pass !== pass2) return toast('Пароли не совпадают', 'warn');
         const color = m.querySelector('#e-colors input:checked')?.value || cssColor(emp?.group_color);
         const contactList = rows.map(c => ({ name: c.name.trim(), phone: c.phone.trim(), relation: c.relation.trim() }))
           .filter(c => c.name);
@@ -529,7 +524,7 @@ async function employeeModal(emp) {
           emergency_name: contactList[0]?.name || '', emergency_phone: contactList[0]?.phone || '',
           contacts: contactList,
           schedule_group: $('#e-group', m).value, group_color: color,
-          username: $('#e-login', m).value.trim() || null, password: pass || null,
+          username: $('#e-login', m).value.trim() || null,
           role: $('#e-role', m).value,
         };
         if (!body.full_name) return toast('Укажите ФИО', 'warn');
@@ -538,32 +533,9 @@ async function employeeModal(emp) {
             ? await api('/api/employees', { method: 'POST', body })
             : await api(`/api/employees/${emp.id}`, { method: 'PUT', body });
           closeModal();
-          if (isNew && res.initial_password) initialPasswordModal(res);
-          else toast(isNew ? `Создан: ${res.full_name}, логин ${res.username}` : 'Изменения сохранены', 'ok');
+          toast(isNew ? `Создан: ${res.full_name}, логин ${res.username}` : 'Изменения сохранены', 'ok');
           await refreshAfterEmployeeChange();
         } catch (e) { toast(e.message, 'err'); }
-      };
-    },
-  });
-}
-
-/* Сгенерированный пароль новой учётки — один раз и до закрытия кнопкой: в БД только хеш,
-   второй раз его не узнать (раньше — тост на 5 секунд). Введённый администратором пароль
-   сервер не возвращает. */
-export function initialPasswordModal(res) {
-  openModal({
-    title: 'Учётная запись создана',
-    subtitle: 'Пароль показывается один раз — передайте его сотруднику',
-    body: html`<div class="kv"><span class="k">Сотрудник</span><span class="v">${res.full_name}</span></div>
-      <div class="kv"><span class="k">Логин</span><span class="v"><code>${res.username}</code></span></div>
-      <div class="kv"><span class="k">Пароль</span><span class="v"><code id="ip-pass">${res.initial_password}</code></span></div>`,
-    footer: html`<button class="btn btn-ghost" data-copy>Скопировать пароль</button>
-      <button class="btn btn-primary" data-done>Готово, передал</button>`,
-    onMount(m) {
-      m.querySelector('[data-done]').onclick = closeModal;
-      m.querySelector('[data-copy]').onclick = async () => {
-        try { await navigator.clipboard.writeText(res.initial_password); toast('Пароль скопирован', 'ok'); }
-        catch { toast('Не удалось скопировать — выделите пароль и скопируйте вручную', 'warn'); }
       };
     },
   });

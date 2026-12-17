@@ -92,23 +92,3 @@ test('редактор показывает действующую службу 
   await page.locator('#e-subdiv').selectOption('Служба приёма');
   await expect(page.locator('#e-subdiv')).toHaveValue('Служба приёма');
 });
-
-test('после запрета копирования одноразовый пароль можно скопировать повторно', async ({ page }) => {
-  await page.evaluate(async () => {
-    const { initialPasswordModal } = await import('/static/js/modules/employees.js');
-    let denied = true;
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-      async writeText(text) {
-        if (denied) { denied = false; throw new Error('Запрещено'); }
-        window.copiedTestValue = text;
-      },
-    } });
-    initialPasswordModal({ full_name: 'Тест', username: 'test-copy', initial_password: 'test-value' });
-  });
-  await page.locator('#modal [data-copy]').click();
-  await toast(page, 'Не удалось скопировать');
-  await expect(page.locator('#ip-pass')).toHaveText('test-value');
-  await page.locator('#modal [data-copy]').click();
-  await toast(page, 'Пароль скопирован');
-  expect(await page.evaluate(() => window.copiedTestValue)).toBe('test-value');
-});

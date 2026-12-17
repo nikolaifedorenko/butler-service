@@ -2,6 +2,7 @@
 /* ══ МОИ ОТМЕТКИ: личный кабинет сотрудника (PWA) ══
    Модуль на lit-html (ADR-0013, раздел 7). Обновление личного кабинета после операций
    с каром задаётся в обработчиках кнопок на этом экране. */
+import { showSessions } from './recovery.js';
 import { poll } from '../app.js';
 import { registerModule } from '../registry.js';
 import { CAR_BADGE, carHandoverModal, carReturnModal } from './cars.js';
@@ -66,6 +67,7 @@ function renderMe(s) {
      своими render(); перерисовка страницы раз в 30 с их содержимое не стирает. */
   render(html`
   <div class="me-wrap">
+    ${state.user.impersonated ? nothing : html`<button class="btn btn-sm" @click=${showSessions}>Активные сеансы</button>`}
     <div class="me-date">${WD[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS_GEN[d.getUTCMonth()]} ${d.getUTCFullYear()} · ${nowHm}</div>
 
     <div class="me-shift">
