@@ -1,4 +1,4 @@
-"""Закрытие смены по местному времени объекта."""
+"""Начало учёта и закрытие смены по местному времени объекта."""
 import datetime as dt
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -6,6 +6,15 @@ from dataclasses import dataclass
 from app.core.errors import ConfirmationRequired, Conflict
 
 SHIFT_END = dt.time(8)
+
+
+def initial_start_date(local: dt.datetime, earliest: dt.date | None) -> dt.date:
+    """Без истории учитываем вчерашнюю смену только до её окончания."""
+    if earliest is not None:
+        return earliest
+    if local.time() < SHIFT_END:
+        return local.date() - dt.timedelta(days=1)
+    return local.date()
 
 
 def close_deadline(day: dt.date, zone: dt.tzinfo | None) -> dt.datetime:
