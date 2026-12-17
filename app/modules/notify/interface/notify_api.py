@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.core.config import settings as runtime
 from app.core.db import get_db
+from app.core.errors import Forbidden, Rejected
 from app.core.permissions import require_perm
 from app.modules.exchange.application.tables import CSV_MEDIA_TYPE, attachment
 
@@ -57,13 +58,13 @@ async def telegram_update(request: Request) -> dict:
     expected = runtime.telegram_webhook_secret.get_secret_value()
     supplied = request.headers.getlist("x-telegram-bot-api-secret-token")
     if not expected or len(supplied) != 1 or not secrets.compare_digest(expected.encode(), supplied[0].encode()):
-        raise HTTPException(403, "Доступ запрещён")
+        raise Forbidden("Доступ запрещён")
     try:
         update = await request.json()
     except (ValueError, RecursionError) as exc:
-        raise HTTPException(400, "Некорректный JSON") from exc
+        raise Rejected("Некорректный JSON") from exc
     if not isinstance(update, dict) or type(update.get("update_id")) is not int or not 0 <= update["update_id"] < 2**52:
-        raise HTTPException(400, "Некорректный номер события")
+        raise Rejected("Некорректный номер события")
     return update
 
 

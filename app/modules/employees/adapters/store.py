@@ -14,8 +14,8 @@ from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.auth_guards import can_manage_user
 from app.core.db import transaction
-from app.core.identity import FactorBackupCode, FactorChallenge, User
-from app.core.sessions import block_access, revoke_user_sessions
+from app.core.identity import FactorBackupCode, User
+from app.core.sessions import block_access
 from app.modules.cars.ports.store import CarAssignments
 from app.modules.people.models import Department, EmergencyContact, Employee, PositionHistory, Subdivision
 from app.modules.people.ports.employment import EmploymentStore
@@ -59,10 +59,6 @@ class SqlEmployeeStore:
 
     def revoke_backup_codes(self, user_id: int) -> None:
         self.db.execute(delete(FactorBackupCode).where(FactorBackupCode.user_id == user_id))
-
-    def revoke_sessions(self, user_id: int) -> None:
-        revoke_user_sessions(self.db, user_id)
-        self.db.execute(delete(FactorChallenge).where(FactorChallenge.user_id == user_id))
 
     def username_taken(self, username: str, exclude: int | None = None) -> bool:
         stmt = select(User).where(User.username == username)

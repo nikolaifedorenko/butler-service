@@ -79,7 +79,7 @@ def test_unknown_login_verifies_dummy_and_commits_failure(monkeypatch):
 
     events = []
     store = SimpleNamespace(
-        transaction=nullcontext, attempts=lambda *_: 0, ip_attempts=lambda *_: 0,
+        transaction=nullcontext, attempt_limits=lambda: (10, 50), attempts=lambda *_: 0, ip_attempts=lambda *_: 0,
         candidate=lambda _: None, record_failure=lambda _, key: events.append(key),
         commit=lambda: events.append("commit"),
     )
@@ -88,7 +88,7 @@ def test_unknown_login_verifies_dummy_and_commits_failure(monkeypatch):
         events.append(("verify", stored))
         return True
 
-    services = AuthServices(PasswordWriter(str, str, str, str, str, str), verify, lambda _: False, "dummy", lambda: False)
+    services = AuthServices(PasswordWriter(str, str, str, str, str), verify, lambda _: False, "dummy", lambda: False)
     monkeypatch.setattr(auth, "_factory", lambda db: db, raising=False)
     monkeypatch.setattr(auth, "_services", services, raising=False)
     with pytest.raises(Unauthorized, match="Неверный логин или пароль"):
