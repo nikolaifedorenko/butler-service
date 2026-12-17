@@ -22,7 +22,7 @@ import tempfile
 import unittest
 
 from tests.activation_helpers import activate_employee
-from tests.conftest import DEMO_PASSWORD, login_password
+from tests.conftest import login_password
 from tests.factor_helpers import login_with_factor
 
 _tmp_db = os.path.join(tempfile.gettempdir(), "tt_code_punch.db")

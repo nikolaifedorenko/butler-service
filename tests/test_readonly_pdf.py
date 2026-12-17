@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from tests.activation_helpers import activate_employee
-from tests.conftest import DEMO_PASSWORD, login_password
+from tests.conftest import login_password
 from tests.factor_helpers import login_with_factor
 
 # если модуль запущен отдельно — своя тестовая БД; если вместе с остальными —

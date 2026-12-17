@@ -469,3 +469,24 @@ def test_recovery_email_delivery(person, admin_client, db, monkeypatch, delivery
         and delivery[0][0] == address
         and delivery[0][1].startswith("https://example.org/#recover=")
     )
+
+
+def test_idle_session_cannot_switch_identity_after_request_started(person, db, monkeypatch):
+    from app.core.sessions import find_session, limits, open_session
+    from app.modules.access.adapters.auth import SqlAuthStore
+
+    uid, _ = person
+    moment = datetime.now(UTC)
+    user = db.get(User, uid)
+    token = open_session(db, user, None, verified_at=moment)
+    policy = limits(db)
+    policy.idle_minutes = 5
+    db.add(policy)
+    db.flush()
+    row = find_session(db, token)
+    actor = Principal(user, None, session_id=row.id, factor_verified_at=moment)
+    monkeypatch.setattr("app.modules.access.adapters.auth.now", lambda: row.last_activity_at + timedelta(minutes=5))
+    try:
+        assert not SqlAuthStore(db).consume_session(actor)
+    finally:
+        db.rollback()
