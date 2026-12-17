@@ -506,6 +506,7 @@ for (const winner of ['issuer', 'peer cookie', 'peer event']) {
     for (const id of ['new', 'new2']) await page.locator(`#cp-${id}`).fill(temporaryPassword);
     await page.locator('#modal [data-save]').click();
     let expectedEvent = initial;
+    const refreshed = winner === 'issuer' ? null : page.waitForEvent('domcontentloaded');
     try {
       await held.promise;
       expect((await page.request.get('/api/auth/context')).status()).toBe(401);
@@ -530,7 +531,8 @@ for (const winner of ['issuer', 'peer cookie', 'peer event']) {
       await expect.poll(() => publications).toEqual([null]);
       expect(navigations).toEqual([]);
     } else {
-      await expect.poll(() => navigations.length).toBeGreaterThan(0);
+      await refreshed;
+      expect(navigations.length).toBeGreaterThan(0);
       await expect(page.locator('#view-today.active')).toBeVisible();
       expect(await stored(page)).toBe(expectedEvent);
       expect(publications).toEqual([]);

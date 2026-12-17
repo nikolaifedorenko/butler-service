@@ -81,9 +81,17 @@ function sessionRows(rows, choose) {
       <div>Активность ${new Date(row.last_activity_at).toLocaleString('ru')}</div></div>
     ${action(choose ? 'Заменить' : 'Завершить', handle(async () => {
       if (choose) {
-        const result = await api('/api/auth/sessions/replace', {
-          method: 'POST', allow401: true, body: { session_id: row.id },
-        });
+        let result;
+        try {
+          result = await api('/api/auth/sessions/replace', {
+            method: 'POST', allow401: true, body: { session_id: row.id },
+          });
+        } catch (error) {
+          if (error.statusCode !== 409) throw error;
+          render(html`<p role="alert">Выбор сеанса устарел. Повторите вход.</p>
+            ${returnToLogin()}`, $('#security-entry'));
+          return;
+        }
         if (result.next === 'choose_session') return chooseSession(result.sessions, true);
       } else await api(`/api/auth/sessions/${row.id}`, { method: 'DELETE' });
       if (choose || row.current) location.reload();
@@ -103,13 +111,17 @@ export async function showSessions() {
   } catch (error) { toast(error.message, 'err'); }
 }
 
+function returnToLogin() {
+  return action('Вернуться ко входу', () => location.reload());
+}
+
 function chooseSession(rows, repeat) {
   const host = $('#security-entry');
   host.classList.remove('hidden');
   render(html`<h3>Достигнут лимит устройств. Выберите сеанс для замены</h3>
     <p role="status">${repeat ? 'Сеанс завершён. Для входа завершите ещё один.' :
       'При снижении лимита может понадобиться несколько подтверждений.'}</p>
-    ${sessionRows(rows, true)}`, host);
+    ${sessionRows(rows, true)}${returnToLogin()}`, host);
 }
 
 export function initRecovery() {
