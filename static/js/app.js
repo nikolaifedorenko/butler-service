@@ -760,6 +760,8 @@ async function showFactor(step) {
   const password = step === 'change_password';
   field.name = password ? 'new_password' : 'code';
   field.type = password ? 'password' : 'text';
+  $("#factor-code-layout").hidden = true;
+  field.removeAttribute("aria-invalid");
   field.autocomplete = password ? 'new-password' : 'one-time-code';
   field.inputMode = ['verify', 'setup'].includes(step) ? 'numeric' : 'text';
   $('#factor-label').textContent = {
@@ -787,6 +789,7 @@ $('#factor-form').addEventListener('submit', async e => {
   const form = e.currentTarget;
   const step = form.dataset.step;
   const field = $('#factor-code');
+  if (step === "change_password" && !validatePasswords(form)) return;
   const body = { [field.name]: field.value };
   field.value = '';
   const paths = {
