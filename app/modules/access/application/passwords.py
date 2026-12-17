@@ -2,10 +2,11 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 
-from app.core.errors import Forbidden, Validation
+from app.core.errors import Validation
 from app.core.operation import Commit, atomic
 from app.core.passwords import PasswordPolicy
 from app.core.principal import Principal
+from app.core.role_policy import check_admin
 from app.core.security import hash_password, verify_password
 
 from ..domain.passwords import is_expired, validate_new
@@ -46,12 +47,7 @@ def expired(db: Commit, user_id: int, now: datetime) -> bool:
 
 
 def _authorize(db: Commit, principal: Principal) -> None:
-    if (
-        not principal.is_admin
-        or not principal.user.is_active
-        or "access.manage" not in rights_store(db).principal_permissions(principal)
-    ):
-        raise Forbidden("Доступно только администратору от своего имени")
+    check_admin(principal, rights_store(db).principal_permissions(principal))
 
 
 def read_policy(db: Commit, principal: Principal) -> PasswordPolicy:

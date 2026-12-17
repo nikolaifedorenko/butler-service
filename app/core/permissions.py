@@ -19,9 +19,11 @@ from .db import get_db
 from .identity import AccessGrant, AccessGroupMember
 from .permission_catalog import (
     _ADMIN_ONLY_KEYS,
-    ALL_KEYS,
     PERMISSIONS,
     ROLE_DEFAULTS,
+)
+from .permission_catalog import (
+    ALL_KEYS as ALL_KEYS,
 )
 from .permission_catalog import (
     GRANTABLE_KEYS as GRANTABLE_KEYS,
@@ -29,6 +31,7 @@ from .permission_catalog import (
 from .permission_catalog import (
     load_catalog as load_catalog,
 )
+from .permission_rules import resolve
 from .roles import ROLE_ADMIN, ROLE_EMPLOYEE
 
 
@@ -50,16 +53,14 @@ def user_group_ids(db: Session, user_id: int) -> list[int]:
 
 
 def effective_permissions(db: Session, user_id: int, role: str) -> set[str]:
-    perms = role_permissions(db, role)
     gids = user_group_ids(db, user_id)
-    if gids:
-        perms = _apply(perms, db.scalars(select(AccessGrant).where(AccessGrant.group_id.in_(gids))).all())
-    perms = _apply(perms, db.scalars(select(AccessGrant).where(AccessGrant.user_id == user_id)).all())
-    if role == ROLE_ADMIN:
-        perms.add("access.manage")
-    else:
-        perms.difference_update(_ADMIN_ONLY_KEYS)
-    return perms & set(ALL_KEYS)
+    groups: dict[int, dict[str, str]] = {}
+    for grant in db.scalars(select(AccessGrant).where(AccessGrant.group_id.in_(gids))):
+        if grant.group_id is not None:
+            groups.setdefault(grant.group_id, {})[grant.permission] = grant.effect
+    personal = {g.permission: g.effect for g in db.scalars(select(AccessGrant).filter_by(user_id=user_id))}
+    overrides = {g.permission: g.effect for g in db.scalars(select(AccessGrant).filter_by(role=role))}
+    return resolve(ROLE_DEFAULTS.get(role, set()), overrides, list(groups.values()), personal, admin=role == ROLE_ADMIN)
 
 
 def principal_permissions(db: Session, principal: Principal) -> set[str]:
