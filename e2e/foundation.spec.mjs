@@ -3,12 +3,19 @@
 import { expect, test } from './fixtures.mjs';
 import { DEMO_PASSWORD, login, watchErrors } from './helpers.mjs';
 
-test('все скрипты оболочки — ES-модули', async ({ page }) => {
-  await page.goto('/');
-  // theme.js — единственный обычный скрипт: тема должна примениться до первой отрисовки
-  const scripts = await page.$$eval('script[src]', els => els.map(e => ({ src: e.getAttribute('src').split('?')[0], type: e.type })));
-  const classic = scripts.filter(s => s.type !== 'module').map(s => s.src);
-  expect(classic).toEqual(['/static/js/ui/theme.js']);
+test('ссылка и тема обрабатываются синхронно до загрузки модулей оболочки', async ({ page }) => {
+  await page.goto('/#invite=synthetic');
+  const scripts = await page.$$eval('script[src]', els => els.map(e => ({
+    src: e.getAttribute('src').split('?')[0], type: e.type, async: e.async, defer: e.defer,
+  })));
+  expect(scripts.slice(0, 2)).toEqual([
+    { src: '/static/js/security-fragment.js', type: '', async: false, defer: false },
+    { src: '/static/js/ui/theme.js', type: '', async: false, defer: false },
+  ]);
+  expect(scripts.slice(2).every(script => script.type === 'module')).toBe(true);
+  expect(new URL(page.url()).hash).toBe('');
+  await expect(page.locator('#security-entry input[name=token]')).toHaveValue('synthetic');
+  expect(await page.evaluate(() => window.takeSecurityLink())).toBeNull();
   expect(scripts.length).toBeGreaterThan(30);
 });
 

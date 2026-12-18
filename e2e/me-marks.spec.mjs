@@ -11,7 +11,12 @@ test('каждый модуль выполняется один раз и без
   await login(page, 'gromova');
   const urls = await page.evaluate(() => performance.getEntriesByType('resource')
     .map(r => new URL(r.name).pathname + new URL(r.name).search).filter(u => u.startsWith('/static/js/')));
-  expect(urls.filter(u => u.includes('?v=')).sort()).toEqual(['/static/js/ui/theme.js?v=' + urls.find(u => u.includes('theme.js')).split('?v=')[1]]);
+  const version = urls.find(u => u.startsWith('/static/js/ui/theme.js?v=')).split('?v=')[1];
+  expect(version).toBeTruthy();
+  expect(urls.filter(u => u.includes('?v=')).sort()).toEqual([
+    '/static/js/security-fragment.js?v=' + version,
+    '/static/js/ui/theme.js?v=' + version,
+  ]);
   for (const f of ['core.js', 'app.js', 'modules/me.js', 'modules/marks.js', 'ui/html.js']) {
     expect(urls.filter(u => u === `/static/js/${f}`), f).toHaveLength(1);
   }
