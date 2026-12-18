@@ -101,11 +101,12 @@ test('печать по дням отсекает записи вне месяц
     const bars = [{ unit_id: 1, start_pos: base + 2, end_pos: base + 3, guests_count: 1 }];
     const holds = [{ unit_id: 1, start_pos: base - 6, end_pos: base - 1, title: 'Прошлый ремонт' },
       { unit_id: 1, start_pos: base + 4, end_pos: base + 7, title: 'Следующий ремонт' }];
-    await printStaysBoard({ days, units: [unit], holds, blocks: [], bars }, { categories: [] },
+    const absent = { ...unit, unit_id: 2, label: '102', off: [[days[0], days[1], 'absent']] };
+    await printStaysBoard({ days, units: [unit, absent], holds, blocks: [], bars }, { categories: [] },
       { ...staysEmptyFilters(), escorted: true }, 'names', 'Ноябрь');
   })]);
   const { body } = request.postDataJSON();
-  for (const value of ['с сопровождением', 'Вне фильтра', 'Занято']) expect(body).toContain(value);
+  for (const value of ['с сопровождением', 'Вне фильтра', 'Нет в фонде', 'Занято']) expect(body).toContain(value);
   expect(body).not.toContain('ремонт');
 });
 
