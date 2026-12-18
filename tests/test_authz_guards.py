@@ -9,7 +9,8 @@ import json
 
 from sqlalchemy import select
 
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import DEMO_PASSWORD, login_password
+from tests.factor_helpers import login_with_factor
 
 
 def _emp_id(db, username: str) -> int:
@@ -104,7 +105,7 @@ def test_admin_password_reset_revokes_sessions(admin_client, db, app_stack):
     from fastapi.testclient import TestClient
 
     victim = TestClient(app_stack["app"])
-    assert victim.post("/api/auth/login",
+    assert login_with_factor(victim,
                        json={"username": "kuznetsova", "password": DEMO_PASSWORD}).status_code == 200
     emp_id = _emp_id(db, "kuznetsova")
     e = _employee(admin_client, emp_id)
@@ -129,7 +130,7 @@ def _login(app_stack, username: str):
     from fastapi.testclient import TestClient
 
     c = TestClient(app_stack["app"])
-    assert c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
+    assert login_with_factor(c, json={"username": username, "password": login_password(username)}).status_code == 200
     return c
 
 

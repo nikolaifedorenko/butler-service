@@ -14,7 +14,7 @@ export function validatePasswords(container) {
 }
 
 document.addEventListener('input', event => {
-  if (event.target.matches('#login-password, #cp-old, #cp-new, #cp-new2, #e-pass, #e-pass2')) {
+  if (event.target.matches('#login-password, #factor-code[type=password], #cp-old, #cp-new, #cp-new2, #e-pass, #e-pass2')) {
     validatePasswordInput(event.target);
   }
 });

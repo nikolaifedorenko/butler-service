@@ -7,6 +7,7 @@ from sqlalchemy import delete, func, select
 from app.core import errors
 from app.core.audit import AuditLog
 from app.core.identity import AccessGroup, LoginAttempt, User
+from app.core.time import now as factor_now
 from app.modules.access.application import auth, rights
 from tests.conftest import DEMO_PASSWORD
 
@@ -52,14 +53,20 @@ def test_login_limit_and_reset_on_success(app_stack, db, attempts):
     with pytest.raises(errors.TooManyRequests) as exc:
         auth.login(db, IP, "ivanov", DEMO_PASSWORD)           # верный пароль уже не помогает
     assert exc.value.status_code == 429
-    principal, token = auth.login(db, IP, "smirnov", DEMO_PASSWORD)     # другой логин с того же адреса входит
-    assert principal.user.username == "smirnov" and token
+    from tests.factor_helpers import prepare
+    prepare("smirnov")
+    step, token = auth.login(db, IP, "smirnov", DEMO_PASSWORD)     # другой логин с того же адреса входит
+    assert step == "verify" and token
     assert _failures(app_stack, "ivanov") == auth.LOGIN_MAX_ATTEMPTS
 
 
-def test_successful_login_is_audited_and_opens_session(db, attempts):
+def test_successful_login_is_audited_and_opens_session(db, attempts, monkeypatch):
     before = db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "login"))
-    principal, token = auth.login(db, IP, " Smirnov ", DEMO_PASSWORD, via_form=True)
+    from app.modules.access.application.factors import verify
+    from tests.factor_helpers import next_code
+    code = next_code("smirnov", monkeypatch)
+    _, challenge = auth.login(db, IP, " Smirnov ", DEMO_PASSWORD, via_form=True)
+    principal, token = verify(db, challenge, code)
     from app.core.sessions import find_session
 
     row = find_session(db, token)
@@ -67,23 +74,24 @@ def test_successful_login_is_audited_and_opens_session(db, attempts):
     db.rollback()
     assert db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action == "login")) == before + 1
     last = db.scalar(select(AuditLog).where(AuditLog.action == "login").order_by(AuditLog.id.desc()))
-    assert last.target == "user:smirnov (form)"
+    assert last.target == "user:smirnov"
 
 
 def test_change_password_refusals_do_not_touch_sessions(db):
     from app.core.auth import Principal
 
     user = db.scalar(select(User).where(User.username == "smirnov"))
-    from app.core.sessions import open_session
+    from app.core.sessions import find_session, open_session
 
-    token = open_session(db, user, None)
+    token = open_session(db, user, None, verified_at=factor_now())
     db.commit()
+    row = find_session(db, token)
+    principal = Principal(user, None, session_id=row.id, factor_verified_at=row.factor_verified_at)
     for old, new, text in (("не тот", "NewPass-2026", "Неверный текущий пароль"),
                            (DEMO_PASSWORD, "123", "слишком короткий")):
         with pytest.raises(errors.Rejected, match=text):
-            auth.change_password(db, Principal(user, None), old, new)
+            auth.change_password(db, principal, old, new)
     db.expire_all()
-    from app.core.sessions import find_session
 
     assert find_session(db, token) is not None, "отказ смены пароля не должен завершать сессии"
 
@@ -157,7 +165,7 @@ def test_logout_rollback_keeps_session(app_stack, db, admin, monkeypatch):
     from app.core.sessions import find_session, open_session, revoke_session
     from app.modules.access.adapters.auth import SqlAuthStore
 
-    token = open_session(db, admin.user, None)
+    token = open_session(db, admin.user, None, verified_at=factor_now())
     db.commit()
 
     def reject_audit(self, principal, action, target, payload=None):
@@ -246,3 +254,34 @@ def test_policy_update_rechecks_admin_after_access_change(db, app_stack, change)
     with pytest.raises(errors.Forbidden):
         passwords.update_policy(db, principal, PasswordPolicy(min_length=13))
     assert passwords.store(db).policy() == PasswordPolicy()
+
+
+def test_change_password_rejects_already_revoked_session(db, app_stack):
+    import secrets
+
+    from app.core.auth import Principal
+    from app.core.identity import UserSession
+    from app.core.security import hash_password
+    from app.core.sessions import find_session, open_session, revoke_session
+
+    original_hash = hash_password(DEMO_PASSWORD)
+    user = User(username=secrets.token_hex(12), password_hash=original_hash)
+    db.add(user)
+    db.flush()
+    token = open_session(db, user, None, verified_at=factor_now())
+    db.commit()
+    row = find_session(db, token)
+    principal = Principal(user, None, session_id=row.id, factor_verified_at=row.factor_verified_at)
+    with app_stack["SessionLocal"].begin() as other:
+        revoke_session(other, row.id)
+
+    with pytest.raises(errors.Unauthorized):
+        auth.change_password(db, principal, DEMO_PASSWORD, secrets.token_hex(16))
+    db.refresh(user)
+    assert user.password_hash == original_hash
+    assert db.scalar(select(UserSession.id).where(UserSession.user_id == user.id)) is None
+
+
+def test_session_renewal_requires_second_factor(admin):
+    with pytest.raises(errors.Unauthorized):
+        auth._verified(admin)

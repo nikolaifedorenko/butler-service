@@ -2,7 +2,7 @@
 # порты слушают 127.0.0.1. Боевой профиль — docker-compose.prod.yml.
 #
 #   docker compose up -d --build     приложение с демо-данными: http://127.0.0.1:8000
-#                                     (вход admin / DEMO_PASSWORD)
+#                                     (вход admin / ADMIN_PASSWORD и код устройства)
 #   docker compose up -d db           только PostgreSQL — для тестов и сценариев интерфейса
 #   docker compose down -v            остановить и удалить данные
 services:
@@ -47,6 +47,7 @@ services:
     ports:
       - "127.0.0.1:${PORT:-8000}:8000"
     environment:
+      FACTOR_ENCRYPTION_KEY: ${FACTOR_ENCRYPTION_KEY:-}
       POSTGRES_HOST: db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: dev
@@ -76,6 +77,7 @@ services:
       app:
         condition: service_started
     environment:
+      FACTOR_ENCRYPTION_KEY: ${FACTOR_ENCRYPTION_KEY:-}
       POSTGRES_HOST: db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: dev

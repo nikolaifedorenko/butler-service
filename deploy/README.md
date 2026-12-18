@@ -11,6 +11,7 @@ cp .env.example .env
 # в .env обязательно:
 #   POSTGRES_PASSWORD=<надёжный пароль>
 #   NOTIFY_SECRET_KEY=<ключ Fernet, см. §3>
+#   FACTOR_ENCRYPTION_KEY=<отдельный ключ Fernet второго фактора>
 #   ADMIN_PASSWORD=<пароль admin>   # первый старт на пустой базе; демо-учёток в проде нет
 #   BACKUP_AGE_RECIPIENT=age1…      # открытый ключ шифрования бэкапов, BACKUP_REMOTE — второй сервер (§4)
 mkdir -p certs backups certbot-www deploy/backup-ssh &&
@@ -78,6 +79,7 @@ curl --fail --silent --show-error https://butler.example.org/api/health
 
 | Флаг | Прод-значение | Смысл |
 |---|---|---|
+| `FACTOR_ENCRYPTION_KEY` | отдельный ключ Fernet (обязателен) | Храните копию вне сервера и отдельно от БД. До миграции проверьте [условия подключения](../docs/03-installation.md#подключение-второго-фактора). |
 | `NOTIFY_SECRET_KEY` | ключ Fernet из `.env` (обязателен) | шифрует токен Telegram-бота и пароль SMTP в БД — в базе и бэкапах только шифротекст. Сгенерировать: `python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. Храните копию вне сервера (рядом с закрытым ключом бэкапов): потерян — токен и пароль вводятся заново в «Настройки → Чаты и Почта». Смена: `новый,старый` — при старте всё перешифруется новым, затем старый убрать |
 | `POSTGRES_HOST` / `_USER` / `_PASSWORD` / `_DB` / `_PORT` | `db` / из `.env` | адрес БД собирает приложение и экранирует пароль — в нём допустимы любые символы. Старше — явный `DATABASE_URL` |
 | `COOKIE_SECURE` | `1` | cookie только по TLS |
@@ -404,9 +406,14 @@ sudo certbot --nginx -d time.example.ru        # выпустит сертифи
 
 ### 7.6. Docker (альтернатива)
 ```bash
-read -rs -p 'Демо-пароль (12–128 символов): ' DEMO_PASSWORD
-export DEMO_PASSWORD
-docker compose up -d --build   # локальный профиль с демо-данными: порт 8000, пароль DEMO_PASSWORD
+read -rs -p 'Ключ Fernet для второго фактора: ' FACTOR_ENCRYPTION_KEY
+read -rs -p 'Пароль владельца (12–128 символов): ' ADMIN_PASSWORD
+read -rs -p 'Другой пароль для демо-сотрудников: ' DEMO_PASSWORD
+export FACTOR_ENCRYPTION_KEY ADMIN_PASSWORD DEMO_PASSWORD
+docker compose up -d --build   # локальный профиль с демо-данными: порт 8000, вход admin с ADMIN_PASSWORD
+# После готовности сервера при первом подключении владельца
+docker compose exec app python -m app.bootstrap.owner init-recovery
+docker compose exec app python -m app.bootstrap.owner activate
 ```
 Приложение в контейнере работает не от root (пользователь `app`). Тома, созданные до
 22.10.2026, нужно один раз передать этому пользователю — команда в `deploy/README.md` §6.

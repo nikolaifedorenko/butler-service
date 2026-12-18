@@ -6,7 +6,8 @@ import os
 import tempfile
 import unittest
 
-from tests.conftest import DEMO_PASSWORD
+from tests.conftest import ADMIN_PASSWORD, DEMO_PASSWORD
+from tests.factor_helpers import login_with_factor
 
 tmp_db = os.path.join(tempfile.gettempdir(), "tt_test_dicts.db")
 if os.path.exists(tmp_db):
@@ -28,10 +29,10 @@ EMP = "Справочников Тест Спринтович"
 class TestDicts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        r = client.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD})
+        r = login_with_factor(client, json={"username": "admin", "password": ADMIN_PASSWORD})
         assert r.status_code == 200, r.text
         cls.emp_client = TestClient(app)
-        r = cls.emp_client.post("/api/auth/login", json={"username": "ivanov", "password": DEMO_PASSWORD})
+        r = login_with_factor(cls.emp_client, json={"username": "ivanov", "password": DEMO_PASSWORD})
         assert r.status_code == 200, r.text
 
     # ── департаменты ──

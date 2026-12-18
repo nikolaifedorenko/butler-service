@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { DEMO_PASSWORD, login } from './helpers.mjs';
+import { DEMO_PASSWORD, login, apiLogin } from './helpers.mjs';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -376,7 +376,7 @@ for (const check of ['periodic', 'foreground']) {
       await route.continue();
     });
     try {
-      const login = await peer.request.post('/api/auth/login', { data: { username: 'admin', password: DEMO_PASSWORD } });
+      const login = await apiLogin(peer.request, 'admin');
       expect(login.ok()).toBe(true);
       expect(await serverContext(peer)).not.toBe(before);
       expect(await stored(peer)).toBe(originalEvent);
@@ -434,9 +434,7 @@ test('a common API 401 invalidates a peer immediately', async ({ page, context }
 const passwordChange = '/api/auth/change-password';
 const fixturePasswordChange = `/__playwright${passwordChange}`;
 const temporaryPassword = 'fixture-password-42';
-const passwordLogin = (request, username, password = DEMO_PASSWORD) => request.post('/api/auth/login', {
-  data: { username, password },
-});
+const passwordLogin = apiLogin;
 
 const passwordTest = test.extend({
   employee: async ({ playwright, baseURL }, use) => {
@@ -504,9 +502,7 @@ for (const winner of ['issuer', 'peer cookie', 'peer event']) {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(frames(page)).toHaveCount(0);
       if (winner !== 'issuer') {
-        const other = await peer.request.post('/api/auth/login', {
-          data: { username: employee.username, password: DEMO_PASSWORD },
-        });
+        const other = await apiLogin(peer.request, employee.username);
         expect(other.ok()).toBe(true);
         const context = (await other.json()).auth_context;
         expect(context).not.toBe(replacement);
@@ -1357,7 +1353,7 @@ test('the tab switching identity clears its previous screen before loading permi
 
 test.describe('review regressions', () => {
   test('opening the first screen does not wait for schema diagnostics', async ({ page }) => {
-    const login = await page.request.post('/api/auth/login', { data: { username: 'ivanov', password: DEMO_PASSWORD } });
+    const login = await apiLogin(page.request, 'ivanov');
     expect(login.ok()).toBe(true);
     const requested = Promise.withResolvers(), release = Promise.withResolvers();
     await page.route('**/api/selfcheck', async route => {
@@ -1375,7 +1371,7 @@ test.describe('review regressions', () => {
   });
 
   test('boot keeps the shell inactive until preparation completes', async ({ page }) => {
-    const login = await page.request.post('/api/auth/login', { data: { username: 'ivanov', password: DEMO_PASSWORD } });
+    const login = await apiLogin(page.request, 'ivanov');
     expect(login.ok()).toBe(true);
     const preparing = Promise.withResolvers(), release = Promise.withResolvers();
     await page.route('**/api/photos/limits', async route => {
@@ -1439,7 +1435,7 @@ test.describe('review regressions', () => {
     await print(page, 'final validation');
     await held.promise;
     try {
-      const replacement = await peer.request.post('/api/auth/login', { data: { username: 'admin', password: DEMO_PASSWORD } });
+      const replacement = await apiLogin(peer.request, 'admin');
       expect(replacement.ok()).toBe(true);
       expect(await serverContext(peer)).not.toBe(before);
     } finally { release.resolve(); }
@@ -1480,7 +1476,7 @@ test.describe('review regressions', () => {
         window.fixturePending = api('/api/auth/me', { silent: true }).catch(() => {});
       });
       await held.promise;
-      const replacement = await peer.request.post('/api/auth/login', { data: { username: 'admin', password: DEMO_PASSWORD } });
+      const replacement = await apiLogin(peer.request, 'admin');
       expect(replacement.ok()).toBe(true);
       const after = (await replacement.json()).auth_context;
       const peerNavigation = published ? peer.waitForEvent('framenavigated', frame => frame === peer.mainFrame()) : null;

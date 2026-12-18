@@ -19,6 +19,7 @@ from app.modules.timesheet.application.punch_plan import plan_for_date
 from app.modules.timesheet.ports.calculations import PlanReader
 
 from ..ports.auth import AuthServices, AuthStore
+from . import factors
 from .passwords import store as password_store
 
 _services: AuthServices
@@ -97,11 +98,15 @@ def _authenticate(db: Commit, ip: str, username: str, password: str) -> Principa
 
 
 @atomic(_store)
-def login(db: Commit, ip: str, username: str, password: str, *, via_form: bool = False) -> tuple[Principal, str]:
-    """Вход по логину и паролю. Возвращает пользователя и токен сессии."""
+def login(db: Commit, ip: str, username: str, password: str, *, via_form: bool = False) -> tuple[str, str]:
     principal = _authenticate(db, ip, username, password)
-    _store(db).audit(principal, "login", f"user:{principal.user.username}" + (" (form)" if via_form else ""))
-    return principal, _store(db).issue(principal)
+    return factors.password_ok(db, principal, factors.clock())
+
+
+def _verified(principal: Principal) -> dt.datetime:
+    if principal.factor_verified_at is None:
+        raise Unauthorized("Требуется второй фактор")
+    return principal.factor_verified_at
 
 
 @atomic(_store)
@@ -121,6 +126,8 @@ def change_password(db: Commit, principal: Principal, old_password: str, new_pas
     repo = password_store(db)
     repo.policy(lock=True)
     stored, _ = repo.current(user.id, lock=True)
+    if not _store(db).consume_session(principal):
+        raise Unauthorized("Сеанс завершён")
     try:
         _services.passwords.validate_login(old_password)
     except Validation as exc:
@@ -133,7 +140,8 @@ def change_password(db: Commit, principal: Principal, old_password: str, new_pas
         raise Rejected(str(exc)) from None
     _store(db).revoke_all(user.id)
     _store(db).audit(principal, "password_change", f"user:{user.username}")
-    return _store(db).issue(principal)
+    factors.invalidate_pending(db, user.id)
+    return _store(db).issue(principal, verified_at=_verified(principal))
 
 
 # ─────────────────────────── вход «как сотрудник» ───────────────────────────
@@ -147,24 +155,24 @@ def impersonate(db: Commit, principal: Principal, employee_id: int) -> tuple[Pri
     employee = _store(db).employee(employee_id)
     if not employee or not employee.active:
         raise NotFound("Сотрудник не найден")
+    if not _store(db).consume_session(principal):
+        raise Unauthorized("Сеанс завершён")
     _store(db).check_target(principal, employee.id)
     _store(db).audit(principal, "impersonate", f"employee:{employee.id}", {"employee": employee.full_name})
-    if principal.session_id is not None:
-        _store(db).revoke(principal.session_id)
     target = Principal(principal.user, employee, True)
-    return target, _store(db).issue(target)
+    return target, _store(db).issue(target, verified_at=_verified(principal))
 
 
 @atomic(_store)
 def stop_impersonation(db: Commit, principal: Principal) -> tuple[Principal, str]:
     if not principal.impersonated:
         raise Rejected("Вы не в режиме просмотра от имени сотрудника")
+    if not _store(db).consume_session(principal):
+        raise Unauthorized("Сеанс завершён")
     employee = _store(db).employee(principal.user.employee_id) if principal.user.employee_id else None
     _store(db).audit(principal, "impersonate_stop", "")
-    if principal.session_id is not None:
-        _store(db).revoke(principal.session_id)
     target = Principal(principal.user, employee)
-    return target, _store(db).issue(target)
+    return target, _store(db).issue(target, verified_at=_verified(principal))
 
 
 # ─────────────────────────── текущий пользователь ───────────────────────────

@@ -78,6 +78,7 @@ from app.modules.timesheet.ports.settlement_store import SnapshotDecodeError
 from app.modules.timesheet.ports.unit_of_work import StorageConflictError
 from tests.engine.fakes import FakeDb, build_fakes
 from tests.engine.helpers import EMP, at, day
+from tests.factor_helpers import login_with_factor
 
 BASE = pathlib.Path(__file__).resolve().parent.parent
 OCT = month_period(2026, 10)
@@ -344,7 +345,7 @@ def test_ts4_board_http_month_boundary_smoke(app_stack, db, freeze):
     try:
         with freeze("2026-10-31 22:30:00"):
             c = TestClient(app_stack["app"])
-            login = c.post("/api/auth/login",
+            login = login_with_factor(c,
                            json={"username": "gromova", "password": DEMO_PASSWORD})
             assert login.status_code == 200, login.text
             r = c.get("/api/presence/board")

@@ -564,6 +564,8 @@ def route_patterns() -> dict[str, dict[str, set[str]]]:
     """Путь → метод → имена параметров запроса."""
     # Settings требует адрес PostgreSQL при импорте. Схема читается без подключения.
     os.environ.setdefault("DATABASE_URL", "postgresql+psycopg2://contract:check@127.0.0.1:1/none")
+    from cryptography.fernet import Fernet
+    os.environ.setdefault("FACTOR_ENCRYPTION_KEY",Fernet.generate_key().decode())
     from app.main import app
 
     def query_keys(parameters: list[dict]) -> set[str]:

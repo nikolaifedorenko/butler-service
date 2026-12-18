@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.mjs';
-import { DEMO_PASSWORD, login } from './helpers.mjs';
+import { apiLogin } from './helpers.mjs';
 
 test.use({ serviceWorkers: 'block', timezoneId: 'America/Los_Angeles' });
 
@@ -8,9 +8,7 @@ const INSTANT = new Date(HOTEL_NOW + '+03:00');
 const status = { today: '2026-12-01', now: HOTEL_NOW, on_shift: false };
 
 test('График и календарь правил открываются на месяце отеля', async ({ page }) => {
-  const loginResult = await page.request.post('/api/auth/login', {
-    data: { username: 'admin', password: DEMO_PASSWORD },
-  });
+  const loginResult = await apiLogin(page.request, 'admin');
   expect(loginResult.ok()).toBe(true);
   await page.clock.setFixedTime(INSTANT);
   const release = Promise.withResolvers();
@@ -42,13 +40,15 @@ test('График и календарь правил открываются н�
 });
 
 test('история личных отметок использует месяц, дату и время отеля', async ({ page }) => {
+  expect((await apiLogin(page.request, 'ivanov')).ok()).toBe(true);
   await page.clock.setFixedTime(INSTANT);
   await page.route('**/api/punches/status', route => route.fulfill({ json: status }));
   const historyRequest = page.waitForRequest('**/api/punches?**');
   await page.route('**/api/punches?**', route => route.fulfill({
     json: [{ id: 123, kind: 'IN', ts: '2026-12-01T00:15:00', source: 'self' }],
   }));
-  await login(page, 'ivanov');
+  await page.goto('/');
+  await page.locator('#view-today.active').waitFor();
   await page.evaluate(() => window.navigate('me'));
 
   const query = new URL((await historyRequest).url()).searchParams;
@@ -61,6 +61,7 @@ test('история личных отметок использует месяц
 });
 
 test('запоздавший опрос личных отметок не откатывает сохранённый приход', async ({ page }) => {
+  expect((await apiLogin(page.request, 'ivanov')).ok()).toBe(true);
   await page.clock.install({ time: INSTANT });
   let hold = false;
   const arrived = Promise.withResolvers(), release = Promise.withResolvers();
@@ -80,7 +81,8 @@ test('запоздавший опрос личных отметок не отк�
     },
   }));
 
-  await login(page, 'ivanov');
+  await page.goto('/');
+  await page.locator('#view-today.active').waitFor();
   await page.evaluate(() => window.navigate('me'));
   const button = page.locator('#view-me #punch-btn');
   await expect(button).toContainText('Пришёл на работу');

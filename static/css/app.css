@@ -1542,3 +1542,8 @@ tr.fund-retired td .badge { text-decoration: none; }
   color: var(--brand-fg-strong);
   cursor: pointer;
 }
+
+#factor-setup, #factor-codes { overflow-wrap: anywhere; text-align: center; }
+#factor-qr { background: white; max-width: 100%; height: auto; }
+#factor-codes { white-space: pre-wrap; user-select: all; }
+#factor-form .btn { margin-top: 8px; }

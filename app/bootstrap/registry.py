@@ -60,8 +60,10 @@ def wire() -> None:
     from app.core.passwords import PasswordWriter
     from app.core.startup_lock import try_lock
     from app.modules.access.adapters.auth import SqlAuthStore
+    from app.modules.access.adapters.factors import FactorCrypto, SqlFactorStore
     from app.modules.access.adapters.rights import SqlRightsStore
     from app.modules.access.application.auth import set_auth_store
+    from app.modules.access.application.factors import configure as configure_factors
     from app.modules.access.application.rights import set_rights_store
     from app.modules.access.interface import readers as access_readers
     from app.modules.access.ports.auth import AuthServices
@@ -198,6 +200,7 @@ def wire() -> None:
     passwords = PasswordWriter(pw.install, pw.expired, pw.prepare, validate_login,
                                security.hash_password, pw.initial)
     set_password_writer(passwords)
+    configure_factors(lambda db: SqlFactorStore(session_of(db)), FactorCrypto(settings.factor_encryption_key), passwords)
     set_auth_store(lambda db: SqlAuthStore(session_of(db)), AuthServices(
         passwords=passwords, verify=security.verify_password, needs_rehash=security.needs_rehash,
         dummy_hash=security.hash_password("dummy-password-for-timing"),

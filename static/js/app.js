@@ -342,6 +342,8 @@ function deactivateShell() {
 }
 
 export function showLogin() {
+  clearFactor();
+  $("#login-form").classList.remove("hidden");
   deactivateShell();
   $('#login-screen').classList.remove('hidden');
   $('#login-password').value = '';   // после выхода форма логина пустая
@@ -516,6 +518,7 @@ export async function loadDirectory() {
    эвристик и предлагают сохранить пароль сразу после входа. Ошибки возвращаются
    кодом в ?login_error=… и показываются здесь при старте. */
 const LOGIN_ERRORS = {
+  invite: "Запросите приглашение у администратора для подключения устройства.",
   auth: 'Неверный логин или пароль',
   rate: 'Слишком много неудачных попыток входа. Подождите несколько минут.',
   disabled: 'Учётная запись отключена',
@@ -670,6 +673,14 @@ export async function bootApp() {
     }).catch(() => {});
   const loginErr = new URLSearchParams(location.search).get('login_error');
   if (loginErr) history.replaceState(null, '', location.pathname + location.hash);
+  if (!loginErr) {
+    const step = await api("/api/auth/factor/status", { silent: true, allow401: true }).catch(() => null);
+    if (step?.next) {
+      showLogin();
+      await showFactor(step.next);
+      return;
+    }
+  }
   try {
     const me = await api('/api/auth/me', { silent: true, allow401: true });
     if (authContextSnapshot().eventId !== initial.eventId) return;
@@ -726,3 +737,84 @@ export function startApp(reset, loadTasks) {
   setLoginHandler(showLogin);
   return bootApp();
 }
+
+function clearFactor() {
+  $('#factor-key').textContent = '';
+  $('#factor-codes').textContent = '';
+  $('#factor-error').textContent = '';
+  $('#factor-code').value = '';
+  $('#factor-qr').removeAttribute('src');
+  $('#factor-form').classList.add('hidden');
+  $('#factor-complete').classList.add('hidden');
+}
+
+async function showFactor(step) {
+  clearFactor();
+  $('#login-form').classList.add('hidden');
+  const form = $('#factor-form');
+  form.dataset.step = step;
+  form.classList.remove('hidden');
+  $('#factor-setup').classList.toggle('hidden', step !== 'setup');
+  $('#factor-backup').classList.toggle('hidden', step !== 'verify');
+  const field = $('#factor-code');
+  const password = step === 'change_password';
+  field.name = password ? 'new_password' : 'code';
+  field.type = password ? 'password' : 'text';
+  $("#factor-code-layout").hidden = true;
+  field.removeAttribute("aria-invalid");
+  field.autocomplete = password ? 'new-password' : 'one-time-code';
+  field.inputMode = ['verify', 'setup'].includes(step) ? 'numeric' : 'text';
+  $('#factor-label').textContent = {
+    activate: 'Код подключения из терминала', verify: 'Одноразовый код',
+    setup: 'Первый код с устройства', change_password: 'Срок пароля истёк. Введите новый пароль',
+    backup: 'Резервный код администратора',
+  }[step];
+  field.focus();
+  if (step === 'setup') {
+    try {
+      const result = await api('/api/auth/factor/setup', { method: 'POST', allow401: true });
+      if (form.classList.contains('hidden') || form.dataset.step !== step) return;
+      $('#factor-qr').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(result.qr_svg);
+      $('#factor-key').textContent = result.manual_key;
+    } catch (e) { $('#factor-error').textContent = e.message; }
+  }
+}
+
+window.addEventListener('pagehide', clearFactor);
+$('#factor-cancel').addEventListener('click', showLogin);
+$('#factor-login').addEventListener('click', showLogin);
+$('#factor-backup').addEventListener('click', () => showFactor('backup'));
+$('#factor-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const step = form.dataset.step;
+  const field = $('#factor-code');
+  if (step === "change_password" && !validatePasswords(form)) return;
+  const body = { [field.name]: field.value };
+  field.value = '';
+  const paths = {
+    activate: '/api/auth/factor/activate', verify: '/api/auth/factor/verify',
+    setup: '/api/auth/factor/confirm', change_password: '/api/auth/factor/password',
+    backup: '/api/auth/factor/backup',
+  };
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = true;
+  try {
+    const result = await api(paths[step], { method: 'POST', body, allow401: true });
+    clearFactor();
+    if (result.auth_context) {
+      publishAuthContext(result.auth_context);
+      restoreSettingsLink();
+      await bootApp();
+    } else if (result.next === 'login') {
+      $('#factor-complete').classList.remove('hidden');
+      $('#factor-message').textContent = result.backup_codes
+        ? 'Сохраните резервные коды отдельно от телефона. Они показываются один раз. Для входа дождитесь нового кода.'
+        : 'Настройка завершена. Войдите заново с новым одноразовым кодом.';
+      $('#factor-codes').textContent = (result.backup_codes || []).join('\n');
+    } else await showFactor(result.next);
+  } catch (err) {
+    $('#factor-error').textContent = err.message;
+    field.focus();
+  } finally { submit.disabled = false; }
+});

@@ -7,20 +7,25 @@
 ## Быстрый старт
 
 Установите Docker с Compose v2. Для первой сборки нужен интернет и около 4 ГБ
-свободного места. Самый большой образ используется для генерации PDF.
+свободного места. Подготовьте [ключ шифрования второго фактора](docs/03-installation.md#31-локальная-машина)
+и разные пароли владельца и демо-сотрудников. Команды ниже рассчитаны на Bash.
 
 ```bash
 cd butler-service
-read -rs -p 'Демо-пароль (12–128 символов): ' DEMO_PASSWORD
-export DEMO_PASSWORD
+read -rs -p 'Ключ Fernet для второго фактора: ' FACTOR_ENCRYPTION_KEY
+read -rs -p 'Пароль владельца (12–128 символов): ' ADMIN_PASSWORD
+read -rs -p 'Другой пароль для демо-сотрудников: ' DEMO_PASSWORD
+export FACTOR_ENCRYPTION_KEY ADMIN_PASSWORD DEMO_PASSWORD
 docker compose up -d --build   # приложение, воркер, PostgreSQL и Gotenberg
 docker compose ps
 curl --fail --silent --show-error http://127.0.0.1:8000/api/health
 ```
 
-Когда проверка вернёт HTTP 200 и `"ok":true`, откройте http://127.0.0.1:8000.
-Вход в локальную демо-базу — `admin` / `DEMO_PASSWORD`. При первом запуске заполнение базы
-может занять несколько минут. При ошибке посмотрите `docker compose logs app` и
+Когда проверка вернёт HTTP 200 и `"ok":true`, при первом запуске
+[получите аварийный ключ и код подключения](docs/03-installation.md#31-локальная-машина).
+Откройте http://127.0.0.1:8000, войдите как `admin` с паролем из `ADMIN_PASSWORD`
+и подключите устройство. В дальнейшем после пароля вводите код из приложения.
+При первом запуске заполнение базы может занять несколько минут. При ошибке посмотрите `docker compose logs app` и
 [раздел о запуске](docs/03-installation.md#31-локальная-машина).
 
 ## Документация
