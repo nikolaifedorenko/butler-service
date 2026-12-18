@@ -14,7 +14,7 @@ from app.core.errors import ServiceError
 from app.core.net import client_ip
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut, Ok
-from app.core.sessions import SessionLimitReached, session_context
+from app.core.sessions import session_context
 
 from ..application import auth, factors
 from . import readers
@@ -22,7 +22,6 @@ from .schemas import (
     AuthContextOut,
     BackupOut,
     ChangePasswordIn,
-    ChooseSession,
     ConfirmOut,
     FactorIn,
     FactorPasswordIn,
@@ -221,16 +220,9 @@ def factor_confirm(payload: FactorIn, request: Request, response: Response, db: 
     return {"next": "login", "backup_codes": codes}
 
 
-@router.post("/factor/verify", response_model=SessionOut | PasswordStep | ChooseSession)
+@router.post("/factor/verify", response_model=SessionOut | PasswordStep)
 def factor_verify(payload: FactorIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    try:
-        principal, token = factors.verify(db, challenge(request), payload.code)
-    except SessionLimitReached as exc:
-        response.delete_cookie("factor_challenge")
-        response.set_cookie(
-            "session_choice", exc.token, max_age=300, httponly=True, samesite="lax", secure=settings.cookie_secure
-        )
-        return {"next": "choose_session", "sessions": exc.sessions}
+    principal, token = factors.verify(db, challenge(request), payload.code)
     if not principal:
         set_factor_cookie(response, token)
         return {"next": "change_password"}

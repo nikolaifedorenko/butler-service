@@ -3443,29 +3443,6 @@
         "title": "ChecklistAreaOut",
         "type": "object"
       },
-      "ChooseSession": {
-        "additionalProperties": false,
-        "properties": {
-          "next": {
-            "const": "choose_session",
-            "title": "Next",
-            "type": "string"
-          },
-          "sessions": {
-            "items": {
-              "$ref": "#/components/schemas/SessionChoice"
-            },
-            "title": "Sessions",
-            "type": "array"
-          }
-        },
-        "required": [
-          "next",
-          "sessions"
-        ],
-        "title": "ChooseSession",
-        "type": "object"
-      },
       "ClearMonthIn": {
         "properties": {
           "employee_ids": {
@@ -20077,48 +20054,6 @@
         "title": "ServicesOut",
         "type": "object"
       },
-      "SessionChoice": {
-        "additionalProperties": false,
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "current": {
-            "title": "Current",
-            "type": "boolean"
-          },
-          "expires_at": {
-            "format": "date-time",
-            "title": "Expires At",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "impersonated": {
-            "title": "Impersonated",
-            "type": "boolean"
-          },
-          "last_activity_at": {
-            "format": "date-time",
-            "title": "Last Activity At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "created_at",
-          "expires_at",
-          "last_activity_at",
-          "current",
-          "impersonated"
-        ],
-        "title": "SessionChoice",
-        "type": "object"
-      },
       "SessionOut": {
         "additionalProperties": false,
         "properties": {
@@ -25817,9 +25752,6 @@
                     },
                     {
                       "$ref": "#/components/schemas/PasswordStep"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ChooseSession"
                     }
                   ],
                   "title": "Response Factor Verify Api Auth Factor Verify Post"

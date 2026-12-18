@@ -54,11 +54,5 @@ def revoke_session(db: Session, session_id: int) -> None:
     db.execute(delete(UserSession).where(UserSession.id == session_id))
 
 
-class SessionLimitReached(Exception):
-    def __init__(self, token:str,sessions:list[dict]) -> None:
-        self.token=token
-        self.sessions=sessions
-
-
 def issue_verified(db:Session,principal:Principal,verified_at:dt.datetime,challenge_expires_at:dt.datetime)->str:
     return open_session(db,principal.user,principal.employee.id if principal.employee else None,verified_at=verified_at)

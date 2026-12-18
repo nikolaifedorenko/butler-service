@@ -806,8 +806,6 @@ $('#factor-form').addEventListener('submit', async e => {
       publishAuthContext(result.auth_context);
       restoreSettingsLink();
       await bootApp();
-    } else if (result.next === 'choose_session') {
-      window.dispatchEvent(new CustomEvent('security-replace', { detail: result }));
     } else if (result.next === 'login') {
       $('#factor-complete').classList.remove('hidden');
       $('#factor-message').textContent = result.backup_codes
