@@ -245,3 +245,43 @@ test('ответ справочника в сессиях Факта после 
   await expect(page.locator('#login-screen')).toBeVisible();
   expect(await page.evaluate(() => [window.state.employees, window.state.factEmp])).toEqual([[], null]);
 });
+
+test('поздняя ошибка статуса не заменяет свежие отметки', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  await open(page, 'me');
+  const button = page.locator('#view-me #punch-btn');
+  await expect(button).toBeVisible();
+  const first = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const url = '**/api/punches/status';
+  const refresh = () => page.evaluate(async () => (await import('/static/js/modules/me.js')).loadMe());
+  await page.route(url, route => route.fulfill({
+    json: { today: '2026-12-05', on_shift: false, now: '2026-12-05T09:00:00' },
+  }));
+  await page.route(url, async route => {
+    first.resolve();
+    await release.promise;
+    await route.fulfill({ status: 422, json: { detail: 'Не удалось загрузить прежние отметки' } });
+  }, { times: 1 });
+  const pending = refresh();
+  try {
+    await first.promise;
+    await refresh();
+    await expect(button).toContainText('Пришёл на работу');
+  } finally {
+    release.resolve();
+    await pending;
+  }
+  await expect(button).toContainText('Пришёл на работу');
+  await expect(page.locator('#view-me')).not.toContainText('Не удалось загрузить прежние отметки');
+});
+
+test('актуальная ошибка статуса видна в личных отметках', async ({ page }) => {
+  await prepare(page, 'ivanov');
+  await page.route('**/api/punches/status', route => route.fulfill({
+    status: 422, json: { detail: 'Не удалось прочитать отметки сотрудника' },
+  }));
+  await open(page, 'me');
+  await expect(page.locator('#view-me')).toContainText('Не удалось прочитать отметки сотрудника');
+  await expect(page.locator('#view-me #punch-btn')).toHaveCount(0);
+});
