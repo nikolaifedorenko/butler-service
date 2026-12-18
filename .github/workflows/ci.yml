@@ -115,7 +115,7 @@ jobs:
 
       - name: Самодиагностика схемы (/api/selfcheck)
         run: |
-          DATABASE_URL="$(python tools/scenario_db.py selfcheck)" DEMO_SEED=1 \
+          DATABASE_URL="$(python tools/scenario_db.py selfcheck)" DEMO_SEED=1 DEMO_PASSWORD="$(openssl rand -hex 16)" \
           python -c "
           from fastapi.testclient import TestClient
           from app.main import app, init_db, schema_report
@@ -197,17 +197,6 @@ jobs:
         with:
           name: browser-coverage
           path: test-results/browser-coverage.json
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: Отчёт Playwright при падении
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-report
-          path: |
-            playwright-report/
-            test-results/
           retention-days: 7
           if-no-files-found: ignore
 

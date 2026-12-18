@@ -15,9 +15,10 @@ from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.identity import User
-from app.core.security import hash_password
 from app.core.time import local_date
+from app.modules.access.application.passwords import prepare
 from app.modules.fund.application import fund_drafts, fund_versions
 from app.modules.fund.application.fund import draft_store
 from app.modules.fund.application.fund_versions import INITIAL_DATE
@@ -343,7 +344,7 @@ def _demo_users(db: Session) -> None:
     """Демо-входы для ролей модуля: «Руководство: только просмотр» и «Загрузка без гостей»."""
     for login, role in (("rukovod", "mgmt_view"), ("sluzhba", "occupancy")):
         if db.scalar(select(User.id).where(User.username == login)) is None:
-            db.add(User(username=login, password_hash=hash_password("demo1234"), role=role))
+            db.add(User(username=login, password_hash=prepare(db, settings.demo_password), role=role))
     db.flush()
 
 

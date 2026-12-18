@@ -21,6 +21,8 @@ import os
 import tempfile
 import unittest
 
+from tests.conftest import DEMO_PASSWORD
+
 _tmp_db = os.path.join(tempfile.gettempdir(), "tt_code_punch.db")
 if "DATABASE_URL" not in os.environ:
     if os.path.exists(_tmp_db):
@@ -43,7 +45,7 @@ DATES_AT_RUN_TIME = ("TODAY",)
 
 
 def _login_into(c: TestClient, username: str) -> TestClient:
-    r = c.post("/api/auth/login", json={"username": username, "password": "demo1234"})
+    r = c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     return c
 
@@ -52,20 +54,14 @@ def _login(username: str) -> TestClient:
     return _login_into(TestClient(app), username)
 
 
-_login_into(client, "admin")
-
-
 def _create_employee(username: str, full_name: str, hired: dt.date) -> dict:
     r = client.post("/api/employees", json={
         "full_name": full_name, "position": "Батлер (тест)",
         "hired_at": hired.isoformat(), "schedule_group": "Смена 1",
-        "role": "employee", "username": username, "password": "demo1234",
+        "role": "employee", "username": username, "password": DEMO_PASSWORD,
         "nationality": "Российская Федерация", "subdivision": "Служба управления виллами"})
     assert r.status_code == 200, r.text
     return r.json()
-
-
-_login("admin")
 
 
 class TestCodePunchFlags(unittest.TestCase):
@@ -74,6 +70,7 @@ class TestCodePunchFlags(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        _login_into(client, "admin")
         cls.emp = _create_employee("codepunch_emp", "Отпускников Пётр Петрович",
                                    TODAY - dt.timedelta(days=90))
         cls.emp_client = _login("codepunch_emp")

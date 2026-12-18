@@ -13,6 +13,7 @@ from sqlalchemy import delete, select
 from app.core.time import local_date
 from app.modules.timesheet.adapters.orm import EngineSettingsVersion
 from app.modules.timesheet.adapters.settings_codec import from_payload
+from tests.conftest import DEMO_PASSWORD
 from tests.period_ops import period_action
 
 TODAY = local_date()
@@ -26,7 +27,7 @@ def admin(app_stack):
     from fastapi.testclient import TestClient
 
     c = TestClient(app_stack["app"])
-    assert c.post("/api/auth/login", json={"username": "admin", "password": "demo1234"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": "admin", "password": DEMO_PASSWORD}).status_code == 200
     return c
 
 
@@ -315,13 +316,13 @@ def test_individual_deny_and_group_allow(admin):
     ivanov = next(u for u in cat["users"] if u["username"] == "ivanov")
     assert "mgmt.close" in gromova["effective"]
     g = TestClient(app)
-    g.post("/api/auth/login", json={"username": "gromova", "password": "demo1234"})
+    g.post("/api/auth/login", json={"username": "gromova", "password": DEMO_PASSWORD})
     assert admin.put(f"/api/access/users/{gromova['id']}/grants",
                      json={"grants": {"mgmt.close": "deny"}}).status_code == 200
     assert g.post("/api/mgmt/close", json={"year": PREV.year, "month": PREV.month}).status_code == 403
     admin.put(f"/api/access/users/{gromova['id']}/grants", json={"grants": {}})
     i = TestClient(app)
-    i.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+    i.post("/api/auth/login", json={"username": "ivanov", "password": DEMO_PASSWORD})
     assert i.get("/api/tabel", params={"year": TODAY.year, "month": TODAY.month}).status_code == 403
     gid = admin.post("/api/access/groups", json={"name": "Табельщики"}).json()["id"]
     admin.put(f"/api/access/groups/{gid}/grants", json={"grants": {"tabel.view": "allow"}})
@@ -341,7 +342,7 @@ def test_role_override(admin):
 
     from app.main import app
     i = TestClient(app)
-    i.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+    i.post("/api/auth/login", json={"username": "ivanov", "password": DEMO_PASSWORD})
     assert i.get("/api/presence/board").status_code == 200
     admin.put("/api/access/roles/employee", json={"grants": {"presence.view": "deny"}})
     assert i.get("/api/presence/board").status_code == 403

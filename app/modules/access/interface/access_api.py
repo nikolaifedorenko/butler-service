@@ -2,17 +2,29 @@
 Правила — в ``application/rights.py``."""
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
 from app.core.db import get_db
+from app.core.passwords import PasswordPolicy
 from app.core.permissions import require_perm
 from app.core.schemas import ErrorOut, Ok
 
-from ..application import rights
+from ..application import passwords, rights
 from ..application.rights import GrantsIn, GroupIn, MembersIn, RoleIn
-from .schemas import AccessCatalogOut, GroupCreatedOut, RoleCreatedOut
+from .schemas import (
+    AccessCatalogOut,
+    GroupCreatedOut,
+    PasswordPolicyIn,
+    PasswordPolicyOut,
+    RoleCreatedOut,
+    TransferApplyIn,
+    TransferIn,
+    TransferPreviewOut,
+)
 
 router = APIRouter(prefix="/api/access", tags=["access"])
 MANAGE = require_perm("access.manage")
@@ -89,4 +101,29 @@ def put_members(group_id: int, payload: MembersIn, principal: Principal = Depend
 def put_user_grants(user_id: int, payload: GrantsIn, principal: Principal = Depends(MANAGE),
                     db: Session = Depends(get_db)):
     rights.put_user_grants(db, principal, user_id, payload)
+    return Ok()
+
+
+@router.get("/password-policy", response_model=PasswordPolicyOut)
+def read_policy(principal: Principal = Depends(MANAGE), db: Session = Depends(get_db)) -> PasswordPolicy:
+    return passwords.read_policy(db, principal)
+
+
+@router.put("/password-policy", response_model=PasswordPolicyOut)
+def update_policy(payload: PasswordPolicyIn, principal: Principal = Depends(MANAGE),
+                  db: Session = Depends(get_db)) -> PasswordPolicy:
+    return passwords.update_policy(db, principal, PasswordPolicy(**payload.model_dump()))
+
+
+@router.post("/transfers/preview", response_model=TransferPreviewOut)
+def preview_transfer(payload: TransferIn, principal: Principal = Depends(MANAGE),
+                     db: Session = Depends(get_db)) -> TransferPreviewOut:
+    result, revision = rights.preview_transfer(db, principal, payload.selection())
+    return TransferPreviewOut(**asdict(result), revision=revision)
+
+
+@router.post("/transfers/apply", response_model=Ok)
+def apply_transfer(payload: TransferApplyIn, principal: Principal = Depends(MANAGE),
+                   db: Session = Depends(get_db)) -> Ok:
+    rights.apply_transfer(db, principal, payload.selection(), payload.revision, payload.confirmed)
     return Ok()

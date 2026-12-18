@@ -69,6 +69,7 @@ export function settingsScreens() {
   const out = [];
   let group = null;
   (state.settingsScreens || []).forEach(({ group: g, ...s }) => {
+    if (s.id === 'security' && (state.user.role !== 'admin' || state.user.impersonated)) return;
     if (!can(s.perm || 'settings.view')) return;
     if (g && g !== group) out.push({ group: g });
     group = g;

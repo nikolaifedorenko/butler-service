@@ -18,6 +18,7 @@ import datetime as dt
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     ForeignKey,
     Integer,
     String,
@@ -37,6 +38,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(256))
+    password_changed_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     role: Mapped[str] = mapped_column(String(20), default=ROLE_EMPLOYEE)
     employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -118,3 +120,24 @@ class Role(Base):
     rank: Mapped[int] = mapped_column(Integer)
     max_assignable_rank: Mapped[int] = mapped_column(Integer)
     builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class PasswordPolicyRow(Base):
+    __tablename__ = "password_policy"
+    __table_args__ = (CheckConstraint("id = 1"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    min_length: Mapped[int]
+    require_lower: Mapped[bool]
+    require_upper: Mapped[bool]
+    require_digit: Mapped[bool]
+    require_special: Mapped[bool]
+    history_count: Mapped[int]
+    max_age_days: Mapped[int | None]
+
+
+class PasswordHistory(Base):
+    __tablename__ = "password_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    replaced_at: Mapped[dt.datetime] = mapped_column(Moment)

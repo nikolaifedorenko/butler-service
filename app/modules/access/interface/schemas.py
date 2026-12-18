@@ -1,11 +1,13 @@
 """Модели запросов и ответов входа и экрана «Права доступа»."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.schemas import ApiModel
+
+from ..domain.transfer import Participant, TransferRequest
 
 # ── вход: запросы ────────────────────────────────────────────────────────────
 
@@ -127,3 +129,47 @@ class RoleCreatedOut(ApiModel):
 
 class GroupCreatedOut(ApiModel):
     id: int
+
+
+class PasswordPolicyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    min_length: int = Field(ge=1, le=128)
+    require_lower: bool
+    require_upper: bool
+    require_digit: bool
+    require_special: bool
+    history_count: int = Field(ge=0, le=2147483647)
+    max_age_days: int | None = Field(ge=1, le=2147483647)
+
+
+class PasswordPolicyOut(PasswordPolicyIn):
+    pass
+
+
+class TransferIn(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    source_id: int = Field(gt=0)
+    recipient_id: int = Field(gt=0)
+    action: Literal["copy", "transfer"]
+    keys: list[str]
+
+    def selection(self) -> TransferRequest:
+        return TransferRequest(self.source_id, self.recipient_id, self.action, tuple(self.keys))
+
+
+class TransferApplyIn(TransferIn):
+    revision: str
+    confirmed: list[str]
+
+
+class TransferPreviewOut(ApiModel):
+    revision: str
+    source: Participant
+    recipient: Participant
+    source_after: dict[str, str]
+    recipient_after: dict[str, str]
+    source_effective: list[str]
+    recipient_effective: list[str]
+    origins: dict[str, dict[str, dict[str, str]]]
+    confirmations: list[str]
+    remaining: dict[str, list[str]]

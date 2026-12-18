@@ -71,6 +71,7 @@ app.modules.__path__.append(sys.argv[1])          # модуль-проба ря
 
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.core.db import Base
 from app.main import app, init_db
 
@@ -79,7 +80,7 @@ init_db()
 
 def login(username):
     c = TestClient(app)
-    assert c.post("/api/auth/login", json={"username": username, "password": "demo1234"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": username, "password": settings.demo_password}).status_code == 200
     return c
 
 

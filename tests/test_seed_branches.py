@@ -2,6 +2,7 @@
 без демо-данных (свежая база в процессе), демо-кары и ночные справочники без объектов."""
 from __future__ import annotations
 
+import secrets
 import uuid
 
 import pytest
@@ -35,15 +36,21 @@ def test_seed_if_empty_restores_missing_rules(db):
 def test_fill_empty_production_start(fresh_database, app_stack, monkeypatch):
     engine = create_engine(fresh_database)
     Base.metadata.create_all(engine)
+    from dataclasses import asdict
+
+    from app.core.identity import PasswordPolicyRow
+    from app.core.passwords import PasswordPolicy
+    with engine.begin() as con:
+        con.execute(PasswordPolicyRow.__table__.insert().values(id=1, **asdict(PasswordPolicy())))
     monkeypatch.setattr(settings, "demo_seed", False)
     monkeypatch.setattr(settings, "admin_password", "корот")
     with Session(engine) as db:
         with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
             seed._fill_empty(db)
-        monkeypatch.setattr(settings, "admin_password", "Admin-Pass-2026")
+        monkeypatch.setattr(settings, "admin_password", secrets.token_hex(16))
         seed._fill_empty(db)
         users = list(db.scalars(select(User)))
-        assert [u.username for u in users] == ["admin"]     # без демо-людей и demo1234
+        assert [u.username for u in users] == ["admin"]     # без демо-людей и демо-пароля
     engine.dispose()
 
 
@@ -90,6 +97,12 @@ def test_seed_cars_holder_and_admin_arcs(db, monkeypatch):
 def test_seed_night_dirs_without_villas(fresh_database, app_stack, monkeypatch):
     engine = create_engine(fresh_database)
     Base.metadata.create_all(engine)
+    from dataclasses import asdict
+
+    from app.core.identity import PasswordPolicyRow
+    from app.core.passwords import PasswordPolicy
+    with engine.begin() as con:
+        con.execute(PasswordPolicyRow.__table__.insert().values(id=1, **asdict(PasswordPolicy())))
     real_scalar = Session.scalar
 
     def no_areas(self, stmt, *a, **k):

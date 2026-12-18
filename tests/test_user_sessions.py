@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import secrets
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -13,11 +14,12 @@ from app.core.config import settings
 from app.core.identity import User, UserSession
 from app.core.security import token_digest
 from app.core.sessions import open_session
+from tests.conftest import DEMO_PASSWORD
 
 
 def _login(app_stack, username="ivanov") -> TestClient:
     c = TestClient(app_stack["app"])
-    assert c.post("/api/auth/login", json={"username": username, "password": "demo1234"}).status_code == 200
+    assert c.post("/api/auth/login", json={"username": username, "password": DEMO_PASSWORD}).status_code == 200
     return c
 
 
@@ -40,7 +42,7 @@ def test_session_context_distinguishes_tokens_and_digests():
 
 
 def test_login_context_matches_current_cookie(client, db):
-    login = client.post("/api/auth/login", json={"username": "ivanov", "password": "demo1234"})
+    login = client.post("/api/auth/login", json={"username": "ivanov", "password": DEMO_PASSWORD})
     assert login.status_code == 200, login.text
     assert login.json()["ok"] is True
     context = client.get("/api/auth/context")
@@ -61,7 +63,7 @@ def test_login_context_matches_current_cookie(client, db):
 
 
 def test_context_from_form_login_is_available_in_me(client):
-    form = client.post("/api/auth/login-form", data={"username": "ivanov", "password": "demo1234"},
+    form = client.post("/api/auth/login-form", data={"username": "ivanov", "password": DEMO_PASSWORD},
                        follow_redirects=False)
     assert form.status_code == 303
     assert form.headers["location"] == "/"
@@ -74,14 +76,14 @@ def test_context_from_form_login_is_available_in_me(client):
 def test_password_change_returns_replacement_context(app_stack, admin_client):
     username = "password.context.test"
     created = admin_client.post("/api/employees", json={
-        "full_name": "Смена Контекста", "username": username, "password": "demo1234", "role": "employee"})
+        "full_name": "Смена Контекста", "username": username, "password": DEMO_PASSWORD, "role": "employee"})
     assert created.status_code == 200, created.text
     current = _login(app_stack, username)
     old = TestClient(app_stack["app"])
     old.cookies.set(settings.cookie_name, current.cookies.get(settings.cookie_name))
     before = current.get("/api/auth/context")
     replaced = current.post("/api/auth/change-password", json={
-        "old_password": "demo1234", "new_password": "new-demo1234"})
+        "old_password": DEMO_PASSWORD, "new_password": secrets.token_hex(16)})
     assert replaced.status_code == 200, replaced.text
     assert old.get("/api/auth/context").status_code == 401
     assert before.status_code == 200, before.text

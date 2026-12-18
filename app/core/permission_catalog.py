@@ -32,3 +32,20 @@ def load_catalog(perms: Iterable[Perm]) -> None:
     for p in perms:
         for role in p.roles:
             ROLE_DEFAULTS[role].add(p.key)
+
+
+ACTION_KEYS = {
+    "board.read": ("stays.view", "stays.occupancy"),
+    "board.export": ("stays.view", "stays.occupancy", "stays.export"),
+    "fund.snapshot": ("stays.view", "stays.occupancy", "stays.setup", "stays.mine",
+                      "stays.guests", "stays.edit", "stays.mine_guest_edit"),
+    "fund.read": ("stays.view", "stays.occupancy", "stays.setup", "stays.mine"),
+    "guests.card": ("stays.guests", "stays.mine", "stays.mine_guest_edit"),
+    "guests.read": ("stays.view", "stays.guests", "stays.mine_guest_edit"),
+    "guests.boards": ("stays.guests", "stays.mine"),
+    "guests.edit": ("stays.edit", "stays.mine_guest_edit"),
+    "reservations.read": ("stays.edit", "stays.mine", "stays.mine_res_edit"),
+    "coverage.read": ("stays.assign", "stays.view"),
+    "tasks.read": ("tasks.view", "tasks.assign"),
+    "notify.chats": ("settings.edit", "night.edit"),
+}

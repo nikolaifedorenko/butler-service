@@ -19,8 +19,9 @@ npx playwright install chromium  # один раз
 
 ```bash
 docker compose up -d --wait db
+read -rs -p 'Демо-пароль (12–128 символов): ' DEMO_PASSWORD
 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=54329 POSTGRES_USER=postgres POSTGRES_PASSWORD=dev \
-POSTGRES_DB=postgres DEMO_SEED=1 \
+POSTGRES_DB=postgres DEMO_SEED=1 DEMO_PASSWORD="$DEMO_PASSWORD" \
 python -m uvicorn app.main:app --port 8000
 ```
 

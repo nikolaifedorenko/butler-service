@@ -1,7 +1,7 @@
 /* Основа интерфейса (шаг 6а): файлы подключаются как ES-модули, точка входа для тестов
    доступна, lit-html экранирует вставки. Сценарии разделов добавляются по мере переноса. */
 import { expect, test } from './fixtures.mjs';
-import { login, watchErrors } from './helpers.mjs';
+import { DEMO_PASSWORD, login, watchErrors } from './helpers.mjs';
 
 test('все скрипты оболочки — ES-модули', async ({ page }) => {
   await page.goto('/');
@@ -29,9 +29,14 @@ test('вход: форма, оболочка, точка входа для те�
 test('неверный пароль: сообщение, оболочка не открывается', async ({ page }) => {
   await page.goto('/');
   await page.locator('#login-username').fill('gromova');
-  await page.locator('#login-password').fill('неверный-пароль');
-  await page.locator('#login-form button[type=submit]').click();
-  await expect(page.locator('#login-error')).toBeVisible();
+  const wrong = 'wrong-password';
+  await page.locator('#login-password').fill(DEMO_PASSWORD === wrong ? 'another-wrong' : wrong);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/auth/login-form'),
+    page.locator('#login-form button[type=submit]').click(),
+  ]);
+  expect(response.status()).toBe(303);
+  await expect(page.locator('#login-error')).toHaveText('Неверный логин или пароль');
   await expect(page.locator('#app')).toHaveClass(/hidden/);
 });
 

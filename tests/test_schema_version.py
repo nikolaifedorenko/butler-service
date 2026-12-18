@@ -153,3 +153,29 @@ def test_worker_without_migrate_stops_on_stale_schema(fresh_database):
     assert run_migrate(fresh_database, ADMIN_PASSWORD="admin-pass-123").returncode == 0
     r = subprocess.run([sys.executable, "-c", check], env=env, cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr[-800:]
+
+
+def test_policy_upgrade_preserves_users(fresh_database, monkeypatch):
+    from alembic import command
+    from sqlalchemy import text
+
+    from app.bootstrap.schema_version import config
+    from app.core import db as core_db
+
+    engine = create_engine(fresh_database)
+    monkeypatch.setattr(core_db, "engine", engine)
+    try:
+        cfg = config()
+        command.upgrade(cfg, "0010_job_failed_at")
+        with engine.begin() as con:
+            con.execute(text("INSERT INTO users(username,password_hash,role,is_active,created_at) "
+                             "VALUES ('old','oldhash','admin',true,now())"))
+        [(before,)] = rows(fresh_database, "SELECT now()")
+        command.upgrade(cfg, "0011_security_policy")
+        [(stored, changed)] = rows(fresh_database, "SELECT password_hash,password_changed_at FROM users")
+        [(after,)] = rows(fresh_database, "SELECT now()")
+        assert stored == "oldhash" and before <= changed <= after
+        command.downgrade(cfg, "0010_job_failed_at")
+        assert rows(fresh_database, "SELECT password_hash FROM users") == [("oldhash",)]
+    finally:
+        engine.dispose()
