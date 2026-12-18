@@ -31,7 +31,10 @@ for (const scheme of ['light', 'dark']) {
     const retry = error.getByRole('button', { name: 'Повторить' });
     const size = await retry.boundingBox();
     expect(Math.round(size.height)).toBeGreaterThanOrEqual(44);
+    // После подтверждения кода мышью вернитесь на кнопку с клавиатуры.
     await retry.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
     await expect(retry).toBeFocused();
     expect(await retry.evaluate(button => getComputedStyle(button).outlineStyle)).not.toBe('none');
     const { violations } = await new AxeBuilder({ page }).include('#view-cars [data-state="error"]')
