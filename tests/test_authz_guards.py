@@ -242,3 +242,34 @@ def test_notify_config_denied_when_impersonating(admin_client, db, monkeypatch):
     employee = _emp_id(db, "smirnov")
     assert admin_client.post("/api/auth/impersonate", json={"employee_id": employee}).status_code == 200
     assert admin_client.put("/api/notify/config", json={"code": code, "notify_timeout": "47"}).status_code == 403
+
+
+def test_impersonation_only_refreshes_current_session(admin_client, db) -> None:
+    from datetime import timedelta
+
+    from app.core.identity import User, UserSession
+    from app.core.sessions import open_session
+    from app.core.time import now
+
+    employee = _emp_id(db, "petrov")
+    assert admin_client.post("/api/auth/impersonate", json={"employee_id": employee}).status_code == 200
+    admin = db.scalar(select(User).where(User.username == "admin"))
+    current = db.scalar(select(UserSession).where(
+        UserSession.user_id == admin.id, UserSession.impersonated, UserSession.employee_id == employee
+    ).order_by(UserSession.id.desc()))
+    open_session(db, admin, admin.employee_id, verified_at=now())
+    db.flush()
+    other = db.scalar(select(UserSession).where(UserSession.user_id == admin.id).order_by(UserSession.id.desc()))
+    before = now() - timedelta(seconds=30)
+    current.last_activity_at = other.last_activity_at = before
+    db.commit()
+
+    assert admin_client.post("/api/auth/sessions/activity").status_code == 200
+    db.refresh(current)
+    db.refresh(other)
+    assert current.last_activity_at > before
+    assert other.last_activity_at == before
+    assert admin_client.get("/api/auth/sessions").status_code == 403
+    assert admin_client.delete(f"/api/auth/sessions/{other.id}").status_code == 403
+    assert admin_client.post("/api/auth/sessions/revoke-others").status_code == 403
+    assert admin_client.get("/api/auth/limits").status_code == 403

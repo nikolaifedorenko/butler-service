@@ -25,8 +25,11 @@ def sessions(db: Commit, p: Principal, now: datetime) -> list[dict]:
 
 @atomic(store)
 def modify(db: Commit, p: Principal, action: str, now: datetime, session_id: int | None = None) -> None:
-    check(db, p)
     repo = store(db)
+    if action == "activity":
+        repo.lock_actor(p)
+    else:
+        check(db, p)
     repo.modify(p, action, session_id, now)
     if action != "activity":
         repo.audit(p, "session_" + action, f"user:{p.user.id}", {"session_id": session_id})

@@ -22,6 +22,21 @@ async function search(page) {
   return queries;
 }
 
+test('в режиме сотрудника клавиатура продлевает активность без доступа к управлению сеансами', async ({ page }) => {
+  await login(page, 'admin');
+  await open(page, 'employees');
+  await page.locator('#view-employees tr[data-card]').filter({ hasText: 'Иванов' }).first().click();
+  await click(page, '#modal [data-imp]');
+  await expect(page.locator('#impersonation-bar')).toBeVisible();
+  await page.clock.setFixedTime(new Date(Date.now() + 20_000));
+  const [activity] = await Promise.all([
+    page.waitForResponse('**/api/auth/sessions/activity', { timeout: 5000 }),
+    page.keyboard.press('Tab'),
+  ]);
+  expect(activity.status()).toBe(200);
+  expect((await page.request.get('/api/auth/sessions')).status()).toBe(403);
+});
+
 test('возврат из режима сотрудника очищает вкладку и поиск «Моих гостей»', async ({ page }) => {
   await login(page, 'admin');
   await open(page, 'employees');

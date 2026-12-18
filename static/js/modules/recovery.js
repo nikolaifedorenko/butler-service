@@ -130,7 +130,7 @@ export function initRecovery() {
   window.addEventListener('security-replace', event => chooseSession(event.detail.sessions, false));
   let last = 0;
   const activity = event => {
-    if (!event.isTrusted || !state.user || state.user.impersonated || Date.now() - last < 15000) return;
+    if (!event.isTrusted || !state.user || Date.now() - last < 15000) return;
     last = Date.now();
     void api('/api/auth/sessions/activity', { method: 'POST', silent: true }).catch(() => {});
   };
