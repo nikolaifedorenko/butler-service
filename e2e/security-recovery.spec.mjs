@@ -84,13 +84,7 @@ with psycopg2.connect(SERVER.replace("postgresql+psycopg2:", "postgresql:") + "/
   await page.locator('#factor-login').click();
 }
 
-test('очная активация, сброс пароля и новое подключение устройства', async ({ page, request }) => {
-  test.setTimeout(90000);
-  await request.get('/');
-  expect((await apiLogin(request, 'admin')).status()).toBe(200);
-  const headers = await adminHeaders(request);
-  const employee = await createEmployee(request);
-  const proof = { employee_id: employee.id, personal: true, identity_checked: true };
+async function activateByInvitation(page, request, proof, headers) {
   const issued = await request.post('/api/auth/invitations', { data: proof, headers });
   expect(issued.status()).toBe(200);
   const invite = await issued.json();
@@ -102,7 +96,18 @@ test('очная активация, сброс пароля и новое по�
   await entry.locator('[name=password]').fill(DEMO_PASSWORD);
   await entry.locator('[type=submit]').click();
   await enroll(page);
+}
+
+test('очная активация, сброс пароля и новое подключение устройства', async ({ page, request }) => {
+  test.setTimeout(90000);
+  await request.get('/');
+  expect((await apiLogin(request, 'admin')).status()).toBe(200);
+  const headers = await adminHeaders(request);
+  const employee = await createEmployee(request);
+  const proof = { employee_id: employee.id, personal: true, identity_checked: true };
+  await activateByInvitation(page, request, proof, headers);
   await login(page, employee.username);
+  const entry = page.locator('#security-entry');
   const changed = randomUUID() + 'A1!';
   for (const purpose of ['password', 'device']) {
     const grant = await request.post('/api/auth/recovery/approve', {
@@ -179,7 +184,7 @@ test('заявка на восстановление оставляет поль
   await expect(entry.getByText('Забыли пароль или потеряли устройство?')).toBeVisible();
 });
 
-test('администратор сверяет контакт и выдаёт приглашение через карточку', async ({ page }) => {
+test('администратор сверяет контакт и выдаёт приглашение через карточку', async ({ page, browser, baseURL }) => {
   test.setTimeout(60000);
   await login(page, 'admin');
   const employee = await createEmployee(page.request);
@@ -242,6 +247,18 @@ test('администратор сверяет контакт и выдаёт �
   await modal.getByText('Восстановить доступ').click();
   await modal.locator('select[name=purpose]').selectOption('both');
   await modal.locator('input[name=personal]').check();
+  await modal.locator('input[name=identity]').check();
+  await modal.locator('input[name=code]').fill(factorCode('admin'));
+  await modal.getByRole('button', { name: 'Подтвердить', exact: true }).click();
+  await expect(page.locator('.toast.err').filter({ hasText: 'Активация не завершена' })).toBeVisible();
+  await expect(modal.getByText('Завершить проверку')).toHaveCount(0);
+  const recipient = await browser.newPage({ baseURL });
+  try {
+    const proof = { employee_id: employee.id, personal: true, identity_checked: true };
+    await activateByInvitation(recipient, page.request, proof, await adminHeaders(page.request));
+  } finally {
+    await recipient.close();
+  }
   for (const title of ['Подтвердить', 'Завершить проверку']) {
     const button = modal.getByRole('button', { name: title, exact: true });
     await expect(button).toBeVisible();
