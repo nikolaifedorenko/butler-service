@@ -2,13 +2,19 @@ from datetime import datetime, timedelta
 
 from app.core.errors import Conflict
 from app.core.operation import Commit, atomic
-from app.core.principal import Principal
+from app.core.principal import Account, Principal
 from app.core.security import token_digest
 
+from ..ports.grants import Grants
 from .contacts import invalidate, store
 from .invitations import approved
 
 PURPOSES = ("password", "device", "both")
+
+
+def _require_activation(repo: Grants, user: Account) -> None:
+    if user.password_hash is None or not repo.has_factor(user.id):
+        raise Conflict("Активация не завершена. Запросите новое приглашение у администратора.")
 
 
 @atomic(store)
@@ -25,8 +31,10 @@ def approve(
     from .factors import verify_admin_factor
 
     repo = store(db)
-    uid = repo.target(actor, employee_id).id
+    user = repo.target(actor, employee_id)
     verify_admin_factor(db, actor, code, now)
+    _require_activation(repo, user)
+    uid = user.id
     if purpose == "both":
         if not decision:
             repo.revoke(uid, "decision")
@@ -49,6 +57,7 @@ def recover(db: Commit, token: str, password: str | None, now: datetime) -> str 
 
     repo = store(db)
     user, grant = repo.lookup(token, PURPOSES, now)
+    _require_activation(repo, user)
     purpose = grant.purpose
     repo.consume(token_digest(token), purpose, now)
     if purpose != "device":

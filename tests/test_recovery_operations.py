@@ -163,8 +163,51 @@ def test_personal_revoke_expire_and_reissue(person, client, admin_client, monkey
     assert verify_password(password, db.get(User, uid).password_hash)
 
 
+def start_activation(client, admin, target):
+    invitation = personal_invite(admin, target)
+    data = invitation | {"password": "Az1!" + secrets.token_hex(12)}
+    assert client.post(INVITE + "/activate", json=data).status_code == 200
+
+
+def activate(client, admin, target):
+    import pyotp
+
+    from app.modules.access.application import factors
+
+    start_activation(client, admin, target)
+    setup = client.post(API + "factor/setup")
+    code = pyotp.TOTP(setup.json()["manual_key"]).at(factors.clock())
+    assert client.post(API + "factor/confirm", json={"code": code}).status_code == 200
+
+
+@pytest.mark.parametrize("purpose", ["password", "device", "both"])
+@pytest.mark.parametrize("started", [False, True])
+def test_recovery_requires_activation(person, admin_client, client, db, monkeypatch, purpose, started):
+    uid, target = person
+    if started:
+        start_activation(client, admin_client, target)
+    command = target | {
+        "purpose": purpose, "identity_checked": True, "personal": True, "code": admin_code(monkeypatch),
+    }
+    reply = admin_client.post(RECOVER + "approve", json=command)
+    assert reply.status_code == 409 and "приглашение" in reply.text
+    assert not db.scalar(select(SecurityGrant).where(SecurityGrant.user_id == uid))
+    personal_invite(admin_client, target)
+
+
+def test_old_device_grant_cannot_replace_invitation(person, admin_client, client, db):
+    uid, target = person
+    token, _ = SqlGrants(db).create_grant(uid, "device", recovery.now() + timedelta(minutes=15), personal=True)
+    db.commit()
+    result = client.post(RECOVER + "complete", json={"token": token})
+    assert result.status_code == 409 and "приглашение" in result.text
+    assert client.post(API + "factor/setup").status_code != 200
+    activate(client, admin_client, target)
+
+
 def test_recovery_race(person, admin_client, client, db, monkeypatch, app_stack):
     uid, target = person
+    activate(client, admin_client, target)
     user = db.get(User, uid)
     for name in ("unknown", user.username):
         result = client.post(RECOVER + "request", json={"username": name})
@@ -192,6 +235,7 @@ def test_recovery_race(person, admin_client, client, db, monkeypatch, app_stack)
 @pytest.mark.parametrize("purpose", ["device", "both"])
 def test_recovery_device(person, client, admin_client, monkeypatch, purpose):
     _, target = person
+    activate(client, admin_client, target)
     command = target | {
         "identity_checked": True,
         "personal": True,
@@ -433,12 +477,17 @@ def test_session_invalidation_denials(person, db):
     db.rollback()
 
 
-def test_incorrect_codes_and_recovery_without_first_decision(person, admin_client, client, monkeypatch):
+def test_incorrect_invitation_codes(person, admin_client, client):
     _, target = person
     data = personal_invite(admin_client, target)
     data["code"] = "00000000" if data["code"] != "00000000" else "11111111"
     for status in (409, 409, 409, 409, 409, 429):
         assert client.post(INVITE + "/activate", json=data).status_code == status
+
+
+def test_recovery_without_first_decision(person, admin_client, client, monkeypatch):
+    _, target = person
+    activate(client, admin_client, target)
     command = target | {
         "purpose": "both",
         "personal": True,
@@ -450,8 +499,9 @@ def test_incorrect_codes_and_recovery_without_first_decision(person, admin_clien
     assert admin_client.post(RECOVER + "approve", json=command).status_code == 409
 
 
-def test_recovery_email_delivery(person, admin_client, db, monkeypatch, delivery):
+def test_recovery_email_delivery(person, admin_client, client, db, monkeypatch, delivery):
     uid, target = person
+    activate(client, admin_client, target)
     now = datetime.now(UTC)
     address = secrets.token_hex(8) + "@example.org"
     db.add(SecurityContact(user_id=uid, channel="email", value=address, version=1, verified_at=now, approved_at=now))
