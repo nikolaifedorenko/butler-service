@@ -180,9 +180,22 @@ test('выход в другой вкладке до запуска отложе
   await page.keyboard.press('Control+k');
   await page.locator('#palette-q').evaluate(input => {
     input.value = 'Смирнов';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    // Соседняя вкладка уже записала выход, но событие storage ещё не доставлено.
-    localStorage.setItem('butler.auth-context.v1', JSON.stringify({ context: null, eventId: crypto.randomUUID() }));
+    // Подменяем только момент выхода. Если записать его сразу после ввода,
+    // фоновый запрос может первым заметить выход и отменить таймер поиска.
+    const schedule = window.setTimeout;
+    try {
+      window.setTimeout = (search, delay, ...args) => {
+        window.setTimeout = schedule;
+        return schedule(() => {
+          // Соседняя вкладка записала выход, событие storage ещё не доставлено.
+          localStorage.setItem('butler.auth-context.v1', JSON.stringify({ context: null, eventId: crypto.randomUUID() }));
+          return search(...args);
+        }, delay);
+      };
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally {
+      window.setTimeout = schedule;
+    }
   });
   await expect(page.locator('#login-screen')).toBeVisible();
   await expect(page.locator('#palette')).toBeEmpty();
