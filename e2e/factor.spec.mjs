@@ -177,3 +177,17 @@ test('Ошибка приглашения при входе имеет прио�
   await expect(page.locator('#factor-form')).toBeHidden();
   await expect(page).not.toHaveURL(/login_error/);
 });
+
+test('после сбоя формы вкладка открывает исходные настройки при подтверждённом входе в соседней вкладке', async ({ page, context }) => {
+  await page.goto('/#/settings/access/task-rules');
+  await page.route('**/api/auth/login-form', route => route.fulfill({ status: 503, contentType: 'text/html; charset=utf-8', body: 'Сервис временно недоступен' }));
+  await page.locator('#login-username').fill('admin');
+  await page.locator('#login-password').fill(ADMIN_PASSWORD);
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.locator('body')).toHaveText('Сервис временно недоступен');
+  const peer = await context.newPage();
+  await login(peer, 'admin');
+  await page.goto('/');
+  await expect(page.locator('#st-nav')).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\/access\/task-rules$/);
+});
