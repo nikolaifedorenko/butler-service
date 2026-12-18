@@ -572,7 +572,7 @@ class DispatchResultOut(ApiModel):
     queued: int                     # доставки, которые ещё идут
     marked: int                     # позиций помечено отправленными
     dispatches: list[DispatchOut]
-    skipped: list[SkippedGroupOut]  # службы, которым отправить нельзя, с причинами
+    skipped: list[SkippedGroupOut]  # причины полного или частичного пропуска получателей службы
 
 
 class DispatchesOut(ApiModel):
