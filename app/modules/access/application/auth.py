@@ -56,8 +56,9 @@ def attempt_key(ip: str, username: str) -> str:
 
 
 def _too_many_attempts(db: Commit, ip: str, username: str) -> bool:
-    since = _window_start()
     store = _store(db)
+    store.lock_login_attempts(ip)
+    since = _window_start()
     pair, address = store.attempt_limits()
     if store.attempts(since, attempt_key(ip, username)) >= pair:
         return True

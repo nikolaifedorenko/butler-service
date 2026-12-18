@@ -79,7 +79,8 @@ def test_unknown_login_verifies_dummy_and_commits_failure(monkeypatch):
 
     events = []
     store = SimpleNamespace(
-        transaction=nullcontext, attempt_limits=lambda: (10, 50), attempts=lambda *_: 0, ip_attempts=lambda *_: 0,
+        transaction=nullcontext, lock_login_attempts=lambda _: None,
+        attempt_limits=lambda: (10, 50), attempts=lambda *_: 0, ip_attempts=lambda *_: 0,
         candidate=lambda _: None, record_failure=lambda _, key: events.append(key),
         commit=lambda: events.append("commit"),
     )

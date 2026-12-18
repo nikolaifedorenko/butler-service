@@ -28,6 +28,10 @@ class SqlAuthStore:
     def audit(self, principal: Principal, action: str, target: str, payload: dict | None = None) -> None:
         audit(self.db, principal, action, target, payload)
 
+    def lock_login_attempts(self, ip: str) -> None:
+        key = func.hashtextextended(f"login_attempts:{ip}", 0)
+        self.db.execute(select(func.pg_advisory_xact_lock(key)))
+
     def attempt_limits(self) -> tuple[int,int]:
         row=limits(self.db)
         return row.pair_attempts,row.ip_attempts
