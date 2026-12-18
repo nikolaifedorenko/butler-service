@@ -7,7 +7,9 @@ test('батлер видит закрепления и главного гос�
   let reservation;
   try {
     const admin = await manager.newPage();
-    await Promise.all([login(page, 'ivanov'), login(admin, 'admin')]);
+    // Каждый вход сдвигает общие тестовые часы одноразовых кодов.
+    await login(page, 'ivanov');
+    await login(admin, 'admin');
     const employeeId = await page.evaluate(async () => {
       const { api } = await import('/static/js/core.js');
       return (await api('/api/auth/me')).user.employee_id;

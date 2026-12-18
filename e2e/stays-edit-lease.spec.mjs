@@ -6,7 +6,9 @@ test('карточка показывает редактора брони и о�
   const second = await browser.newContext({ baseURL });
   try {
     const colleague = await second.newPage();
-    await Promise.all([login(page, 'admin'), login(colleague, 'gromova')]);
+    // Каждый вход сдвигает общие тестовые часы одноразовых кодов.
+    await login(page, 'admin');
+    await login(colleague, 'gromova');
     const reservation = await page.evaluate(async () => {
       const { api, todayISO } = await import('/static/js/core.js');
       const { staysAddDays, staysFund } = await import('/static/js/modules/stays.js');
