@@ -54,9 +54,6 @@ def _login(username: str) -> TestClient:
     return _login_into(TestClient(app), username)
 
 
-_login_into(client, "admin")
-
-
 def _create_employee(username: str, full_name: str, hired: dt.date) -> dict:
     r = client.post("/api/employees", json={
         "full_name": full_name, "position": "Батлер (тест)",
@@ -67,15 +64,13 @@ def _create_employee(username: str, full_name: str, hired: dt.date) -> dict:
     return r.json()
 
 
-_login("admin")
-
-
 class TestCodePunchFlags(unittest.TestCase):
     emp: dict
     emp_client: TestClient
 
     @classmethod
     def setUpClass(cls):
+        _login_into(client, "admin")
         cls.emp = _create_employee("codepunch_emp", "Отпускников Пётр Петрович",
                                    TODAY - dt.timedelta(days=90))
         cls.emp_client = _login("codepunch_emp")
