@@ -318,16 +318,26 @@ test('неполная карточка без истории показывае
   await expect(page.locator('.task-comment textarea')).toBeEditable();
 });
 
-test('несовместимая версия календаря не закрывает текущую задачу', async ({ page }) => {
-  // В кэше остался модуль календаря без перехода на выбранную дату.
-  await page.route('**/static/js/modules/guest_events.js', route =>
-    route.fulfill({ contentType: 'text/javascript', body: 'export {};' }));
-  await setup(page, { ...task, source: { kind: 'event', event_date: day, guest_id: 81 } });
-  await open(page);
-  await page.locator('[data-task-source]').click();
-  await expect(page.locator('#toast-host')).toContainText('Связанная запись недоступна');
-  await expect(page.locator('#drawer-title')).toHaveText(task.title);
-  await expect(page.locator('[data-task-source]')).toBeVisible();
+test.describe('Загрузка несовместимого модуля календаря', () => {
+  // Иначе запрос может обслужить кэш оболочки, минуя подмену модуля.
+  test.use({ serviceWorkers: 'block' });
+  test('несовместимая версия календаря не закрывает текущую задачу', async ({ page }) => {
+    // В кэше остался модуль календаря без перехода на выбранную дату.
+    const calendar = '**/static/js/modules/guest_events.js';
+    let substituted = false;
+    await page.route(calendar, route => {
+      substituted = true;
+      return route.fulfill({ contentType: 'text/javascript', body: 'export {};' });
+    });
+    await setup(page, { ...task, source: { kind: 'event', event_date: day, guest_id: 81 } });
+    await open(page);
+    // Модуль уже загружен из index.html к моменту открытия задачи.
+    expect(substituted).toBe(true);
+    await page.locator('[data-task-source]').click();
+    await expect(page.locator('#toast-host')).toContainText('Связанная запись недоступна');
+    await expect(page.locator('#drawer-title')).toHaveText(task.title);
+    await expect(page.locator('[data-task-source]')).toBeVisible();
+  });
 });
 
 test('неизвестный источник отображается как текст без команды открытия', async ({ page }) => {
