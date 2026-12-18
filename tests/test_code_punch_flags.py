@@ -21,7 +21,8 @@ import os
 import tempfile
 import unittest
 
-from tests.conftest import DEMO_PASSWORD, login_password
+from tests.activation_helpers import activate_employee
+from tests.conftest import login_password
 from tests.factor_helpers import login_with_factor
 
 _tmp_db = os.path.join(tempfile.gettempdir(), "tt_code_punch.db")
@@ -59,7 +60,7 @@ def _create_employee(username: str, full_name: str, hired: dt.date) -> dict:
     r = client.post("/api/employees", json={
         "full_name": full_name, "position": "Батлер (тест)",
         "hired_at": hired.isoformat(), "schedule_group": "Смена 1",
-        "role": "employee", "username": username, "password": DEMO_PASSWORD,
+        "role": "employee", "username": username,
         "nationality": "Российская Федерация", "subdivision": "Служба управления виллами"})
     assert r.status_code == 200, r.text
     return r.json()
@@ -74,6 +75,7 @@ class TestCodePunchFlags(unittest.TestCase):
         _login_into(client, "admin")
         cls.emp = _create_employee("codepunch_emp", "Отпускников Пётр Петрович",
                                    TODAY - dt.timedelta(days=90))
+        activate_employee(client,cls.emp["id"])
         cls.emp_client = _login("codepunch_emp")
         # сегодня — ежегодный отпуск: назначение на период пишет код «ОТ» в Табель
         r = client.post("/api/schedule/range-absence", json={

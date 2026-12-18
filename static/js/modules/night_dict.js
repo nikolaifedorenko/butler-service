@@ -8,7 +8,7 @@ import { can, navigate } from '../app.js';
 import { registerModule } from '../registry.js';
 import { $, $$, api, closeModal, confirmDialog, dateRu, openModal, state, toast } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
-import { nightState } from './night.js';
+import { nightState, unavailableGroups } from './night.js';
 import { settingsHeadView } from './settings.js';
 
 registerModule({ screens: { night: { render: renderNightDictScreen, icon: 'moon' } } });
@@ -319,7 +319,8 @@ const serviceOptions = (services, selected, placeholder = '— не задана
 
 function serviceChannels(s) {
   const parts = [];
-  if (s.use_telegram) parts.push(s.ready_telegram ? 'чат' : 'чат (не закреплён)');
+  if (s.use_telegram) parts.push(s.ready_telegram ? 'чат'
+    : s.unavailable_chat_ids?.length ? 'чат (нет доступных групп)' : 'чат (не закреплён)');
   if (s.use_email) parts.push(s.ready_email ? 'письмо' : 'письмо (нет ящика)');
   return parts.join(' + ') || 'каналы не выбраны';
 }
@@ -353,7 +354,8 @@ function servicesTab(services, canEdit, again, host) {
             ${s.active ? nothing : html` <span class="badge muted">отключена</span>`}
             ${s.ready ? nothing : html` <span class="badge warn" title="Канал выбран, но получатель не заполнен">не готова к отправке</span>`}</div>
           <div class="desc">каналы: ${serviceChannels(s)}${s.email_to ? ` · ящик: ${s.email_to}` : ''}${s.chat_ids.length ? ` · чатов: ${s.chat_ids.length}` : ''}
-            · пунктов закреплено: ${s.items_total}${s.note ? ` · ${s.note}` : ''}</div></div>
+            · пунктов закреплено: ${s.items_total}${s.note ? ` · ${s.note}` : ''}</div>
+          ${unavailableGroups(s.unavailable_chat_ids)}</div>
         ${canEdit ? html`<div class="row-actions">
           <button class="btn btn-sm btn-ghost" data-sedit=${s.id} @click=${() => serviceEditModal(s, again)}>Править</button>
           ${s.active ? html`<button class="btn btn-sm btn-ghost" data-sdel=${s.id} @click=${() => off(s)}>Отключить</button>` : nothing}</div>` : nothing}
@@ -371,6 +373,11 @@ async function serviceEditModal(s, after) {
   try { chats = (await api('/api/notify/chats')).chats; } catch { chats = null; }
   const loaded = Array.isArray(chats);
   const picked = new Set(s.chat_ids.map(Number));
+  const catalog = new Map((loaded ? chats : []).map(chat => [Number(chat.chat_id), chat]));
+  const unavailable = new Set(s.unavailable_chat_ids || []);
+  const missing = [...picked].filter(id => !catalog.has(id));
+  const blocked = [...picked].filter(id => catalog.get(id)?.available === false ||
+    (catalog.get(id)?.available == null && unavailable.has(id)));
   openModal({
     title: 'Ответственная служба',
     subtitle: s.name,
@@ -397,13 +404,16 @@ async function serviceEditModal(s, after) {
           <option value="0" ?selected=${!s.active}>нет</option></select></label>
       </div>
       <div class="opt-group-title">Чаты Telegram — отметить галочками</div>
+      ${unavailableGroups(blocked)}
       ${!loaded ? html`<p role="alert">Не удалось загрузить каталог чатов. Прежние привязки сохранятся.
         Чтобы изменить их, откройте форму повторно.</p>`
         : chats.length ? html`<div class="check-list" style="max-height:180px;overflow:auto">
           ${chats.map(c => html`<label class="chk"><input type="checkbox" data-chat=${c.chat_id}
-              .checked=${picked.has(Number(c.chat_id))}>
+              .checked=${picked.has(Number(c.chat_id))}
+              ?disabled=${c.available === false && !picked.has(Number(c.chat_id))}>
             <span style="flex:1">${c.title} <code>${String(c.chat_id)}</code>
               <span class="badge muted">${c.kind}</span>
+              ${c.available === false ? html`<span class="badge warn">Бот удалён</span>` : nothing}
               ${c.used_by && c.used_by.filter(n => n !== s.name).length
                 ? html`<span class="badge info">уже: ${c.used_by.filter(n => n !== s.name).join(', ')}</span>` : nothing}</span></label>`)}
         </div>
@@ -415,7 +425,11 @@ async function serviceEditModal(s, after) {
         1) в «Настройки → Чаты и Почта» сохраните токен бота и нажмите «Проверить бота»;
         2) в Telegram добавьте бота в группу службы и напишите в группу любое сообщение;
         3) там же нажмите «Обновить список чатов»; 4) вернитесь сюда и
-        отметьте чат галочкой. Личные чаты попадают в каталог так же — напишите боту.</div>`}`,
+        отметьте чат галочкой.</div>`}
+      ${loaded && missing.length ? html`<p class="hint">Группы вне каталога сохранят привязку.
+        Чтобы снять её, уберите галочку.</p>
+        ${missing.map(id => html`<label class="chk"><input type="checkbox" data-chat=${id} checked>
+          Группа вне каталога <code>${id}</code></label>`)}` : nothing}`,
     footer: html`<button class="btn btn-ghost" data-cancel>Отмена</button>
              <button class="btn btn-primary" data-ok>Сохранить</button>`,
     onMount(m) {

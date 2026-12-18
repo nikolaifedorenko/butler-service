@@ -4,11 +4,11 @@
 «Настройках» (право settings.edit), а не в справочнике ночного обхода.
 
 Что проверяется:
-  * права: параметры доставки видят и меняют только admin/manager (settings.edit);
+  * права: параметры доставки видят admin/manager, меняет администратор с кодом;
     каталог чатов доступен и старшему батлеру — он закрепляет чаты за службами;
   * секреты не покидают сервер: в ответах маска, в аудит пишутся имена ключей;
     пустое поле секрета = «не менять», явное "clear" = очистить;
-  * Telegram: getMe (проверка токена, в т.ч. ещё не сохранённого), getUpdates →
+  * Telegram: getMe (проверка токена, в т.ч. ещё не сохранённого), Webhook →
     общий каталог чатов, тестовое сообщение; ошибки транспорта → 502 без токена;
   * почта: тестовое письмо через подменённый SMTP (From/To/Subject/Message-ID),
     отказ при незаполненных параметрах;
@@ -27,6 +27,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from tests.notify_factor import put_config
 
 TOKEN = "1234567890:AAEtestTESTtestTESTtestTESTtestTEST"
 
@@ -71,7 +73,7 @@ def _config(client) -> dict:
 
 
 def _put(client, **values) -> dict:
-    r = client.put("/api/notify/config", json=values)
+    r = put_config(client, json=values)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -86,7 +88,7 @@ def _service(client, name: str = "Техническая служба") -> dict:
 
 def test_parametry_dostavki_tolko_s_pravom_settings_edit(employee_client, manager_client,
                                                          admin_client):
-    """Токены и пароли — администратору и менеджеру объекта; супервайзеру нельзя."""
+    """Просмотр параметров — администратору и менеджеру объекта; супервайзеру нельзя."""
     for c in (employee_client, manager_client):
         assert c.get("/api/notify/config").status_code == 403
         assert c.put("/api/notify/config", json={"notify_smtp_host": "x"}).status_code == 403
@@ -127,7 +129,7 @@ def test_sekrety_maskiruyutsya_i_ne_popadayut_v_audit(admin_client, db):
 
 
 def test_parametry_pochty_i_validaciya(admin_client):
-    r = admin_client.put("/api/notify/config", json={"notify_smtp_security": "tls-или-что-то"})
+    r = put_config(admin_client, json={"notify_smtp_security": "tls-или-что-то"})
     assert r.status_code == 400 and "none" in r.json()["detail"], r.text
 
     _put(admin_client, notify_smtp_host="smtp.resort.local", notify_smtp_port="2525",
@@ -165,35 +167,36 @@ def test_proverka_tokena_getme(admin_client, fake_telegram):
     assert "401" in r.json()["detail"] and TOKEN not in r.json()["detail"]
 
 
-def test_katalog_chatov_iz_getupdates(admin_client, manager_client, fake_telegram):
-    fake_telegram["queue"]["getUpdates"] = {"ok": True, "result": [
-        {"update_id": 1, "message": {"message_id": 1, "chat": {
-            "id": -1001234567890, "type": "supergroup", "title": "Техслужба · Мрия",
-            "username": "tech_mria"}, "text": "привет"}},
-        {"update_id": 2, "channel_post": {"message_id": 5, "chat": {
-            "id": -1009998887776, "type": "channel", "title": "Ночные батлеры"}}},
-        {"update_id": 3, "message": {"message_id": 2, "chat": {
-            "id": 555, "type": "private", "first_name": "Иван", "last_name": "Петров"}, "text": "start"}},
-        {"update_id": 4, "message": {"message_id": 3, "chat": {
-            "id": -1001234567890, "type": "supergroup", "title": "Техслужба · Мрия"}, "text": "ещё"}},
-    ]}
-    _put(admin_client, notify_telegram_token=TOKEN)
-    r = admin_client.post("/api/notify/telegram/chats")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["added"] == 3 and body["seen"] == 3        # дубль чата не создаёт вторую запись
+def test_katalog_chatov_iz_webhook(admin_client, manager_client, fake_telegram, monkeypatch):
+    import secrets
 
-    chats = manager_client.get("/api/notify/chats").json()["chats"]   # каталог виден и супервайзеру
+    from pydantic import SecretStr
+
+    from app.core.config import settings
+
+    secret = secrets.token_urlsafe()
+    monkeypatch.setattr(settings, "telegram_webhook_secret", SecretStr(secret))
+    for kind, chat in [
+        ("message", {"id": -1001234567890, "type": "supergroup", "title": "Техслужба · Мрия",
+                     "username": "tech_mria"}),
+        ("channel_post", {"id": -1009998887776, "type": "channel", "title": "Ночные батлеры"}),
+        ("message", {"id": 555, "type": "private", "first_name": "Иван"}),
+    ]:
+        r = admin_client.post("/api/notify/telegram/webhook",
+                              headers={"X-Telegram-Bot-Api-Secret-Token": secret},
+                              json={"update_id": secrets.randbits(48), kind: {"chat": chat, "date": 100}})
+        assert r.status_code == 204
+    chats = manager_client.get("/api/notify/chats").json()["chats"]
     by_id = {c["chat_id"]: c for c in chats}
     assert by_id[-1001234567890]["title"] == "Техслужба · Мрия"
     assert by_id[-1001234567890]["username"] == "tech_mria"
     assert by_id[-1001234567890]["kind"] == "supergroup"
     assert by_id[-1009998887776]["kind"] == "channel"
-    assert by_id[555]["title"] == "Иван Петров"             # личный чат: имя из first/last_name
-
-    # повторное обновление не плодит записи
-    r2 = admin_client.post("/api/notify/telegram/chats")
-    assert r2.json()["added"] == 0 and r2.json()["total"] == 3
+    assert 555 not in by_id
+    assert admin_client.post("/api/notify/telegram/test", json={"chat_id": 555}).status_code == 400
+    body = admin_client.post("/api/notify/telegram/chats").json()
+    assert body == {"ok": True, "added": 0, "seen": len(chats), "total": len(chats), "chats": chats}
+    assert not fake_telegram["calls"]
 
 
 def test_testovoe_soobshchenie_v_chat(admin_client, fake_telegram):
@@ -208,7 +211,7 @@ def test_testovoe_soobshchenie_v_chat(admin_client, fake_telegram):
     # чат не найден (бота не добавили в группу) — понятная ошибка, не 500
     fake_telegram["queue"]["sendMessage"] = {"ok": False, "error_code": 400,
                                              "description": "Bad Request: chat not found"}
-    r = admin_client.post("/api/notify/telegram/test", json={"chat_id": 1})
+    r = admin_client.post("/api/notify/telegram/test", json={"chat_id": -1})
     assert r.status_code == 502 and "не добавлен" in r.json()["detail"], r.text
 
 
@@ -216,7 +219,7 @@ def test_testovoe_soobshchenie_s_dlinnym_tekstom(admin_client, fake_telegram):
     _put(admin_client, notify_telegram_token=TOKEN)
     fake_telegram["queue"]["sendMessage"] = {"ok": True, "result": {"message_id": 42}}
     message = "а" * 4096 + "Последняя строка"
-    response = admin_client.post("/api/notify/telegram/test", json={"chat_id": 1, "text": message})
+    response = admin_client.post("/api/notify/telegram/test", json={"chat_id": -1, "text": message})
     assert response.status_code == 200, response.text
     assert response.json()["message_id"] == 42
     assert [call["payload"]["text"] for call in fake_telegram["calls"]] == ["а" * 4096, "Последняя строка"]
@@ -224,7 +227,7 @@ def test_testovoe_soobshchenie_s_dlinnym_tekstom(admin_client, fake_telegram):
 
 def test_bez_tokena_dostavka_ne_vyzyvaet_set(admin_client, fake_telegram):
     _put(admin_client, notify_telegram_token="clear")
-    r = admin_client.post("/api/notify/telegram/test", json={"chat_id": 1})
+    r = admin_client.post("/api/notify/telegram/test", json={"chat_id": -1})
     assert r.status_code == 502 and "токен" in r.json()["detail"].lower(), r.text
     assert not fake_telegram["calls"], "без токена запрос в сеть всё же ушёл"
 
@@ -317,9 +320,8 @@ def test_shablony_svoy_u_kazhdogo_razdela(admin_client):
 # ══════════════════════ чистые функции слоя доставки ══════════════════════
 
 def test_render_i_katalog_bez_seti():
-    """Рендер шаблона, список недостатков и разбор getUpdates — без сети и БД."""
+    """Рендер шаблона, список недостатков и разбор Webhook — без сети и БД."""
     from app.modules.notify.adapters.transports.email import split_addresses
-    from app.modules.notify.application.chats import chats_from_updates
     from app.modules.notify.domain.templates import items_block, render_template
 
     assert render_template("{service}: {items}", {"service": "Техслужба", "items": ""}) \
@@ -334,15 +336,9 @@ def test_render_i_katalog_bez_seti():
     assert split_addresses("a@x.ru, b@x.ru; c@x.ru d@x.ru") == ["a@x.ru", "b@x.ru", "c@x.ru", "d@x.ru"]
     assert split_addresses("не-адрес") == []
 
-    chats = chats_from_updates([
-        {"message": {"chat": {"id": -100, "type": "group", "title": "Группа"}}},
-        {"edited_message": {"chat": {"id": -100, "type": "group", "title": "Группа 2"}}},
-        {"my_chat_member": {"chat": {"id": -200, "type": "supergroup", "title": "Супер"}}},
-        {"message": {"chat": {"id": "не-число"}}},
-        "мусор",
-    ])
-    assert [c["chat_id"] for c in chats] == [-100, -200]
-    assert chats[0]["title"] == "Группа 2"        # последнее увиденное название
+    from app.modules.notify.domain.telegram import parse_update
+
+    assert parse_update({"message": {"chat": {"id": "не-число"}}}) is None
 
 
 def test_zakreplenie_chata_delaet_sluzhbu_gotovoy(admin_client):
@@ -380,9 +376,9 @@ def test_otsutstvie_httpx_daet_ponyatnuyu_oshibku_ne_500(admin_client, monkeypat
     assert r.status_code == 502, r.text
     detail = r.json()["detail"]
     assert "httpx" in detail and "uv sync" in detail
-    assert admin_client.put("/api/notify/config",
+    assert put_config(admin_client,
                             json={"notify_telegram_token": TOKEN}).status_code == 200
-    r = admin_client.post("/api/notify/telegram/chats")
+    r = admin_client.post("/api/notify/telegram/test", json={"chat_id": -1})
     assert r.status_code == 502, r.text
     assert "httpx" in r.json()["detail"]
 
@@ -399,3 +395,39 @@ def test_httpx_obyavlen_v_obyazatelnyh_zavisimostyah():
     project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
     names = {re.split(r"[<>=!~;\[]", d, maxsplit=1)[0].strip().lower() for d in project["project"]["dependencies"]}
     assert "httpx" in names
+
+
+def test_manager_can_use_delivery_but_cannot_reconfigure(manager_role_client, monkeypatch, fake_telegram):
+    from tests.factor_helpers import next_code
+
+    client = manager_role_client
+    before = _config(client)["config"]
+    code = next_code("smirnov", monkeypatch)
+    body = {"notify_timeout": "47", "code": code}
+    assert client.put("/api/notify/config", json=body).status_code == 403
+    assert client.put("/api/settings", json=[{"key": "notify_timeout", "value": "47"}]).status_code == 422
+    assert _config(client)["config"] == before
+    assert client.get("/api/notify/chats").status_code == 200
+    templates = client.get("/api/notify/templates").json()["templates"]
+    night = next(t for t in templates if t["domain"] == "night")
+    assert client.put("/api/notify/templates/night", json={"text": night["text"]}).status_code == 200
+    fake_telegram["queue"]["getMe"] = {"ok": True, "result": {"id": 77, "username": "bot"}}
+    assert client.post("/api/notify/telegram/check", json={"token": TOKEN}).status_code == 200
+    assert _config(client)["config"] == before
+
+
+def test_notify_requires_fresh_factor_on_each_save(admin_client, monkeypatch):
+    from tests.factor_helpers import next_code
+
+    client = admin_client
+    before = _config(client)["config"]
+    body = {"notify_timeout": str(before["timeout"])}
+    path = "/api/notify/config"
+    code = next_code("admin", monkeypatch)
+    for fields in ({}, {"code": None}, {"code": code, "unexpected": True}):
+        assert client.put(path, json={**body, **fields}).status_code == 422
+    wrong = str((int(code) + 1) % 1000000).zfill(6)
+    assert client.put(path, json={"notify_timeout": "47", "code": wrong}).status_code == 401
+    assert client.put(path, json={**body, "code": code}).status_code == 200
+    assert client.put(path, json={"notify_timeout": "47", "code": code}).status_code == 401
+    assert _config(client)["config"] == before

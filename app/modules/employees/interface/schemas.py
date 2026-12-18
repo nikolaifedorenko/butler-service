@@ -81,7 +81,7 @@ class EmployeeUserOut(EmployeeOut):
 
 
 class EmployeeCreatedOut(EmployeeUserOut):
-    initial_password: str | None     # сгенерированный пароль; показывается один раз
+    """Учётная запись ожидает активации."""
 
 
 class GenitiveOut(ApiModel):

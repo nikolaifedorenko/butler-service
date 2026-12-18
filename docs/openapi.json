@@ -338,6 +338,40 @@
         "title": "AccessUserOut",
         "type": "object"
       },
+      "Activate": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9]{8}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "code"
+        ],
+        "title": "Activate",
+        "type": "object"
+      },
       "ActiveSettingsOut": {
         "additionalProperties": false,
         "properties": {
@@ -3074,6 +3108,13 @@
         "title": "ChangeStartDate",
         "type": "object"
       },
+      "Channel": {
+        "enum": [
+          "email",
+          "telegram"
+        ],
+        "type": "string"
+      },
       "ChannelsReadyOut": {
         "additionalProperties": false,
         "properties": {
@@ -3096,6 +3137,10 @@
       "ChatOut": {
         "additionalProperties": false,
         "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
           "chat_id": {
             "title": "Chat Id",
             "type": "integer"
@@ -3151,6 +3196,7 @@
           "chat_id",
           "title",
           "username",
+          "available",
           "kind",
           "first_seen",
           "last_seen",
@@ -3443,6 +3489,29 @@
         "title": "ChecklistAreaOut",
         "type": "object"
       },
+      "ChooseSession": {
+        "additionalProperties": false,
+        "properties": {
+          "next": {
+            "const": "choose_session",
+            "title": "Next",
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SessionChoice"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "next",
+          "sessions"
+        ],
+        "title": "ChooseSession",
+        "type": "object"
+      },
       "ClearMonthIn": {
         "properties": {
           "employee_ids": {
@@ -3519,6 +3588,10 @@
         },
         "title": "CloseSectionIn",
         "type": "object"
+      },
+      "Code": {
+        "pattern": "^[0-9]{6}$",
+        "type": "string"
       },
       "CodeTitle": {
         "additionalProperties": false,
@@ -3602,9 +3675,44 @@
         "title": "CompanionIn",
         "type": "object"
       },
+      "Complete": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "Complete",
+        "type": "object"
+      },
       "ConfigIn": {
+        "additionalProperties": false,
         "description": "Параметры доставки. Пустая строка у секрета означает «не менять».",
         "properties": {
+          "code": {
+            "pattern": "^[0-9]{6}$",
+            "title": "Code",
+            "type": "string",
+            "writeOnly": true
+          },
           "notify_email_from": {
             "anyOf": [
               {
@@ -3716,6 +3824,9 @@
             "title": "Notify Timeout"
           }
         },
+        "required": [
+          "code"
+        ],
         "title": "ConfigIn",
         "type": "object"
       },
@@ -3811,6 +3922,37 @@
         "title": "ConfirmOut",
         "type": "object"
       },
+      "ContactApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "code": {
+            "$ref": "#/components/schemas/Code"
+          },
+          "employee_id": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "identity_checked": {
+            "const": true,
+            "title": "Identity Checked",
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Positive"
+          }
+        },
+        "required": [
+          "employee_id",
+          "channel",
+          "version",
+          "identity_checked",
+          "code"
+        ],
+        "title": "ContactApproval",
+        "type": "object"
+      },
       "ContactIn": {
         "properties": {
           "name": {
@@ -3861,6 +4003,81 @@
           "relation"
         ],
         "title": "ContactOut",
+        "type": "object"
+      },
+      "ContactRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "pattern": "^[a-zA-Z0-9_+.%-]+@[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "employee_id": {
+            "$ref": "#/components/schemas/Positive"
+          }
+        },
+        "required": [
+          "employee_id",
+          "channel"
+        ],
+        "title": "ContactRequest",
+        "type": "object"
+      },
+      "ContactRequestOut": {
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "start"
+        ],
+        "title": "ContactRequestOut",
+        "type": "object"
+      },
+      "ContactReview": {
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "value",
+          "version"
+        ],
+        "title": "ContactReview",
         "type": "object"
       },
       "CountsOut": {
@@ -4622,6 +4839,13 @@
             "title": "Sort Order",
             "type": "integer"
           },
+          "unavailable_chat_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unavailable Chat Ids",
+            "type": "array"
+          },
           "use_email": {
             "title": "Use Email",
             "type": "boolean"
@@ -4639,6 +4863,7 @@
           "use_telegram",
           "use_email",
           "chat_ids",
+          "unavailable_chat_ids",
           "email_to",
           "email_copy",
           "note",
@@ -6078,6 +6303,7 @@
       },
       "EmployeeCreatedOut": {
         "additionalProperties": false,
+        "description": "Учётная запись ожидает активации.",
         "properties": {
           "active": {
             "title": "Active",
@@ -6196,17 +6422,6 @@
             "title": "Id",
             "type": "integer"
           },
-          "initial_password": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Initial Password"
-          },
           "nationality": {
             "title": "Nationality",
             "type": "string"
@@ -6295,8 +6510,7 @@
           "assigned_car_id",
           "assigned_car_number",
           "username",
-          "role",
-          "initial_password"
+          "role"
         ],
         "title": "EmployeeCreatedOut",
         "type": "object"
@@ -6417,17 +6631,6 @@
             "default": "",
             "title": "Nationality",
             "type": "string"
-          },
-          "password": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password"
           },
           "phone": {
             "default": "",
@@ -11586,6 +11789,67 @@
         "title": "InterceptionOut",
         "type": "object"
       },
+      "Invitation": {
+        "additionalProperties": false,
+        "properties": {
+          "employee_id": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "identity_checked": {
+            "default": false,
+            "title": "Identity Checked",
+            "type": "boolean"
+          },
+          "personal": {
+            "title": "Personal",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "employee_id",
+          "personal"
+        ],
+        "title": "Invitation",
+        "type": "object"
+      },
+      "Issued": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "repeat": {
+            "default": false,
+            "title": "Repeat",
+            "type": "boolean"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "required": [
+          "token",
+          "code"
+        ],
+        "title": "Issued",
+        "type": "object"
+      },
       "ItemAddedOut": {
         "additionalProperties": false,
         "properties": {
@@ -11939,6 +12203,56 @@
           "reservation_id"
         ],
         "title": "LeaveIn",
+        "type": "object"
+      },
+      "Limits": {
+        "additionalProperties": false,
+        "properties": {
+          "code_attempts": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Positive"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hours": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 87600.0,
+            "title": "Hours",
+            "type": "integer"
+          },
+          "idle_minutes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Positive"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ip_attempts": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "pair_attempts": {
+            "$ref": "#/components/schemas/Positive"
+          }
+        },
+        "required": [
+          "hours",
+          "idle_minutes",
+          "devices",
+          "pair_attempts",
+          "ip_attempts",
+          "code_attempts"
+        ],
+        "title": "Limits",
         "type": "object"
       },
       "LimitsOut": {
@@ -14124,6 +14438,20 @@
         "title": "NewGuestIn",
         "type": "object"
       },
+      "NextStep": {
+        "additionalProperties": false,
+        "properties": {
+          "enrollment": {
+            "title": "Enrollment",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enrollment"
+        ],
+        "title": "NextStep",
+        "type": "object"
+      },
       "NightCarCheckOut": {
         "additionalProperties": false,
         "description": "Отметка кара в ночном обходе.",
@@ -15773,6 +16101,11 @@
         "title": "PositionPeriodOut",
         "type": "object"
       },
+      "Positive": {
+        "exclusiveMinimum": 0.0,
+        "maximum": 2147483647.0,
+        "type": "integer"
+      },
       "PrefIn": {
         "description": "Пожелание к объекту: узел фонда, флаг или объект; priority — больше, важнее.",
         "properties": {
@@ -15906,12 +16239,20 @@
           "service_name": {
             "title": "Service Name",
             "type": "string"
+          },
+          "unavailable_chat_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unavailable Chat Ids",
+            "type": "array"
           }
         },
         "required": [
           "service_id",
           "service_name",
           "channels",
+          "unavailable_chat_ids",
           "problems",
           "defects",
           "message"
@@ -17059,6 +17400,76 @@
           "mode"
         ],
         "title": "RangeAbsenceOut",
+        "type": "object"
+      },
+      "RecoveryApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/Code"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "const": "finish",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "employee_id": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "identity_checked": {
+            "const": true,
+            "title": "Identity Checked",
+            "type": "boolean"
+          },
+          "personal": {
+            "title": "Personal",
+            "type": "boolean"
+          },
+          "purpose": {
+            "enum": [
+              "password",
+              "device",
+              "both"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "second_identity_checked": {
+            "default": false,
+            "title": "Second Identity Checked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "employee_id",
+          "personal",
+          "purpose",
+          "identity_checked",
+          "code"
+        ],
+        "title": "RecoveryApproval",
+        "type": "object"
+      },
+      "RecoveryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "maxLength": 64,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username"
+        ],
+        "title": "RecoveryRequest",
         "type": "object"
       },
       "RehireIn": {
@@ -19738,6 +20149,19 @@
         "title": "SeedIn",
         "type": "object"
       },
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/Positive"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "Selection",
+        "type": "object"
+      },
       "SelfcheckAdminOut": {
         "additionalProperties": false,
         "description": "Полный отчёт о расхождении схемы БД с моделями — администратору.",
@@ -19980,6 +20404,13 @@
             "title": "Sort Order",
             "type": "integer"
           },
+          "unavailable_chat_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unavailable Chat Ids",
+            "type": "array"
+          },
           "use_email": {
             "title": "Use Email",
             "type": "boolean"
@@ -19999,6 +20430,7 @@
           "email_to",
           "email_copy",
           "chat_ids",
+          "unavailable_chat_ids",
           "note",
           "items_total",
           "ready_telegram",
@@ -20052,6 +20484,90 @@
           "can_edit"
         ],
         "title": "ServicesOut",
+        "type": "object"
+      },
+      "SessionChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "impersonated": {
+            "title": "Impersonated",
+            "type": "boolean"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "expires_at",
+          "last_activity_at",
+          "current",
+          "impersonated"
+        ],
+        "title": "SessionChoice",
+        "type": "object"
+      },
+      "SessionInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "impersonated": {
+            "title": "Impersonated",
+            "type": "boolean"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "last_activity_at",
+          "expires_at",
+          "impersonated",
+          "current"
+        ],
+        "title": "SessionInfo",
         "type": "object"
       },
       "SessionOut": {
@@ -21805,6 +22321,19 @@
         "title": "TakeIn",
         "type": "object"
       },
+      "Target": {
+        "additionalProperties": false,
+        "properties": {
+          "employee_id": {
+            "$ref": "#/components/schemas/Positive"
+          }
+        },
+        "required": [
+          "employee_id"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
       "TaskAssignmentRuleIn": {
         "properties": {
           "from_role": {
@@ -22806,6 +23335,22 @@
           "report"
         ],
         "title": "TodayReportOut",
+        "type": "object"
+      },
+      "Token": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "Token",
         "type": "object"
       },
       "TransferApplyIn": {
@@ -25409,7 +25954,7 @@
     },
     "/api/auth/change-password": {
       "post": {
-        "description": "Сменить свой пароль; остальные сессии пользователя перестают действовать.",
+        "description": "Сменить пароль, завершить все сеансы и потребовать новый вход с кодом.",
         "operationId": "change_password_api_auth_change_password_post",
         "requestBody": {
           "content": {
@@ -25444,6 +25989,184 @@
           }
         },
         "summary": "Change Password",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/contacts/approve": {
+      "post": {
+        "operationId": "contact_approve_api_auth_contacts_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Contact Approve",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/contacts/request": {
+      "post": {
+        "operationId": "contact_request_api_auth_contacts_request_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Contact Request",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/contacts/verify-email": {
+      "post": {
+        "operationId": "verify_email_api_auth_contacts_verify_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Token"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Email",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/contacts/{employee_id}/{channel}": {
+      "get": {
+        "operationId": "review_contact_api_auth_contacts__employee_id___channel__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "title": "Employee Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "enum": [
+                "email",
+                "telegram"
+              ],
+              "title": "Channel",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactReview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Contact",
         "tags": [
           "auth"
         ]
@@ -25752,6 +26475,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PasswordStep"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChooseSession"
                     }
                   ],
                   "title": "Response Factor Verify Api Auth Factor Verify Post"
@@ -25835,6 +26561,230 @@
           }
         },
         "summary": "Stop Impersonate",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/invitations": {
+      "post": {
+        "operationId": "issue_invitation_api_auth_invitations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Invitation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Invitation",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/invitations/activate": {
+      "post": {
+        "operationId": "activate_api_auth_invitations_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Activate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextStep"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/invitations/revoke": {
+      "post": {
+        "operationId": "revoke_invitation_api_auth_invitations_revoke_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Target"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Invitation",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/invitations/send-code": {
+      "post": {
+        "operationId": "send_code_api_auth_invitations_send_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Token"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Code",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/limits": {
+      "get": {
+        "operationId": "get_limits_api_auth_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Limits"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Limits",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "operationId": "save_limits_api_auth_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Limits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Limits"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Limits",
         "tags": [
           "auth"
         ]
@@ -26013,6 +26963,287 @@
           }
         },
         "summary": "Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/recovery/approve": {
+      "post": {
+        "operationId": "approve_recovery_api_auth_recovery_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Recovery",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/recovery/complete": {
+      "post": {
+        "operationId": "complete_recovery_api_auth_recovery_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Complete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextStep"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete Recovery",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/recovery/request": {
+      "post": {
+        "operationId": "request_recovery_api_auth_recovery_request_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Recovery",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sessions": {
+      "get": {
+        "operationId": "list_sessions_api_auth_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionInfo"
+                  },
+                  "title": "Response List Sessions Api Auth Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Sessions",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sessions/activity": {
+      "post": {
+        "operationId": "activity_api_auth_sessions_activity_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Activity",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sessions/replace": {
+      "post": {
+        "operationId": "replace_session_api_auth_sessions_replace_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Ok"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChooseSession"
+                    }
+                  ],
+                  "title": "Response Replace Session Api Auth Sessions Replace Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace Session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sessions/revoke-others": {
+      "post": {
+        "operationId": "revoke_others_api_auth_sessions_revoke_others_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Revoke Others",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sessions/{session_id}": {
+      "delete": {
+        "operationId": "revoke_session_api_auth_sessions__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Session",
         "tags": [
           "auth"
         ]
@@ -31270,7 +32501,7 @@
         ]
       },
       "put": {
-        "description": "Сохранить параметры доставки.",
+        "description": "Сохранить параметры доставки от имени администратора с новым кодом приложения.",
         "operationId": "put_config_api_notify_config_put",
         "requestBody": {
           "content": {
@@ -31543,6 +32774,63 @@
           }
         },
         "summary": "Telegram Test",
+        "tags": [
+          "notify"
+        ]
+      }
+    },
+    "/api/notify/telegram/webhook": {
+      "post": {
+        "description": "Событие Telegram с заголовком X-Telegram-Bot-Api-Secret-Token.",
+        "operationId": "webhook_api_notify_telegram_webhook_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Telegram-Bot-Api-Secret-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "writeOnly": true
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "Telegram Update. Обрабатываются message, channel_post и my_chat_member.",
+                "externalDocs": {
+                  "url": "https://core.telegram.org/bots/api#update"
+                },
+                "properties": {
+                  "update_id": {
+                    "exclusiveMaximum": 4503599627370496,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "update_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Некорректный JSON или update_id"
+          },
+          "403": {
+            "description": "Нет действующего секрета Webhook"
+          }
+        },
+        "summary": "Webhook",
         "tags": [
           "notify"
         ]

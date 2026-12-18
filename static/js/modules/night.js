@@ -748,6 +748,18 @@ function defectRow(d, selected, again) {
 
 const channelNames = (channels, emptyText) => (channels || []).join(', ') || emptyText;
 
+export function unavailableGroups(ids) {
+  return ids?.length ? html`<p class="hint" role="status">
+    <span class="badge warn">Недоступные группы Telegram</span> ${ids.join(', ')}.
+    Привязки сохранены. Когда бота вернут в группу, доставка возобновится автоматически.</p>` : nothing;
+}
+
+function deliveryWarning(groups) {
+  const omitted = groups.filter(g => g.unavailable_chat_ids?.length)
+    .map(g => `${g.service_name} (${g.unavailable_chat_ids.join(', ')})`);
+  return omitted.length ? ` Недоступные группы Telegram не получат отчёт: ${omitted.join('; ')}. Остальным доступным получателям отправка продолжится.` : '';
+}
+
 function defectGroup(g, selectedIds, again) {
   const problems = (g.problems || []).join('; ');
   return html`<div class=${`panel defect-group${g.ready ? '' : ' not-ready'}`}>
@@ -758,6 +770,7 @@ function defectGroup(g, selectedIds, again) {
       ${(g.channels || []).map(c => (c === 'telegram'
         ? html` <span class="badge info">чат · ${g.chat_ids.length}</span>`
         : html` <span class="badge info">письмо · ${(g.email_to || []).join(', ')}</span>`))}</h3>
+    ${unavailableGroups(g.unavailable_chat_ids)}
     ${problems ? html`<p class="hint" style="color:var(--danger);margin:0 0 8px">Нельзя отправить: ${problems}</p>` : nothing}
     ${g.note ? html`<p class="hint" style="margin:0 0 8px">${g.note}</p>` : nothing}
     <div class="check-list" style="max-height:34vh">${g.defects.map(d => defectRow(d, selectedIds.has(d.id), again))}</div>
@@ -865,7 +878,7 @@ async function nightDefectsModal(reportId) {
         const allBtn = $('#df-all', m);
         allBtn.onclick = () => confirmDialog('Отправить все недостатки?',
           `Службам уйдёт ${c.sendable} позиц(ии): «Не ОК» и «Не проверено». Отправленное повторно не уходит; `
-          + 'если недостаток исправят после отправки, уведомлений не будет.',
+          + 'если недостаток исправят после отправки, уведомлений не будет.' + deliveryWarning(sendableGroups),
           () => send({ mode: 'all' }, 'Отправлено всё'), 'Отправить всё', false);
         const selBtn = $('#df-sel', m);
         selBtn.onclick = () => send({ mode: 'selected', item_ids: [...sel] }, 'Отправлено выбранное');
@@ -873,7 +886,7 @@ async function nightDefectsModal(reportId) {
           const sid = Number(b.dataset.sendService);
           const g = groups.find(x => x.service_id === sid);
           confirmDialog(`Отправить службе «${g.service_name}»?`,
-            `Позиций: ${g.counts.sendable}. Каналы: ${channelNames(g.channels, '—')}.`,
+            `Позиций: ${g.counts.sendable}. Каналы: ${channelNames(g.channels, '—')}.` + deliveryWarning([g]),
             () => send({ mode: 'all', service_ids: [sid] }, 'Отправлено службе'), 'Отправить', false);
         });
         const prev = $('#df-preview', m);
@@ -887,6 +900,7 @@ async function nightDefectsModal(reportId) {
               body: (r.messages || []).length ? html`${r.messages.map(msg => html`<div class="panel">
                   <h3 class="panel-title">⚖ ${msg.service_name}
                     <span class="badge info">${channelNames(msg.channels, 'каналы не заполнены')}</span></h3>
+                  ${unavailableGroups(msg.unavailable_chat_ids)}
                   ${msg.problems && msg.problems.length
                     ? html`<p class="hint" style="color:var(--danger);margin:0 0 8px">${msg.problems.join('; ')}</p>` : nothing}
                   <pre style="white-space:pre-wrap;font:inherit;margin:0">${msg.message}</pre></div>`)}`

@@ -76,3 +76,51 @@ test('подтверждение для службы перечисляет об
   await click(page, '#modal [data-no]');
   expect(writes).toEqual([]);
 });
+
+test('Недоступные группы видны до отправки, доступные получают отчёт', async ({ page }) => {
+  const mixed = { ...group, channels: ['telegram'], chat_ids: [-41], unavailable_chat_ids: [-42] };
+  await show(page, { groups: [mixed], counts, transport: { telegram: true } });
+  const warning = panel(page).locator('.defect-group [role=status]');
+  await expect(warning).toContainText('Недоступные группы Telegram');
+  await expect(warning).toContainText('-42');
+  await expect(warning).not.toContainText('-41');
+  await expect(panel(page)).toContainText('чат · 1');
+  await expect(panel(page)).not.toContainText('Нельзя отправить');
+  await page.route(path + 'dispatch', route => route.fulfill({ json: { sent: 1, marked: 1 } }));
+  await click(page, '#df-all');
+  await expect(panel(page)).toContainText('Ремонт');
+  await expect(panel(page)).toContainText('-42');
+  await click(page, '#modal [data-no]');
+  await click(page, '#night-defects');
+  await click(page, '[data-send-service="52"]');
+  await expect(panel(page)).toContainText('-42');
+  const [request] = await Promise.all([page.waitForRequest(path + 'dispatch'), click(page, '#modal [data-yes]')]);
+  expect(request.postDataJSON()).toEqual({ mode: 'all', service_ids: [52] });
+  await expect(page.locator('.toast.ok')).toContainText('отправлено 1');
+});
+
+test('Когда недоступны все группы, отчёт не обещает доставку в Telegram', async ({ page }) => {
+  await show(page, { groups: [{ ...group, ready: false, channels: [], chat_ids: [],
+    unavailable_chat_ids: [-42], problems: ['Нет доступных групп'] }], counts, transport: { telegram: true } });
+  await expect(panel(page)).toContainText('Недоступные группы Telegram');
+  await expect(panel(page)).toContainText('Нельзя отправить');
+  await expect(page.locator('[data-send-service]')).toHaveCount(0);
+});
+
+test('Предпросмотр показывает недоступные группы и сохраняет выбор позиций', async ({ page }) => {
+  const mixed = { ...group, channels: ['email'], chat_ids: [], unavailable_chat_ids: [-42] };
+  await show(page, { groups: [mixed], counts, transport: { email: true } });
+  await page.route(path + 'defects/preview', route => route.fulfill({ json: { messages: [
+    { service_name: 'Ремонт', channels: ['email'], unavailable_chat_ids: [-42], message: 'Лампа' },
+  ] } }));
+  await page.locator('[data-def="91"]').check();
+  await click(page, '#df-preview');
+  await expect(panel(page)).toContainText('Предпросмотр сообщений');
+  await expect(panel(page)).toContainText('Недоступные группы Telegram');
+  await expect(panel(page)).toContainText('-42');
+  await click(page, '#modal [data-cancel]');
+  await expect(page.locator('[data-def="91"]')).toBeChecked();
+  await page.route(path + 'dispatch', route => route.fulfill({ json: { sent: 1, marked: 1 } }));
+  const [request] = await Promise.all([page.waitForRequest(path + 'dispatch'), click(page, '#df-sel')]);
+  expect(request.postDataJSON()).toEqual({ mode: 'selected', item_ids: [91] });
+});

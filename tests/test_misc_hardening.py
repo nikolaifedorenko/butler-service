@@ -1,7 +1,7 @@
 """Гигиена по рецензии аудита.
 
 Что проверяется:
-  * начальный пароль: сгенерированный возвращается один раз, введённый — нет;
+  * новая учётная запись требует активации;
   * массовое внесение в Табель и «Назначить отсутствие» — «всё или ничего»;
   * картинка принимается только по содержимому, не по расширению;
   * сессия принимается только с типом токена session;
@@ -23,7 +23,6 @@ from sqlalchemy import delete, select
 from app.core.time import local_date
 from app.core.time import now as factor_now
 from app.modules.timesheet.composition import settings_ports
-from tests.factor_helpers import login_with_factor
 
 NOTE = "P3 гигиена"
 
@@ -37,21 +36,21 @@ def _month_start(d: dt.date, back: int) -> dt.date:
 
 # ── начальный пароль ────────────────────────────────────────────────────────────────
 
-def test_generated_password_shown_once_typed_one_not_echoed(app_stack, admin_client):
+def test_new_employee_requires_activation(app_stack, admin_client):
     r = admin_client.post("/api/employees", json={
         "full_name": "Паролев Сгенерированный", "position": "Батлер", "role": "employee",
         "hired_at": local_date().isoformat(), "schedule_group": "Смена 1", "username": "p3_gen"})
     assert r.status_code == 200, r.text
-    generated = r.json()["initial_password"]
-    assert generated and len(generated) >= 8
+    assert "initial_password" not in r.json()
+    for value in (None, "", "legacy"):
+        payload = {"full_name": "Другой", "password": value}
+        assert admin_client.post("/api/employees", json=payload).status_code == 422
+        assert admin_client.put(f"/api/employees/{r.json()['id']}", json=payload).status_code == 422
     c = TestClient(app_stack["app"])
-    assert login_with_factor(c, json={"username": "p3_gen", "password": generated}).status_code == 200
-
-    r = admin_client.post("/api/employees", json={
-        "full_name": "Паролев Введённый", "position": "Батлер", "role": "employee",
-        "hired_at": local_date().isoformat(), "schedule_group": "Смена 1", "username": "p3_typed",
-        "password": "TypedPass-2026"})
-    assert r.status_code == 200 and r.json()["initial_password"] is None, r.text
+    login = {"username": "p3_gen", "password": "dummy-password-for-timing"}
+    assert c.post("/api/auth/login", json=login).status_code == 401
+    assert "login_error" in c.post("/api/auth/login-form", data=login, follow_redirects=False).headers["location"]
+    assert "tt_session" not in c.cookies and "factor_challenge" not in c.cookies
 
 
 # ── «всё или ничего»: Табель и «Назначить отсутствие» ──────────────────────────────────

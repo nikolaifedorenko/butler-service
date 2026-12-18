@@ -3,23 +3,28 @@
 Параметры доставки, проверки бота и почты, шаблоны сообщений и общий журнал отправок.
 Настройки общие для приложения; разделы подключаются к доставке со своими шаблонами.
 
-Права: ``settings.edit`` — здесь токены и пароли. Каталог чатов доступен и с правом
+Права: ``settings.edit``. Параметры меняет лично администратор с кодом приложения. Каталог чатов доступен и с правом
 ``night.edit``: по нему закрепляют чаты за службами ночного обхода.
 Правила — в ``application/settings.py``.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import secrets
+
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.auth import Principal
+from app.core.config import settings as runtime
 from app.core.db import get_db
+from app.core.errors import Forbidden, Rejected
 from app.core.permissions import require_perm
 from app.modules.exchange.application.tables import CSV_MEDIA_TYPE, attachment
 
-from ..application import checks, settings
+from ..application import chats, checks, settings
 from ..application.dispatch import notify_store
+from ..domain.telegram import parse_update
 from .schemas import (
     BotCheckedOut,
     ChatsOut,
@@ -48,6 +53,44 @@ def overview_checks(db: Session) -> list[dict]:
     return checks.overview_checks(notify_store(db))
 
 
+async def telegram_update(request: Request) -> dict:
+    """До чтения содержимого проверить единственный заголовок Telegram."""
+    expected = runtime.telegram_webhook_secret.get_secret_value()
+    supplied = request.headers.getlist("x-telegram-bot-api-secret-token")
+    if not expected or len(supplied) != 1 or not secrets.compare_digest(expected.encode(), supplied[0].encode()):
+        raise Forbidden("Доступ запрещён")
+    try:
+        update = await request.json()
+    except (ValueError, RecursionError) as exc:
+        raise Rejected("Некорректный JSON") from exc
+    if not isinstance(update, dict) or type(update.get("update_id")) is not int or not 0 <= update["update_id"] < 2**52:
+        raise Rejected("Некорректный номер события")
+    return update
+
+
+@router.post(
+    "/telegram/webhook", status_code=204, response_class=Response,
+    responses={400: {"description": "Некорректный JSON или update_id"},
+               403: {"description": "Нет действующего секрета Webhook"}},
+    openapi_extra={
+        "parameters": [{"name": "X-Telegram-Bot-Api-Secret-Token", "in": "header", "required": True,
+                        "schema": {"type": "string", "writeOnly": True}}],
+        "requestBody": {"required": True, "content": {"application/json": {"schema": {
+            "type": "object", "required": ["update_id"], "additionalProperties": True,
+            "properties": {"update_id": {"type": "integer", "minimum": 0, "exclusiveMaximum": 2**52}},
+            "description": "Telegram Update. Обрабатываются message, channel_post и my_chat_member.",
+            "externalDocs": {"url": "https://core.telegram.org/bots/api#update"},
+        }}}},
+    },
+)
+def webhook(update: dict = Depends(telegram_update), db: Session = Depends(get_db)) -> Response:
+    """Событие Telegram с заголовком X-Telegram-Bot-Api-Secret-Token."""
+    event = parse_update(update)
+    if event is not None:
+        chats.receive(db, update["update_id"], event)
+    return Response(status_code=204)
+
+
 @router.get("/config", response_model=ConfigOut)
 def get_config(principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
     """Параметры доставки (секреты маскированы), готовность каналов и каталог чатов."""
@@ -56,8 +99,9 @@ def get_config(principal: Principal = Depends(EDIT), db: Session = Depends(get_d
 
 @router.put("/config", response_model=ConfigSavedOut)
 def put_config(payload: ConfigIn, principal: Principal = Depends(EDIT), db: Session = Depends(get_db)):
-    """Сохранить параметры доставки."""
-    return settings.save(db, principal, {k: v for k, v in payload.model_dump().items() if v is not None})
+    """Сохранить параметры доставки от имени администратора с новым кодом приложения."""
+    values = payload.model_dump(exclude={"code"}, exclude_none=True)
+    return settings.save(db, principal, values, code=payload.code)
 
 
 @router.post("/telegram/check", response_model=BotCheckedOut)

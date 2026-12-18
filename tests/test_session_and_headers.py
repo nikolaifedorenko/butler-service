@@ -12,7 +12,8 @@ import datetime as dt
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import DEMO_PASSWORD, login_password
+from tests.activation_helpers import activate_employee
+from tests.conftest import login_password
 from tests.factor_helpers import login_with_factor
 
 
@@ -32,8 +33,9 @@ def test_logout_otzyvaet_skopirovannuyu_cookie(app_stack, admin_client):
 
     r = admin_client.post("/api/employees", json={
         "full_name": "Выходов Тест Тестович", "username": "logout.test",
-        "password": DEMO_PASSWORD, "role": "employee"})
+        "role": "employee"})
     assert r.status_code == 200, r.text
+    activate_employee(admin_client,r.json()["id"])
     c = _login(app_stack["app"], "logout.test")
     stolen = c.cookies.get(settings.cookie_name)
     assert c.get("/api/auth/me").status_code == 200

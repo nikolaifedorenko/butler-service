@@ -6,19 +6,26 @@ from collections.abc import Iterable
 from contextlib import AbstractContextManager
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core.audit import audit
 from app.core.auth import Principal
 from app.core.db import transaction
 from app.core.settings_store import Setting
 
-from .orm import NotifyChat, NotifyTemplate, ResponsibilityService
+from ..domain.telegram import Group
+from .orm import NotifyChat, NotifyTemplate, NotifyUpdate, ResponsibilityService
 from .outbox import SqlOutbox
 
 
 class SqlNotifyStore(SqlOutbox):
     def services_by_id(self, ids: set[int]) -> Iterable[ResponsibilityService]:
         return self.db.scalars(select(ResponsibilityService).where(ResponsibilityService.id.in_(ids)))
+
+    def unavailable_chat_ids(self) -> set[int]:
+        # Старые группы без записи в каталоге остаются получателями до события о выходе.
+        return set(self.db.scalars(select(NotifyChat.chat_id).where(
+            NotifyChat.chat_id < 0, NotifyChat.available.is_(False))))
 
     def active_services(self) -> Iterable[ResponsibilityService]:
         return self.db.scalars(select(ResponsibilityService)
@@ -28,15 +35,32 @@ class SqlNotifyStore(SqlOutbox):
     def services(self) -> Iterable[ResponsibilityService]:
         return self.db.scalars(select(ResponsibilityService))
 
-    def chats(self, *, ordered: bool) -> Iterable[NotifyChat]:
-        query = select(NotifyChat)
-        if ordered:
-            query = query.order_by(NotifyChat.title, NotifyChat.chat_id)
-        return self.db.scalars(query)
+    def chats(self) -> Iterable[NotifyChat]:
+        query = select(NotifyChat).where(NotifyChat.chat_id < 0, NotifyChat.kind != "private")
+        return self.db.scalars(query.order_by(NotifyChat.title, NotifyChat.chat_id))
 
-    def add_chat(self, chat_id: int, title: str, username: str, kind: str, seen: dt.datetime) -> None:
-        self.db.add(NotifyChat(chat_id=chat_id, title=title, username=username, kind=kind,
-                               first_seen=seen, last_seen=seen))
+    def accept_update(self, update_id: int) -> bool:
+        stmt = insert(NotifyUpdate).values(update_id=update_id).on_conflict_do_nothing()
+        return self.db.scalar(stmt.returning(NotifyUpdate.update_id)) is not None
+
+    def record_group(self, update_id: int, group: Group, seen: dt.datetime) -> None:
+        # Дата первична, поскольку после недели простоя Telegram меняет последовательность ID.
+        order = f"{group.timestamp:013d}:{update_id:018d}"
+        self.db.execute(insert(NotifyChat).values(chat_id=group.chat_id, first_seen=seen, last_seen=seen)
+                        .on_conflict_do_nothing(index_elements=[NotifyChat.chat_id]))
+        row = self.db.execute(select(NotifyChat).where(NotifyChat.chat_id == group.chat_id)
+                              .with_for_update().execution_options(populate_existing=True)).scalar_one()
+        # Позднее сообщение о названии не отменяет более раннего выхода бота.
+        if order > row.title_order:
+            row.title_order = order
+            row.kind = group.kind
+            row.title = group.title or row.title
+            row.username = group.username
+            row.last_seen = seen
+        if group.available is not None and order > row.member_order:
+            row.member_order = order
+            row.available = group.available
+        self.db.flush()
 
     def template(self, domain: str) -> NotifyTemplate | None:
         return self.db.scalar(select(NotifyTemplate).where(NotifyTemplate.domain == domain))

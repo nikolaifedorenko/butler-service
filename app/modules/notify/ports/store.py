@@ -7,6 +7,7 @@ from typing import Protocol
 
 from app.core.operation import OperationStore
 
+from ..domain.telegram import Group
 from .outbox import Delivery, Outbox
 
 
@@ -29,6 +30,7 @@ class Chat(Protocol):
     title: str
     username: str
     kind: str
+    available: bool
     first_seen: dt.datetime
     last_seen: dt.datetime
 
@@ -45,13 +47,15 @@ class Parameter(Protocol):
 
 class Services(Protocol):
     def services_by_id(self, ids: set[int]) -> Iterable[Service]: ...
+    def unavailable_chat_ids(self) -> set[int]: ...
     def active_services(self) -> Iterable[Service]: ...
 
 
 class Chats(Protocol):
     def services(self) -> Iterable[Service]: ...
-    def chats(self, *, ordered: bool) -> Iterable[Chat]: ...
-    def add_chat(self, chat_id: int, title: str, username: str, kind: str, seen: dt.datetime) -> None: ...
+    def chats(self) -> Iterable[Chat]: ...
+    def accept_update(self, update_id: int) -> bool: ...
+    def record_group(self, update_id: int, group: Group, seen: dt.datetime) -> None: ...
     def flush(self) -> None: ...
 
 

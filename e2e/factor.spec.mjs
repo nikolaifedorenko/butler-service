@@ -156,6 +156,20 @@ for (const cancel of [true, false]) {
   });
 }
 
+test('Достигнутый лимит сеансов передаёт список на выбор без входа', async ({ page }) => {
+  await startAt(page, 'verify');
+  const sessions = [{ id: 14, current: false, impersonated: false, created_at: '2026-12-10T01:00:00Z',
+    last_activity_at: '2026-12-10T02:00:00Z', expires_at: '2026-12-11T01:00:00Z' }];
+  await page.route('**/api/auth/factor/verify', route => route.fulfill({ json: { next: 'choose_session', sessions } }));
+  await page.evaluate(() => {
+    window.addEventListener('security-replace', event => { window.sessionChoices = event.detail.sessions; }, { once: true });
+  });
+  await finishFactor(page, '012345');
+  await expect(page.locator('#factor-form')).toBeHidden();
+  expect(await page.evaluate(() => window.sessionChoices)).toEqual(sessions);
+  await expect(page.locator('#app')).toBeHidden();
+});
+
 test('Ошибка приглашения при входе имеет приоритет над прежним шагом', async ({ page }) => {
   await page.route('**/api/auth/factor/status', route => route.fulfill({ json: { next: 'verify' } }));
   await page.goto('/?login_error=invite');

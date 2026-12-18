@@ -20,6 +20,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -37,7 +38,7 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
-    password_hash: Mapped[str] = mapped_column(String(256))
+    password_hash: Mapped[str | None] = mapped_column(String(256))
     password_changed_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     role: Mapped[str] = mapped_column(String(20), default=ROLE_EMPLOYEE)
     employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
@@ -51,7 +52,6 @@ class UserSession(Base):
     «как» кто он вошёл); impersonated — режим «как сотрудник»."""
 
     __tablename__ = "user_sessions"
-    factor_verified_at: Mapped[dt.datetime | None] = mapped_column(Moment)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -59,6 +59,8 @@ class UserSession(Base):
     employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True)
     impersonated: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
+    factor_verified_at: Mapped[dt.datetime | None] = mapped_column(Moment)
+    last_activity_at: Mapped[dt.datetime] = mapped_column(Moment, default=now)
     expires_at: Mapped[dt.datetime] = mapped_column(Moment, index=True)
 
 
@@ -121,6 +123,46 @@ class Role(Base):
     rank: Mapped[int] = mapped_column(Integer)
     max_assignable_rank: Mapped[int] = mapped_column(Integer)
     builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SecurityContact(Base):
+    __tablename__ = "security_contacts"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    channel: Mapped[str] = mapped_column(primary_key=True)
+    version: Mapped[int]
+    value: Mapped[str | None]
+    verified_at: Mapped[dt.datetime | None] = mapped_column(Moment)
+    approved_at: Mapped[dt.datetime | None] = mapped_column(Moment)
+
+
+Index("uq_verified_contact", SecurityContact.channel, SecurityContact.value, unique=True,
+      postgresql_where=SecurityContact.verified_at.is_not(None))
+
+
+class SecurityGrant(Base):
+    __tablename__ = "security_grants"
+
+    digest: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str]
+    version: Mapped[int] = mapped_column(default=0)
+    expires_at: Mapped[dt.datetime] = mapped_column(Moment)
+    code_hash: Mapped[str | None]
+    code_until: Mapped[dt.datetime | None] = mapped_column(Moment)
+    personal: Mapped[bool] = mapped_column(default=False)
+
+
+class SecurityLimits(Base):
+    __tablename__ = "security_limits"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    hours: Mapped[int]
+    idle_minutes: Mapped[int | None]
+    devices: Mapped[int | None]
+    pair_attempts: Mapped[int]
+    ip_attempts: Mapped[int]
+    code_attempts: Mapped[int]
 
 
 class UserFactor(Base):

@@ -528,3 +528,49 @@ test('Дата начала ночных смен обновляется при 
     { start_date: '2027-01-02', expected_start_date: '2027-01-03' },
   ]);
 });
+
+test('Недоступные группы сохраняются у службы и возвращаются после добавления бота', async ({ page }) => {
+  const { services } = await openDict(page);
+  services[0] = { ...service, chat_ids: [-123, -456, -789], unavailable_chat_ids: [-123, -789] };
+  const chats = [
+    { chat_id: -123, title: 'Инженеры', kind: 'group', available: false },
+    { chat_id: -456, title: 'Диспетчеры', kind: 'supergroup', available: true },
+    { chat_id: -900, title: 'Прежний чат', kind: 'group', available: false },
+  ];
+  await page.route('**/api/notify/chats', route => route.fulfill({ json: { chats } }));
+  await page.route('**/api/night/services/41', route => route.fulfill({ json: { open_items_updated: 0 } }));
+  await click(page, '[data-dtab="services"]');
+  await expect(host(page)).toContainText('Недоступные группы Telegram');
+  await expect(host(page)).toContainText('-123, -789');
+  await click(page, '[data-sedit="41"]');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('label').filter({ hasText: 'Инженеры' })).toContainText('Бот удалён');
+  await expect(dialog).toContainText('автоматически');
+  await expect(dialog.locator('[data-chat="-123"]')).toBeChecked();
+  await expect(dialog.locator('[data-chat="-900"]')).toBeDisabled();
+  await page.locator('#sv-note').fill('Дежурные');
+  const [request] = await Promise.all([page.waitForRequest('**/api/night/services/41'), save(page)]);
+  expect(request.postDataJSON().chat_ids).toEqual([-123, -456, -789]);
+  await expect(dialog).toHaveCount(0);
+  services[0] = { ...services[0], unavailable_chat_ids: [] };
+  chats[0].available = true;
+  chats.push({ chat_id: -789, title: 'Смена', kind: 'group', available: true });
+  await click(page, '[data-dtab="services"]');
+  await expect(host(page)).not.toContainText('Недоступные группы Telegram');
+  await click(page, '[data-sedit="41"]');
+  await expect(dialog.locator('[data-chat="-123"]')).toBeChecked();
+  await expect(dialog.locator('[data-chat="-123"]')).toBeEnabled();
+  await expect(dialog.locator('label').filter({ hasText: 'Инженеры' })).not.toContainText('Бот удалён');
+});
+
+test('Недоступные группы отличимы от отсутствия привязки даже при сбое каталога', async ({ page }) => {
+  const { services } = await openDict(page);
+  services[0] = { ...service, unavailable_chat_ids: [-123], ready: false, ready_telegram: false };
+  await page.route('**/api/notify/chats', route => route.fulfill({ status: 503, json: { detail: 'Нет связи' } }));
+  await click(page, '[data-dtab="services"]');
+  await expect(host(page)).toContainText('Недоступные группы Telegram');
+  await expect(host(page)).not.toContainText('чат (не закреплён)');
+  await click(page, '[data-sedit="41"]');
+  await expect(page.getByRole('dialog')).toContainText('Прежние привязки сохранятся');
+  await expect(page.getByRole('dialog')).toContainText('-123');
+});

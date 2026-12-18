@@ -21,7 +21,7 @@ class Account(Protocol):
     def employee_id(self) -> int | None: ...
     @property
     def is_active(self) -> bool: ...
-    password_hash: str
+    password_hash: str | None
 
 
 class StaffMember(Protocol):
@@ -86,3 +86,10 @@ class Principal:
             "employee_id": self.employee.id if self.employee else None,
             "impersonated": self.impersonated,
         }
+
+
+@dataclass(frozen=True)
+class SessionLimitReached:
+    token: str = field(repr=False)
+    sessions: list[dict]
+    remaining_seconds: int

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test as base } from './fixtures.mjs';
-import { DEMO_PASSWORD, login } from './helpers.mjs';
+import { login } from './helpers.mjs';
 
 const test = base.extend({
   staff: async ({ page }, use) => {
@@ -9,7 +9,7 @@ const test = base.extend({
     const headers = { 'X-CSRF-Token': cookies.find(cookie => cookie.name === 'tt_csrf').value };
     const suffix = randomUUID().slice(0, 8);
     const created = await page.request.post('/api/employees', { headers, data: {
-      full_name: `Сотрудник Проверочный ${suffix}`, username: `e2e-staff-${suffix}`, password: DEMO_PASSWORD,
+      full_name: `Сотрудник Проверочный ${suffix}`, username: `e2e-staff-${suffix}`,
       hired_at: '2024-01-10', schedule_group: 'Смена 1', position: 'Батлер',
     } });
     await expect(created).toBeOK();
@@ -48,7 +48,7 @@ async function submit(page, path, method, control) {
   return response;
 }
 
-test('приём проверяет форму, отправляет контакты и показывает одноразовый пароль', async ({ page }) => {
+test('приём проверяет форму, отправляет контакты и не отправляет пароль', async ({ page }) => {
   await login(page, 'admin');
   const response = await page.request.get('/api/employees');
   await expect(response).toBeOK();
@@ -61,7 +61,7 @@ test('приём проверяет форму, отправляет конта�
   const genitive = 'Федоренко Николая Сергеевича';
   await page.route('**/api/employees', route => route.request().method() === 'POST'
     ? route.fulfill({ json: { ...sample, full_name: fullName, username: 'e2e-new-staff',
-      initial_password: 'synthetic-password-for-ui-test' } })
+      } })
     : route.fallback());
 
   await editor.getByRole('button', { name: 'Подсказать' }).click();
@@ -69,10 +69,7 @@ test('приём проверяет форму, отправляет конта�
   await save.click();
   await expect(page.locator('.toast.warn').filter({ hasText: 'Укажите ФИО' })).toBeVisible();
   await editor.locator('#e-full').fill(fullName);
-  await editor.locator('#e-pass').fill('synthetic-input');
-  await save.click();
-  await expect(page.locator('.toast.warn').filter({ hasText: 'Пароли не совпадают' })).toBeVisible();
-  await editor.locator('#e-pass').clear();
+  await expect(editor.locator("input[type=password]")).toHaveCount(0);
   await editor.getByRole('button', { name: 'Подсказать' }).click();
   await expect(editor.locator('#e-full-gen')).toHaveValue(genitive);
   const addContact = editor.getByRole('button', { name: 'Добавить контакт' });
@@ -84,15 +81,11 @@ test('приём проверяет форму, отправляет конта�
   await contact.locator('.c-rel').fill(' родственник ');
   const created = await submit(page, '/api/employees', 'POST', save);
   expect(created.request().postDataJSON()).toMatchObject({
-    full_name: fullName, full_name_genitive: genitive, password: null,
+    full_name: fullName, full_name_genitive: genitive,
     emergency_name: 'Контакт для связи', emergency_phone: '+7 900 000-00-00',
     contacts: [{ name: 'Контакт для связи', phone: '+7 900 000-00-00', relation: 'родственник' }],
   });
-  const account = page.getByRole('dialog', { name: 'Учётная запись создана' });
-  await expect(account).toContainText('e2e-new-staff');
-  await expect(account.locator('#ip-pass')).toHaveText('synthetic-password-for-ui-test');
-  await account.getByRole('button', { name: 'Готово, передал' }).click();
-  await expect(account).toBeHidden();
+  expect(created.request().postDataJSON()).not.toHaveProperty('password');
 });
 
 test('редактор сохраняет ввод после отказа и обновляет карточку после повтора', async ({ page, staff }) => {

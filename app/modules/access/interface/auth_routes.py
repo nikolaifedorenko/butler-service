@@ -13,6 +13,7 @@ from app.core.db import get_db
 from app.core.errors import ServiceError
 from app.core.net import client_ip
 from app.core.permissions import require_perm
+from app.core.principal import SessionLimitReached
 from app.core.schemas import ErrorOut, Ok
 from app.core.sessions import session_context
 
@@ -22,6 +23,7 @@ from .schemas import (
     AuthContextOut,
     BackupOut,
     ChangePasswordIn,
+    ChooseSession,
     ConfirmOut,
     FactorIn,
     FactorPasswordIn,
@@ -42,30 +44,16 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 FORM_ERROR_CODES = {429: "rate", 401: "auth", 403: "disabled"}
 
 
-def _set_context_cookie(response: Response, context: str) -> None:
+def _set_context_cookie(response: Response, context: str, seconds: int = settings.session_ttl_hours * 3600) -> None:
     # A readable notification for the UI. Authentication only consumes the HttpOnly session cookie.
-    response.set_cookie(
-        "tt_auth_context",
-        context,
-        max_age=settings.session_ttl_hours * 3600,
-        httponly=False,
-        samesite="lax",
-        path="/",
-        secure=settings.cookie_secure,
-    )
+    response.set_cookie("tt_auth_context", context, max_age=seconds,
+                        httponly=False, samesite="lax", path="/", secure=settings.cookie_secure)
 
 
-def _set_cookie(response: Response, token: str) -> None:
-    response.set_cookie(
-        settings.cookie_name,
-        token,
-        max_age=settings.session_ttl_hours * 3600,
-        httponly=True,
-        samesite="lax",
-        path="/",
-        secure=settings.cookie_secure,
-    )
-    _set_context_cookie(response, session_context(token))
+def _set_cookie(response: Response, token: str, seconds: int = settings.session_ttl_hours * 3600) -> None:
+    response.set_cookie(settings.cookie_name, token, max_age=seconds,
+                        httponly=True, samesite="lax", path="/", secure=settings.cookie_secure)
+    _set_context_cookie(response, session_context(token), seconds)
 
 
 @router.post(
@@ -146,10 +134,11 @@ def change_password(
     principal: Principal = Depends(current_principal),
     db: Session = Depends(get_db),
 ):
-    """Сменить свой пароль; остальные сессии пользователя перестают действовать."""
-    token = auth.change_password(db, principal, payload.old_password, payload.new_password)
-    _set_cookie(response, token)
-    return PasswordChangedOut(auth_context=session_context(token))
+    """Сменить пароль, завершить все сеансы и потребовать новый вход с кодом."""
+    auth.change_password(db, principal, payload.old_password, payload.new_password)
+    response.delete_cookie(settings.cookie_name, path="/")
+    _set_context_cookie(response, "signed-out")
+    return PasswordChangedOut(auth_context="signed-out")
 
 
 @router.post("/impersonate", response_model=SessionOut)
@@ -161,7 +150,7 @@ def impersonate(
 ):
     """Смотреть интерфейс глазами сотрудника."""
     shown, token = auth.impersonate(db, principal, payload.employee_id)
-    _set_cookie(response, token)
+    _set_cookie(response, token, db.info["session_seconds"])
     return {"user": shown.to_dict(), "auth_context": session_context(token)}
 
 
@@ -170,7 +159,7 @@ def stop_impersonate(
     response: Response, principal: Principal = Depends(current_principal), db: Session = Depends(get_db)
 ):
     shown, token = auth.stop_impersonation(db, principal)
-    _set_cookie(response, token)
+    _set_cookie(response, token, db.info["session_seconds"])
     return {"user": shown.to_dict(), "auth_context": session_context(token)}
 
 
@@ -220,14 +209,25 @@ def factor_confirm(payload: FactorIn, request: Request, response: Response, db: 
     return {"next": "login", "backup_codes": codes}
 
 
-@router.post("/factor/verify", response_model=SessionOut | PasswordStep)
+def choose_session(response: Response, result: SessionLimitReached) -> ChooseSession:
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie("session_choice", result.token, max_age=result.remaining_seconds,
+                        httponly=True, samesite="lax", secure=settings.cookie_secure)
+    return ChooseSession.model_validate({"next": "choose_session", "sessions": result.sessions})
+
+
+@router.post("/factor/verify", response_model=SessionOut | PasswordStep | ChooseSession)
 def factor_verify(payload: FactorIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    principal, token = factors.verify(db, challenge(request), payload.code)
+    result = factors.verify(db, challenge(request), payload.code)
+    if isinstance(result, SessionLimitReached):
+        response.delete_cookie("factor_challenge")
+        return choose_session(response, result)
+    principal, token = result
     if not principal:
         set_factor_cookie(response, token)
         return {"next": "change_password"}
     response.delete_cookie("factor_challenge")
-    _set_cookie(response, token)
+    _set_cookie(response, token, db.info["session_seconds"])
     return {"user": principal.to_dict(), "auth_context": session_context(token)}
 
 

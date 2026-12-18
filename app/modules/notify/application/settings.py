@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from app.core.errors import Conflict, NotFound, Rejected, UpstreamError
 from app.core.operation import Commit, atomic
@@ -20,7 +20,7 @@ from app.modules.exchange.application.tables import raw, write_csv
 from ..domain.messages import split_addresses, text_chunks
 from ..ports.outbox import Delivery
 from ..ports.store import Template
-from ..ports.transports import Telegram, TransportError
+from ..ports.transports import TransportError
 from . import chats, config, recipients, templates
 from .config import public_config
 from .dispatch import claim, deliver_row, dispatch_dict, journal_of, notify_store
@@ -48,6 +48,14 @@ CSV_HEADER = ["Время", "Раздел", "Кто отправил", "Полу
 
 # ─────────────────────────── параметры доставки ───────────────────────────
 
+_verify_config: Callable[[Commit, Principal, str], None]
+
+
+def set_config_verifier(verify: Callable[[Commit, Principal, str], None]) -> None:
+    global _verify_config
+    _verify_config = verify
+
+
 # Точки входа для потребителей, передающих открытую сессию.
 def load_config(db: Commit) -> config.NotifyConfig:
     return config.load_config(notify_store(db))
@@ -61,12 +69,12 @@ def group_by_service(db: Commit, rows: list[dict]) -> list[dict]:
     return recipients.group_by_service(notify_store(db), rows)
 
 
+def unavailable_chat_ids(db: Commit) -> set[int]:
+    return notify_store(db).unavailable_chat_ids()
+
+
 def list_chats(db: Commit) -> list[dict]:
     return chats.list_chats(notify_store(db))
-
-
-def refresh_chats(db: Commit, cfg: config.NotifyConfig, *, bot: Telegram | None = None) -> dict:
-    return chats.refresh_chats(notify_store(db), cfg, bot=bot)
 
 
 def save_template(db: Commit, domain: str, text: str) -> Template:
@@ -88,8 +96,9 @@ def config_view(db: Commit) -> dict:
 
 
 @atomic(notify_store)
-def save(db: Commit, principal: Principal, values: dict) -> dict:
+def save(db: Commit, principal: Principal, values: dict, *, code: str) -> dict:
     """Сохранить параметры доставки; пустое значение секрета — «не менять»."""
+    _verify_config(db, principal, code)
     try:
         changed = save_config(db, values)["changed"]
     except ValueError as exc:
@@ -116,18 +125,19 @@ def check_bot(db: Commit, principal: Principal, token: str = "") -> dict:
 
 @atomic(notify_store)
 def refresh_chat_catalog(db: Commit, principal: Principal) -> dict:
-    """Обновить каталог чатов из обновлений бота. Чат появляется, когда бота добавили в
-    группу и в ней написали хотя бы одно сообщение."""
-    try:
-        result = refresh_chats(db, load_config(db))
-    except TransportError as exc:
-        raise UpstreamError(str(exc)) from exc
+    """Сохранить прежний формат ответа при перечитывании каталога из базы."""
+    rows = list_chats(db)
+    result = {"added": 0, "seen": len(rows), "total": len(rows), "chats": rows}
     notify_store(db).audit(principal, "notify_chats_refresh", "notify", {"added": result["added"], "seen": result["seen"]})
     return result
 
 
 def send_test_message(db: Commit, principal: Principal, chat_id: int, text: str = "") -> int:
     """Тестовое сообщение в чат: проверка, что бот добавлен и пишет. Возвращает id сообщения."""
+    if chat_id >= 0:
+        raise Rejected("Для тестовой отправки выберите служебную группу")
+    if chat_id in unavailable_chat_ids(db):
+        raise Rejected("Бот удалён из группы")
     cfg = load_config(db)
     text = text.strip() or (f"Тестовое сообщение butler-service · {local_now():%d.%m.%Y %H:%M}\n"
                             "Если вы видите это сообщение, бот настроен и добавлен в чат.")

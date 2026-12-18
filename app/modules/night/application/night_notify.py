@@ -120,6 +120,7 @@ def preview_messages(db: Commit, principal: Principal, report_id: int, *, mode: 
     out = []
     for group in group_by_service(db, _selected(defects_of(db, rep), mode, item_ids, service_ids)):
         out.append({"service_id": group["service_id"], "service_name": group["service_name"],
+                    "unavailable_chat_ids": group["unavailable_chat_ids"],
                     "channels": group["channels"], "problems": group["problems"],
                     "defects": group["counts"]["sendable"],
                     "message": preview_message(db, rep, group, principal.name)})
@@ -141,8 +142,8 @@ def dispatch_defects(db: Commit, principal: Principal, report_id: int, *,
     """Отправить недостатки службам вручную: всё скопом (mode="all") или выбранное.
 
     Возвращает {"sent", "failed", "queued", "marked", "dispatches", "skipped"}: queued —
-    доставки, которые ещё идут (их взял фоновый отправщик); skipped — группы, которым
-    отправить нельзя (нет канала/получателя, служба отключена), с причинами — их
+    доставки, которые ещё идут (их взял фоновый отправщик); skipped — пропуски
+    всех или части адресатов службы с причинами — их
     показывает интерфейс, а не прячет в ошибку.
 
     CONC-02 (outbox): под замком — только очередь: строки журнала queued и пометки
@@ -207,6 +208,12 @@ def _queue_defects(db: Commit, rep: Report, principal: Principal, *, mode: str,
                             "defects": len(sendable),
                             "problems": group["problems"] or ["канал доставки не заполнен"]})
             continue
+        if group["use_telegram"] and (missing := group["unavailable_chat_ids"]):
+            skipped.append({"service_id": group["service_id"],
+                            "service_name": group["service_name"],
+                            "defects": len(sendable),
+                            "problems": [f"Пропущено недоступных групп Telegram: {len(missing)}. "
+                                         "Остальные получатели добавлены в очередь."]})
         journal = queue_group(db, domain=DOMAIN, ref_id=rep.id, actor_id=principal.user.id,
                               actor_name=author, group=group,
                               message=preview_message(db, rep, group, author),

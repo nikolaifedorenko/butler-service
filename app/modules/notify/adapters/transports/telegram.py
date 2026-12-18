@@ -2,17 +2,11 @@
 
 Методы, которые нужны приложению:
   * ``getMe``      — проверка токена («Проверить бота» в настройках);
-  * ``getUpdates`` — общий каталог чатов: бота добавляют в группы служб, и чаты
-                     появляются здесь (закрепление за службой — в её карточке);
   * ``sendMessage``/``sendPhoto``/``sendVideo``/``sendDocument`` — доставка.
 
 Адрес Bot API настраивается (``notify_telegram_api``) — в домене MS Exchange выход
 в интернет обычно идёт через корпоративный прокси. Токен в сообщениях об ошибках
 и в журнале не печатается: TransportError несёт только причину.
-
-``getUpdates`` намеренно вызывается БЕЗ offset: приложение не обрабатывает команды
-бота, а каталог чатов собирается из последних обновлений (Telegram хранит их сутки).
-Подтверждение offset'ом «съело» бы обновления, которые могут понадобиться позже.
 """
 from __future__ import annotations
 
@@ -107,9 +101,6 @@ class TelegramBot:
     def get_me(self) -> dict:
         """Кто такой бот: username нужен, чтобы понять «тот ли бот добавлен в группы»."""
         return self.call("getMe").get("result") or {}
-
-    def get_updates(self, limit: int = 100) -> list[dict]:
-        return self.call("getUpdates", {"limit": limit, "allowed_updates": []}).get("result") or []
 
     # ── доставка ──
     def send_message(self, chat_id: int, text: str) -> int:

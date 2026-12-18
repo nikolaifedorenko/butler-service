@@ -19,7 +19,7 @@ test.beforeEach(async ({ page }) => {
     if (path.endsWith('/config') && route.request().method() === 'GET') {
       return route.fulfill({ json: { config: { ready: { telegram: true }, telegram: {}, email: {} },
         chats: [{ chat_id: -41, title: 'Ночь', username: 'desk', kind: 'group', last_seen: '2027-01-01', used_by: ['Приём'] },
-          { chat_id: -42, title: 'День', used_by: [] }] } });
+          { chat_id: -42, title: 'День', available: false, used_by: [] }] } });
     }
     if (path.endsWith('/templates')) return route.fulfill({ json: { templates } });
     return fail(route, 'Отказ ' + path.split('/').at(-1));
@@ -45,6 +45,8 @@ test('проверка бота, обновление чатов и подтве
   await page.route('**/api/notify/telegram/check', route => route.fulfill({ json: { bot: { username: 'desk', first_name: 'Отель' } } }));
   await click(page, '#nt-check');
   await expect(page.locator('#nt-result')).toContainText('@desk (Отель)');
+  await expect(page.locator('[data-tg-test="-42"]')).toBeDisabled();
+  await expect(page.locator('tr').filter({ hasText: 'День' })).toContainText('Бот удалён');
   await click(page, '#nt-chats');
   await toast(page, 'Отказ chats');
   await page.route('**/api/notify/telegram/chats', route => route.fulfill({ json: { seen: 2, added: 1 } }));
@@ -69,8 +71,13 @@ test('ошибки настроек, тест почты и выгрузка ж�
   await expect(page.locator('#st-body')).toContainText('Ошибка чтения');
   await page.reload();
   await click(page, '#nt-save');
+  await toast(page, 'Введите шестизначный код');
+  await page.fill('#nt-code', '012345');
+  await click(page, '#nt-save');
+  await expect(page.locator('#nt-code')).toHaveValue('');
   await toast(page, 'Отказ config');
   await page.route('**/api/notify/config', route => fail(route, 'Ошибка почты'), { times: 1 });
+  await page.fill('#ne-code', '012345');
   await click(page, '#ne-save');
   await toast(page, 'Ошибка почты');
   await page.locator('#ne-test-to').fill('test@example.invalid');

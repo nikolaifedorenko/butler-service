@@ -13,7 +13,7 @@ from app.core.auth_guards import assignable_roles, can_manage_user, roles_catalo
 from app.core.db import transaction
 from app.core.identity import LoginAttempt, User, UserSession
 from app.core.permissions import principal_permissions
-from app.core.sessions import open_session, revoke_user_sessions
+from app.core.sessions import limits, open_session, revoke_user_sessions
 from app.core.time import now
 from app.modules.people.models import Employee
 
@@ -27,6 +27,14 @@ class SqlAuthStore:
 
     def audit(self, principal: Principal, action: str, target: str, payload: dict | None = None) -> None:
         audit(self.db, principal, action, target, payload)
+
+    def lock_login_attempts(self, ip: str) -> None:
+        key = func.hashtextextended(f"login_attempts:{ip}", 0)
+        self.db.execute(select(func.pg_advisory_xact_lock(key)))
+
+    def attempt_limits(self) -> tuple[int,int]:
+        row=limits(self.db)
+        return row.pair_attempts,row.ip_attempts
 
     def attempts(self, since: dt.datetime, key: str) -> int:
         return self.db.scalar(select(func.count()).select_from(LoginAttempt).where(
@@ -57,27 +65,31 @@ class SqlAuthStore:
     def check_target(self, principal: Principal, employee_id: int) -> None:
         can_manage_user(self.db, principal, self.db.scalar(select(User).where(User.employee_id == employee_id)))
 
-    def issue(self, principal: Principal, *, verified_at: dt.datetime) -> str:
+    def issue(self, principal: Principal, *, verified_at: dt.datetime, expires_at: dt.datetime) -> str:
         return open_session(self.db, principal.user, principal.employee.id if principal.employee else None,
-                            principal.impersonated, verified_at=verified_at)
+                            principal.impersonated, verified_at=verified_at, expires_at=expires_at)
 
     def revoke_all(self, user_id: int) -> None:
         self.db.get_one(User, user_id, with_for_update={"key_share": True})
         revoke_user_sessions(self.db, user_id)
 
-    def consume_session(self, principal: Principal) -> bool:
+    def consume_session(self, principal: Principal) -> dt.datetime | None:
         # Порядок блокировок един для смены режима, роли и второго фактора.
         user = self.db.get(User, principal.user.id, with_for_update={"key_share": True}, populate_existing=True)
         if not user or not user.is_active or principal.session_id is None or principal.factor_verified_at is None:
-            return False
+            return None
+        idle = limits(self.db).idle_minutes
+        moment = now()
         statement = delete(UserSession).where(
             UserSession.id == principal.session_id,
             UserSession.user_id == user.id,
             UserSession.impersonated == principal.impersonated,
             UserSession.factor_verified_at == principal.factor_verified_at,
-            UserSession.expires_at > now(),
-        ).returning(UserSession.id)
-        return self.db.scalar(statement) is not None
+            UserSession.expires_at > moment,
+        ).returning(UserSession.expires_at)
+        if idle is not None:
+            statement = statement.where(UserSession.last_activity_at > moment - dt.timedelta(minutes=idle))
+        return self.db.scalar(statement)
 
     def permissions(self, principal: Principal) -> set[str]:
         return principal_permissions(self.db, principal)

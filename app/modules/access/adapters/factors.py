@@ -9,8 +9,9 @@ import qrcode
 from app.core.db import SessionLocal, affected_rows
 from app.core.errors import Forbidden
 from app.core.identity import FactorAttempt, FactorBackupCode, FactorChallenge, OwnerRecovery, User, UserFactor
-from app.core.principal import Principal
+from app.core.principal import Principal, SessionLimitReached
 from app.core.roles import ROLE_ADMIN
+from app.core.sessions import limits
 from qrcode.image.svg import SvgPathImage
 
 from ..domain.factors import interval, valid_code
@@ -47,7 +48,7 @@ class FactorCrypto:
 
 
 class SqlFactorStore(SqlAuthStore):
-    def issue_verified(self, p: Principal, now: datetime, expires_at: datetime) -> str:
+    def issue_verified(self, p: Principal, now: datetime, expires_at: datetime) -> str | SessionLimitReached:
         from app.core.sessions import issue_verified
 
         return issue_verified(self.db, p, now, expires_at)
@@ -128,7 +129,7 @@ class SqlFactorStore(SqlAuthStore):
                 .where(FactorAttempt.user_id == user_id, FactorAttempt.purpose == purpose, FactorAttempt.ts > since)
             )
             or 0
-        ) >= 5
+        ) >= limits(self.db).code_attempts
 
     def failure(self, user_id: int, purpose: str, now: datetime) -> None:
         # Отдельная фиксация ошибки не должна сохранить изменения внешней операции.

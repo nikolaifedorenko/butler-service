@@ -19,7 +19,7 @@ def service_chat_ids(svc: Service) -> list[int]:
     """Закреплённые за службой чаты (id из общего каталога Telegram)."""
     # Старые привязки и запрошенный через API список могут повторять ID.
     # Порядок важен для журнала, один чат разных служб получает сообщение от каждой.
-    return list(dict.fromkeys(int(cid) for cid in svc.chat_ids))
+    return list(dict.fromkeys(cid for cid in map(int, svc.chat_ids) if cid < 0))
 
 
 def group_by_service(store: Services, rows: list[dict]) -> list[dict]:
@@ -33,13 +33,16 @@ def group_by_service(store: Services, rows: list[dict]) -> list[dict]:
     if ids:
         svcs = {s.id: s for s in store.services_by_id(ids)}
 
+    unavailable = store.unavailable_chat_ids()
     groups: dict = {}
     for row in rows:
         sid = row.get("service_id")
         g = groups.get(sid)
         if g is None:
             svc = svcs.get(sid) if sid is not None else None
-            chats = service_chat_ids(svc) if svc is not None else []
+            assigned = service_chat_ids(svc) if svc is not None else []
+            chats = [cid for cid in assigned if cid not in unavailable]
+            missing = [cid for cid in assigned if cid in unavailable]
             to = split_addresses(svc.email_to) if svc is not None else []
             cc = [a for a in split_addresses(svc.email_copy) if a not in to] if svc is not None else []
             problems: list[str] = []
@@ -50,8 +53,10 @@ def group_by_service(store: Services, rows: list[dict]) -> list[dict]:
                     problems.append("служба отключена")
                 if not svc.use_telegram and not svc.use_email:
                     problems.append("у службы не выбран канал доставки")
-                if svc.use_telegram and not chats:
+                if svc.use_telegram and not assigned:
                     problems.append("чат не закреплён (каталог — «Настройки → Чаты и Почта»)")
+                elif svc.use_telegram and not chats and not (svc.use_email and to):
+                    problems.append("бот удалён из всех закреплённых групп")
                 if svc.use_email and not to:
                     problems.append("не указан почтовый ящик службы")
             g = groups[sid] = {
@@ -61,7 +66,8 @@ def group_by_service(store: Services, rows: list[dict]) -> list[dict]:
                 "active": bool(svc.active) if svc is not None else False,
                 "use_telegram": bool(svc.use_telegram) if svc is not None else False,
                 "use_email": bool(svc.use_email) if svc is not None else False,
-                "chat_ids": chats, "email_to": to, "email_copy": cc,
+                "chat_ids": chats, "unavailable_chat_ids": missing,
+                "email_to": to, "email_copy": cc,
                 "note": (svc.note or "") if svc is not None else "",
                 "problems": problems,
                 "defects": [],

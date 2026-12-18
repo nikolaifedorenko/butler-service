@@ -13,6 +13,9 @@ from ..application.schemas import DispatchOut
 class ConfigIn(BaseModel):
     """Параметры доставки. Пустая строка у секрета означает «не менять»."""
 
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    code: str = Field(pattern=r"^[0-9]{6}$", json_schema_extra={"writeOnly": True})
     notify_telegram_token: str | None = None
     notify_telegram_api: str | None = None
     notify_smtp_host: str | None = None
@@ -83,6 +86,7 @@ class ChatOut(ApiModel):
     chat_id: int
     title: str
     username: str
+    available: bool
     kind: str
     first_seen: str | None
     last_seen: str | None

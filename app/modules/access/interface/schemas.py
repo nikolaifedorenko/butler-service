@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -166,6 +167,18 @@ class PasswordStep(ApiModel):
     next: Literal["change_password"]
 
 
+class SessionChoice(ApiModel):
+    id: int
+    created_at: datetime
+    expires_at: datetime
+    last_activity_at: datetime
+    current: bool
+    impersonated: bool
+
+
+class ChooseSession(ApiModel):
+    next: Literal["choose_session"]
+    sessions: list[SessionChoice]
 class PasswordPolicyIn(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     min_length: int = Field(ge=1, le=128)

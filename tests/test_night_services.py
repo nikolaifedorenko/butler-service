@@ -395,3 +395,54 @@ def test_svoy_punkt_obekta_so_sluzhboy(manager_client):
         assert eff and eff[0]["service_id"] == svc["id"]
     finally:
         assert manager_client.delete(f"/api/night/items/{item_id}").status_code == 200
+
+
+@pytest.mark.parametrize("cid", [0, 101])
+def test_service_rejects_non_group_chat(manager_client, cid):
+    response = manager_client.post("/api/night/services", json={
+        "name": f"{TEST_PREFIX} личный", "use_telegram": True, "chat_ids": [-57, cid]})
+    assert response.status_code == 400 and "групп" in response.json()["detail"]
+
+
+def test_unavailable_group_remains_assigned_until_bot_returns(db):
+    from app.core.time import now
+    from app.modules.night.adapters.dictionaries import SqlDictionaryStore
+    from app.modules.night.application.dictionaries import list_services
+    from app.modules.notify.adapters.store import SqlNotifyStore
+    from app.modules.notify.application import group_by_service
+    from app.modules.notify.domain.telegram import Group
+    from app.modules.notify.interface.notify_api import overview_checks
+    from app.modules.notify.models import ResponsibilityService
+
+    svc = ResponsibilityService(name=f"{TEST_PREFIX} доступность", use_telegram=True, chat_ids=[45, -81501])
+    db.add(svc)
+    db.flush()
+    rows = [{"service_id": svc.id, "sendable": True}]
+
+    def card():
+        return next(s for s in list_services(SqlDictionaryStore(db)) if s["id"] == svc.id)
+
+    def membership(available):
+        SqlNotifyStore(db).record_group(201 + available, Group(-81501, "group", "Ночь", "", 101, available), now())
+
+    membership(False)
+    assert card()["chat_ids"] == [-81501]
+    assert card()["unavailable_chat_ids"] == [-81501]
+    assert not card()["ready"] and not card()["ready_telegram"]
+    assert any(svc.name in warning["text"] for warning in overview_checks(db))
+    group, = group_by_service(db, rows)
+    assert not group["ready"] and group["problems"] and not group["chat_ids"]
+    assert svc.chat_ids == [45, -81501]
+    svc.use_email, svc.email_to = True, "group@example.org"
+    db.flush()
+    group, = group_by_service(db, rows)
+    assert group["ready"] and group["channels"] == ["email"] and not group["problems"]
+    assert group["unavailable_chat_ids"] == [-81501]
+    svc.chat_ids = [45, -81501, -81502]
+    db.flush()
+    group, = group_by_service(db, rows)
+    assert group["ready"] and group["chat_ids"] == [-81502] and card()["ready_telegram"]
+    membership(True)
+    group, = group_by_service(db, rows)
+    assert group["chat_ids"] == [-81501, -81502] and not group["unavailable_chat_ids"]
+    assert not card()["unavailable_chat_ids"]

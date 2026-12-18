@@ -20,6 +20,7 @@ class Settings(TimezoneSettings):
     postgres_db: str = "timetrack"
     # срок жизни сессии: 48 ч (было 14 суток) — короткое окно для украденной cookie;
     # переопределяется SESSION_TTL_HOURS
+    security_origin: str = ""
     session_ttl_hours: int = 48
     cookie_name: str = "tt_session"
     # cookie с CSRF-токеном (double-submit): читается JS и передаётся в заголовке X-CSRF-Token
@@ -75,6 +76,7 @@ class Settings(TimezoneSettings):
     notify_telegram_api: str = ""
     # ключ Fernet шифрования секретов уведомлений в БД (токен бота, пароль SMTP);
     # "новый,старый" — смена ключа
+    telegram_webhook_secret: SecretStr = SecretStr("")
     notify_secret_key: str = ""
     # Web Push для задач: 32 байта закрытого ключа P-256 в base64url и контакт VAPID.
     task_push_vapid_private_key: SecretStr = SecretStr("")

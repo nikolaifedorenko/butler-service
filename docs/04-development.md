@@ -45,6 +45,8 @@ Pytest и Playwright пересоздают используемые ими ба
 если порт занят. Для другого диапазона задайте `E2E_PORT`, например
 `E2E_PORT=8280`: используются порты 8280, 8281 и 8282.
 Успешная проверка завершается с кодом 0 и выводит число пройденных тестов.
+Проверка перехода в режим сотрудника требует `ALLOW_IMPERSONATION=1`
+только для процесса Playwright. Настройку рабочей установки в `.env` оставьте прежней.
 Сводку пропусков проверьте отдельно.
 
 ```bash
@@ -53,7 +55,7 @@ export TEST_DATABASE_SERVER=postgresql+psycopg2://postgres:dev@127.0.0.1:55429
 python -m pytest tests/engine -q               # движок: приёмочные примеры EX-01…EX-55, инварианты
 python -m pytest tests/ -q                     # весь набор, отдельная база на процесс pytest-xdist
 python -m ruff check .                         # линтер Python
-CI=1 npx playwright test
+ALLOW_IMPERSONATION=1 CI=1 npx playwright test
 ```
 
 Для проверки реальной конвертации документов перед полным прогоном поднимите отдельный сервис

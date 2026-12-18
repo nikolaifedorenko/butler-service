@@ -13,6 +13,7 @@ import { $, $$, adoptAuthContext, api, authContextIsCurrent, authContextSnapshot
   expireAuthContext, initials, loadMediaLimits, openDrawer, openModal, publishAuthContext, roleTitle, setLoginHandler, state,
   subscribeAuthContext, subscribeSessionRejection, syncServerClock, toast, todayISO } from './core.js';
 import { html, mount, nothing, render } from './ui/html.js';
+import { initRecovery } from './modules/recovery.js';
 import { MODULE_VIEWS } from './registry.js';
 import { close as closePalette, paletteBoot, paletteInit, togglePalette } from './ui/palette.js';
 /* ───────────────────────────── вкладки ───────────────────────────── */
@@ -342,6 +343,7 @@ function deactivateShell() {
 }
 
 export function showLogin() {
+  $('#security-entry').classList.remove('hidden');
   clearFactor();
   $("#login-form").classList.remove("hidden");
   deactivateShell();
@@ -591,27 +593,10 @@ $('#change-pass-btn').onclick = () => openModal({
       if (!$('#cp-old').value) return toast('Введите старый пароль', 'warn');
       if (!nw) return toast('Введите новый пароль', 'warn');
       if (nw !== nw2) return toast('Новый пароль и подтверждение не совпадают', 'warn');
-      const view = state.view;
       try {
-        const res = await api('/api/auth/change-password', { method: 'POST',
+        await api('/api/auth/change-password', { method: 'POST',
           body: { old_password: $('#cp-old').value, new_password: nw } });
-        const started = authContextSnapshot();
-        if (started.context !== res.auth_context || !authContextIsCurrent(started)) return;
-        closeModal();
-        if (state.user) navigate(view);
-        else {
-          // Foreground validation may have cleared the shell while the issuer body was in flight.
-          try {
-            const me = await api('/api/auth/me');
-            if (!authContextIsCurrent(started) || me.auth_context !== started.context) {
-              await expireAuthContext(started);
-              return;
-            }
-            state.user = me.user;
-            await enterApp(me, view);
-          } catch { await expireAuthContext(started); return; }
-        }
-        toast('Пароль изменён', 'ok');
+        toast('Пароль изменён. Войдите снова', 'ok');
       } catch (e) { toast(e.message, 'err'); }
     };
   },
@@ -734,6 +719,7 @@ export function startApp(reset, loadTasks) {
   loadTaskActions = loadTasks;
   subscribeAuthContext(event => { if (event.external && event.context) deactivateShell(); });
   subscribeSessionRejection(deactivateShell);
+  initRecovery();
   setLoginHandler(showLogin);
   return bootApp();
 }
@@ -750,6 +736,7 @@ function clearFactor() {
 
 async function showFactor(step) {
   clearFactor();
+  $('#security-entry').classList.add('hidden');
   $('#login-form').classList.add('hidden');
   const form = $('#factor-form');
   form.dataset.step = step;
@@ -806,6 +793,8 @@ $('#factor-form').addEventListener('submit', async e => {
       publishAuthContext(result.auth_context);
       restoreSettingsLink();
       await bootApp();
+    } else if (result.next === 'choose_session') {
+      window.dispatchEvent(new CustomEvent('security-replace', { detail: result }));
     } else if (result.next === 'login') {
       $('#factor-complete').classList.remove('hidden');
       $('#factor-message').textContent = result.backup_codes

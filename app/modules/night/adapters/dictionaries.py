@@ -12,6 +12,7 @@ from app.core.auth import Principal
 from app.core.db import transaction
 from app.core.media import Photo, delete_photo_files
 from app.core.permissions import has_perm
+from app.modules.notify.application import unavailable_chat_ids
 from app.modules.notify.models import ResponsibilityService
 
 from ..ports.dictionaries import (
@@ -171,6 +172,9 @@ class SqlDictionaryStore:
 
     def delete_override(self, override: Override) -> None:
         self.db.delete(override)
+
+    def unavailable_chat_ids(self) -> set[int]:
+        return unavailable_chat_ids(self.db)
 
     def services(self) -> Iterable[Service]:
         return self.db.scalars(select(ResponsibilityService)

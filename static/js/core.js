@@ -320,7 +320,9 @@ function httpError(msg, status) {
   }
   return Object.assign(new Error(String(msg)), { statusCode: status });
 }
-const publicFactor = new Set(['/api/auth/factor/status', '/api/auth/factor/verify',
+const publicFactor = new Set(['/api/auth/contacts/verify-email', '/api/auth/invitations/send-code',
+  '/api/auth/invitations/activate', '/api/auth/recovery/request', '/api/auth/recovery/complete',
+  '/api/auth/sessions/replace', '/api/auth/factor/status', '/api/auth/factor/verify',
   '/api/auth/factor/activate', '/api/auth/factor/backup', '/api/auth/factor/setup',
   '/api/auth/factor/confirm', '/api/auth/factor/password']);
 
@@ -392,7 +394,7 @@ export async function api(path, opts = {}) {
         throw new Error('Сессия изменилась');
       }
       // Commit while we still own both the initiating generation and the response cookie.
-      publishAuthContext(path === '/api/auth/logout' ? null : expected);
+      publishAuthContext(expected === 'signed-out' ? null : expected);
     } else if (started.context && !authContextIsCurrent(started)) throw new Error('Сессия изменилась');
     return data;
   } finally {

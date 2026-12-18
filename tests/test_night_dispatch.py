@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.notify_factor import put_config
+
 
 def test_background_delivery_retains_originating_request(
         employee_client, app_stack, open_shift, channels, fake_telegram, monkeypatch, caplog):
@@ -85,8 +87,6 @@ def fake_telegram(monkeypatch):
         calls.append({"method": method, "payload": payload, "files": files})
         if state["fail"] is True or state["fail"] == method:
             return {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
-        if method == "getUpdates":
-            return {"ok": True, "result": []}
         return {"ok": True, "result": {"message_id": 1000 + len(calls)}}
 
     monkeypatch.setattr("app.modules.notify.adapters.transports.telegram.http_sender", sender)
@@ -126,7 +126,7 @@ def channels(admin_client):
         return r.json()["service"]
 
     before = {n: _svc(n) for n in ("Техническая служба", "Хозяйственная служба", "Служба безопасности")}
-    admin_client.put("/api/notify/config", json={
+    put_config(admin_client, json={
         "notify_telegram_token": TOKEN, "notify_smtp_host": "smtp.resort.local",
         "notify_smtp_port": "25", "notify_smtp_security": "none",
         "notify_email_from": "butler@resort.local"})
@@ -139,7 +139,7 @@ def channels(admin_client):
     yield {"tech": CHAT_TECH, "hoz": "hoz@resort.example", "sec": CHAT_SEC}
     for svc in before.values():
         _put(svc)
-    admin_client.put("/api/notify/config", json={
+    put_config(admin_client, json={
         "notify_telegram_token": "clear", "notify_smtp_host": "", "notify_email_from": ""})
 
 
@@ -327,7 +327,7 @@ def test_ispravlennoe_posle_otpravki_bolshe_ne_ushlo(employee_client, admin_clie
 
 
 def test_bez_nastroennoy_dostavki_otpravka_409(employee_client, admin_client, open_shift):
-    admin_client.put("/api/notify/config", json={
+    put_config(admin_client, json={
         "notify_telegram_token": "clear", "notify_smtp_host": "", "notify_email_from": ""})
     with open_shift() as rep:
         items = _report_item_ids(employee_client, rep, "Вилла 4003")
@@ -742,3 +742,42 @@ def test_duplicate_chat_receives_once_per_service(employee_client, admin_client,
         assert response["sent"] == 3 and response["marked"] == 2
         assert sorted(call["payload"]["chat_id"] for call in fake_telegram["calls"]) == sorted([common, common, other])
         assert not fake_smtp["sent"]
+
+
+def test_unavailable_group_skipped_without_blocking_others(
+    db, employee_client, admin_client, open_shift, channels, fake_telegram, fake_smtp,
+):
+    from app.modules.notify.models import NotifyChat
+
+    missing = NotifyChat(chat_id=-81504, available=True)
+    db.add(missing)
+    db.commit()
+    try:
+        services = admin_client.get("/api/night/services").json()["services"]
+        svc = next(s for s in services if s["name"] == "Техническая служба")
+        update = {k: svc[k] for k in SERVICE_FIELDS}
+        update["chat_ids"] = [channels["tech"], -81504]
+        response = admin_client.put(f"/api/night/services/{svc['id']}", json=update)
+        assert response.json()["service"]["unavailable_chat_ids"] == []
+        with open_shift() as rep:
+            item = _report_item_ids(employee_client, rep, "Вилла 4003")[TECH_IDX]
+            _answer(employee_client, item["id"], "bad", "Лампа")
+            body = {"mode": "selected", "item_ids": [item["id"]]}
+            base = f"/api/night/reports/{rep.id}"
+            preview = employee_client.post(f"{base}/defects/preview", json=body).json()["messages"]
+            assert preview[0]["unavailable_chat_ids"] == []
+            # Telegram сообщил об удалении бота после предпросмотра.
+            missing.available = False
+            db.commit()
+            preview_after = employee_client.post(f"{base}/defects/preview", json=body).json()["messages"]
+            assert preview_after[0]["unavailable_chat_ids"] == [-81504] and not preview_after[0]["problems"]
+            result = employee_client.post(f"{base}/dispatch", json=body).json()
+            assert result["sent"] == 1 and result["failed"] == 0 and result["marked"] == 1
+            assert result["skipped"] == [{
+                "service_id": svc["id"], "service_name": svc["name"], "defects": 1,
+                "problems": ["Пропущено недоступных групп Telegram: 1. Остальные получатели добавлены в очередь."],
+            }]
+            assert [call["payload"]["chat_id"] for call in fake_telegram["calls"]] == [channels["tech"]]
+    finally:
+        db.delete(missing)
+        db.commit()

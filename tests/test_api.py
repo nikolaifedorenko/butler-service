@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 
+from tests.activation_helpers import activate_employee
 from tests.conftest import ADMIN_PASSWORD, DEMO_PASSWORD
 from tests.factor_helpers import login_with_factor
 
@@ -280,24 +281,25 @@ class TestApi(unittest.TestCase):
         created = client.post("/api/employees", json={
             "full_name": "Смена Пароля", "position": "Батлер (тест пароля)",
             "hired_at": (local_date() - dt.timedelta(days=30)).isoformat(),
-            "schedule_group": "Смена 1", "role": "employee", "username": "pwchange", "password": DEMO_PASSWORD})
+            "schedule_group": "Смена 1", "role": "employee", "username": "pwchange"})
         self.assertEqual(created.status_code, 200, created.text)
+        activate_employee(self.admin, created.json()["id"])
         mine = TestClient(app)
         self.assertEqual(login_with_factor(mine, json={"username": "pwchange", "password": DEMO_PASSWORD}).status_code, 200)
         old_session = TestClient(app)
         self.assertEqual(login_with_factor(old_session,
                                           json={"username": "pwchange", "password": DEMO_PASSWORD}).status_code, 200)
-        r = mine.post("/api/auth/change-password", json={"old_password": DEMO_PASSWORD, "new_password": "temp-pass-11"})
-        self.assertEqual(r.status_code, 200, r.text)
         r = mine.post("/api/auth/change-password", json={"old_password": "wrong", "new_password": "temp-pass-2"})
         self.assertEqual(r.status_code, 400)
+        r = mine.post("/api/auth/change-password", json={"old_password": DEMO_PASSWORD, "new_password": "temp-pass-11"})
+        self.assertEqual(r.status_code, 200, r.text)
         fresh = TestClient(app)
         self.assertEqual(login_with_factor(fresh, json={"username": "pwchange", "password": DEMO_PASSWORD}).status_code, 401)
         ok = TestClient(app)
         self.assertEqual(login_with_factor(ok, json={"username": "pwchange", "password": "temp-pass-11"}).status_code, 200)
-        # сессия, открытая до смены пароля, больше не действует; текущая — переоформлена
+        # все сеансы до смены пароля отозваны, включая инициатора
         self.assertEqual(old_session.get("/api/auth/me").status_code, 401)
-        self.assertEqual(mine.get("/api/auth/me").status_code, 200)
+        self.assertEqual(mine.get("/api/auth/me").status_code, 401)
 
     def test_15b_employee_card_actions(self):
         today = local_date()

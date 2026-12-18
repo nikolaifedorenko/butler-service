@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from app.core.errors import Conflict, NotFound, Rejected
 from app.core.principal import Principal
 from app.core.time import local_iso
+from app.modules.notify.application import service_chat_ids
 
 from ..ports.dictionaries import Area, DictionaryStore, NamedRecord, Override, Service, ServiceFields, Source
 
@@ -98,7 +99,7 @@ class ServiceIn(BaseModel):
 
 # ─────────────────────────── общие проверки ───────────────────────────
 
-def service_dict(svc: Service, *, items_total: int = 0) -> dict:
+def service_dict(svc: Service, unavailable: set[int], *, items_total: int = 0) -> dict:
     """Служба справочника: каналы доставки, ящик, закреплённые чаты, число пунктов.
 
     ready_* — можно ли отправлять этим каналом (канал включён и заполнен получатель):
@@ -106,16 +107,20 @@ def service_dict(svc: Service, *, items_total: int = 0) -> dict:
     в пустоту. Чаты закрепляются из общего каталога Telegram («Настройки → Чаты и
     Почта»), поэтому здесь только их id.
     """
-    chats = list(svc.chat_ids)
+    chats = service_chat_ids(svc)
+    missing = [cid for cid in chats if cid in unavailable]
+    ready_telegram = svc.use_telegram and len(chats) > len(missing)
+    ready_email = bool(svc.use_email and (svc.email_to or "").strip())
     return {
         "id": svc.id, "name": svc.name, "sort_order": svc.sort_order,
         "active": bool(svc.active),
         "use_telegram": bool(svc.use_telegram), "use_email": bool(svc.use_email),
         "email_to": svc.email_to or "", "email_copy": svc.email_copy or "",
         "chat_ids": chats, "note": svc.note or "", "items_total": items_total,
-        "ready_telegram": bool(svc.use_telegram and chats),
-        "ready_email": bool(svc.use_email and (svc.email_to or "").strip()),
-        "ready": bool((svc.use_telegram and chats) or (svc.use_email and (svc.email_to or "").strip())),
+        "unavailable_chat_ids": missing,
+        "ready_telegram": ready_telegram,
+        "ready_email": ready_email,
+        "ready": ready_telegram or ready_email,
         "created_at": local_iso(svc.created_at, "seconds"),
     }
 
@@ -580,7 +585,8 @@ def list_services(db: DictionaryStore) -> list[dict]:
     """Службы: каналы, получатели и сколько действующих пунктов за каждой закреплено."""
     zone_counts = db.counts_by_service("zone")
     own_counts = db.counts_by_service("area")
-    return [service_dict(s, items_total=zone_counts.get(s.id, 0) + own_counts.get(s.id, 0))
+    unavailable = db.unavailable_chat_ids()
+    return [service_dict(s, unavailable, items_total=zone_counts.get(s.id, 0) + own_counts.get(s.id, 0))
             for s in db.services()]
 
 
@@ -597,6 +603,8 @@ def _service_fields(db: DictionaryStore, data: ServiceIn, exclude_id: int | None
         raise Rejected("Введите название службы")
     if _service_name_taken(db, name, exclude_id):
         raise Conflict("Служба с таким названием уже есть")
+    if any(cid >= 0 for cid in data.chat_ids):
+        raise Rejected("Для службы разрешены только группы и каналы Telegram")
     if not data.use_telegram and not data.use_email:
         raise Rejected("Выберите хотя бы один канал: чат Telegram и/или письмо")
     if data.use_email and "@" not in (data.email_to or ""):
@@ -611,7 +619,7 @@ def _service_fields(db: DictionaryStore, data: ServiceIn, exclude_id: int | None
 def create_service(db: DictionaryStore, principal: Principal, data: ServiceIn) -> dict:
     svc = db.add_service(_service_fields(db, data))
     db.audit(principal, "night_service_create", f"service:{svc.id}", data.model_dump())
-    return service_dict(svc)
+    return service_dict(svc, db.unavailable_chat_ids())
 
 
 @_operation
@@ -622,7 +630,8 @@ def update_service(db: DictionaryStore, principal: Principal, service_id: int, d
     if svc is None:
         raise NotFound("Служба не найдена")
     fields = _service_fields(db, data, exclude_id=svc.id)
-    old = service_dict(svc)
+    unavailable = db.unavailable_chat_ids()
+    old = service_dict(svc, unavailable)
     for key, value in fields.items():
         setattr(svc, key, value)
     db.flush()
@@ -630,9 +639,10 @@ def update_service(db: DictionaryStore, principal: Principal, service_id: int, d
     for ni in db.service_items(svc.id):
         ni.service_name = svc.name
         updated += 1
+    new = service_dict(svc, unavailable)
     db.audit(principal, "night_service_update", f"service:{svc.id}",
-             {"old": old, "new": service_dict(svc), "open_items_updated": updated})
-    return {"service": service_dict(svc), "open_items_updated": updated}
+             {"old": old, "new": new, "open_items_updated": updated})
+    return {"service": new, "open_items_updated": updated}
 
 
 @_operation

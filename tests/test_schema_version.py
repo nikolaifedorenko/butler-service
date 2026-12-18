@@ -155,6 +155,51 @@ def test_worker_without_migrate_stops_on_stale_schema(fresh_database):
     assert r.returncode == 0, r.stderr[-800:]
 
 
+def test_security_upgrade_preserves_owner_and_history(fresh_database, monkeypatch):
+    """Единственный администратор без карточки. Старый сеанс не подтверждает второй фактор."""
+    from secrets import token_urlsafe
+
+    from alembic import command
+    from sqlalchemy.orm import Session
+
+    from app.bootstrap.schema_version import config
+    from app.core import db as core_db
+    from app.core.security import hash_password, token_digest
+    from app.core.sessions import find_session
+
+    engine = create_engine(fresh_database)
+    monkeypatch.setattr(core_db, "engine", engine)
+    token = token_urlsafe()
+    owners = "SELECT id, username, role, employee_id, password_hash FROM users ORDER BY id"
+    # При старте синхронизация штатно создаёт новые смены от первой даты истории.
+    # Сверяем все исходные записи по их первичным ключам.
+    reports = "SELECT id, date, shift_label, status, close_reason, result FROM night_reports ORDER BY id"
+    try:
+        command.upgrade(config(), "0010_job_failed_at")
+        with engine.begin() as con:
+            con.exec_driver_sql(
+                "INSERT INTO users (username, password_hash, role, is_active, created_at) "
+                "VALUES ('admin', %s, 'admin', true, now())", (hash_password(token_urlsafe()),))
+            con.exec_driver_sql(
+                "INSERT INTO user_sessions (user_id, token_hash, impersonated, created_at, expires_at) "
+                "SELECT id, %s, false, now(), now() + interval '1 hour' FROM users", (token_digest(token),))
+            con.exec_driver_sql(
+                "INSERT INTO night_reports (date, shift_label, status, close_reason, result, cars_step_done, created_at) "
+                "VALUES (CURRENT_DATE - 2, 'Ночь', 'closed', 'manual', 'ok', true, now())")
+        original = rows(fresh_database, owners), rows(fresh_database, reports)
+        for _ in range(2):
+            result = run_migrate(fresh_database)
+            assert result.returncode == 0, result.stderr[-800:]
+            assert rows(fresh_database, owners) == original[0]
+            assert set(original[1]).issubset(rows(fresh_database, reports))
+            assert rows(fresh_database, "SELECT user_id, activated FROM owner_recovery") == [(original[0][0][0], False)]
+            assert not rows(fresh_database, "SELECT 1 FROM factor_challenges")
+            with Session(engine) as db:
+                assert find_session(db, token) is None
+    finally:
+        engine.dispose()
+
+
 def test_policy_upgrade_preserves_users(fresh_database, monkeypatch):
     from alembic import command
     from sqlalchemy import text

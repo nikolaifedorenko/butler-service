@@ -48,7 +48,6 @@ def test_successful_check_is_audited(db, admin, monkeypatch):
 
 
 @pytest.mark.parametrize("call, error, text", [
-    (lambda db, p: settings.save(db, p, {"notify_smtp_security": "что-то"}), errors.Rejected, "none, starttls или ssl"),
     (lambda db, p: settings.send_test_email(db, p, "без собаки"), errors.Rejected, "корректный адрес"),
     (lambda db, p: settings.save_template_text(db, p, "нет", "x"), errors.NotFound, "Неизвестный раздел"),
     (lambda db, p: settings.save_template_text(db, p, "night", "{datte}"), errors.Rejected, "Неизвестные плейсхолдеры"),
@@ -151,19 +150,17 @@ def test_journal_preserves_session_identity_and_order_on_equal_times(db):
 def test_public_chat_catalog_uses_callers_session(db):
     from uuid import uuid4
 
-    from app.modules.notify.application import NotifyConfig, list_chats, refresh_chats
+    from app.core.time import now
+    from app.modules.notify.adapters.store import SqlNotifyStore
+    from app.modules.notify.application import list_chats
+    from app.modules.notify.domain.telegram import Group
 
     chat_id = -(uuid4().int % (2**52 - 1) + 1)
 
-    class Bot:
-        def get_updates(self):
-            return [{"message": {"chat": {"id": chat_id, "title": "Проверка каталога", "type": "group"}}}]
-
     try:
-        result = refresh_chats(db=db, cfg=NotifyConfig(), bot=Bot())
-        assert result["added"] == 1
+        store = SqlNotifyStore(db)
+        store.record_group(1, Group(chat_id, "group", "Проверка каталога", "", 1, True), now())
         chats = list_chats(db=db)
-        assert result["chats"] == chats
         assert [row["title"] for row in chats if row["chat_id"] == chat_id] == ["Проверка каталога"]
     finally:
         db.rollback()
@@ -188,3 +185,11 @@ def test_public_templates_use_callers_session(db):
     finally:
         db.rollback()
     assert night_template() == before
+
+def test_invalid_config_rolls_back_factor(db, admin, monkeypatch):
+    from tests.factor_helpers import next_code
+
+    code = next_code("admin", monkeypatch)
+    with pytest.raises(errors.Rejected, match="none, starttls или ssl"):
+        settings.save(db, admin, {"notify_smtp_security": "что-то"}, code=code)
+    assert settings.save(db, admin, {}, code=code)["changed"] == []

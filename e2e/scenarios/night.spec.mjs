@@ -1,6 +1,6 @@
 /* Ночной обход: сценарии идут при открытой ночной смене (сервер с поясом, где сейчас ~23:00). */
 import { expect, test } from '../fixtures.mjs';
-import { login } from '../helpers.mjs';
+import { factorCode, login } from '../helpers.mjs';
 import { nightCarsScenario } from './night_cars.mjs';
 import { nightZonesScenario } from './night_zones.mjs';
 
@@ -21,5 +21,6 @@ test('электрокары в ночном обходе: окно отметк
 
 test('ночной обход: зоны, объекты, чек-лист, справочник, службы', async ({ page }) => {
   await login(page, 'admin');
+  await page.exposeFunction('notifyCode', () => factorCode('admin', page));
   await run(page, nightZonesScenario, { LOGIN: 'admin' });
 });

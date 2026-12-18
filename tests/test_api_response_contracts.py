@@ -355,7 +355,9 @@ def test_login_error_contract(app_stack, client, monkeypatch, db):
         with monkeypatch.context() as patch:
             patch.setattr(auth, "_record_failure", lambda *_: None)
             _json_error(contract, "post", path, 401, client.post(path, json={**data, "password": ""}))
-        monkeypatch.setattr(auth, "LOGIN_MAX_ATTEMPTS", 0)
+        from app.modules.access.adapters.auth import SqlAuthStore
+
+        monkeypatch.setattr(SqlAuthStore, "attempt_limits", lambda self: (0, 50))
         _json_error(contract, "post", path, 429, client.post(path, json=data))
     finally:
         db.delete(user)

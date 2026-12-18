@@ -14,7 +14,6 @@ class PasswordWriter:
     prepare: Callable[[Commit, str], str]
     validate_login: Callable[[str], None]
     hash: Callable[[str], str]
-    initial: Callable[[Commit], str]
 
 
 @dataclass(frozen=True)

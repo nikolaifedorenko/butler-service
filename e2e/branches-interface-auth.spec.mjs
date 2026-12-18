@@ -3,7 +3,7 @@ import { click, open, prepare } from './worktime.mjs';
 
 test.use({ serviceWorkers: 'block' });
 
-import { DEMO_PASSWORD } from './helpers.mjs';
+import { ADMIN_PASSWORD } from './helpers.mjs';
 
 // Выход из параллельной вкладки между проверкой ответа в api() и его применением экраном.
 // Для Promise.all ждём, пока прочитают оба ответа.
@@ -69,36 +69,34 @@ test('выход после получения профиля отменяет �
 });
 
 for (const mode of ['logout', 'mismatch', 'verified']) {
-  test('повторная проверка профиля при смене пароля, вариант ' + mode, async ({ page }) => {
+  test('Выход после смены пароля, вариант ' + mode, async ({ page }) => {
     await prepare(page);
-    const logout = mode === 'logout';
-    const profile = await (await page.request.get('/api/auth/me')).json();
-    await page.route('**/api/auth/context', r => r.fulfill({ status: 401, json: {} }));
-    if (logout) await logoutAfterRead(page, ['/api/auth/change-password']);
-    await page.route('**/api/auth/change-password', async r => {
-      await page.evaluate(async () => {
-        const { authContextIsCurrent, authContextSnapshot } = await import('/static/js/core.js');
-        document.cookie = 'tt_auth_context=rotated; path=/';
-        authContextIsCurrent(authContextSnapshot());
-      });
-      await r.fulfill({ json: { auth_context: 'rotated' } });
+    const profileReads = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/auth/me') profileReads.push(request.method());
     });
-    await page.route('**/api/auth/me', r => r.fulfill({ json: {
-      ...profile, auth_context: mode === 'verified' ? 'rotated' : 'other',
-    } }));
+    await page.route('**/api/auth/context', r => r.fulfill({ status: 401, json: {} }));
+    if (mode === 'logout') await logoutAfterRead(page, ['/api/auth/change-password']);
+    await page.route('**/api/auth/change-password', async route => {
+      await page.evaluate(async marker => {
+        const { authContextIsCurrent, authContextSnapshot } = await import('/static/js/core.js');
+        document.cookie = 'tt_auth_context=' + marker + '; path=/';
+        authContextIsCurrent(authContextSnapshot());
+      }, mode === 'mismatch' ? 'other' : 'signed-out');
+      await route.fulfill({ json: { ok: true, auth_context: 'signed-out' } });
+    });
     await click(page, '#change-pass-btn');
-    await page.locator('#cp-old').fill(DEMO_PASSWORD);
+    await page.locator('#cp-old').fill(ADMIN_PASSWORD);
     for (const id of ['#cp-new', '#cp-new2']) await page.locator(id).fill('test-replacement');
-    const [response] = await Promise.all([page.waitForResponse(logout ? '**/api/auth/change-password' : '**/api/auth/me'),
+    const [response] = await Promise.all([page.waitForResponse('**/api/auth/change-password'),
       click(page, '#modal [data-save]')]);
     await response.finished();
-    if (mode === 'verified') {
-      await expect(page.locator('#view-today.active')).toBeVisible();
-      await expect(page.locator('#toast-host')).toContainText('Пароль изменён');
-    } else {
-      await expect(page.locator('#login-screen')).toBeVisible();
-      await expect(page.locator('#toast-host')).not.toContainText('Пароль изменён');
-    }
+    await expect(page.locator('#login-form')).toBeVisible();
+    await expect(page.locator('#app')).toBeHidden();
+    expect(profileReads).toEqual([]);
+    const event = await page.evaluate(() => JSON.parse(localStorage.getItem('butler.auth-context.v1')));
+    if (mode === 'mismatch') expect(event.context).not.toBeNull();
+    else expect(event.context).toBeNull();
   });
 }
 

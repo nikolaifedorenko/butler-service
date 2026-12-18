@@ -33,7 +33,7 @@ import os
 import tempfile
 import unittest
 
-from tests.conftest import DEMO_PASSWORD, login_password
+from tests.conftest import login_password
 from tests.factor_helpers import login_with_factor
 
 # свой файл БД при отдельном запуске модуля; в общем прогоне — база conftest
@@ -121,7 +121,7 @@ def _create_employee(username: str, full_name: str, group: str = "Смена 1")
     r = client.post("/api/employees", json={
         "full_name": full_name, "position": "Батлер (норматив 12.10)",
         "hired_at": (TODAY - dt.timedelta(days=120)).isoformat(), "schedule_group": group,
-        "role": "employee", "username": username, "password": DEMO_PASSWORD})
+        "role": "employee", "username": username})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -422,7 +422,7 @@ class TestGridCellSegments(unittest.TestCase):
         """Порядок строк: внутри блока старшие впереди,
         далее по алфавиту — задаётся сервером, поэтому действует на всех стоках."""
         base = {"hired_at": (TODAY - dt.timedelta(days=120)).isoformat(),
-                "schedule_group": "Смена 1", "role": "employee", "password": DEMO_PASSWORD}
+                "schedule_group": "Смена 1", "role": "employee"}
         junior = client.post("/api/employees", json={
             **base, "full_name": "Абрамова Батлеровна Батлерова", "position": "Батлер",
             "username": "norm_order_jr"})
@@ -682,7 +682,7 @@ class TestFactDayGrid(unittest.TestCase):
         r = client.post("/api/employees", json={
             "full_name": "Номерова Номер Номеровна", "position": "Батлер (норматив T5)",
             "hired_at": PAST_FIRST.isoformat(), "schedule_group": "Смена 1",
-            "role": "employee", "username": "norm_t5_fact", "password": DEMO_PASSWORD})
+            "role": "employee", "username": "norm_t5_fact"})
         assert r.status_code == 200, r.text
         cls.emp = r.json()
         r = client.post(f"/api/employees/{cls.emp['id']}/bank-adjust", json={

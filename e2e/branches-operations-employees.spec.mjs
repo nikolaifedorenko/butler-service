@@ -121,12 +121,11 @@ test('редактор показывает имеющийся контакт и
   expect(body.contacts).toEqual(base.contacts);
 });
 
-test('при создании с заданным паролем показывается логин без одноразового пароля', async ({ page }) => {
+test('при создании показывается логин без одноразового пароля', async ({ page }) => {
   await page.route('**/api/employees', r => r.fulfill({ json: r.request().method() === 'GET' ? [] : { ...base, username: 'new-staff' } }));
   await page.evaluate(() => window.navigate('employees'));
   await page.locator('#e-add').click();
   await page.locator('#e-full').fill(base.full_name);
-  for (const field of ['#e-pass', '#e-pass2']) await page.locator(field).fill('synthetic-value');
   await page.locator('#modal [data-save]').click();
   await toast(page, 'Создан: Сотрудник, логин new-staff');
   await expect(page.locator('#ip-pass')).toHaveCount(0);

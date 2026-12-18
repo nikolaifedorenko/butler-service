@@ -9,7 +9,7 @@ from typing import Never
 from app.core.errors import Forbidden, TooManyRequests, Unauthorized
 from app.core.operation import Commit, atomic
 from app.core.passwords import PasswordWriter
-from app.core.principal import Principal
+from app.core.principal import Principal, SessionLimitReached
 from app.core.role_policy import is_personal_admin
 from app.core.time import now as clock
 
@@ -83,13 +83,13 @@ def revoke_factor(db: Commit, user_id: int) -> None:
     s.backups(user_id, [])
 
 
-def begin_enrollment(db: Commit, user_id: int, now: datetime) -> str:
+def begin_enrollment(db: Commit, user_id: int, now: datetime, *, invited: bool = False) -> str:
     s = store(db)
     p = s.lock(user_id)
     if s.secret(user_id):
         raise Forbidden("Устройство уже подключено")
     s.clear(user_id, True)
-    return issue(s, p, "setup", now)
+    return issue(s, p, "invite_setup" if invited else "setup", now)
 
 
 def limit(s: FactorStore, uid: int, purpose: str, now: datetime) -> None:
@@ -125,7 +125,7 @@ def activate(db: Commit, token: str, code: str) -> str:
 @atomic(store)
 def setup(db: Commit, token: str) -> dict[str, str]:
     s = store(db)
-    p, row = resolve(s, token, clock(), "setup", "replace")
+    p, row = resolve(s, token, clock(), "setup", "invite_setup", "replace")
     if not row.candidate:
         row.candidate = _crypto.generate()
     return _crypto.setup(row.candidate, p.user.username)
@@ -146,7 +146,7 @@ def rotate_backup_codes(db: Commit, user_id: int, now: datetime) -> list[str]:
 def confirm(db: Commit, token: str, code: str) -> list[str] | None:
     s = store(db)
     now = clock()
-    p, row = resolve(s, token, now, "setup", "replace")
+    p, row = resolve(s, token, now, "setup", "invite_setup", "replace")
     uid = p.user.id
     limit(s, uid, "confirm", now)
     value = row.candidate
@@ -237,7 +237,7 @@ def owner_command(db: Commit, command: str, key: str = "", password: str = "") -
 
 
 @atomic(store)
-def verify(db: Commit, token: str, code: str) -> tuple[Principal | None, str]:
+def verify(db: Commit, token: str, code: str) -> tuple[Principal | None, str] | SessionLimitReached:
     s = store(db)
     now = clock()
     p, row = resolve(s, token, now, "verify")
@@ -246,8 +246,12 @@ def verify(db: Commit, token: str, code: str) -> tuple[Principal | None, str]:
     s.clear(uid)
     if _passwords.expired(db, uid, now):
         return None, issue(s, p, "change_password", now)
+    result = s.issue_verified(p, now, row.expires_at)
+    if isinstance(result, SessionLimitReached):
+        s.audit(p, "session_limit", f"user:{uid}")
+        return result
     s.audit(p, "login", f"user:{p.user.username}")
-    return p, s.issue_verified(p, now, row.expires_at)
+    return p, result
 
 
 @atomic(store)
@@ -256,12 +260,15 @@ def password(db: Commit, token: str, new_password: str) -> None:
     now = clock()
     p, _ = resolve(s, token, now, "change_password")
     uid = p.user.id
+    from .contacts import invalidate
+
     _passwords.install(db, uid, new_password, now)
+    invalidate(db, uid)
     s.clear(uid, True)
     s.revoke_all(uid)
     s.audit(p, "password_change", f"user:{uid}")
 
 
 def status(db: Commit, token: str) -> str:
-    _, row = resolve(store(db), token, clock(), "activate", "verify", "setup", "replace", "change_password")
-    return "setup" if row.purpose == "replace" else row.purpose
+    _, row = resolve(store(db), token, clock(), "activate", "verify", "setup", "invite_setup", "replace", "change_password")
+    return "setup" if row.purpose in ("replace", "invite_setup") else row.purpose

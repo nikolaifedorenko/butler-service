@@ -17,7 +17,7 @@ registerModule({ screens: { notify: { render: settingsScreenNotify, icon: 'mail'
    отчёта: здесь токены и учётные данные (одни на всё приложение), каталог чатов
    Telegram и шаблоны сообщений по разделам. Разделы подключаются к доставке со
    своими получателями (ночной отчёт — ответственные службы) и своим шаблоном.
-   Право settings.edit: в экране токены и пароли. */
+   Параметры каналов сохраняет лично администратор с кодом приложения. */
 const NOTIFY_CONSUMERS = [
   { area: 'Ночной отчёт', what: 'недостатки смены по ответственным службам', to: 'службы: чат и/или письмо', on: true },
   { area: 'Электрокары', what: 'замечания при возврате кара, «кар не найден»', to: 'служба парка, супервайзер', on: false },
@@ -52,6 +52,22 @@ async function settingsScreenNotify(host) {
   let tpl = tpls.find(t => t.domain === notifyDomain) || { text: '', placeholders: [] };
   const again = () => settingsScreenNotify(host);
 
+  const canConfigure = state.user.role === 'admin' && !state.user.impersonated;
+  const saveControls = (prefix, save) => canConfigure ? html`
+    <label class="field"><span>Новый код из приложения</span>
+      <input type="text" id=${prefix + '-code'} inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+    <button class="btn btn-sm btn-primary" id=${prefix + '-save'} @click=${save}>Сохранить</button>`
+    : html`<span class="hint">Параметры канала меняет администратор от своего имени.</span>`;
+  const saveConfig = (selector, body) => {
+    const input = $(selector, host);
+    const code = input.value.trim();
+    input.value = '';
+    if (!/^[0-9]{6}$/.test(code)) {
+      input.focus();
+      throw new Error('Введите шестизначный код из приложения');
+    }
+    return api('/api/notify/config', { method: 'PUT', body: { ...body, code }, allow401: true });
+  };
   const saveTelegram = async () => {
     const body = { notify_telegram_api: $('#nt-api', host).value.trim() };
     const tokenInput = $('#nt-token', host);
@@ -59,7 +75,7 @@ async function settingsScreenNotify(host) {
     const token = entered.trim();
     if (token) body.notify_telegram_token = token;      // пустое поле = «не менять»
     try {
-      const r = await api('/api/notify/config', { method: 'PUT', body });
+      const r = await saveConfig('#nt-code', body);
       if (tokenInput.value === entered) tokenInput.value = '';
       toast(`Настройки Telegram сохранены${r.changed.length ? ` (${r.changed.length})` : ''}`, 'ok');
       again();
@@ -103,7 +119,7 @@ async function settingsScreenNotify(host) {
     const pass = passwordInput.value;
     if (pass) body.notify_smtp_password = pass;          // пустое поле = «не менять»
     try {
-      await api('/api/notify/config', { method: 'PUT', body });
+      await saveConfig('#ne-code', body);
       if (passwordInput.value === pass) passwordInput.value = '';
       toast('Настройки почты сохранены', 'ok');
       again();
@@ -185,18 +201,18 @@ async function settingsScreenNotify(host) {
     ${settingsPanelView('Telegram', html`
       <div class="grid-2">
         <label class="field"><span>Токен бота (BotFather)</span>
-          <input type="password" id="nt-token" autocomplete="off" placeholder=${tg.token_masked || 'не задан'}>
+          <input type="password" id="nt-token" ?disabled=${!canConfigure} autocomplete="off" placeholder=${tg.token_masked || 'не задан'}>
           ${unreadable.has('notify_telegram_token') ? reenter
             : html`<small class="hint">${tg.token_set ? 'токен сохранён (в поле — маска); заполните, чтобы заменить' : 'токен не задан'}</small>`}</label>
         <label class="field"><span>Адрес Bot API</span>
-          <input type="text" id="nt-api" .value=${tg.api || ''} placeholder="https://api.telegram.org">
+          <input type="text" id="nt-api" ?disabled=${!canConfigure} .value=${tg.api || ''} placeholder="https://api.telegram.org">
           <small class="hint">меняют при выходе в интернет через корпоративный прокси</small></label>
       </div>
       <div class="row-actions">
-        <button class="btn btn-sm btn-primary" id="nt-save" @click=${saveTelegram}>Сохранить</button>
+        ${saveControls('nt', saveTelegram)}
         <button class="btn btn-sm" id="nt-check" @click=${checkBot}>Проверить бота</button>
         <span class="hint" style="margin:0" id="nt-result" role="status"></span></div>
-      <p class="hint">Добавьте бота в группы служб и обновите каталог ниже. Назначьте чат в карточке нужной службы.</p>`)}
+      <p class="hint">После подключения Webhook группы появляются автоматически. Добавьте бота в группу и назначьте её в карточке службы.</p>`)}
 
     ${settingsPanelView('Каталог чатов Telegram', html`
       <div class="row-actions" style="margin-bottom:8px">
@@ -207,11 +223,11 @@ async function settingsScreenNotify(host) {
         <tbody>${chats.length ? chats.map(c => html`<tr>
           <td>${c.title}${c.username ? html` <small class="muted">@${c.username}</small>` : nothing}</td>
           <td><code>${String(c.chat_id)}</code></td>
-          <td>${c.kind}</td>
+          <td>${c.available === false ? 'Бот удалён' : c.kind}</td>
           <td>${c.last_seen ? dateRu(c.last_seen) : '—'}</td>
           <td>${c.used_by.length ? c.used_by.join(', ') : html`<span class="muted">—</span>`}</td>
-          <td class="num"><button class="btn btn-sm btn-ghost" data-tg-test=${c.chat_id} @click=${() => testChat(c)}>тест</button></td></tr>`)
-          : html`<tr><td colspan="6"><div class="empty">Чатов пока нет: добавьте бота в группу и напишите в ней сообщение, затем обновите список</div></td></tr>`}</tbody></table></div>
+          <td class="num"><button class="btn btn-sm btn-ghost" data-tg-test=${c.chat_id} ?disabled=${c.available === false} @click=${() => testChat(c)}>тест</button></td></tr>`)
+          : html`<tr><td colspan="6"><div class="empty">Добавьте бота в группу и обновите список</div></td></tr>`}</tbody></table></div>
       <p id="nt-test-result" class="hint" role="status" aria-label="Результат отправки в чат"></p>
       <p class="hint">Обновления не подтверждаются offset: приложение не обрабатывает команды бота,
       а каталог собирается из последних обновлений (Telegram хранит их сутки).</p>`)}
@@ -219,28 +235,28 @@ async function settingsScreenNotify(host) {
     ${settingsPanelView('Почта (MS Exchange)', html`
       <div class="grid-2">
         <label class="field"><span>Сервер SMTP / коннектор</span>
-          <input type="text" id="ne-host" .value=${em.host || ''} placeholder="smtp.resort.local"></label>
+          <input type="text" id="ne-host" ?disabled=${!canConfigure} .value=${em.host || ''} placeholder="smtp.resort.local"></label>
         <label class="field"><span>Порт</span>
-          <input type="number" id="ne-port" .value=${String(em.port || 587)} min="1" max="65535"></label>
-        <label class="field"><span>Шифрование</span><select id="ne-sec">
+          <input type="number" id="ne-port" ?disabled=${!canConfigure} .value=${String(em.port || 587)} min="1" max="65535"></label>
+        <label class="field"><span>Шифрование</span><select id="ne-sec" ?disabled=${!canConfigure}>
           ${['none', 'starttls', 'ssl'].map(v => html`<option value=${v} ?selected=${em.security === v}>${
             v === 'none' ? 'без шифрования (релей)' : v === 'starttls' ? 'STARTTLS (587)' : 'SSL (465)'}</option>`)}
         </select></label>
         <label class="field"><span>Адрес отправителя</span>
-          <input type="text" id="ne-from" .value=${em.from || ''} placeholder="butler-service@resort.local">
+          <input type="text" id="ne-from" ?disabled=${!canConfigure} .value=${em.from || ''} placeholder="butler-service@resort.local">
           <small class="hint">должен быть разрешён коннектором Exchange</small></label>
         <label class="field"><span>Пользователь (SMTP AUTH)</span>
-          <input type="text" id="ne-user" .value=${em.user || ''} placeholder="пусто — релей без авторизации"></label>
+          <input type="text" id="ne-user" ?disabled=${!canConfigure} .value=${em.user || ''} placeholder="пусто — релей без авторизации"></label>
         <label class="field"><span>Пароль</span>
-          <input type="password" id="ne-pass" autocomplete="off" placeholder=${em.password_masked || 'не задан'}>
+          <input type="password" id="ne-pass" ?disabled=${!canConfigure} autocomplete="off" placeholder=${em.password_masked || 'не задан'}>
           ${unreadable.has('notify_smtp_password') ? reenter : nothing}</label>
         <label class="field"><span>Адрес для ответа</span>
-          <input type="text" id="ne-reply" .value=${em.reply_to || ''} placeholder="необязательно"></label>
+          <input type="text" id="ne-reply" ?disabled=${!canConfigure} .value=${em.reply_to || ''} placeholder="необязательно"></label>
         <label class="field"><span>Таймаут, секунд</span>
-          <input type="number" id="ne-timeout" .value=${String(cfg.timeout || 20)} min="1" max="300"></label>
+          <input type="number" id="ne-timeout" ?disabled=${!canConfigure} .value=${String(cfg.timeout || 20)} min="1" max="300"></label>
       </div>
       <div class="row-actions">
-        <button class="btn btn-sm btn-primary" id="ne-save" @click=${saveMail}>Сохранить</button>
+        ${saveControls('ne', saveMail)}
         <input type="text" id="ne-test-to" aria-label="Адрес для тестового письма" placeholder="Кому отправить тестовое письмо" style="max-width:280px">
         <button class="btn btn-sm" id="ne-test" @click=${testMail}>Отправить тестовое письмо</button></div>
       <p id="ne-result" class="hint" role="status" aria-label="Результат отправки письма"></p>

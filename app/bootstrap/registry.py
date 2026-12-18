@@ -61,12 +61,16 @@ def wire() -> None:
     from app.core.startup_lock import try_lock
     from app.modules.access.adapters.auth import SqlAuthStore
     from app.modules.access.adapters.factors import FactorCrypto, SqlFactorStore
+    from app.modules.access.adapters.grants import SqlGrants
     from app.modules.access.adapters.rights import SqlRightsStore
+    from app.modules.access.application import factors
     from app.modules.access.application.auth import set_auth_store
+    from app.modules.access.application.contacts import configure as configure_contacts
     from app.modules.access.application.factors import configure as configure_factors
     from app.modules.access.application.rights import set_rights_store
     from app.modules.access.interface import readers as access_readers
     from app.modules.access.ports.auth import AuthServices
+    from app.modules.access.public import confirm_telegram
     from app.modules.audit.adapters.journal import SqlJournalReader
     from app.modules.audit.interface.audit_api import set_journal_reader
     from app.modules.board.adapters.bookings import SqlBookingReader
@@ -86,7 +90,6 @@ def wire() -> None:
     from app.modules.docs.interface.docs_api import set_statement_resources
     from app.modules.docs.ports.statements import StatementResources
     from app.modules.employees.adapters.store import SqlEmployeeStore
-    from app.modules.employees.application.directory import set_password_writer
     from app.modules.employees.interface.employees import set_employee_store
     from app.modules.fund.adapters.drafts import SqlDraftStore
     from app.modules.fund.adapters.read import SqlFundReader
@@ -105,7 +108,9 @@ def wire() -> None:
     from app.modules.night.application.night_notify import register_dispatch_hooks, set_dispatch_lock
     from app.modules.night.interface import night_dicts_api
     from app.modules.notify.adapters.store import SqlNotifyStore
+    from app.modules.notify.application.chats import set_chat_confirmation
     from app.modules.notify.application.dispatch import set_notify_store
+    from app.modules.notify.application.settings import set_config_verifier
     from app.modules.people.adapters.employment import SqlEmploymentStore
     from app.modules.people.adapters.orm import Employee
     from app.modules.settings.interface.settings_api import set_template_settings
@@ -193,13 +198,13 @@ def wire() -> None:
     time_readers.schedule = lambda db: SqlGridStore(db, SqlEmploymentStore(db))
     time_readers.punches = lambda db: PunchReaders(SqlScreenReader(db), SqlBankEntries(db))
     set_rights_store(lambda db: SqlRightsStore(session_of(db)))
+    configure_contacts(lambda db: SqlGrants(session_of(db)))
     from app.modules.access.adapters.passwords import SqlPasswordStore
     from app.modules.access.application import passwords as pw
     from app.modules.access.domain.passwords import validate_login
     pw.set_password_store(lambda db: SqlPasswordStore(session_of(db)))
     passwords = PasswordWriter(pw.install, pw.expired, pw.prepare, validate_login,
-                               security.hash_password, pw.initial)
-    set_password_writer(passwords)
+                               security.hash_password)
     configure_factors(lambda db: SqlFactorStore(session_of(db)), FactorCrypto(settings.factor_encryption_key), passwords)
     set_auth_store(lambda db: SqlAuthStore(session_of(db)), AuthServices(
         passwords=passwords, verify=security.verify_password, needs_rehash=security.needs_rehash,
@@ -207,7 +212,9 @@ def wire() -> None:
         allow_impersonation=lambda: settings.allow_impersonation,
     ))
     wire_delivery()
+    set_chat_confirmation(confirm_telegram)
     set_notify_store(lambda db: SqlNotifyStore(session_of(db)))
+    set_config_verifier(lambda db, actor, code: factors.verify_admin_factor(db, actor, code, factors.clock()))
     set_push_store(SqlPushStore)
     task_providers.resources = lambda db: TaskResources(SqlTaskStore(db), SqlPushStore(db), SqlQueueStore(db))
     set_journal_reader(SqlJournalReader)

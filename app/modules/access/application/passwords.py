@@ -7,7 +7,7 @@ from app.core.operation import Commit, atomic
 from app.core.passwords import PasswordPolicy
 from app.core.principal import Principal
 from app.core.role_policy import check_admin
-from app.core.security import hash_password, initial_password, verify_password
+from app.core.security import hash_password, verify_password
 
 from ..domain.passwords import is_expired, validate_new
 from ..ports.passwords import PasswordStore
@@ -44,10 +44,6 @@ def prepare(db: Commit, password: str) -> str:
 def expired(db: Commit, user_id: int, now: datetime) -> bool:
     repo = store(db)
     return is_expired(repo.current(user_id, lock=False)[1], now, repo.policy())
-
-
-def initial(db: Commit) -> str:
-    return initial_password(store(db).policy(lock=True))
 
 
 def _authorize(db: Commit, principal: Principal) -> None:

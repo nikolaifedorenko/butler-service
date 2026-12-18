@@ -54,10 +54,12 @@ def test_install_preserves_pending_account_changes(db):
     assert user.username == renamed
 
 
-def test_generated_password_obeys_policy(db):
-    from app.modules.access.domain.passwords import validate_new
+def test_initial_install_obeys_policy(db):
 
     policy = PasswordPolicy(min_length=128, require_lower=True, require_upper=True,
                             require_digit=True, require_special=True)
     passwords.store(db).save(policy)
-    validate_new(passwords.initial(db), policy)
+    with pytest.raises(Validation):
+        passwords.prepare(db, secrets.token_hex(64))
+    candidate = "Az0!" + secrets.token_hex(62)
+    assert verify_password(candidate, passwords.prepare(db, candidate))

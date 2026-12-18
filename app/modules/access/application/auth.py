@@ -56,11 +56,13 @@ def attempt_key(ip: str, username: str) -> str:
 
 
 def _too_many_attempts(db: Commit, ip: str, username: str) -> bool:
-    since = _window_start()
     store = _store(db)
-    if store.attempts(since, attempt_key(ip, username)) >= LOGIN_MAX_ATTEMPTS:
+    store.lock_login_attempts(ip)
+    since = _window_start()
+    pair, address = store.attempt_limits()
+    if store.attempts(since, attempt_key(ip, username)) >= pair:
         return True
-    return store.ip_attempts(since, ip) >= LOGIN_MAX_PER_IP
+    return store.ip_attempts(since, ip) >= address
 
 
 def _record_failure(db: Commit, ip: str, username: str) -> None:
@@ -83,8 +85,8 @@ def _authenticate(db: Commit, ip: str, username: str, password: str) -> Principa
         raise Unauthorized(f"Неверный логин или пароль. {exc}") from None
     candidate = store.candidate(username.strip().lower())
     # хеш считается и для несуществующего логина: по времени ответа логин не угадать
-    stored = candidate.user.password_hash if candidate else _services.dummy_hash
-    if not _services.verify(password, stored) or not candidate:
+    stored = candidate.user.password_hash if candidate and candidate.user.password_hash else _services.dummy_hash
+    if not _services.verify(password, stored) or not candidate or not candidate.user.password_hash:
         _record_failure(db, ip, username)
         raise Unauthorized("Неверный логин или пароль")
     user = candidate.user
@@ -118,8 +120,8 @@ def logout(db: Commit, principal: Principal) -> None:
 
 
 @atomic(_store)
-def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> str:
-    """Сменить свой пароль. Прежние сессии отзываются; возвращается новый токен этой сессии."""
+def change_password(db: Commit, principal: Principal, old_password: str, new_password: str) -> None:
+    """Сменить пароль и завершить все сеансы, включая текущий."""
     user = principal.user
     if principal.impersonated:
         raise Forbidden("Выйдите из режима сотрудника")
@@ -139,9 +141,10 @@ def change_password(db: Commit, principal: Principal, old_password: str, new_pas
     except Validation as exc:
         raise Rejected(str(exc)) from None
     _store(db).revoke_all(user.id)
+    from .contacts import invalidate
+
+    invalidate(db, user.id)
     _store(db).audit(principal, "password_change", f"user:{user.username}")
-    factors.invalidate_pending(db, user.id)
-    return _store(db).issue(principal, verified_at=_verified(principal))
 
 
 # ─────────────────────────── вход «как сотрудник» ───────────────────────────
@@ -155,24 +158,26 @@ def impersonate(db: Commit, principal: Principal, employee_id: int) -> tuple[Pri
     employee = _store(db).employee(employee_id)
     if not employee or not employee.active:
         raise NotFound("Сотрудник не найден")
-    if not _store(db).consume_session(principal):
+    expires_at = _store(db).consume_session(principal)
+    if expires_at is None:
         raise Unauthorized("Сеанс завершён")
     _store(db).check_target(principal, employee.id)
     _store(db).audit(principal, "impersonate", f"employee:{employee.id}", {"employee": employee.full_name})
     target = Principal(principal.user, employee, True)
-    return target, _store(db).issue(target, verified_at=_verified(principal))
+    return target, _store(db).issue(target, verified_at=_verified(principal), expires_at=expires_at)
 
 
 @atomic(_store)
 def stop_impersonation(db: Commit, principal: Principal) -> tuple[Principal, str]:
     if not principal.impersonated:
         raise Rejected("Вы не в режиме просмотра от имени сотрудника")
-    if not _store(db).consume_session(principal):
+    expires_at = _store(db).consume_session(principal)
+    if expires_at is None:
         raise Unauthorized("Сеанс завершён")
     employee = _store(db).employee(principal.user.employee_id) if principal.user.employee_id else None
     _store(db).audit(principal, "impersonate_stop", "")
     target = Principal(principal.user, employee)
-    return target, _store(db).issue(target, verified_at=_verified(principal))
+    return target, _store(db).issue(target, verified_at=_verified(principal), expires_at=expires_at)
 
 
 # ─────────────────────────── текущий пользователь ───────────────────────────

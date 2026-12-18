@@ -242,18 +242,6 @@ def test_http_sender_without_httpx_gives_instruction(monkeypatch):
         telegram_transport.http_sender("http://x", {}, None, 5)
 
 
-def test_get_updates_collects_chat_catalog():
-    seen = []
-
-    def sender(url, payload, files, timeout):
-        seen.append((url.rsplit("/", 1)[1], payload))
-        return {"ok": True, "result": [{"update_id": 1}]}
-
-    bot = telegram_transport.TelegramBot("t", sender=sender)
-    assert bot.get_updates(limit=5) == [{"update_id": 1}]
-    assert seen == [("getUpdates", {"limit": 5, "allowed_updates": []})]
-
-
 def test_media_method_by_mime():
     assert telegram_transport._media_method("video/mp4") == ("sendVideo", "video")
     assert telegram_transport._media_method("image/png") == ("sendPhoto", "photo")

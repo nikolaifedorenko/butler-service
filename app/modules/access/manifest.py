@@ -5,8 +5,10 @@ from app.core.manifest import ADMIN_ONLY, ModuleManifest, Perm, Screen
 
 MODULE = ModuleManifest(
     name="access", title="Вход и права доступа", order=40, layer=4,
-    routers=("app.modules.access.interface.auth_routes:router", "app.modules.access.interface.access_api:router"),
+    routers=("app.modules.access.interface.recovery:router",
+             "app.modules.access.interface.auth_routes:router", "app.modules.access.interface.access_api:router"),
     permissions=(
+        Perm("employees.invite", "Сотрудники", "Выдача приглашений"),
         Perm("access.manage", "Права доступа",
              "Управление правами доступа", ADMIN_ONLY),
     ),
