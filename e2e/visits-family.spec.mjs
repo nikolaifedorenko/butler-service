@@ -248,6 +248,10 @@ for (const colorScheme of ['light', 'dark']) {
     await expect(trigger).toBeFocused();
     await trigger.press('Enter');
     await page.locator('[data-ft-child-mode=new]').press('Enter');
+    await expect(page.locator('[data-ft-last]')).toBeVisible();
+    // При переключении режима обе кнопки меняют цвет текста и фона.
+    await page.locator('[data-ft-child-mode]').evaluateAll(buttons =>
+      Promise.all(buttons.flatMap(button => button.getAnimations().map(animation => animation.finished))));
     const scan = await new AxeBuilder({ page }).include('.ft')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(scan.violations.map(v => [v.id, v.nodes[0].target])).toEqual([]);
