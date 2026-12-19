@@ -1,7 +1,7 @@
 /* Повторно используемые элементы списков и навигация общего месяца. */
 'use strict';
 
-import { $, MONTHS, scrollBehavior, state, toast, WD_SHORT } from '../core.js';
+import { $, closeModal, MONTHS, openModal, scrollBehavior, state, toast, WD_SHORT } from '../core.js';
 import { html, nothing } from '../ui/html.js';
 import { periodNav } from '../ui/period_nav.js';
 import { STAYS_SPECIAL_MARK, staysToday } from './stays_values.js';
@@ -71,3 +71,16 @@ export const staysDayHeadView = (d, today) => {
   const wd = weekdayOf(d);
   return html`<div data-day=${d} class="${d === today ? 'today' : ''}${wd === 0 || wd === 6 ? ' we' : ''}">${Number(d.slice(8))}<small>${WD_SHORT[(wd + 6) % 7]}</small></div>`;
 };
+
+/* Полноэкранный просмотр сохраняет выбранный срез фонда и состояние шахматки. */
+export function openHotelPlan() {
+  openModal({
+    title: 'План отеля',
+    body: html`<section class="hotel-plan-preview">
+      <h2>Будет позже</h2>
+      <p>Здесь появится интерактивная схема отеля. На ней можно будет посмотреть
+        этажи, расположение номеров, их планировку и занятость.</p>
+      <button type="button" class="btn btn-primary" @click=${closeModal}>Вернуться назад</button>
+    </section>`,
+  });
+}

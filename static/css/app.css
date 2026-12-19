@@ -1024,6 +1024,12 @@ tr.v4-click:hover td { background: var(--surface-1); }
 .sb-toolbar:not(.sf-bar):not(.sf-panel) { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 4px 0; }
 .sb-page-head { align-items: center; }
 .sb-page-actions { display: flex; gap: var(--space-2); align-items: center; }
+.modal-backdrop:has(.hotel-plan-preview) { padding: 0; }
+.modal:has(.hotel-plan-preview) { max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
+.modal-body:has(.hotel-plan-preview) { flex: 1; display: flex; }
+.hotel-plan-preview { max-width: 32rem; margin: auto; text-align: center; }
+.hotel-plan-preview h2 { font-family: var(--font-display); color: var(--heading); }
+.hotel-plan-preview p { line-height: 1.6; margin: 10px 0 20px; }
 .sb-view-tabs { border-bottom: 1px solid var(--line); }
 .sb-view-tabs .btn { border: 0; border-radius: 0; background: transparent; color: var(--muted); }
 .sb-view-tabs .btn:hover { background: var(--surface-2); color: var(--text); }

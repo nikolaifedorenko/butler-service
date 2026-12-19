@@ -13,6 +13,7 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
+import { openHotelPlan } from './stays_views.js';
 import { can } from '../app.js';
 import { registerModule } from '../registry.js';
 import {
@@ -325,6 +326,7 @@ async function renderStaysFund(host) {
     html`<label class="field fund-view"><span>Фонд на дату</span><select id="fund-view" @change=${onView}>${fundOptions(viewOpts, viewValue)}</select></label>
       <button class="btn btn-sm" id="fund-flags-dict" @click=${openFundFlagsDict}>Флаги объектов (справочник)</button>
       ${draft ? nothing : html`<button class="btn btn-sm btn-primary" id="fund-new-draft" @click=${newDraft}>Изменить с даты…</button>`}
+      <button type="button" class="btn btn-sm" aria-haspopup="dialog" @click=${openHotelPlan}>Визуальный редактор</button>
       <button class="btn btn-sm" id="fund-export" @click=${exportFund}>Выгрузить фонд</button>
       <button class="btn btn-sm" id="fund-upload" @click=${() => openFundUpload(data, rerender)}>Загрузить фонд</button>
       ${can('stays.reset') ? html`<label class="chk"><input id="fund-in-prod" type="checkbox" .checked=${!!data.dicts.in_production} @change=${toggleProd}> Шахматка в эксплуатации</label>` : nothing}`)}

@@ -28,7 +28,7 @@ import { renderButlersBoard, renderDayBoard, renderOccupancyGrid } from './stays
 import { STAYS_SORTS, staysSortRows, staysFilterView } from './stays_filters.js';
 import { previewStaysPdf, printStaysBoard } from './stays_print.js';
 import { paletteRegister } from '../ui/palette.js';
-import { staysGuestMarkView, staysMonthNavView, staysFocusDay, staysDayHeadView } from './stays_views.js';
+import { openHotelPlan, staysGuestMarkView, staysMonthNavView, staysFocusDay, staysDayHeadView } from './stays_views.js';
 import { staysPos, staysToday, staysColor, staysRowChanges } from './stays_values.js';
 import { openReservationCard } from './stays_card.js';
 
@@ -116,7 +116,9 @@ export async function loadStays() {
         if (id !== staysState.tab) restoreStaysEntry();
         staysState.tab = id;
         loadStays();
-      }}>${t}</button>`)}</div>
+      }}>${t}</button>`)}
+      <button type="button" class="btn btn-sm" aria-haspopup="dialog" @click=${openHotelPlan}>План отеля</button>
+    </div>
     <div id="stays-body"></div>`, mount(host));
   const body = $('#stays-body', host);
   // Вкладки переиспользуют один #stays-body: инвалидируем async-render прежней вкладки
