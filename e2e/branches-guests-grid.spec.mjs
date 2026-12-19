@@ -79,7 +79,7 @@ test('шахматка скрывает отрезки вне месяца и в
     const base = staysPos(date, 0);
     const days = Array.from({ length: 15 }, (_, i) => date.slice(0, 8) + String(i + 1).padStart(2, '0'));
     const unit = id => ({ unit_id: id, label: String(id), category: 'Вилла', categories: [{ category_id: 999 },
-      { category_id: 998, from: days[4] }], labels: [], group_path: [907, 908], group: 'Виллы', flags: [900], off: [[days[0], days[0], 'renovation']] });
+      { category_id: 998, from: days[4] }], labels: [], group_path: [907, 908], group: 'Виллы', flags: [900, 901, 902, 903], off: [[days[0], days[0], 'renovation']] });
     const bar = (id, u, a, b) => ({ unit_id: u, reservation_id: id, start: days[1], end: days[5],
       start_pos: base + a, end_pos: base + b, guests_count: 1, status: 'confirmed' });
     const block = (id, a, b) => ({ ...bar(0, 101, a, b), block_id: id, slot: 1 });
@@ -89,8 +89,19 @@ test('шахматка скрывает отрезки вне месяца и в
       holds: [{ ...bar(0, 101, 24, 25), id: 802, title: '' }] };
   }, date);
   await page.route(board, r => r.fulfill({ json: data }));
+  await page.route('**/api/stays/fund/snapshot?*', async r => {
+    const snap = await (await r.fetch()).json();
+    const flags = [{ id: 901, title: 'Море', group_id: 1 }, { id: 902, title: 'Сейф', group_id: 2 },
+      { id: 903, title: 'Камин', group_id: null }];
+    const groups = [{ id: 1, show: true, symbol: '≋' }, { id: 2, show: false, symbol: 'С' }];
+    await r.fulfill({ json: { ...snap, flags, flag_groups: groups } });
+  });
   await open(page);
   await click(page, '[data-sec="907"]');
+  const marks = page.locator('[data-unit-row="101"] .sb-unit');
+  await expect(marks.locator('[title="Море"]')).toHaveText('≋');
+  await expect(marks.locator('[title="Сейф"]')).toHaveCount(0);
+  await expect(marks.locator('[title="Камин"]')).toBeVisible();
   const grid = page.locator('#stays-body .sb-grid');
   await expect(grid.locator('[data-unit-row="101"] .sb-off')).toHaveAttribute('title', 'renovation');
   await expect(grid.locator('button[data-bar]')).toHaveCount(3);

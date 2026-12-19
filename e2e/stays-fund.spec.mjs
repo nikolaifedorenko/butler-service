@@ -518,6 +518,9 @@ test('ошибка режима эксплуатации не скрывает �
   }, 'Шахматка в эксплуатации');
   await expect(prod).toBeChecked();
   await click(page, '#fund-upload');
+  await page.getByText('Как заполнить Excel', { exact: true }).click();
+  await expect(page.locator('#fu-guide')).toContainText('Площадь можно оставить пустой');
+  await expect(page.locator('#fu-guide')).toContainText('Если убрать строку');
   await expect(page.locator('#fu-mode option')).toHaveCount(1);
   await expect(page.locator('#fu-mode')).toHaveValue('draft');
 });
