@@ -166,7 +166,7 @@ def test_reset_tables_cover_whole_stays_schema():
     assert not (wipe & keep or wipe & ephemeral or keep & ephemeral)
     assert wipe | keep | ephemeral == stays, stays ^ (wipe | keep | ephemeral)
     assert keep == {"stays_settings", "stays_labels", "guests_fields", "stays_escorts", "fund_category_kinds",
-                    "guests_vip_codes"}
+                    "fund_flag_groups", "guests_vip_codes"}
 
 
 def test_reset_requires_stays_reset_perm(manager_role_client, admin_client, db):

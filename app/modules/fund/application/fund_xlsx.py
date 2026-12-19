@@ -3,6 +3,7 @@
 бросает исключение на плохом входе: всё уходит в список FileError (лист, строка, сообщение)."""
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -38,6 +39,7 @@ GREY = Fill("D9D9D9")
 EDITABLE = Protect(allow_format_columns=True, allow_format_cells=True)   # заперт только столбец ID
 _TRUE = {"да", "1", "true", "yes"}
 _FALSE = {"нет", "0", "false", "no"}
+_DETAIL_HEADERS = ["площадь (м²)", "спальни", "вместимость", "дверь (номер)"]
 _UNIT_FIXED = ["номер", "категория (код)", "узел", "этаж", "из чего (ID через запятую)"]
 
 
@@ -89,6 +91,11 @@ class ParsedUnit:
     floor: str
     predecessors: list[int] = field(default_factory=list)
     flags: frozenset[str] = frozenset()     # названия флагов с «да»
+    area: float | None = None
+    bedrooms: int | None = None
+    capacity: int | None = None
+    linked_label: str | None = None
+    detail_fields: frozenset[str] = frozenset()  # отсутствующая колонка сохраняет старое значение
 
 
 @dataclass
@@ -152,9 +159,11 @@ def fund_sheets(snapshot: FundSnapshot, flags: Sequence[Flag]) -> list[Sheet]:
         path = PATH_SEP.join(snapshot.path_titles(u.group_id)) if u.group_id in snapshot.groups else ""
         # «Из чего» — история, а не состояние фонда: выгрузка оставляет колонку пустой (§9.1).
         unit_rows.append([u.id, u.label, cat.code if cat else "", path, u.floor, "",
+                          u.area, u.bedrooms, u.capacity,
+                          snapshot.units[u.linked_unit_id].label if u.linked_unit_id is not None else "",
                           *[_yn(f.id in u.flags) for f in cols]])
-    units = _sheet(SHEET_UNITS, [ID_HEADER, *_UNIT_FIXED, *[f.title for f in cols]],
-                   [16, 12, 18, 40, 8, 22, *[14] * len(cols)], unit_rows, path_list("D"))
+    units = _sheet(SHEET_UNITS, [ID_HEADER, *_UNIT_FIXED, *_DETAIL_HEADERS, *[f.title for f in cols]],
+                   [16, 12, 18, 40, 8, 22, 16, 12, 16, 20, *[14] * len(cols)], unit_rows, path_list("D"))
 
     lists = Sheet(SHEET_LISTS, header=["путь"], rows=[[PATH_SEP.join(snapshot.path_titles(g.id))] for g in groups],
                   columns={1: Column(60)}, protect=Protect(), hidden=True)
@@ -220,7 +229,7 @@ def _read_sheet(wb, name: str, width: int, ctx: _Ctx) -> tuple[list[str], list[t
     if name not in wb.sheets:
         ctx.err(name, 0, f"в файле нет листа «{name}»")
         return None
-    rows = wb.rows(name, max_col=width + MAX_FLAG_COLUMNS + 1)
+    rows = wb.rows(name, max_col=width + len(_DETAIL_HEADERS) + MAX_FLAG_COLUMNS + 1)
     header: list[str] | None = None
     out: list[tuple[int, tuple]] = []
     for n, vals in enumerate(rows, start=1):
@@ -285,6 +294,37 @@ def parse_fund(data: bytes, known_unit_ids: set[int] | None = None) -> tuple[Par
         return None, [*ctx.errors, FileError("", 0, "файл повреждён или имеет неожиданную структуру")]
     finally:
         wb.close()
+
+
+def _read_details(unit: ParsedUnit, values: tuple, ctx: _Ctx) -> None:
+    row = unit.row_no
+    if raw := _text(values[6]):
+        try:
+            unit.area = float(raw.replace(",", "."))
+        except ValueError:
+            ctx.err(SHEET_UNITS, row, "площадь должна быть числом")
+        else:
+            if not math.isfinite(unit.area) or unit.area <= 0:
+                ctx.err(SHEET_UNITS, row, "площадь должна быть больше нуля")
+    unit.bedrooms = _int(values[7], ctx, SHEET_UNITS, row, "спальни")
+    unit.capacity = _int(values[8], ctx, SHEET_UNITS, row, "вместимость")
+    if unit.capacity == 0:
+        ctx.err(SHEET_UNITS, row, "вместимость должна быть больше нуля")
+    unit.linked_label = _text(values[9]) or None
+
+
+def _pair_units(units: list[ParsedUnit], ctx: _Ctx) -> None:
+    by_label = {u.label: u for u in units}
+    for u in units:
+        if u.linked_label is None:
+            continue
+        peer = by_label.get(u.linked_label)
+        if peer is None or peer is u or peer.group_path != u.group_path or peer.floor != u.floor:
+            ctx.err(SHEET_UNITS, u.row_no, "для двери выберите другой объект того же узла и этажа")
+        elif peer.linked_label not in (None, u.label):
+            ctx.err(SHEET_UNITS, u.row_no, "у соседнего объекта уже есть дверь в другой номер")
+        else:
+            peer.linked_label = u.label
 
 
 def _parse(wb, known_unit_ids: set[int] | None, ctx: _Ctx) -> tuple[ParsedFund | None, list[FileError]]:
@@ -361,10 +401,20 @@ def _parse(wb, known_unit_ids: set[int] | None, ctx: _Ctx) -> tuple[ParsedFund |
 
     # Колонки флагов листа «Объекты»: новая колонка создаёт флаг (§9.1).
     uheader, urows = units_raw
-    flag_cols = [(i, t) for i, t in enumerate(uheader) if i >= 6 and t]
-    if len(uheader) > 6 + MAX_FLAG_COLUMNS and any(uheader[6 + MAX_FLAG_COLUMNS:]):
-        ctx.err(SHEET_UNITS, 1, f"слишком много колонок флагов: больше {MAX_FLAG_COLUMNS}")
+    # Старые выгрузки начинаются с флагов в G. В новой можно убрать часть характеристик.
+    first_flag = 6
+    fields = ("area", "bedrooms", "capacity", "linked_label")
+    columns: dict[str, int] = {}
     known_titles = {f.title for f in flags}
+    for key, title in zip(fields, _DETAIL_HEADERS, strict=True):
+        if uheader[first_flag:first_flag + 1] == [title] and (
+            title not in known_titles or uheader[6:].count(title) > 1
+        ):
+            columns[key] = first_flag
+            first_flag += 1
+    flag_cols = [(i, t) for i, t in enumerate(uheader) if i >= first_flag and t]
+    if any(uheader[first_flag + MAX_FLAG_COLUMNS:]):
+        ctx.err(SHEET_UNITS, 1, f"слишком много колонок флагов: больше {MAX_FLAG_COLUMNS}")
     seen_cols: set[str] = set()
     for _, t in flag_cols:
         if t in seen_cols:
@@ -407,6 +457,11 @@ def _parse(wb, known_unit_ids: set[int] | None, ctx: _Ctx) -> tuple[ParsedFund |
                        if i < len(v) and _bool(v[i], ctx, SHEET_UNITS, n, f"флаг «{t}»"))
         units.append(ParsedUnit(n, uid, label, code, gpath,
                                 _text(v[4]), preds, on))
+        if columns:
+            units[-1].detail_fields = frozenset(columns)
+            padded = (*v, None, None, None, None)
+            _read_details(units[-1], (*v[:6], *(padded[columns.get(k, -1)] for k in fields)), ctx)
+    _pair_units(units, ctx)
     _dup_ids(units, SHEET_UNITS, ctx)
     _dup_keys(units, lambda u: u.label, SHEET_UNITS, "номер", ctx)
 

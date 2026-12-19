@@ -19,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 
 from app.core.time import local_date, local_now
 
-from ..domain.snapshots import INITIAL_DATE, FundDiff, compare, group_depth
+from ..domain.snapshots import INITIAL_DATE, FlagRule, FundDiff, compare, group_depth
 from ..ports.drafts import (
     STATE_FIELDS,
     CategoryRow,
@@ -267,6 +267,30 @@ def _new_unit(db: DraftStore, vid: int, label: str, category_id: int | None, gro
     return uid
 
 
+def set_unit_details(db: DraftStore, vid: int, uid: int, data: dict) -> None:
+    """Пропущенные поля сохраняются. Явный null снимает значение, для двери — с обеих сторон."""
+    row = _unit(db, vid, uid)
+    linked = data.get("linked_unit_id", row.linked_unit_id)
+    if linked is not None:
+        peer = _unit(db, vid, linked)
+        if linked == uid or peer.group_id != row.group_id or peer.floor != row.floor:
+            raise FundError("для двери выберите другой объект того же узла и этажа")
+        if peer.linked_unit_id not in (None, uid):
+            raise FundError("у соседнего объекта уже есть дверь в другой номер")
+        peer.linked_unit_id = uid
+    if row.linked_unit_id is not None and row.linked_unit_id != linked:
+        _unit(db, vid, row.linked_unit_id).linked_unit_id = None
+    row.linked_unit_id = linked
+    row.area = data.get("area", row.area)
+    row.bedrooms = data.get("bedrooms", row.bedrooms)
+    row.capacity = data.get("capacity", row.capacity)
+
+
+def _remove_unit(db: DraftStore, vid: int, uid: int) -> None:
+    set_unit_details(db, vid, uid, {"linked_unit_id": None})
+    db.remove_unit(vid, uid)
+
+
 def save_unit(db: DraftStore, draft_id: int, rev: int, data: dict, unit_id: int | None) -> int:
     draft = require_draft(db, draft_id, rev)
     if unit_id is None:
@@ -285,6 +309,7 @@ def save_unit(db: DraftStore, draft_id: int, rev: int, data: dict, unit_id: int 
         if "flags" in data:
             _put_flags(db, draft.id, unit_id, list(data["flags"]))
         uid = unit_id
+    set_unit_details(db, draft.id, uid, data)
     bump(draft)
     db.flush()
     return uid
@@ -292,8 +317,7 @@ def save_unit(db: DraftStore, draft_id: int, rev: int, data: dict, unit_id: int 
 
 def retire_unit(db: DraftStore, draft_id: int, rev: int, unit_id: int) -> None:
     draft = require_draft(db, draft_id, rev)
-    _unit(db, draft.id, unit_id)
-    db.remove_unit(draft.id, unit_id)
+    _remove_unit(db, draft.id, unit_id)
     bump(draft)
     db.flush()
 
@@ -305,12 +329,13 @@ def split_unit(db: DraftStore, draft_id: int, rev: int, unit_id: int, parts: lis
         raise FundError("для деления нужно минимум две части")
     flags = sorted(db.unit_flags(draft.id, unit_id))
     base = (src.label, src.category_id, src.group_id, src.floor)
-    db.remove_unit(draft.id, unit_id)
+    _remove_unit(db, draft.id, unit_id)
     ids = []
     for p in parts:
         new_id = _new_unit(db, draft.id, p.get("label", ""), p.get("category_id", base[1]),
                            p.get("group_id", base[2]), p.get("floor", base[3]), flags,
                            frozenset(flags))
+        set_unit_details(db, draft.id, new_id, p)
         db.add_lineage(draft.id, [(new_id, unit_id)])
         ids.append(new_id)
     bump(draft)
@@ -332,11 +357,12 @@ def merge_units(db: DraftStore, draft_id: int, rev: int, unit_ids: list[int], da
     flags = sorted(set().union(*(db.unit_flags(draft.id, u) for u in unit_ids)))
     floors = {r.floor for r in rows}
     for u in unit_ids:
-        db.remove_unit(draft.id, u)
+        _remove_unit(db, draft.id, u)
     new_id = _new_unit(db, draft.id, data.get("label", ""), data.get("category_id", rows[0].category_id),
                        data.get("group_id", rows[0].group_id),
                        data.get("floor", rows[0].floor if len(floors) == 1 else ""), flags,
                        frozenset(flags))
+    set_unit_details(db, draft.id, new_id, data)
     db.add_lineage(draft.id, ((new_id, u) for u in unit_ids))
     bump(draft)
     db.flush()
@@ -414,7 +440,8 @@ def _plain_value(v):
     return float(v) if isinstance(v, Decimal) else v
 
 
-def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, version: VersionRow, out: PublishResult) -> bool:
+def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, version: VersionRow,
+               out: PublishResult, rules: Sequence[FlagRule]) -> bool:
     """Правило §4.4 для одной поздней версии, поле за полем относительно базы черновика.
     Пишет строки отчёта в out; True — снимок поздней версии изменился."""
     b, d, v = base.rows, draft.rows, later.rows
@@ -437,6 +464,7 @@ def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, versio
                 v[kind][i] = dict(d[kind][i])
                 if kind == "unit":
                     later.flags[i] = set(draft.flags[i])
+                    v[kind][i]["linked_unit_id"] = None
                 note(out.propagated, kind, i, None, action="added")
                 changed = True
                 continue
@@ -448,6 +476,13 @@ def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, versio
                 if v[kind][i][c] != b[kind][i][c]:                       # поздняя версия меняла поле сама
                     note(out.kept, kind, i, c, value=_plain_value(v[kind][i][c]))
                     continue
+                if c == "linked_unit_id":
+                    continue  # переносим парами после вывода объектов
+                if c in ("floor", "group_id") and v[kind][i]["linked_unit_id"] not in (
+                    None, b[kind][i]["linked_unit_id"]
+                ):
+                    note(out.skipped, kind, i, c, reason="в этой версии у объекта другая дверь")
+                    continue
                 problem = _conflict(later, kind, i, {**v[kind][i], c: d[kind][i][c]})
                 if problem:
                     note(out.skipped, kind, i, c, reason=problem)
@@ -455,7 +490,7 @@ def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, versio
                 v[kind][i][c] = d[kind][i][c]
                 note(out.propagated, kind, i, c, action="changed", value=_plain_value(d[kind][i][c]))
                 changed = True
-    # флаги объектов: каждая отметка — отдельное поле «да/нет»
+    # Одиночный выбор — одно поле, включая снятие отметки. Остальные флаги независимы.
     for u in sorted(b["unit"].keys() & d["unit"].keys()):
         flips = base.flags[u] ^ draft.flags[u]
         if not flips:
@@ -463,6 +498,14 @@ def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, versio
         if u not in v["unit"]:
             note(out.kept, "unit", u, "flags", value=None, reason="в этой версии этого нет")
             continue
+        for rule in rules:
+            if rule.multiple or flips.isdisjoint(rule.members):
+                continue
+            future = later.flags[u] & rule.members
+            if future != base.flags[u] & rule.members and future != draft.flags[u] & rule.members:
+                flips.difference_update(rule.members)
+                note(out.kept, "unit", u, "flags", value=sorted(future),
+                     reason=f"в этой версии изменён выбор в группе «{rule.title}»")
         for fl in sorted(flips):
             on = fl in draft.flags[u]
             if (fl in later.flags[u]) != on:                             # иначе версия уже такая
@@ -486,7 +529,47 @@ def _propagate(base: MutableFund, draft: MutableFund, later: MutableFund, versio
                 del later.flags[i]
             note(out.propagated, kind, i, None, action="retired")
             changed = True
+    # Сначала снять отменённые двери, затем перенести только целые пары.
+    units, original, edited = v["unit"], b["unit"], d["unit"]
+    link = "linked_unit_id"
+    own_links = {uid for uid, row in units.items() if row[link] != original.get(uid, {}).get(link)}
+    for uid, row in units.items():
+        peer = row[link]
+        if peer is not None and peer == original.get(uid, {}).get(link) and peer != edited.get(uid, {}).get(link):
+            row[link] = None
+            note(out.propagated, "unit", uid, link, action="changed", value=None)
+            changed = True
+    for uid, row in edited.items():
+        peer = row[link]
+        if peer is None or peer < uid or peer == original.get(uid, {}).get(link):
+            continue
+        first, second = units.get(uid), units.get(peer)
+        if first is None or second is None or uid in own_links or peer in own_links or (
+            first["group_id"], first["floor"]
+        ) != (second["group_id"], second["floor"]):
+            note(out.skipped, "unit", uid, link, reason="в этой версии невозможно связать номера")
+            continue
+        first[link], second[link] = peer, uid
+        for i in (uid, peer):
+            note(out.propagated, "unit", i, link, action="changed", value=units[i][link])
+        changed = True
     return changed
+
+
+def flag_rules(db: DraftStore) -> list[FlagRule]:
+    groups = db.flag_groups()
+    flags = db.flags() if groups else ()
+    return [FlagRule(g.title, g.multiple, g.required, frozenset(f.id for f in flags if f.group_id == g.id))
+            for g in groups]
+
+
+def _validate_flags(db: DraftStore, vid: int) -> None:
+    rules = flag_rules(db)
+    if rules:
+        for unit in db.snapshot(vid).units.values():
+            for rule in rules:
+                if message := rule.violation(unit.flags):
+                    raise FundError(f"Объект {unit.label}: {message}")
 
 
 def _propagate_later(db: DraftStore, draft: VersionRow, out: PublishResult) -> None:
@@ -495,10 +578,12 @@ def _propagate_later(db: DraftStore, draft: VersionRow, out: PublishResult) -> N
         return
     db.flush()
     base, mine = db.load_fund(draft.base_version_id), db.load_fund(draft.id)
+    rules = flag_rules(db)
     for v in later:
         snap = db.load_fund(v.id)
-        if _propagate(base, mine, snap, v, out):
+        if _propagate(base, mine, snap, v, out, rules):
             db.store_fund(v.id, snap)
+            _validate_flags(db, v.id)
     db.invalidate()
 
 
@@ -523,6 +608,7 @@ def publish_data(db: DraftStore, draft_id: int, rev: int, propagate: bool = True
     day = draft.valid_from
     if day < local_date():
         raise FundConflict("дата черновика прошла — сдвиньте на сегодня или позже")
+    _validate_flags(db, draft.id)
     change = asdict(diff(db, draft.base_version_id, draft.id)) if draft.base_version_id else {}
     out = PublishResult(version=draft, fund_diff=change)
     if propagate:
@@ -622,12 +708,16 @@ def seed_initial(db: DraftStore, categories: list[dict], groups: list[dict], fla
             flag_ids[f["title"]] = save_flag(db, f, None)
     db.flush()
     pending: list[tuple[int, int]] = []
+    unit_ids = {u["label"]: db.new_unit_id() for u in units}
     for u in units:
-        uid = db.new_unit_id()
+        uid = unit_ids[u["label"]]
         group = node(tuple(u["path"])) if u.get("path") else None
         db.add_unit(vid, uid, u["label"], cats[u["category"]], group, str(u.get("floor", ""))[:8])
         pending.extend((uid, flag_ids[t]) for t in u.get("flags", ()))
     db.flush()
+    for u in units:
+        if "area" in u:
+            set_unit_details(db, vid, unit_ids[u["label"]], {**u, "linked_unit_id": unit_ids.get(u["linked_label"])})
     db.add_flags(vid, pending)
     db.flush()
 
@@ -801,7 +891,11 @@ def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> t
             unknown(SHEET_TREE, g.row_no, g.id)
         if len(g.path[-1]) > 120:
             err(SHEET_TREE, g.row_no, "название узла длиннее 120 символов")
+    by_id = {u.id: u for u in parsed.units if u.id is not None}
     for u in parsed.units:
+        if "linked_label" not in u.detail_fields and u.id is not None and (peer := by_id.get(hu.get(u.id, {}).get("linked_unit_id") or 0)):
+            if peer.floor != u.floor or peer.group_path != u.group_path:
+                err(SHEET_UNITS, u.row_no, "дверь соединяет разные узлы или этажи — выгрузите новый файл")
         if u.id is not None and u.id not in hu:
             unknown(SHEET_UNITS, u.row_no, u.id)
         if len(u.label) > 40:
@@ -854,10 +948,19 @@ def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> t
         want.rows["group"][gid] = {"parent_id": path_id[g.path[:-1]] if len(g.path) > 1 else None,
                                    "title": g.path[-1], "sort_order": g.sort_order, "escorted": g.escorted}
     lineage: list[tuple[int,int]] = []
+    unit_ids = {u.label: u.id if u.id is not None else db.new_unit_id() for u in parsed.units}
     for u in parsed.units:
-        uid = u.id if u.id is not None else db.new_unit_id()
+        uid = unit_ids[u.label]
+        previous = hu.get(uid, {})
+        linked = previous.get("linked_unit_id")
+        if linked not in by_id:
+            linked = None
         want.rows["unit"][uid] = {"label": u.label, "category_id": code_id[u.category_code],
-                                  "group_id": path_id[u.group_path] if u.group_path else None, "floor": u.floor}
+                                  "group_id": path_id[u.group_path] if u.group_path else None, "floor": u.floor,
+                                  "area": u.area if "area" in u.detail_fields else previous.get("area"),
+                                  "bedrooms": u.bedrooms if "bedrooms" in u.detail_fields else previous.get("bedrooms"),
+                                  "capacity": u.capacity if "capacity" in u.detail_fields else previous.get("capacity"),
+                                  "linked_unit_id": unit_ids.get(u.linked_label or "") if "linked_label" in u.detail_fields else linked}
         want.flags[uid] = {flag_ids[t] for t in u.flags}
         lineage += [(uid, p) for p in dict.fromkeys(u.predecessors)]
     if want != have:                     # без правок снимок не трогаем
@@ -881,8 +984,13 @@ def save_flag(db: DraftStore, data: dict, flag_id: int | None) -> int:
     taken = db.flag_owner(title)
     if taken is not None and taken != flag_id:
         raise FundConflict(f"флаг «{title}» уже есть")
+    group_id = data.get("group_id")
+    if group_id is not None and not any(g.id == group_id for g in db.flag_groups()):
+        raise FundError("Группы особенностей нет в справочнике")
     if row is None:
         row = db.new_flag()
+    if "group_id" in data:
+        row.group_id = group_id
     row.title = title
     row.color = str(data.get("color", row.color or "#3b6fd8"))[:9]
     row.sort_order = _sort_order(data, row.sort_order)

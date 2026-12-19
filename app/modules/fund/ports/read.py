@@ -28,8 +28,23 @@ class Kind:
     archived: bool
 
 
+@dataclass(frozen=True)
+class FlagGroup:
+    id: int
+    title: str
+    multiple: bool
+    required: bool
+    show: bool
+    symbol: str
+    color: str
+    sort_order: int
+
+
 class Flag(Protocol):
     """Минимальный набор полей для экрана и выгрузки, в том числе при замене фонда."""
+
+    @property
+    def group_id(self) -> int | None: ...
 
     @property
     def id(self) -> int: ...
@@ -59,6 +74,7 @@ class FundReader(VersionReader, Protocol):
     def version(self, version_id: int) -> Version | None: ...
     def versions(self) -> list[tuple[Version, str | None]]: ...
     def draft(self) -> Version | None: ...
+    def flag_groups(self) -> list[FlagGroup]: ...
     def flags(self) -> list[Flag]: ...
     def kinds(self) -> list[Kind]: ...
     def predecessors(self, version_id: int) -> list[tuple[int, int]]: ...

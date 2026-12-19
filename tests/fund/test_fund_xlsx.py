@@ -72,9 +72,9 @@ def test_export_has_four_sheets_and_id_column():
     assert wb.sheetnames == ["Категории", "Дерево", "Флаги", "Объекты", "Списки"]
     ws = wb["Объекты"]
     assert [c.value for c in ws[1]][1:] == ["номер", "категория (код)", "узел", "этаж",
-                                            "из чего (ID через запятую)", "Курящий", "Тихий"]
+                                            "из чего (ID через запятую)", *DETAILS, "Курящий", "Тихий"]
     assert ws["A2"].value == 57 and ws["D2"].value == "Корпус / Блок B / Вид на море"
-    assert ws["G2"].value == "да" and ws["H2"].value == "нет"
+    assert ws["K2"].value == "да" and ws["L2"].value == "нет"
     assert ws["A2"].protection.locked and not ws["B2"].protection.locked
     assert ws["A2"].fill.fgColor.rgb.endswith("D9D9D9") and ws.protection.sheet
     tree = wb["Дерево"]
@@ -235,7 +235,7 @@ def test_formula_flag_title_exported_as_text_and_parsed_back():
     fl = [UnitFlag(id=5, title="=1+1", color="#112233", sort_order=1, archived=False)]
     data = fx.export_fund(snap(), fl)
     ws = load_workbook(io.BytesIO(data))["Объекты"]
-    assert ws.cell(row=1, column=7).value == "'=1+1"
+    assert ws.cell(row=1, column=11).value == "'=1+1"
     parsed, e = fx.parse_fund(data)
     assert e == [] and {f.title for f in parsed.flags} == {"=1+1"}
     assert [u.flags for u in parsed.units if u.id == 57] == [frozenset({"=1+1"})]
@@ -287,3 +287,29 @@ def test_xlsx_tree_bad_escorted_value_row():
     wb.save(b)
     e = errs(b.getvalue())
     assert list(e) == [("Дерево", 3)] and "сопровождение" in e[("Дерево", 3)] and "«может»" in e[("Дерево", 3)]
+
+
+DETAILS = ["площадь (м²)", "спальни", "вместимость", "дверь (номер)"]
+
+
+def test_unit_details_file():
+    parsed, errors = fx.parse_fund(book(ucols=DETAILS, units=[
+        [None, "101", "DLX", "Корпус", "1", None, "45,2", 0, 3, "102"],
+        [None, "102", "DLX", "Корпус", "1"]]))
+    assert not errors
+    a, b = parsed.units
+    assert (a.area, a.bedrooms, a.capacity, a.linked_label, b.linked_label) == (45.2, 0, 3, "102", "101")
+
+
+@pytest.mark.parametrize("values", [["nan"], ["err"], [0], [None, -1], [None, 1, 0],
+                                    [None, 1, 1, "101"], [None, 1, 1, "102"]])
+def test_unit_details_bad_file(values):
+    assert ("Объекты", 2) in errs(book(ucols=DETAILS, units=[[None, "101", "DLX", "Корпус", "1", None, *values]]))
+
+
+def test_unit_details_conflicting_excel_links():
+    errors = errs(book(ucols=DETAILS, units=[
+        [None, "101", "DLX", "Корпус", "1", None, None, None, None, "102"],
+        [None, "102", "DLX", "Корпус", "1", None, None, None, None, "103"],
+        [None, "103", "DLX", "Корпус", "1"]]))
+    assert "уже есть дверь" in errors["Объекты", 2]

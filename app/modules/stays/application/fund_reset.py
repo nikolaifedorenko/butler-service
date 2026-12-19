@@ -209,7 +209,26 @@ def plan_load(parsed: ParsedFund, kinds: list[KindRow]) -> tuple[dict, list[File
         units.append({"label": u.label, "category": u.category_code,
                       "path": list(u.group_path) if u.group_path else None,
                       "floor": u.floor, "flags": sorted(u.flags)})
+        if u.detail_fields:
+            units[-1].update(area=u.area, bedrooms=u.bedrooms, capacity=u.capacity, linked_label=u.linked_label)
     return {"categories": cats, "groups": groups, "flags": flags, "units": units}, errors
+
+
+def _replacement_plan(db: Commit, parsed: ParsedFund) -> tuple[dict, list[FileError]]:
+    """Сохраняем группы по названию флага. ID в файле при полной замене игнорируются."""
+    plan, errors = plan_load(parsed, replacement(db).kinds())
+    store = draft_store(db)
+    flags = {f.title: f for f in store.flags()}
+    for flag in plan["flags"]:
+        if existing := flags.get(flag["title"]):
+            flag["group_id"] = existing.group_id
+    rules = fund_drafts.flag_rules(store)
+    for unit in parsed.units:
+        selected = {flags[t].id for t in unit.flags if t in flags}
+        for rule in rules:
+            if message := rule.violation(selected):
+                errors.append(FileError(SHEET_UNITS, unit.row_no, message))
+    return plan, errors
 
 
 def _will_load(plan: dict) -> dict[str, int]:
@@ -232,7 +251,7 @@ def preview(db: Commit, parsed: ParsedFund, workbook: bytes) -> dict:
     """Что удалит и загрузит начальная загрузка; fingerprint — для подтверждения."""
     lock_module(db)
     _not_in_production(db)
-    plan, errors = plan_load(parsed, replacement(db).kinds())
+    plan, errors = _replacement_plan(db, parsed)
     if errors:
         raise FundFileError(errors)
     state = reset_state(db)
@@ -355,7 +374,7 @@ def initial_load(db: Commit, parsed: ParsedFund, principal, expected_state: dict
     if confirm != CONFIRM_WORD:
         raise FundError(f"Для замены введите слово «{CONFIRM_WORD}»")
     workbook_sha256 = sha256(workbook).hexdigest()
-    plan, errors = plan_load(parsed, replacement(db).kinds())
+    plan, errors = _replacement_plan(db, parsed)
     if errors:
         if expected_state.get("workbook_sha256") == workbook_sha256:
             # Тот же файл успешно прошёл проверку, но план больше не применим.

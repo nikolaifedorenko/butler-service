@@ -30,6 +30,22 @@ class GroupInfo:
 
 
 @dataclass(frozen=True)
+class FlagRule:
+    title: str
+    multiple: bool
+    required: bool
+    members: frozenset[int]
+
+    def violation(self, selected: set[int] | frozenset[int]) -> str | None:
+        count = len(self.members & selected)
+        if self.required and not count:
+            return f"выберите особенность в группе «{self.title}»"
+        if not self.multiple and count > 1:
+            return f"в группе «{self.title}» можно выбрать только одну особенность"
+        return None
+
+
+@dataclass(frozen=True)
 class UnitInfo:
     id: int
     label: str
@@ -37,6 +53,10 @@ class UnitInfo:
     group_id: int | None
     floor: str
     flags: frozenset[int]
+    area: float | None = None
+    bedrooms: int | None = None
+    capacity: int | None = None
+    linked_unit_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -114,7 +134,8 @@ def _plain(s: FundSnapshot):
         return {"parent_id": g.parent_id, "title": g.title, "sort_order": g.sort_order, "escorted": g.escorted}
 
     def unit(u):
-        return {"label": u.label, "category_id": u.category_id, "group_id": u.group_id, "floor": u.floor}
+        return {"label": u.label, "category_id": u.category_id, "group_id": u.group_id, "floor": u.floor,
+                "area": u.area, "bedrooms": u.bedrooms, "capacity": u.capacity, "linked_unit_id": u.linked_unit_id}
     return ({i: cat(c) for i, c in s.categories.items()}, {i: grp(g) for i, g in s.groups.items()},
             {i: unit(u) for i, u in s.units.items()}, {i: sorted(u.flags) for i, u in s.units.items()})
 

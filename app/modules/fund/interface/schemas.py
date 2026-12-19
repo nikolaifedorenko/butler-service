@@ -46,11 +46,27 @@ class SnapshotUnitOut(ApiModel):
     category_id: int
     group_id: int | None
     floor: str
+    area: float | None
+    bedrooms: int | None
+    capacity: int | None
+    linked_unit_id: int | None
     flags: list[int]
     path: list[int]
 
 
+class FundFlagGroupOut(ApiModel):
+    id: int
+    title: str
+    multiple: bool
+    required: bool
+    show: bool
+    symbol: str
+    color: str
+    sort_order: int
+
+
 class FundFlagOut(ApiModel):
+    group_id: int | None
     id: int
     title: str
     color: str
@@ -71,6 +87,7 @@ class FundSnapshotOut(ApiModel):
     categories: list[SnapshotCategoryOut]
     groups: list[SnapshotGroupOut]
     units: list[SnapshotUnitOut]
+    flag_groups: list[FundFlagGroupOut]
     flags: list[FundFlagOut]
     kinds: list[FundKindOut]
 

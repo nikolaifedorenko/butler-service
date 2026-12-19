@@ -49,9 +49,25 @@ class UnitRow(Protocol):
     category_id: int
     group_id: int | None
     floor: str
+    area: float | None
+    bedrooms: int | None
+    capacity: int | None
+    linked_unit_id: int | None
+
+
+class FlagGroupRow(Protocol):
+    id: int
+    title: str
+    multiple: bool
+    required: bool
+    show: bool
+    symbol: str
+    color: str
+    sort_order: int
 
 
 class FlagRow(Protocol):
+    group_id: int | None
     id: int
     title: str
     color: str
@@ -70,7 +86,7 @@ class KindRow(Protocol):
 STATE_FIELDS = {
     "category": ("code", "title", "kind_id", "weight", "escorted", "sort_order"),
     "group": ("parent_id", "title", "sort_order", "escorted"),
-    "unit": ("label", "category_id", "group_id", "floor"),
+    "unit": ("label", "category_id", "group_id", "floor", "area", "bedrooms", "capacity", "linked_unit_id"),
 }
 
 
@@ -80,6 +96,18 @@ class MutableFund:
 
     rows: dict[str, dict[int, dict]]
     flags: dict[int, set[int]]
+
+
+@dataclass(frozen=True)
+class SeriesRow:
+    label: str
+    category_id: int
+    group_id: int | None
+    floor: str
+    area: float | None
+    bedrooms: int | None
+    capacity: int | None
+    flags: frozenset[int]
 
 
 class DraftStore(Protocol):
@@ -110,6 +138,7 @@ class DraftStore(Protocol):
     def has_group_units(self, vid: int, group_id: int) -> bool: ...
     def remove_group(self, vid: int, group_id: int) -> None: ...
     def unit(self, vid: int, unit_id: int) -> UnitRow | None: ...
+    def create_series(self, vid: int, rows: list[SeriesRow]) -> list[int]: ...
     def new_unit_id(self) -> int: ...
     def add_unit(
         self, vid: int, uid: int, label: str, category_id: int, group_id: int | None, floor: str
@@ -138,6 +167,9 @@ class DraftStore(Protocol):
     def published_id(self, day: dt.date) -> int | None: ...
     def has_units(self, vid: int) -> bool: ...
     def flag_ids(self) -> dict[str, int]: ...
+    def flag_groups(self) -> Sequence[FlagGroupRow]: ...
+    def new_flag_group(self) -> FlagGroupRow: ...
+    def delete_flag_group(self, row: FlagGroupRow) -> None: ...
     def flags(self) -> Sequence[FlagRow]: ...
     def kinds(self) -> Sequence[KindRow]: ...
     def flag_owner(self, title: str) -> int | None: ...
