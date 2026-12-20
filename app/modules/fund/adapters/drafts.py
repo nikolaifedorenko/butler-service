@@ -18,10 +18,12 @@ from ..domain.snapshots import FundSnapshot, group_depth
 from ..ports.drafts import (
     STATE_FIELDS,
     CategoryRow,
+    FlagGroupRow,
     FlagRow,
     GroupRow,
     KindRow,
     MutableFund,
+    SeriesRow,
     UnitRow,
     VersionRow,
 )
@@ -34,6 +36,7 @@ from .orm import (
     GroupState,
     Unit,
     UnitFlag,
+    UnitFlagGroup,
     UnitLineage,
     UnitState,
     UnitStateFlag,
@@ -86,7 +89,7 @@ class SqlDraftStore:
         for model, cols in (
             (CategoryState, ("category_id", "code", "title", "kind_id", "weight", "escorted", "sort_order")),
             (GroupState, ("group_id", "parent_id", "title", "sort_order", "escorted")),
-            (UnitState, ("unit_id", "label", "category_id", "group_id", "floor")),
+            (UnitState, ("unit_id", *STATE_FIELDS["unit"])),
             (UnitStateFlag, ("unit_id", "flag_id")),
         ):
             sel = select(literal(dst), *(getattr(model, c) for c in cols)).where(model.version_id == src)
@@ -182,6 +185,20 @@ class SqlDraftStore:
 
     def unit(self, vid: int, unit_id: int) -> UnitRow | None:
         return self.db.get(UnitState, (vid, unit_id))
+
+    def create_series(self, vid: int, rows: list[SeriesRow]) -> list[int]:
+        units = [Unit() for _ in rows]
+        self.db.add_all(units)
+        self.db.flush()
+        self.db.add_all(
+            UnitState(version_id=vid, unit_id=u.id, label=r.label, category_id=r.category_id, group_id=r.group_id,
+                      floor=r.floor, area=r.area, bedrooms=r.bedrooms, capacity=r.capacity)
+            for u, r in zip(units, rows, strict=True)
+        )
+        self.db.flush()
+        self.add_flags(vid, ((u.id, f) for u, r in zip(units, rows, strict=True) for f in r.flags))
+        self.db.flush()
+        return [u.id for u in units]
 
     def new_unit_id(self) -> int:
         return self._add(Unit())
@@ -336,6 +353,17 @@ class SqlDraftStore:
 
     def flag_ids(self) -> dict[str, int]:
         return {t: fid for fid, t in self.db.execute(select(UnitFlag.id, UnitFlag.title))}
+
+    def flag_groups(self) -> Sequence[FlagGroupRow]:
+        return self.db.scalars(select(UnitFlagGroup).order_by(UnitFlagGroup.sort_order, UnitFlagGroup.id)).all()
+
+    def new_flag_group(self) -> FlagGroupRow:
+        row = UnitFlagGroup()
+        self.db.add(row)
+        return row
+
+    def delete_flag_group(self, row: FlagGroupRow) -> None:
+        self.db.delete(row)
 
     def flags(self) -> Sequence[FlagRow]:
         return self.db.scalars(select(UnitFlag)).all()

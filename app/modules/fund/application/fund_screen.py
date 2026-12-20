@@ -38,10 +38,12 @@ def _snapshot_dict(reader: FundReader, version: Version, snap: FundSnapshot) -> 
                     "escorted": g.escorted, "path": list(g.path)}
                    for g in sorted(snap.groups.values(), key=lambda g: (g.sort_order, g.id))],
         "units": [{"id": u.id, "label": u.label, "category_id": u.category_id, "group_id": u.group_id,
-                   "floor": u.floor, "flags": sorted(u.flags),
+                   "floor": u.floor, "flags": sorted(u.flags), "area": u.area, "bedrooms": u.bedrooms,
+                   "capacity": u.capacity, "linked_unit_id": u.linked_unit_id,
                    "path": list(snap.groups[u.group_id].path) if u.group_id in snap.groups else []}
                   for u in sorted(snap.units.values(), key=lambda u: (u.label, u.id))],
-        "flags": [{"id": f.id, "title": f.title, "color": f.color, "sort_order": f.sort_order,
+        "flag_groups": [asdict(g) for g in reader.flag_groups()],
+        "flags": [{"id": f.id, "group_id": f.group_id, "title": f.title, "color": f.color, "sort_order": f.sort_order,
                    "archived": f.archived}
                   for f in reader.flags()],
         "kinds": [asdict(k) for k in reader.kinds()],

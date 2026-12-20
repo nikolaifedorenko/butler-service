@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.identity import User
 
 from ..domain.snapshots import CategoryInfo, FundSnapshot, GroupInfo, UnitInfo
-from ..ports.read import Flag, Kind, Version
+from ..ports.read import Flag, FlagGroup, Kind, Version
 from .orm import (
     Category,
     CategoryKind,
@@ -19,6 +19,7 @@ from .orm import (
     GroupState,
     Unit,
     UnitFlag,
+    UnitFlagGroup,
     UnitLineage,
     UnitState,
     UnitStateFlag,
@@ -75,7 +76,9 @@ def _load(db: Session, versions: list[tuple[int, dt.date]],
     units: dict[int, dict[int, UnitInfo]] = defaultdict(dict)
     for (vid, uid), unit in unit_rows.items():
         units[vid][uid] = UnitInfo(id=uid, label=unit.label, category_id=unit.category_id, group_id=unit.group_id,
-                                   floor=unit.floor, flags=frozenset(flags.get((vid, uid), ())))
+                                   area=unit.area, bedrooms=unit.bedrooms, capacity=unit.capacity,
+                                   linked_unit_id=unit.linked_unit_id, floor=unit.floor,
+                                   flags=frozenset(flags.get((vid, uid), ())))
     return [FundSnapshot(version_id=vid, valid_from=d, categories=cats.get(vid, {}),
                          groups=_group_paths(group_rows[vid]), units=units[vid])
             for vid, d in versions]
@@ -145,6 +148,11 @@ class SqlFundReader:
     def draft(self) -> Version | None:
         row = self.db.scalar(select(FundVersion).where(FundVersion.status == "draft"))
         return _version(row) if row is not None else None
+
+    def flag_groups(self) -> list[FlagGroup]:
+        stmt = select(UnitFlagGroup).order_by(UnitFlagGroup.sort_order, UnitFlagGroup.id)
+        return [FlagGroup(g.id, g.title, g.multiple, g.required, g.show, g.symbol, g.color, g.sort_order)
+                for g in self.db.scalars(stmt)]
 
     def flags(self) -> list[Flag]:
         return list(self.db.scalars(select(UnitFlag).order_by(UnitFlag.sort_order, UnitFlag.id)))

@@ -711,6 +711,51 @@
         "title": "AreasOut",
         "type": "object"
       },
+      "AssignFeaturesIn": {
+        "additionalProperties": false,
+        "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
+          "flags": {
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "title": "Flags",
+            "type": "array"
+          },
+          "remove": {
+            "default": false,
+            "title": "Remove",
+            "type": "boolean"
+          },
+          "rev": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Unit Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "rev",
+          "unit_ids",
+          "flags"
+        ],
+        "title": "AssignFeaturesIn",
+        "type": "object"
+      },
       "AssignIn": {
         "properties": {
           "employee_id": {
@@ -5973,7 +6018,47 @@
         "type": "object"
       },
       "DraftUnitIn": {
+        "additionalProperties": false,
         "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Площадь в м²",
+            "title": "Area"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bedrooms"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
           "category_id": {
             "title": "Category Id",
             "type": "integer"
@@ -6013,6 +6098,19 @@
             "minLength": 1,
             "title": "Label",
             "type": "string"
+          },
+          "linked_unit_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Unit Id"
           },
           "rev": {
             "exclusiveMinimum": 0.0,
@@ -8496,12 +8594,74 @@
         "title": "FlagChangesOut",
         "type": "object"
       },
-      "FlagIn": {
+      "FlagGroupIn": {
+        "additionalProperties": false,
         "properties": {
           "color": {
             "default": "#3b6fd8",
             "title": "Color",
             "type": "string"
+          },
+          "multiple": {
+            "title": "Multiple",
+            "type": "boolean"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "show": {
+            "title": "Show",
+            "type": "boolean"
+          },
+          "sort_order": {
+            "default": 100,
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "symbol": {
+            "maxLength": 16,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "multiple",
+          "required",
+          "show",
+          "symbol"
+        ],
+        "title": "FlagGroupIn",
+        "type": "object"
+      },
+      "FlagIn": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "default": "#3b6fd8",
+            "title": "Color",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
           },
           "sort_order": {
             "default": 100,
@@ -8901,6 +9061,55 @@
         "title": "FundDiffOut",
         "type": "object"
       },
+      "FundFlagGroupOut": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "title": "Color",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "multiple": {
+            "title": "Multiple",
+            "type": "boolean"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "show": {
+            "title": "Show",
+            "type": "boolean"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "multiple",
+          "required",
+          "show",
+          "symbol",
+          "color",
+          "sort_order"
+        ],
+        "title": "FundFlagGroupOut",
+        "type": "object"
+      },
       "FundFlagOut": {
         "additionalProperties": false,
         "properties": {
@@ -8911,6 +9120,17 @@
           "color": {
             "title": "Color",
             "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
           },
           "id": {
             "title": "Id",
@@ -8926,6 +9146,7 @@
           }
         },
         "required": [
+          "group_id",
           "id",
           "title",
           "color",
@@ -9019,6 +9240,13 @@
             "title": "Categories",
             "type": "array"
           },
+          "flag_groups": {
+            "items": {
+              "$ref": "#/components/schemas/FundFlagGroupOut"
+            },
+            "title": "Flag Groups",
+            "type": "array"
+          },
           "flags": {
             "items": {
               "$ref": "#/components/schemas/FundFlagOut"
@@ -9056,6 +9284,7 @@
           "categories",
           "groups",
           "units",
+          "flag_groups",
           "flags",
           "kinds"
         ],
@@ -15447,6 +15676,45 @@
       },
       "PartIn": {
         "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Площадь в м²",
+            "title": "Area"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bedrooms"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
           "category_id": {
             "anyOf": [
               {
@@ -15480,6 +15748,19 @@
             "minLength": 1,
             "title": "Label",
             "type": "string"
+          },
+          "linked_unit_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Unit Id"
           }
         },
         "required": [
@@ -20240,6 +20521,135 @@
         "title": "SelfcheckOut",
         "type": "object"
       },
+      "SeriesIn": {
+        "additionalProperties": false,
+        "properties": {
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
+          "rev": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/SeriesItem"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Units",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "rev",
+          "units"
+        ],
+        "title": "SeriesIn",
+        "type": "object"
+      },
+      "SeriesItem": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Площадь в м²",
+            "title": "Area"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bedrooms"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "flags": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "floor": {
+            "default": "",
+            "maxLength": 8,
+            "title": "Floor",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "linked_label": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Label"
+          }
+        },
+        "required": [
+          "label",
+          "category_id"
+        ],
+        "title": "SeriesItem",
+        "type": "object"
+      },
       "ServiceCreatedOut": {
         "additionalProperties": false,
         "properties": {
@@ -21244,6 +21654,39 @@
       "SnapshotUnitOut": {
         "additionalProperties": false,
         "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bedrooms"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
           "category_id": {
             "title": "Category Id",
             "type": "integer"
@@ -21278,6 +21721,17 @@
             "title": "Label",
             "type": "string"
           },
+          "linked_unit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Unit Id"
+          },
           "path": {
             "items": {
               "type": "integer"
@@ -21292,6 +21746,10 @@
           "category_id",
           "group_id",
           "floor",
+          "area",
+          "bedrooms",
+          "capacity",
+          "linked_unit_id",
           "flags",
           "path"
         ],
@@ -24414,6 +24872,45 @@
       },
       "app__modules__fund__application__fund_forms__MergeIn": {
         "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Площадь в м²",
+            "title": "Area"
+          },
+          "bedrooms": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bedrooms"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
           "category_id": {
             "anyOf": [
               {
@@ -24452,6 +24949,19 @@
             "minLength": 1,
             "title": "Label",
             "type": "string"
+          },
+          "linked_unit_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Unit Id"
           },
           "rev": {
             "exclusiveMinimum": 0.0,
@@ -37051,6 +37561,47 @@
         ]
       }
     },
+    "/api/stays/fund/draft/assign-features": {
+      "put": {
+        "operationId": "assign_features_api_stays_fund_draft_assign_features_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignFeaturesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftRevOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign Features",
+        "tags": [
+          "stays"
+        ]
+      }
+    },
     "/api/stays/fund/draft/categories": {
       "post": {
         "operationId": "create_category_api_stays_fund_draft_categories_post",
@@ -37475,6 +38026,47 @@
         ]
       }
     },
+    "/api/stays/fund/draft/series": {
+      "post": {
+        "operationId": "create_series_api_stays_fund_draft_series_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftSplitOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Series",
+        "tags": [
+          "stays"
+        ]
+      }
+    },
     "/api/stays/fund/draft/units": {
       "post": {
         "operationId": "create_unit_api_stays_fund_draft_units_post",
@@ -37756,6 +38348,139 @@
           }
         },
         "summary": "Export Fund",
+        "tags": [
+          "stays"
+        ]
+      }
+    },
+    "/api/stays/fund/flag-groups": {
+      "post": {
+        "operationId": "create_flag_group_api_stays_fund_flag_groups_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagGroupIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Flag Group",
+        "tags": [
+          "stays"
+        ]
+      }
+    },
+    "/api/stays/fund/flag-groups/{gid}": {
+      "delete": {
+        "operationId": "remove_flag_group_api_stays_fund_flag_groups__gid__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gid",
+            "required": true,
+            "schema": {
+              "title": "Gid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Flag Group",
+        "tags": [
+          "stays"
+        ]
+      },
+      "put": {
+        "operationId": "update_flag_group_api_stays_fund_flag_groups__gid__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gid",
+            "required": true,
+            "schema": {
+              "title": "Gid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagGroupIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Flag Group",
         "tags": [
           "stays"
         ]

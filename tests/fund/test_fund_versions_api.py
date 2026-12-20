@@ -339,3 +339,88 @@ def test_draft_diff_lists_lineage_of_split_units(manager_role_client, db):
         assert all(e["from"] is None for e in diff["units"] if e["kind"] != "added")
     finally:
         c.delete(f"{API}/fund/versions/{draft_id}", params={"rev": rev})
+
+
+def test_unit_series_atomic_and_assign(admin_client, names_client):
+    root = f"{API}/fund"
+    url = root + "/draft/series"
+    draft = admin_client.post(root + "/draft", json={"valid_from": "2094-05-01"}).json()
+    target = {"draft_id": draft["id"], "rev": draft["rev"]}
+
+    def snapshot():
+        return admin_client.get(root + "/snapshot", params={"version_id": draft["id"]}).json()
+
+    def create(*rows):
+        return admin_client.post(url, json={**target, "units": rows})
+
+    base = snapshot()
+    cat = base["categories"][0]["id"]
+    a = {"category_id": cat, "label": "C-301", "floor": "3"}
+    b = {**a, "label": "C-303", "area": 42.5}
+    assert names_client.post(url, json={**target, "units": [a]}).status_code == 403
+    assert create(a, a).status_code == 409
+    assert create(a, {**b, "category_id": -1}).status_code == 422
+    assert create({**a, "group_id": -1}).status_code == 422
+    assert create({**a, "flags": [-1]}).status_code == 422
+    assert create({**a, "extra": "?"}).status_code == 422
+    assert create({**a, "linked_label": "missing"}).status_code == 422
+    assert snapshot() == base
+    f = admin_client.post(root + "/flags", json={"title": "апи-флаг-" + uniq()}).json()["id"]
+    result = create({**a, "linked_label": b["label"], "flags": [f]}, b)
+    assert result.status_code == 200, result.text
+    assert create(a).status_code == 409
+    ids = result.json()["ids"]
+    target["rev"] += 1
+    rows = {u["id"]: u for u in snapshot()["units"]}
+    assert rows[ids[0]]["area"] is None and rows[ids[1]]["area"] == 42.5
+    assert rows[ids[1]]["linked_unit_id"] == ids[0]
+    assert create(a).status_code == 409
+    assign = root + "/draft/assign-features"
+    data = {"flags": [f], "unit_ids": ids}
+    assert admin_client.put(assign, json={**target, **data, "unit_ids": [-1]}).status_code == 422
+    assert admin_client.put(assign, json={**target, **data}).status_code == 200
+    assert all(f in u["flags"] for u in snapshot()["units"] if u["id"] in ids)
+    target["rev"] += 1
+    assert admin_client.put(assign, json={**target, **data, "remove": True}).status_code == 200
+    assert all(f not in u["flags"] for u in snapshot()["units"] if u["id"] in ids)
+
+
+def test_series_rejects_overlapping_links(admin_client):
+    root = f"{API}/fund"
+    draft = admin_client.post(root + "/draft", json={"valid_from": "2094-05-01"}).json()
+    url = root + "/snapshot?version_id=" + str(draft["id"])
+    base = admin_client.get(url).json()
+    units = [{"category_id": base["categories"][0]["id"], "label": name, "linked_label": peer}
+             for name, peer in [("S101", "S102"), ("S102", "S103"), ("S103", None)]]
+    result = admin_client.post(root + "/draft/series",
+                               json={"draft_id": draft["id"], "rev": draft["rev"], "units": units})
+    assert result.status_code == 422
+    assert admin_client.get(url).json() == base
+
+
+def test_series_assign_replaces_only_selected_group(admin_client):
+    root = f"{API}/fund"
+    group = admin_client.post(root + "/flag-groups", json={
+        "title": "Вид " + uniq(), "multiple": False, "required": False,
+        "show": True, "symbol": "≋", "color": "#123456", "sort_order": 10,
+    }).json()["id"]
+    try:
+        flags = [admin_client.post(root + "/flags", json={
+            "title": "апи-флаг-" + uniq(), "group_id": gid,
+        }).json()["id"] for gid in (group, group, None)]
+        draft = admin_client.post(root + "/draft", json={"valid_from": "2094-05-02"}).json()
+        url = root + "/snapshot?version_id=" + str(draft["id"])
+        cat = admin_client.get(url).json()["categories"][0]["id"]
+        target = {"draft_id": draft["id"], "rev": draft["rev"]}
+        item = {"label": "F-102", "category_id": cat, "flags": [flags[0], flags[2]]}
+        saved = admin_client.post(root + "/draft/series", json={**target, "units": [item]}).json()
+        result = admin_client.put(root + "/draft/assign-features", json={
+            **target, "rev": saved["rev"], "unit_ids": saved["ids"], "flags": [flags[1]],
+        })
+        assert result.status_code == 200
+        row = next(u for u in admin_client.get(url).json()["units"] if u["id"] == saved["ids"][0])
+        assert set(row["flags"]) == set(flags[1:])
+    finally:
+        for fid in flags[:2]:
+            admin_client.put(f"{root}/flags/{fid}", json={"title": "апи-флаг-" + uniq(), "group_id": None})
+        admin_client.delete(f"{root}/flag-groups/{group}")

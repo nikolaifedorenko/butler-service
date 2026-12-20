@@ -10,6 +10,7 @@ from .adapters.orm import (  # noqa: F401
     GroupState,
     Unit,
     UnitFlag,
+    UnitFlagGroup,
     UnitLineage,
     UnitState,
     UnitStateFlag,

@@ -422,3 +422,166 @@ def test_apply_file_sets_group_escorted(db, world):
     out, _ = fd.apply_file(draft_store(db), d.id, d.rev, parsed)
     assert [e["id"] for e in out.groups] == [world["g2"]]
     assert snapshot_of(db, d.id).groups[world["g2"]].escorted is True
+
+
+def test_unit_details_history_and_links(db, world):
+    d, store = _open(db), draft_store(db)
+    a, b = world["u1"], world["u2"]
+    details = {"area": 42.5, "bedrooms": 0, "capacity": 3, "linked_unit_id": a}
+    fd.save_unit(store, d.id, d.rev, {**details, "group_id": world["g2"]}, b)
+    assert fd.diff(store, world["v0"], d.id).units[-1]["after"].items() >= details.items()
+    fp.publish(db, None, d.id, d.rev)
+    assert fund_on(db, D).units[a].linked_unit_id == b
+    assert fund_on(db, V0).units[a].linked_unit_id is None
+    new = _open(db, D)
+    fd.save_unit(store, new.id, new.rev, {"area": None}, b)
+    fd.retire_unit(store, new.id, new.rev, a)
+    unit = snapshot_of(db, new.id).units[b]
+    assert unit.area is unit.linked_unit_id is None
+    assert unit.capacity == 3 and unit.bedrooms == 0
+
+
+def test_unit_details_later_conflict(db, world):
+    store = draft_store(db)
+    later = _open(db, dt.date(2093, 3, 1))
+    fd.save_unit(store, later.id, later.rev, {"floor": "9"}, world["u1"])
+    fp.publish(db, None, later.id, later.rev)
+    d = _open(db)
+    fd.save_unit(store, d.id, d.rev, {"group_id": world["g2"], "linked_unit_id": world["u1"],
+                                      "capacity": 2}, world["u2"])
+    out = fp.publish(db, None, d.id, d.rev)
+    assert out.skipped
+    units = snapshot_of(db, later.id).units
+    assert all(u.linked_unit_id is None for u in units.values())
+    assert units[world["u2"]].capacity == 2
+
+
+@pytest.mark.parametrize("target", ["u1", "u2"])
+def test_unit_details_reject_self_and_different_node(db, world, target):
+    d = _open(db)
+    with pytest.raises(FundError):
+        fd.save_unit(draft_store(db), d.id, d.rev, {"linked_unit_id": world[target]}, world["u1"])
+
+
+def test_unit_details_excel_legacy_update(db, world):
+    import io
+
+    from openpyxl import load_workbook
+
+    from app.modules.fund.application import fund_xlsx as fx
+
+    d, store = _open(db), draft_store(db)
+    a, b = world["u1"], world["u2"]
+    fd.save_unit(store, d.id, d.rev, {"area": 30, "linked_unit_id": b, "group_id": world["g1"]}, a)
+    data = fx.export_fund(snapshot_of(db, d.id), store.flags())
+    parsed, errors = fx.parse_fund(data)
+    assert not errors
+    parsed.units[0].capacity = 7
+    fd.apply_file(store, d.id, d.rev, parsed)
+    book = load_workbook(io.BytesIO(data))
+    book["Объекты"].delete_cols(7, 4)
+    old = io.BytesIO()
+    book.save(old)
+    parsed, errors = fx.parse_fund(old.getvalue())
+    assert not errors
+    parsed.units[0].label = "4010"
+    fd.apply_file(store, d.id, d.rev, parsed)
+    unit = snapshot_of(db, d.id).units[a]
+    assert world["flag"] in unit.flags
+    assert (unit.label, unit.area, unit.capacity, unit.linked_unit_id) == ("4010", 30, 7, b)
+    parsed.units[0].floor = "9"
+    with pytest.raises(fd.FundFileError, match="дверь"):
+        fd.apply_file(store, d.id, d.rev, parsed)
+
+
+def test_unit_details_link_and_unlink_on_later_versions(db, world):
+    store = draft_store(db)
+    a, b = world["u1"], world["u2"]
+    later = _open(db, dt.date(2093, 3, 1))
+    fp.publish(db, None, later.id, later.rev)
+    d = _open(db)
+    fd.save_unit(store, d.id, d.rev, {"group_id": world["g2"], "linked_unit_id": a}, b)
+    fp.publish(db, None, d.id, d.rev)
+    assert snapshot_of(db, later.id).units[a].linked_unit_id == b
+    d = _open(db, D)
+    fd.save_unit(store, d.id, d.rev, {"linked_unit_id": None}, a)
+    fp.publish(db, None, d.id, d.rev)
+    assert all(u.linked_unit_id is None for u in snapshot_of(db, later.id).units.values())
+
+
+def test_unit_details_later_keeps_own_pair(db, world):
+    store = draft_store(db)
+    a, b = world["u1"], world["u2"]
+    later = _open(db, dt.date(2093, 3, 1))
+    fd.save_unit(store, later.id, later.rev, {"group_id": world["g2"], "linked_unit_id": a}, b)
+    with pytest.raises(FundError, match="уже есть дверь"):
+        fd.save_unit(store, later.id, later.rev, {"label": "4005", "category_id": world["a"],
+                     "group_id": world["g2"], "floor": "4", "linked_unit_id": a}, None)
+    fp.publish(db, None, later.id, later.rev)
+    d = _open(db)
+    fd.save_unit(store, d.id, d.rev, {"floor": "8"}, a)
+    out = fp.publish(db, None, d.id, d.rev)
+    assert out.skipped
+    unit = snapshot_of(db, later.id).units[a]
+    assert (unit.linked_unit_id, unit.floor) == (b, "4")
+
+
+def test_unit_details_reset_assigns_fresh_ids(db, world, monkeypatch):
+    from app.modules.fund.application import fund_xlsx as fx
+    from app.modules.stays.application.fund_reset import plan_load
+
+    store, d = draft_store(db), _open(db)
+    fd.save_unit(store, d.id, d.rev, {"group_id": world["g1"], "area": 60.5, "bedrooms": 2, "capacity": 4,
+                                      "linked_unit_id": world["u2"]}, world["u1"])
+    parsed, errors = fx.parse_fund(fx.export_fund(snapshot_of(db, d.id), []))
+    assert not errors
+    plan, errors = plan_load(parsed, store.kinds())
+    assert not errors
+    destination = db.get(FundVersion, world["v0"])
+    store.drop_states(destination.id)
+    db.flush()
+    monkeypatch.setattr(fd, "INITIAL_DATE", V0)
+    fd.seed_initial(store, **plan)
+    saved = {u.label: u for u in snapshot_of(db, destination.id).units.values()}
+    a, b = saved["4003"], saved["4004"]
+    assert a.id != world["u1"] and b.id != world["u2"]
+    assert (a.area, a.bedrooms, a.capacity, a.linked_unit_id, b.linked_unit_id) == (60.5, 2, 4, b.id, a.id)
+
+
+def test_unit_details_later_explicit_unlink_prevents_reassignment(db, world):
+    store, d = draft_store(db), _open(db)
+    a, b = world["u1"], world["u2"]
+    fd.save_unit(store, d.id, d.rev, {"group_id": world["g2"], "linked_unit_id": a}, b)
+    fp.publish(db, None, d.id, d.rev)
+    later = _open(db, dt.date(2093, 3, 1))
+    fd.save_unit(store, later.id, later.rev, {"linked_unit_id": None}, a)
+    fp.publish(db, None, later.id, later.rev)
+    d = _open(db, D)
+    new = fd.save_unit(store, d.id, d.rev, {"label": "4005", "category_id": world["a"],
+                     "group_id": world["g2"], "floor": "4"}, None)
+    fd.save_unit(store, d.id, d.rev, {"linked_unit_id": new}, a)
+    fp.publish(db, None, d.id, d.rev)
+    units = snapshot_of(db, later.id).units
+    assert units[a].linked_unit_id is units[new].linked_unit_id is None
+
+
+def test_unit_details_omitted_area_column(db, world):
+    import io
+
+    from openpyxl import load_workbook
+
+    from app.modules.fund.application import fund_xlsx as fx
+
+    d, store = _open(db), draft_store(db)
+    fd.save_unit(store, d.id, d.rev, {"area": 33}, world["u1"])
+    book = load_workbook(io.BytesIO(fx.export_fund(snapshot_of(db, d.id), store.flags())))
+    units = book["Объекты"]
+    units.delete_cols(7)
+    units["H2"] = 3
+    data = io.BytesIO()
+    book.save(data)
+    parsed, errors = fx.parse_fund(data.getvalue())
+    assert not errors
+    fd.apply_file(store, d.id, d.rev, parsed)
+    unit = snapshot_of(db, d.id).units[world["u1"]]
+    assert unit.area == 33 and unit.capacity == 3 and world["flag"] in unit.flags

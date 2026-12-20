@@ -75,7 +75,7 @@ export async function staysFund(force = false) {
     promise: Promise.all([api('/api/stays/fund', { silent: true }),
       api('/api/stays/fund/snapshot?date=' + staysToday(), { silent: true })]).then(([dicts, snap]) => {
       const groups = Object.fromEntries(snap.groups.map(g => [g.id, g]));
-      return { ...dicts, categories: snap.categories, groups: snap.groups, flags: snap.flags, kinds: snap.kinds,
+      return { ...dicts, categories: snap.categories, groups: snap.groups, flags: snap.flags, flag_groups: snap.flag_groups, kinds: snap.kinds,
         /* объект снимка есть в фонде дня — «активен»; путь узла названиями — для подписи */
         units: snap.units.map(u => ({ ...u, active: true, group: u.path.map(id => groups[id]?.title || '').join(' / ') })) };
     }),

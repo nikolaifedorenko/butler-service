@@ -1030,6 +1030,21 @@ tr.v4-click:hover td { background: var(--surface-1); }
 .hotel-plan-preview { max-width: 32rem; margin: auto; text-align: center; }
 .hotel-plan-preview h2 { font-family: var(--font-display); color: var(--heading); }
 .hotel-plan-preview p { line-height: 1.6; margin: 10px 0 20px; }
+.series-layout { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: 20px; }
+.series-layout form, .series-layout fieldset { display: grid; gap: 10px; min-width: 0; }
+.series-layout fieldset { border: 1px solid var(--line); border-radius: 5px; padding: 10px; }
+.series-layout fieldset legend { font-weight: 600; }
+.series-layout section { position: sticky; top: 0; align-self: start; overflow-wrap: anywhere; }
+.series-layout h3 { margin: 0; font-family: var(--font-display); }
+.series-pair:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.series-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(65px, 1fr)); gap: 5px; max-height: 36dvh; overflow: auto; padding: 4px; }
+.series-grid .btn { white-space: normal; border-radius: 5px; padding: 8px 4px; }
+.series-grid [aria-pressed="false"] { text-decoration: line-through; color: var(--muted); border-style: dashed; }
+.series-grid [aria-pressed="true"] { background: var(--brand-bg); color: var(--brand-fg); }
+@media (max-width: 640px) {
+  .series-layout { grid-template-columns: minmax(0, 1fr); }
+  .series-layout section { position: static; }
+}
 .sb-view-tabs { border-bottom: 1px solid var(--line); }
 .sb-view-tabs .btn { border: 0; border-radius: 0; background: transparent; color: var(--muted); }
 .sb-view-tabs .btn:hover { background: var(--surface-2); color: var(--text); }
@@ -1083,6 +1098,7 @@ tr.v4-click:hover td { background: var(--surface-1); }
   background: var(--surface-2); border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px; cursor: pointer;
   position: sticky; left: 0; }
 .sb-sec small { color: var(--muted); font-weight: 400; }
+.sb-feature { margin-left: 3px; font-weight: 700; color: var(--heading); }
 .sb-flag { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 3px; vertical-align: middle; }
 .sb-unit .sb-change { color: var(--warn-fg); }
 /* дни строки вне фонда — серым; в фонде, но вне фильтра — приглушены; полосы поверх */
@@ -1553,3 +1569,21 @@ tr.fund-retired td .badge { text-decoration: none; }
 #factor-qr { background: white; max-width: 100%; height: auto; }
 #factor-codes { white-space: pre-wrap; user-select: all; }
 #factor-form .btn { margin-top: 8px; }
+
+/* Пошаговая настройка номерного фонда */
+.fund-wizard { margin-bottom: 14px; }
+.fund-start, .fund-step-actions, .fund-wizard nav, .fund-filters, .fund-choices {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.fund-start > div, .fund-step-actions > :first-child { margin-right: auto; }
+.fund-start .panel-title { margin-bottom: 4px; }
+.fund-wizard nav { margin-top: 14px; }
+.fund-step-actions, .fund-filters { margin-bottom: 12px; }
+.fund-filters { align-items: end; }
+.fund-filters .field { flex: 1 1 120px; min-width: 0; margin-bottom: 0; }
+.fund-filters .field:first-child { flex-basis: 200px; }
+.fund-filters select, .fund-filters input { width: 100%; min-width: 0; }
+.fund-floor-row th { background: var(--surface-2); text-align: left; }
+.fund-details { display: block; color: var(--muted); }
+.fund-choices { margin: 12px 0; border: 1px solid var(--surface-4); border-radius: 8px; }
+.fund-choices legend { font-weight: 600; }

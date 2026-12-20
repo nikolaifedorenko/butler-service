@@ -26,7 +26,7 @@ from app.core.time import local_date
 from app.core.uploads import read_upload
 from app.modules.fund.application.fund import draft_store
 
-from ..application import fund_dictionaries, fund_draft_edit, fund_screen, fund_xlsx
+from ..application import fund_dictionaries, fund_draft_edit, fund_screen, fund_series, fund_xlsx
 from ..application.fund_forms import (
     ArchiveIn,
     DraftCategoryIn,
@@ -34,6 +34,7 @@ from ..application.fund_forms import (
     DraftIn,
     DraftMoveIn,
     DraftUnitIn,
+    FlagGroupIn,
     FlagIn,
     FlagValueIn,
     KindIn,
@@ -143,6 +144,17 @@ def remove_group(gid: int, draft_id: int = Query(gt=0), rev: int = Query(gt=0),
     return fund_draft_edit.retire_group(draft_store(db), principal, draft_id, rev, gid)
 
 
+@router.post("/fund/draft/series", response_model=DraftSplitOut)
+def create_series(payload: fund_series.SeriesIn, principal: Principal = Depends(SETUP), db: Session = Depends(get_db)):
+    return fund_series.create_series(draft_store(db), principal, payload)
+
+
+@router.put("/fund/draft/assign-features", response_model=DraftRevOut)
+def assign_features(payload: fund_series.AssignFeaturesIn, principal: Principal = Depends(SETUP),
+                    db: Session = Depends(get_db)):
+    return fund_series.assign_features(draft_store(db), principal, payload)
+
+
 @router.post("/fund/draft/units", response_model=DraftEntityOut)
 def create_unit(payload: DraftUnitIn, principal: Principal = Depends(SETUP), db: Session = Depends(get_db)):
     return fund_draft_edit.save_unit(draft_store(db), principal, payload, None)
@@ -208,6 +220,23 @@ def import_fund(valid_from: dt.date = Form(...), file: UploadFile = File(...),
     """«Загрузить как черновик с даты» (§9.3). Ошибки файла — 422 {errors: [{sheet, row, message}]},
     и тогда не остаётся ничего, даже черновика."""
     return fund_draft_edit.import_file(draft_store(db), principal, valid_from, file.filename, read_upload(file, fund_xlsx.MAX_FILE_BYTES))
+
+
+@router.post("/fund/flag-groups", response_model=IdOut)
+def create_flag_group(payload: FlagGroupIn, principal: Principal = Depends(SETUP),
+                      db: Session = Depends(get_db)) -> dict:
+    return fund_dictionaries.save_flag_group(draft_store(db), principal, payload, None)
+
+
+@router.put("/fund/flag-groups/{gid}", response_model=IdOut)
+def update_flag_group(gid: int, payload: FlagGroupIn, principal: Principal = Depends(SETUP),
+                      db: Session = Depends(get_db)) -> dict:
+    return fund_dictionaries.save_flag_group(draft_store(db), principal, payload, gid)
+
+
+@router.delete("/fund/flag-groups/{gid}", response_model=IdOut)
+def remove_flag_group(gid: int, principal: Principal = Depends(SETUP), db: Session = Depends(get_db)) -> dict:
+    return fund_dictionaries.delete_flag_group(draft_store(db), principal, gid)
 
 
 @router.post("/fund/flags", response_model=IdOut)

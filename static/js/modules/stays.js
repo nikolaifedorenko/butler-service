@@ -573,6 +573,14 @@ function gridTemplate(data, fund, byUnit, holdsBy, blocksBy, names) {
   const cats = Object.fromEntries(fund.categories.map(c => [c.id, c]));
   const groups = Object.fromEntries(fund.groups.map(g => [g.id, g]));
   const flags = Object.fromEntries(fund.flags.map(f => [f.id, f]));
+  const flagGroups = new Map((fund.flag_groups || []).map(g => [g.id, g]));
+  const marker = id => {
+    const flag = flags[id];
+    const group = flagGroups.get(flag?.group_id);
+    if (group && !group.show) return nothing;
+    if (group?.symbol) return html`<span class="sb-feature" title=${flag.title} aria-label=${flag.title}>${group.symbol}</span>`;
+    return html`<span class="sb-flag" style=${`background:${staysColor(flag?.color)}`} title=${flag?.title || ''}></span>`;
+  };
   const expanded = new Set(fund.kinds.filter(k => k.expanded).map(k => k.id));
   const st = staysState.sort;
   const rows = staysSortRows(data.units, st, fund);
@@ -598,7 +606,7 @@ function gridTemplate(data, fund, byUnit, holdsBy, blocksBy, names) {
     const changes = staysRowChanges(u, cats);
     return html`<div class="sb-row" data-unit-row=${u.unit_id} data-root=${pathOf(u)[0]} data-load=${u.load}>
       <div class="sb-unit"><b>${u.label}</b><small>${u.category}${u.floor ? ' · эт. ' + u.floor : ''}
-        ${u.flags.map(id => html`<span class="sb-flag" style=${`background:${staysColor(flags[id]?.color)}`} title=${flags[id]?.title || ''}></span>`)}</small>
+        ${u.flags.map(marker)}</small>
         ${changes ? html`<small class="sb-change">${changes}</small>` : nothing}</div>
       <div class="sb-track">
         ${u.off.map(([a, b, why]) => html`<div class="sb-off ${why}" data-from=${a} data-to=${b}

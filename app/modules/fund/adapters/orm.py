@@ -51,10 +51,25 @@ class FundGroup(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
 
 
+class UnitFlagGroup(Base):
+    __tablename__ = "fund_flag_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(80), unique=True)
+    multiple: Mapped[bool]
+    required: Mapped[bool]
+    show: Mapped[bool]
+    symbol: Mapped[str] = mapped_column(String(16))
+    color: Mapped[str] = mapped_column(String(7))
+    sort_order: Mapped[int]
+
+
 class UnitFlag(Base):
     """Справочник флагов объекта. Не версионируется; использованный флаг архивируется."""
 
     __tablename__ = "fund_unit_flags"
+
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("fund_flag_groups.id"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(80), unique=True)
@@ -146,6 +161,10 @@ class UnitState(Base):
     category_id: Mapped[int] = mapped_column(Integer)
     group_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     floor: Mapped[str] = mapped_column(String(8), default="")
+    area: Mapped[float | None]
+    bedrooms: Mapped[int | None]
+    capacity: Mapped[int | None]
+    linked_unit_id: Mapped[int | None] = mapped_column(ForeignKey("fund_units.id"))
 
 
 class UnitStateFlag(Base):

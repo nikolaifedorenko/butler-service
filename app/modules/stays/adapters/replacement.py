@@ -18,6 +18,7 @@ from app.modules.fund.models import (
     GroupState,
     Unit,
     UnitFlag,
+    UnitFlagGroup,
     UnitLineage,
     UnitState,
     UnitStateFlag,
@@ -76,7 +77,7 @@ WIPE: tuple[Any, ...] = (
     Category,
     FundGroup,
 )
-KEEP = (StaysSettings, Label, CustomField, Escort, CategoryKind, VipCode)
+KEEP = (StaysSettings, Label, CustomField, Escort, CategoryKind, UnitFlagGroup, VipCode)
 # Временные права вкладок удаляются каскадом с бронями. Их токены не входят
 # в копию Excel, а продление права не отменяет предпросмотр замены фонда.
 DELETE_WITH_BOOKINGS = (ReservationEditLease,)
@@ -138,7 +139,7 @@ class SqlReplacement:
         return {k: int(self.db.scalar(select(func.count()).select_from(m)) or 0) for k, m in COUNTED.items()}
 
     def fingerprint_rows(self) -> Iterable[list]:
-        for model in (*WIPE, CategoryKind):
+        for model in (*WIPE, CategoryKind, UnitFlagGroup):
             table = model.__table__
             yield [table.name, list(table.columns.keys())]
             rows = select(*table.columns).order_by(*table.primary_key.columns)

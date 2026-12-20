@@ -60,6 +60,16 @@ class DraftGroupIn(DraftRevisionIn):
     escorted: bool = False
 
 
+class UnitMeasuresIn(BaseModel):
+    area: float | None = Field(None, gt=0, allow_inf_nan=False, strict=True, description="Площадь в м²")
+    bedrooms: int | None = Field(None, ge=0, le=2**31 - 1, strict=True)
+    capacity: int | None = Field(None, gt=0, le=2**31 - 1, strict=True)
+
+
+class UnitDetailsIn(UnitMeasuresIn):
+    linked_unit_id: int | None = Field(None, gt=0, le=2**31 - 1, strict=True)
+
+
 class UnitFields(BaseModel):
     label: str = Field(min_length=1, max_length=40)
     category_id: int
@@ -67,11 +77,13 @@ class UnitFields(BaseModel):
     floor: str = Field("", max_length=8)
 
 
-class DraftUnitIn(UnitFields, DraftRevisionIn):
+class DraftUnitIn(UnitFields, UnitDetailsIn, DraftRevisionIn):
+    model_config = ConfigDict(extra="forbid")
+
     flags: list[int] = []
 
 
-class PartIn(BaseModel):
+class PartIn(UnitDetailsIn):
     label: str = Field(min_length=1, max_length=40)
     category_id: int | None = None
     group_id: int | None = None
@@ -82,7 +94,7 @@ class SplitIn(DraftRevisionIn):
     parts: list[PartIn] = Field(min_length=2, max_length=50)
 
 
-class MergeIn(DraftRevisionIn):
+class MergeIn(UnitDetailsIn, DraftRevisionIn):
     unit_ids: list[int] = Field(min_length=2, max_length=50)
     label: str = Field(min_length=1, max_length=40)
     category_id: int | None = None
@@ -96,8 +108,8 @@ class FlagValueIn(DraftRevisionIn):
     value: bool
 
 
-class FlagIn(BaseModel):
-    model_config = ConfigDict(allow_inf_nan=False)
+class _FlagFields(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra="forbid", str_strip_whitespace=True)
 
     title: str = Field(min_length=1, max_length=80)
     color: str = "#3b6fd8"
@@ -109,6 +121,17 @@ class FlagIn(BaseModel):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
             raise ValueError("Цвет в формате #RRGGBB")
         return v
+
+
+class FlagIn(_FlagFields):
+    group_id: int | None = Field(None, gt=0)
+
+
+class FlagGroupIn(_FlagFields):
+    multiple: bool
+    required: bool
+    show: bool
+    symbol: str = Field(max_length=16)
 
 
 class KindIn(BaseModel):
