@@ -170,3 +170,41 @@ test('при изменении дат с нажатой кнопкой мыши
     await expect(page.locator('.bg-table td.sel')).toHaveCount(1);
   } finally { await page.mouse.up(); }
 });
+
+test('поздний ответ полного списка не заменяет блоки с нехваткой', async ({ page }) => {
+  const url = path + '?*';
+  const short = { ...list, id: 709, title: 'Форум', short: true, missing: 1 };
+  await page.route(url, route => {
+    const onlyShort = new URL(route.request().url()).searchParams.has('short_only');
+    const rows = onlyShort ? [short] : [list, short];
+    return route.fulfill({ json: { rows, total: rows.length } });
+  });
+  await open(page);
+  await tab(page, 'blocks');
+  const rows = page.locator('#bl-result [data-bl-row]');
+  await expect(rows).toHaveCount(2);
+
+  // Ждём завершения самой отрисовки, а не только получения сетевого ответа.
+  const pending = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route(url, async route => {
+    pending.resolve();
+    await release.promise;
+    await route.fallback();
+  }, { times: 1 });
+  const previous = page.evaluate(async () => {
+    const { renderBlocksTab } = await import('/static/js/modules/stays_blocks.js');
+    await renderBlocksTab(document.querySelector('#stays-body'));
+  });
+  try {
+    await pending.promise;
+    await page.locator('#bl-short').check();
+    await expect(rows).toHaveCount(1);
+  } finally {
+    release.resolve();
+    await previous;
+  }
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Форум');
+  await expect(page.locator('#bl-short')).toBeChecked();
+});

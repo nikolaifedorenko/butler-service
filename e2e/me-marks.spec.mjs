@@ -44,10 +44,13 @@ test('Мои отметки: приход и уход переключают к�
   const btn = page.locator('#view-me #punch-btn');
   await expect(btn).toBeVisible();
   const wasOn = (await btn.textContent()).includes('Ушёл');
-  const before = await page.locator('#me-history .history-item').count();
+  const history = page.locator('#me-history');
+  await expect(history).toHaveAttribute('data-ready', '1');
+  const entries = history.locator('.history-item');
+  const before = await entries.count();
   await btn.click();
   await expect(page.locator('#view-me #punch-btn')).toContainText(wasOn ? 'Пришёл' : 'Ушёл');
-  await expect(page.locator('#me-history .history-item')).toHaveCount(Math.min(before + 1, 30));
+  await expect(entries).toHaveCount(Math.min(before + 1, 30));
   if (wasOn) {                                    // после «Ушёл» открывается окно описания переработки
     await expect(page.locator('#modal .modal-head h3')).toHaveText('Описание переработки');
     await page.locator('#modal [data-skip]').click();
