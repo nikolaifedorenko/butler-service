@@ -585,3 +585,27 @@ test('неизвестный тип изменения не помечает д�
   await expect(row.locator('.badge')).toHaveCount(0);
   await expect(row.locator('[data-fund-edit]')).toBeEnabled();
 });
+
+test('План отеля возвращает к черновику и к выбранной вкладке шахматки', async ({ page }) => {
+  const { writes } = await openFund(page);
+  const editor = page.getByRole('button', { name: 'Визуальный редактор' });
+  const preview = page.getByRole('dialog', { name: 'План отеля' });
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await expect(preview.getByRole('heading', { name: 'Будет позже' })).toBeVisible();
+  await preview.getByRole('button', { name: 'Вернуться назад' }).click();
+  await expect(editor).toBeFocused();
+  await expect(page.locator('#fund-view')).toHaveValue('draft');
+  expect(writes).toHaveLength(0);
+
+  await page.evaluate(() => window.navigate('stays'));
+  const plan = page.getByRole('button', { name: 'План отеля', exact: true });
+  await expect(plan).toBeVisible();
+  const active = page.locator('#view-stays [data-stab][aria-pressed=true]');
+  const title = await active.innerText();
+  await plan.click();
+  await expect(preview.getByRole('heading', { name: 'Будет позже' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(plan).toBeFocused();
+  await expect(active).toHaveText(title);
+});
