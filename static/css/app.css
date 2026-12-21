@@ -1660,13 +1660,13 @@ body:has(#view-settings.active .fund-v2) { overflow: hidden; }
   nav .kicker { padding: 10px; }
   hr { border: 0; border-top: 1px solid var(--fund-line); margin: 5px 0; width: 100%; }
   .hero {
-    background: linear-gradient(105deg, var(--fund-hero-start), var(--fund-hero-end)); display: grid;
-    grid-template-columns: 46% 54%; align-items: center; overflow: hidden; border: 1px solid var(--fund-line);
+    background: linear-gradient(105deg, var(--fund-hero-start), var(--fund-hero-end));
+    border: 1px solid var(--fund-line);
     border-radius: var(--r-sm);
   }
-  .hero > div { padding: 30px 0 30px 30px; gap: 15px; }
+  .hero > div { padding: 20px; gap: 10px; }
   .hero h1 { font-size: clamp(28px, 3vw, 39px); }
-  .hero p { font-size: 15px; max-width: 420px; }
+  .hero p { font-size: 15px; max-width: 72ch; }
   .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 20px; }
   .choice p { flex: 1; max-width: 400px; }
   .choice h2 { font-size: 23px; }
@@ -1708,7 +1708,6 @@ body:has(#view-settings.active .fund-v2) { overflow: hidden; }
   .miniMenu button { padding: 10px; justify-content: flex-start; gap: 10px; }
   .miniMenu small { display: block; font-weight: 400; }
   .miniMenu svg { color: var(--fund-menu-icon); }
-  .hero img { width: 100%; align-self: end; }
   .crumb summary { cursor: pointer; font-weight: 650; }
   .fund-tools { padding-bottom: 10px; }
   .fund-content nav button { width: 100%; }
@@ -1719,8 +1718,6 @@ body:has(#view-settings.active .fund-v2) { overflow: hidden; }
   .fund-pages { display: flex; justify-content: space-between; gap: 10px; }
   @media (max-width: 980px) {
     nav { width: 210px; }
-    .hero { grid-template-columns: 1fr 1fr; }
-    .hero > div { padding: 20px; }
     .hero p { font-size: 13px; }
     .card { padding: 10px; }
   }
@@ -1730,7 +1727,6 @@ body:has(#view-settings.active .fund-v2) { overflow: hidden; }
     nav button { white-space: nowrap; min-height: 38px; }
     nav hr, nav .kicker, .trail, header .hide { display: none; }
     .fund-content > section { width: 100%; }
-    .hero { display: block; position: relative; }
     .grid { grid-template-columns: 1fr; }
     .stats { grid-template-columns: repeat(2, 1fr); }
     .crumb { padding: 10px 0; }
@@ -1739,7 +1735,6 @@ body:has(#view-settings.active .fund-v2) { overflow: hidden; }
     .row input { max-width: 100%; }
     th, td { padding: 7px; min-width: 80px; }
     .fields { grid-template-columns: 1fr; }
-    .hero > div { gap: 10px; }
     h1 { font-size: 25px; }
     header > div { min-height: 54px; }
     .section { padding: 5px 0; }

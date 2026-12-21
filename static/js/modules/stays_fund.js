@@ -64,11 +64,11 @@ function fundHome({ snap }, editing, rerender, go, setView, manual) {
   const active = snap.units.length || snap.categories.length || snap.groups.length;
   return html`<div class="hero"><div class="stack">
     <div class="kicker">Гранд-отель　 /　 Номерной фонд</div>
-    <h1>${active ? 'Ваш номерной фонд' : html`Создайте<br>номерной фонд`}</h1>
+    <h1>${active ? 'Ваш номерной фонд' : 'Создайте номерной фонд'}</h1>
     <p>${active ? `У вас ${snap.categories.length} категорий, ${snap.groups.length} разделов и ${snap.units.length} номеров.`
       : 'Опишите, где расположены номера и к каким категориям они относятся. Перед публикацией вы увидите весь отель по этажам.'}</p>
     ${active ? html`<button class="primary" @click=${() => go(snap.units.length ? 'units' : snap.categories.length ? 'tree' : 'directories')}>Продолжить ${fundIcon(7)}</button>` : nothing}
-    </div><img src="/static/icons/fund-hotel.svg" alt=""></div>
+    </div></div>
     <div class="miniMenu">${['Развёртка', 'План этажа', 'Территория'].map((name, i) =>
       html`<button @click=${openHotelPlan}>${fundIcon([1, 2, 0][i], 22)}<span>${name}<small>Будет позже</small></span></button>`)}</div>
     <div class="grid">

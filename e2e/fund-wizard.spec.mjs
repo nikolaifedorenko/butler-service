@@ -287,6 +287,7 @@ test('восемь экранов V2 открываются с главной с
     'Импорт Excel', /Номерной фонд/, 'Проверка и публикация',
   ]);
   await expect(page.locator('#fund-manual')).toBeVisible();
+  await expect(page.locator('#fund-tab-body .hero img')).toHaveCount(0);
   await expect(page.locator('#fund-history')).toBeHidden();
   await page.locator('#fund-manual').click();
   await expect(page.locator('#fund-kind-add')).toBeVisible();
@@ -332,6 +333,8 @@ for (const [start, to] of [['пустой', 'home'], ['с категориями
       if (to === 'home') snap.groups = [];
     });
     const home = page.locator('#fund-tab-body');
+    await expect(home.locator('.hero h1')).toBeVisible();
+    await expect(home.locator('.hero img')).toHaveCount(0);
     for (const label of ['Развёртка', 'План этажа', 'Территория']) {
       await home.getByRole('button', { name: new RegExp(label) }).click();
       await expect(page.getByRole('dialog', { name: 'План отеля' })).toBeVisible();
