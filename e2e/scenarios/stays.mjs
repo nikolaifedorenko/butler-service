@@ -191,7 +191,10 @@ const $ = s => window.document.querySelector(s);
     }
   
     await go('stays_fund');
-    check('фонд: экран отрисован', /Категории/.test(text('#st-body')) && /Объекты/.test(text('#st-body')));
+    check('фонд: экран отрисован', await waitFor(() => !!$('#fund-view')
+      && !!$('[data-fund-tab=directories]') && !!$('[data-fund-tab=units]')));
+    click($('.fund-v2 header button'));
+    await waitFor(() => !$('.fund-v2'));
     await go('stays_escort');
     check('сопровождение: экран отрисован', /Сопровождают гостей/.test(text('#st-body')));
     click($('#se-seed'));

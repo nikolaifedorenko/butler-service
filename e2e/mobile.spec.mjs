@@ -74,6 +74,7 @@ for (const role of ROLES) {
       await page.waitForTimeout(500);
       const m = await page.evaluate(measure);
       if (m.page > 0 || m.out.length) bad.push(`settings/${id}: страница +${m.page}px, ${m.out.join(', ')}`);
+      if (id === 'stays_fund') await page.getByRole('button', { name: '← Настройки', exact: true }).click();
     }
     expect(bad).toEqual([]);
     expect(errors).toEqual([]);

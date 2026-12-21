@@ -34,6 +34,7 @@ for (const scheme of ['light', 'dark']) {
           await page.locator(`#st-nav [data-st="${id}"]`).click();
           await page.waitForTimeout(900);
           found.push(...await scan(page, `settings/${id}`));
+          if (id === 'stays_fund') await page.getByRole('button', { name: '← Настройки', exact: true }).click();
         }
       }
       expect([...new Set(found)], 'нарушения доступности').toEqual([]);
