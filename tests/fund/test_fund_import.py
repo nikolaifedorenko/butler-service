@@ -248,6 +248,7 @@ def test_import_and_export_require_setup(manager_client, names_client):
     for cl in (manager_client, names_client):
         assert cl.get(f"{API}/fund/export", params={"date": _today()}).status_code == 403
         assert _upload(cl, b"x").status_code == 403
+        assert _preview(cl, b"x").status_code == 403
 
 
 # ── справочник флагов через файл ───────────────────────────────────────────
@@ -426,3 +427,82 @@ def test_old_tree_format_rejected(manager_role_client, db):
     assert r.status_code == 422, r.text
     assert any(e["sheet"] == "Дерево" and "выгрузите фонд заново" in e["message"] for e in r.json()["errors"])
     assert _draft(db) is None
+
+
+def _preview(c, data: bytes):
+    return c.post(f"{API}/fund/import/preview", data={"valid_from": _today()},
+                  files={"file": ("fund.xlsx", data, XLSX)})
+
+
+def _state(db):
+    return tuple(db.execute(select(model.__table__).order_by(model.id)).all()
+                 for model in (FundVersion, UnitFlag, Category, Unit, AuditLog))
+
+
+def test_preview_matches_import_without_writes(manager_role_client, db):
+    c = manager_role_client
+    s = _seed(c)
+
+    def edit(wb):
+        ws = wb["Объекты"]
+        ws.delete_rows(_row(ws, s["u2"]))
+        ws.cell(_row(ws, s["u1"]), 5, "4")
+        cats = wb["Категории"]
+        kind = cats.cell(_row(cats, s["cat"]), 4).value
+        cats.append([None, s["code"] + "X", "Новая", kind, 1, "нет", 1])
+        ws.append([None, s["code"] + "-3", s["code"] + "X", "Флигель"])
+        wb["Дерево"].append([None, "Флигель", None, "нет", 9])
+        flags = wb["Флаги"]
+        row = _row(flags, s["flag"])
+        flags.cell(row, 2, "апи-флаг-" + uniq())
+        flags.cell(row, 3, "#abcdef")
+        flags.append([None, "апи-флаг-" + uniq(), "#abcdef"])
+
+    data = _edit(_export(c), edit)
+    before = _state(db)
+    response = _preview(c, data)
+    assert response.status_code == 200, response.text
+    assert _state(db) == before
+    counts = response.json()["counts"]
+    assert counts == {
+        "units": {"added": 1, "changed": 1, "retired": 1},
+        "groups": {"added": 1, "changed": 0, "retired": 0},
+        "categories": {"added": 1, "changed": 0, "retired": 0},
+        "flags": {"created": 1, "renamed": 1, "recoloured": 1},
+    }
+    result = _upload(c, data).json()
+    for entity in ("units", "groups", "categories"):
+        kinds = [e["kind"] for e in result["diff"][entity]]
+        assert counts[entity] == {kind: kinds.count(kind) for kind in counts[entity]}
+    assert counts["flags"] == {kind: len(rows) for kind, rows in result["flags"].items()}
+
+
+def test_preview_legacy_then_draft_conflict(manager_role_client, db):
+    c = manager_role_client
+    _seed(c)
+    data = _edit(_export(c), lambda wb: wb["Дерево"].delete_cols(4))
+    before = _state(db)
+    response = _preview(c, data)
+    assert response.status_code == 200, response.text
+    assert not any(response.json()["counts"]["groups"].values())
+    assert _state(db) == before
+    FundDraft(c)
+    before = _state(db)
+    assert _upload(c, data).status_code == 409
+    assert _preview(c, data).status_code == 409
+    assert _state(db) == before
+
+
+def test_preview_invalid_file_without_writes(manager_role_client, db):
+    c = manager_role_client
+    _seed(c)
+    data = _edit(_export(c), lambda wb: wb["Объекты"].cell(2, 1, 999999999))
+    before = _state(db)
+    for content in (b"", data):
+        response = _preview(c, content)
+        assert response.status_code == 422, response.text
+        error = response.json()["errors"][0]
+        assert set(error) == {"sheet", "row", "message"}
+        if content:
+            assert error["sheet"] == "Объекты" and error["row"] == 2
+    assert _state(db) == before

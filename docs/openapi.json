@@ -2020,6 +2020,27 @@
         "title": "Body_login_form_api_auth_login_form_post",
         "type": "object"
       },
+      "Body_preview_import_api_stays_fund_import_preview_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "valid_from": {
+            "format": "date",
+            "title": "Valid From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "valid_from",
+          "file"
+        ],
+        "title": "Body_preview_import_api_stays_fund_import_preview_post",
+        "type": "object"
+      },
       "Body_report_car_check_api_night_reports__report_id__cars__car_id__check_post": {
         "properties": {
           "canopy": {
@@ -3105,6 +3126,151 @@
           "detail"
         ],
         "title": "CellRefusalOut",
+        "type": "object"
+      },
+      "ChangeCategoryFlagsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
+          "flags": {
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "title": "Flags",
+            "type": "array"
+          },
+          "rev": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Unit Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "rev",
+          "unit_ids",
+          "action",
+          "flags",
+          "category_id"
+        ],
+        "title": "ChangeCategoryFlagsIn",
+        "type": "object"
+      },
+      "ChangeCategoryIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "keep",
+            "title": "Action",
+            "type": "string"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
+          "rev": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Unit Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "rev",
+          "unit_ids",
+          "action",
+          "category_id"
+        ],
+        "title": "ChangeCategoryIn",
+        "type": "object"
+      },
+      "ChangeFlagsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
+          "flags": {
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "title": "Flags",
+            "type": "array"
+          },
+          "rev": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Unit Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "rev",
+          "unit_ids",
+          "action",
+          "flags"
+        ],
+        "title": "ChangeFlagsIn",
         "type": "object"
       },
       "ChangePasswordIn": {
@@ -7365,6 +7531,30 @@
         "title": "EngineVersionOut",
         "type": "object"
       },
+      "EntityCountsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "retired": {
+            "title": "Retired",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "changed",
+          "retired"
+        ],
+        "title": "EntityCountsOut",
+        "type": "object"
+      },
       "ErrorOut": {
         "additionalProperties": false,
         "description": "Сообщение прикладной ошибки.",
@@ -8594,6 +8784,30 @@
         "title": "FlagChangesOut",
         "type": "object"
       },
+      "FlagCountsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "recoloured": {
+            "title": "Recoloured",
+            "type": "integer"
+          },
+          "renamed": {
+            "title": "Renamed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "renamed",
+          "recoloured"
+        ],
+        "title": "FlagCountsOut",
+        "type": "object"
+      },
       "FlagGroupIn": {
         "additionalProperties": false,
         "properties": {
@@ -9156,6 +9370,31 @@
         "title": "FundFlagOut",
         "type": "object"
       },
+      "FundImportCountsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "$ref": "#/components/schemas/EntityCountsOut"
+          },
+          "flags": {
+            "$ref": "#/components/schemas/FlagCountsOut"
+          },
+          "groups": {
+            "$ref": "#/components/schemas/EntityCountsOut"
+          },
+          "units": {
+            "$ref": "#/components/schemas/EntityCountsOut"
+          }
+        },
+        "required": [
+          "units",
+          "groups",
+          "categories",
+          "flags"
+        ],
+        "title": "FundImportCountsOut",
+        "type": "object"
+      },
       "FundImportOut": {
         "additionalProperties": false,
         "properties": {
@@ -9194,6 +9433,19 @@
           "flags"
         ],
         "title": "FundImportOut",
+        "type": "object"
+      },
+      "FundImportPreviewOut": {
+        "additionalProperties": false,
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/FundImportCountsOut"
+          }
+        },
+        "required": [
+          "counts"
+        ],
+        "title": "FundImportPreviewOut",
         "type": "object"
       },
       "FundKindOut": {
@@ -17907,6 +18159,101 @@
           "date_to"
         ],
         "title": "RenderIn",
+        "type": "object"
+      },
+      "ReplaceCategoryFlagsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "replace",
+            "title": "Action",
+            "type": "string"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
+          "flags": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "rev": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Unit Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "rev",
+          "unit_ids",
+          "action",
+          "flags",
+          "category_id"
+        ],
+        "title": "ReplaceCategoryFlagsIn",
+        "type": "object"
+      },
+      "ReplaceFlagsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "replace",
+            "title": "Action",
+            "type": "string"
+          },
+          "draft_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Draft Id",
+            "type": "integer"
+          },
+          "flags": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "rev": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Unit Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "draft_id",
+          "rev",
+          "unit_ids",
+          "action",
+          "flags"
+        ],
+        "title": "ReplaceFlagsIn",
         "type": "object"
       },
       "ReplacementRowOut": {
@@ -37568,7 +37915,27 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AssignFeaturesIn"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AssignFeaturesIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangeCategoryIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangeFlagsIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReplaceFlagsIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangeCategoryFlagsIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReplaceCategoryFlagsIn"
+                  }
+                ],
+                "title": "Payload"
               }
             }
           },
@@ -38763,6 +39130,103 @@
           }
         },
         "summary": "Import Fund",
+        "tags": [
+          "stays"
+        ]
+      }
+    },
+    "/api/stays/fund/import/preview": {
+      "post": {
+        "description": "Проверить Excel без создания черновика и изменения справочников.",
+        "operationId": "preview_import_api_stays_fund_import_preview_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_preview_import_api_stays_fund_import_preview_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundImportPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Черновик уже открыт или состояние фонда изменилось"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Размер файла превышает допустимый"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ValidationErrorOut"
+                    },
+                    {
+                      "properties": {
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "message": {
+                                "type": "string"
+                              },
+                              "row": {
+                                "description": "Номер строки или 0 для ошибки листа или файла целиком",
+                                "type": "integer"
+                              },
+                              "sheet": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "sheet",
+                              "row",
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Некорректные поля запроса или ошибки файла фонда"
+          }
+        },
+        "summary": "Preview Import",
         "tags": [
           "stays"
         ]

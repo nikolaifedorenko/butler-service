@@ -1,10 +1,13 @@
 """Массовые действия с черновиком. Вход — явный список после предпросмотра."""
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import ConfigDict, Field
 
 from app.core.principal import Principal
 
+from ..domain.snapshots import assigned_flags
 from ..ports.drafts import DraftStore, SeriesRow
 from . import fund_drafts as fd
 from .fund import FundConflict, FundError
@@ -22,11 +25,41 @@ class SeriesIn(DraftRevisionIn):
     units: list[SeriesItem] = Field(min_length=1, max_length=3000)
 
 
-class AssignFeaturesIn(DraftRevisionIn):
+class _Selection(DraftRevisionIn):
     model_config = ConfigDict(extra="forbid")
     unit_ids: list[int] = Field(min_length=1, max_length=3000)
+
+
+class AssignFeaturesIn(_Selection):
     flags: list[int] = Field(min_length=1)
     remove: bool = False
+
+
+class ChangeCategoryIn(_Selection):
+    action: Literal["keep"]
+    category_id: int
+
+
+class ChangeFlagsIn(_Selection):
+    action: Literal["add", "remove"]
+    flags: list[int] = Field(min_length=1)
+
+
+class ReplaceFlagsIn(_Selection):
+    action: Literal["replace"]
+    flags: list[int]
+
+
+class ChangeCategoryFlagsIn(ChangeFlagsIn):
+    category_id: int
+
+
+class ReplaceCategoryFlagsIn(ReplaceFlagsIn):
+    category_id: int
+
+
+AssignmentIn = (AssignFeaturesIn | ChangeCategoryIn | ChangeFlagsIn | ReplaceFlagsIn
+                | ChangeCategoryFlagsIn | ReplaceCategoryFlagsIn)
 
 
 def _selections(db: DraftStore) -> tuple[set[int], dict[int, int]]:
@@ -79,27 +112,42 @@ def create_series(db: DraftStore, principal: Principal, data: SeriesIn) -> dict:
         return {"rev": draft.rev, "ids": ids}
 
 
-def assign_features(db: DraftStore, principal: Principal, data: AssignFeaturesIn) -> dict:
+def assign_features(db: DraftStore, principal: Principal, data: AssignmentIn) -> dict[str, int]:
     with db.transaction():
         draft = fd.require_draft(db, data.draft_id, data.rev)
-        units = db.snapshot(draft.id).units
-        ids, flags = set(data.unit_ids), set(data.flags)
-        if ids - units.keys():
+        snap = db.snapshot(draft.id)
+        ids = set(data.unit_ids)
+        if ids - snap.units.keys():
             raise FundError("Объекта нет в черновике.")
-        active, single = _selections(db)
-        _check(flags, active, single)
-        replace = {single[f] for f in flags if f in single}
-        add: list[tuple[int, int]] = []
-        for uid in ids:
-            have = set(units[uid].flags)
-            if data.remove:
-                drop = have & flags
+        category = None
+        if isinstance(data, (ChangeCategoryIn, ChangeCategoryFlagsIn, ReplaceCategoryFlagsIn)):
+            category = data.category_id
+            if category not in snap.categories:
+                raise FundError("Категории нет в черновике.")
+
+        drops: dict[int, set[int]] = {}
+        additions: list[tuple[int, int]] = []
+        if not isinstance(data, ChangeCategoryIn):
+            action: Literal["add", "remove", "replace"]
+            if isinstance(data, AssignFeaturesIn):
+                action = "remove" if data.remove else "add"
             else:
-                drop = {f for f in have - flags if single.get(f) in replace}
-                add.extend((uid, f) for f in flags - have)
-            if drop:
-                db.remove_flags(draft.id, uid, drop)
-        db.add_flags(draft.id, add)
+                action = data.action
+            flags = set(data.flags)
+            active, single = _selections(db)
+            _check(flags, active, single)
+            for uid in ids:
+                have = snap.units[uid].flags
+                result = assigned_flags(have, flags, action, single)
+                if drop := set(have - result):
+                    drops[uid] = drop
+                additions.extend((uid, f) for f in result - have)
+
+        if category is not None:
+            db.assign_category(draft.id, ids, category)
+        for uid, removed in drops.items():
+            db.remove_flags(draft.id, uid, removed)
+        db.add_flags(draft.id, additions)
         fd.bump(draft)
         db.audit(principal, "stays_fund_version", f"fund_draft:{draft.id}", data.model_dump())
         return {"rev": draft.rev}

@@ -210,6 +210,12 @@ class SqlDraftStore:
             )
         )
 
+    def assign_category(self, vid: int, ids: set[int], category_id: int) -> None:
+        self.db.execute(
+            update(UnitState).where(UnitState.version_id == vid, UnitState.unit_id.in_(ids))
+            .values(category_id=category_id)
+        )
+
     def unit_flags(self, vid: int, unit_id: int) -> set[int]:
         return set(
             self.db.scalars(

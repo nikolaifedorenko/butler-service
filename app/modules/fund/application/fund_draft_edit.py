@@ -111,6 +111,18 @@ def set_flags(db: DraftStore, principal: Principal, payload: FlagValueIn) -> dic
                      {"units": payload.unit_ids, "value": payload.value})
 
 
+def _parse_file(db: DraftStore, version_id: int, data: bytes) -> fx.ParsedFund:
+    parsed, errors = fx.parse_fund(data, known_unit_ids=set(db.snapshot(version_id).units))
+    if parsed is None:
+        raise fd.FundFileError(errors)
+    return parsed
+
+
+def preview_import(db: DraftStore, valid_from: dt.date, data: bytes) -> dict[str, dict[str, dict[str, int]]]:
+    base = fd.draft_base(db, valid_from)
+    return {"counts": fd.file_counts(db, base.id, _parse_file(db, base.id, data))}
+
+
 def import_file(db: DraftStore, principal: Principal, valid_from: dt.date, filename: str | None,
                 data: bytes) -> dict:
     """«Загрузить как черновик с даты» (§9.3): открывает черновик на ``valid_from`` (409, если
@@ -119,9 +131,7 @@ def import_file(db: DraftStore, principal: Principal, valid_from: dt.date, filen
     справочника флагов {created, renamed, recoloured}: справочник не версионируется."""
     with db.transaction():
         draft = fd.open_draft(db, valid_from, principal.user.id)
-        parsed, errors = fx.parse_fund(data, known_unit_ids=set(db.snapshot(draft.id).units))
-        if parsed is None:
-            raise fd.FundFileError(errors)
+        parsed = _parse_file(db, draft.id, data)
         result, flags = fd.apply_file(db, draft.id, draft.rev, parsed)
         change = asdict(result)
         names = {"unit": "label", "category": "code", "group": "title"}

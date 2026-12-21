@@ -50,6 +50,7 @@ from .schemas import (
     DraftSplitOut,
     FundDiffOut,
     FundImportOut,
+    FundImportPreviewOut,
     FundSnapshotOut,
     FundVersionRowOut,
     IdOut,
@@ -150,7 +151,7 @@ def create_series(payload: fund_series.SeriesIn, principal: Principal = Depends(
 
 
 @router.put("/fund/draft/assign-features", response_model=DraftRevOut)
-def assign_features(payload: fund_series.AssignFeaturesIn, principal: Principal = Depends(SETUP),
+def assign_features(payload: fund_series.AssignmentIn, principal: Principal = Depends(SETUP),
                     db: Session = Depends(get_db)):
     return fund_series.assign_features(draft_store(db), principal, payload)
 
@@ -198,7 +199,7 @@ def export_fund(date: dt.date, principal: Principal = Depends(SETUP), db: Sessio
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
-@router.post("/fund/import", response_model=FundImportOut, responses={
+_IMPORT_RESPONSES: dict[int | str, dict] = {
     409: {"model": ErrorOut, "description": "Черновик уже открыт или состояние фонда изменилось"},
     413: {"model": ErrorOut, "description": "Размер файла превышает допустимый"},
     422: {
@@ -214,7 +215,17 @@ def export_fund(date: dt.date, principal: Principal = Depends(SETUP), db: Sessio
             }}}},
         ]}}},
     },
-})
+}
+
+
+@router.post("/fund/import/preview", response_model=FundImportPreviewOut, responses=_IMPORT_RESPONSES)
+def preview_import(valid_from: dt.date = Form(...), file: UploadFile = File(...),
+                   principal: Principal = Depends(SETUP), db: Session = Depends(get_db)) -> dict:
+    """Проверить Excel без создания черновика и изменения справочников."""
+    return fund_draft_edit.preview_import(draft_store(db), valid_from, read_upload(file, fund_xlsx.MAX_FILE_BYTES))
+
+
+@router.post("/fund/import", response_model=FundImportOut, responses=_IMPORT_RESPONSES)
 def import_fund(valid_from: dt.date = Form(...), file: UploadFile = File(...),
                 principal: Principal = Depends(SETUP), db: Session = Depends(get_db)):
     """«Загрузить как черновик с даты» (§9.3). Ошибки файла — 422 {errors: [{sheet, row, message}]},

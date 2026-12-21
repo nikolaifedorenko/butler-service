@@ -129,3 +129,56 @@ def test_series_rejects_two_views_in_single_choice_group(required_view, world):
     assert single[second] == single[flag.id] == group.id
     with pytest.raises(FundError, match="одиночным выбором"):
         fund_series._check({second, flag.id}, active, single)
+
+
+def test_batch_category_flags_and_revision(admin_client, world):
+    root = "/api/stays/fund"
+    draft = admin_client.post(root + "/draft", json={"valid_from": D.isoformat()}).json()
+    ids = [world["u1"], world["u2"]]
+    flag, a, b = world["flag"], world["a"], world["b"]
+    target = {"draft_id": draft["id"], "rev": draft["rev"], "unit_ids": ids}
+    url = root + "/draft/assign-features"
+
+    def snapshot():
+        return admin_client.get(root + "/snapshot", params={"version_id": draft["id"]}).json()
+
+    before = snapshot()
+    change = {**target, "action": "replace", "category_id": b, "flags": []}
+    for invalid in ({"unit_ids": [ids[0], 999999999]}, {"category_id": 999999999}, {"flags": [999999999]}):
+        assert admin_client.put(url, json={**change, **invalid}).status_code == 422
+        assert snapshot() == before
+
+    def save(payload, category, expected):
+        response = admin_client.put(url, json={**target, **payload})
+        target["rev"] += 1
+        assert response.json() == {"rev": target["rev"]}, response.text
+        data = snapshot()
+        assert data["version"]["rev"] == target["rev"]
+        rows = {u["id"]: u for u in data["units"]}
+        assert [rows[i]["category_id"] for i in ids] == [category, category]
+        assert [rows[i]["flags"] for i in ids] == expected
+
+    save({"action": "keep", "category_id": b}, b, [[flag], []])
+    assert admin_client.put(url, json=change).status_code == 409
+    save({"action": "add", "category_id": a, "flags": [flag]}, a, [[flag], [flag]])
+    save({"action": "remove", "flags": [flag]}, a, [[], []])
+    save({"action": "replace", "flags": [flag]}, a, [[flag], [flag]])
+    save({"action": "replace", "category_id": b, "flags": []}, b, [[], []])
+
+
+def test_batch_rolls_back_audit_failure(admin_client, world, db, monkeypatch):
+    root = "/api/stays/fund"
+    draft = admin_client.post(root + "/draft", json={"valid_from": D.isoformat()}).json()
+    url = f"{root}/snapshot?version_id={draft['id']}"
+    before = admin_client.get(url).json()
+
+    def fail(*args):
+        raise RuntimeError("audit unavailable")
+
+    monkeypatch.setattr(type(draft_store(db)), "audit", fail)
+    with pytest.raises(RuntimeError, match="audit unavailable"):
+        admin_client.put(root + "/draft/assign-features", json={
+            "draft_id": draft["id"], "rev": draft["rev"], "unit_ids": [world["u1"]],
+            "action": "replace", "category_id": world["b"], "flags": [],
+        })
+    assert admin_client.get(url).json() == before
