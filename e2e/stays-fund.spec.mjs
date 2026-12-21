@@ -196,10 +196,10 @@ test('разделение сохраняет параметры оставши�
 test('объединение разных категорий показывает предупреждение и сбрасывает выбор', async ({ page }) => {
   const state = await openFund(page);
   await click(page, '[data-fund-tab=units]');
-  Object.assign(state.snapshot.units[1], { category_id: 32, group_id: 12, path: [12] });
+  Object.assign(state.snapshot.units[1], { category_id: 32, group_id: 12, path: [12], floor: '3' });
   await pickBoth(page);
   await click(page, '#fund-merge');
-  await expect(page.getByRole('dialog')).toContainText('категория, узел');
+  await expect(page.getByRole('dialog')).toContainText('категория, узел, этаж');
   await page.locator('#fm-cat').selectOption('32');
   await page.locator('#fm-group').selectOption('12');
   await retry(page, state, 'POST /draft/units/merge', () => save(page), {
@@ -641,7 +641,7 @@ test('импорт Excel отклоняет устаревшую проверк�
   const zero = { added: 0, changed: 0, retired: 0 };
   actions.set('POST /import/preview', async route => {
     await pending.promise;
-    await route.fulfill({ json: { counts: {
+    await route.fulfill({ json: { preview_token: 'verified-snapshot', counts: {
       units: { ...zero, added: 3 }, groups: zero, categories: zero, flags: { created: 1, renamed: 0, recoloured: 0 },
     } } });
   });
@@ -684,6 +684,8 @@ test('импорт Excel отклоняет устаревшую проверк�
   await go.click();
   await expect(go).toHaveText('Применить файл');
   await go.click();
+  await expect(page.locator('#fu-out')).toContainText('Черновик уже существует');
+  expect(writes.at(-1).postDataBuffer().toString()).toContain('verified-snapshot');
   await page.getByRole('button', { name: 'Открыть черновик', exact: true }).last().click();
   await expect(page.locator('#fund-view')).toHaveValue('draft');
   expect(writes.filter(r => r.url().endsWith('/import'))).toHaveLength(1);
@@ -708,4 +710,35 @@ test('запоздалая ошибка проверки Excel не заменя
   await expect(page.locator('#fu-out')).toBeEmpty();
   await click(page, '#fu-go');
   await expect(page.locator('#fu-out')).toContainText('Объекты, строка 2: Нет категории');
+});
+
+test('опубликованный номер открывает карточку со всеми особенностями без редактирования', async ({ page }) => {
+  const { snapshot, writes } = await openFund(page);
+  snapshot.categories[0].weight = 1.5;
+  snapshot.groups[0].escorted = true;
+  snapshot.flag_groups = [{ id: 61, title: 'Вид', symbol: '◇', color: '#654321', show: false }];
+  snapshot.flags.push({ id: 52, title: 'Море', group_id: 61 });
+  Object.assign(snapshot.units[0], { area: 42.5, bedrooms: 1, capacity: 3, linked_unit_id: 22, flags: [51, 52] });
+  Object.assign(snapshot.units[1], { group_id: null, path: [], floor: '' });
+  await page.locator('#fund-view').selectOption('current');
+  await expect(page.locator('#fund-draft-open')).toBeAttached();
+  await click(page, '[data-fund-tab=units]');
+  const row = page.locator('[data-fund-unit="21"]');
+  await expect(row).not.toContainText('Море');
+  await row.getByRole('button', { name: 'А21' }).click();
+  const dialog = page.getByRole('dialog');
+  for (const text of ['Номер А21', 'Корпус 11 · Этаж 2', 'Категория 31', 'Балкон', '◇ Море',
+    'Батлер · Да · Вес 1.5', 'Площадь 42.5 м² · Спален 1 · Гостей 3', 'Соединён с А22']) {
+    await expect(dialog).toContainText(text);
+  }
+  await expect(dialog.locator('input, select, textarea, [data-save]')).toHaveCount(0);
+  await dialog.locator('button[data-close]').filter({ hasText: 'Закрыть' }).click();
+  await page.locator('[data-fund-unit="22"]').getByRole('button', { name: 'А22' }).click();
+  await expect(dialog).toContainText('Весь отель · Без этажа');
+  await expect(dialog).toContainText('Батлер · Нет');
+  await expect(dialog).toContainText('Площадь — м² · Спален — · Гостей —');
+  await expect(dialog).not.toContainText('Соединён с');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect(writes).toHaveLength(0);
 });

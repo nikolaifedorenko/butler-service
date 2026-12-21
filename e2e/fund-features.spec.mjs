@@ -151,6 +151,7 @@ test('перенос раздела в структуре V2 обновляет 
   await login(page, 'admin');
   const version = { id: 1, rev: 1, status: 'draft', valid_from: '2099-01-01' };
   const groups = ['Корпус', 'Крыло'].map((title, i) => ({ title, id: i + 1, path: [i + 1], parent_id: null }));
+  groups.push({ id: 3, title: 'Секция', path: [1, 3], parent_id: 1, sort_order: 35 });
   const snap = { version, flags: [], groups, flag_groups: [], categories: [{ id: 4, title: 'Люкс', code: 'STE' }],
     units: [], kinds: [] };
   const writes = [];
@@ -179,7 +180,7 @@ test('перенос раздела в структуре V2 обновляет 
   await page.keyboard.press('Escape');
   await page.locator('[data-add-rooms="2"]').click();
   await expect(page.locator('[data-fund-series-form] [name=node]')).toHaveValue('2');
-  expect(writes).toEqual([['/draft/groups/2', { draft_id: 1, rev: 1, title: 'Крыло', parent_id: 1, sort_order: 10 }]]);
+  expect(writes).toEqual([['/draft/groups/2', { draft_id: 1, rev: 1, title: 'Крыло', parent_id: 1, sort_order: 45 }]]);
 });
 
 async function openLocalDraft(page, groups, onWrite) {
@@ -210,6 +211,14 @@ async function openLocalDraft(page, groups, onWrite) {
   await expect(page.locator('#fund-view')).toHaveValue('draft');
   return writes;
 }
+
+test('при отсутствии видов карточка существующей категории подсказывает, как заполнить справочник', async ({ page }) => {
+  await openLocalDraft(page, []);
+  await page.locator('[data-fund-tab=directories]').click();
+  await page.locator('[data-fund-cat-edit="5"]').click();
+  await expect(page.locator('#fc-kind option')).toHaveCount(0);
+  await expect(page.locator('#modal')).toContainText('Сначала заведите вид');
+});
 
 test('действующая версия при открытом черновике не позволяет создавать разделы и переставлять их', async ({ page }) => {
   const writes = await openLocalDraft(page, [{ id: 1, path: [1], title: 'Корпус', escorted: true }]);

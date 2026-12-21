@@ -1703,7 +1703,7 @@ body:has(#view-settings.active .fund-v2) { overflow: hidden; }
   .demo { color: var(--fund-header-accent); border-color: var(--fund-header-button-line); background: transparent; }
   .demo:hover { background: var(--fund-header-hover); }
   .help { font-size: 13px; line-height: 1.65; }
-  .hero .primary { margin-top: 5px; }
+  .hero .primary { align-self: flex-start; margin-top: 5px; }
   .miniMenu { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
   .miniMenu button { padding: 10px; justify-content: flex-start; gap: 10px; }
   .miniMenu small { display: block; font-weight: 400; }
@@ -1805,7 +1805,14 @@ body:has(#view-settings.active .fund-v2) { overflow: hidden; }
 .fund-v2 .fund-acts button { padding: 3px; min-height: 28px; font-size: 12px; }
 .fund-v2 .table-wrap { max-width: 100%; }
 .fund-v2 .fund-filters { margin: 0; }
-.fund-v2 .sb-toolbar { flex-wrap: wrap; }
+.fund-v2 .sb-toolbar { flex-wrap: wrap; align-items: center; gap: 10px; }
+.fund-v2 .fund-pick-menu summary {
+  cursor: pointer; border: 1px solid var(--fund-line); border-radius: var(--r-sm);
+  padding: 9px 10px; font-weight: 650;
+}
+.fund-v2 .fund-pick-menu[open] { flex-basis: 100%; }
+.fund-v2 .fund-pick-menu[open] summary { margin-bottom: 10px; }
+.fund-v2 .sb-toolbar:has(#fund-edit-selected:disabled) :is(#fund-edit-selected, #fund-merge, #fund-move) { display: none; }
 .fund-v2 .fund-view { min-width: 0; }
 .fund-v2 .fund-content > section { min-width: 0; }
 .fund-v2 .fund-content > nav { flex-shrink: 0; }

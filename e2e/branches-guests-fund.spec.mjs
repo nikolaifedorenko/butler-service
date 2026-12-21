@@ -203,7 +203,7 @@ test('публикация последней версии без перевод
   const [req] = await Promise.all([page.waitForRequest(url), click(page, '#fp-publish')]);
   expect(req.postDataJSON()).toMatchObject({ propagate: true, transfers: [] });
   await toast(page, 'Фонд опубликован с');
-  await expect(page.locator('#fund-view')).toHaveValue('current');
+  await expect(page.locator('#fund-view')).toHaveValue('v:' + draft.id);
   await expect(page.locator('#toast-host')).not.toContainText('переведено броней');
 });
 

@@ -563,6 +563,21 @@ function fundMark(e, since, female = false) {
   return nothing;
 }
 
+function openFundUnitCard(snap, unit, category, linked, indicator) {
+  openModal({
+    title: 'Номер ' + unit.label,
+    body: html`<div class="stack">
+      <p>${fundGroupTitle(snap, unit.group_id) || 'Весь отель'} · ${unit.floor ? 'Этаж ' + unit.floor : 'Без этажа'}</p>
+      <strong>${category.title}</strong>
+      <div class="row">${unit.flags.map(id => indicator(id, true))}</div>
+      <p>Батлер · ${fundEscort(snap, unit) ? 'Да' : 'Нет'} · Вес ${category.weight}</p>
+      <p>Площадь ${unit.area ?? '—'} м² · Спален ${unit.bedrooms ?? '—'} · Гостей ${unit.capacity ?? '—'}</p>
+      ${linked ? html`<p>Соединён с ${linked.label}</p>` : nothing}
+    </div>`,
+    footer: html`<button class="btn btn-primary" data-close @click=${closeModal}>Закрыть</button>`,
+  });
+}
+
 function fundUnitsTab(data, editing, rerender, go) {
   const { snap } = data;
   const cats = new Map(snap.categories.map(c => [c.id, c]));
@@ -587,12 +602,12 @@ function fundUnitsTab(data, editing, rerender, go) {
       ...(u.flags || []).map(id => flags[id]?.title)].join(' ').toLocaleLowerCase('ru').includes(search)));
   const byFloor = Map.groupBy(units, u => u.retired ? null : u.floor || '');
   const sections = [...floors, null].filter(f => byFloor.has(f));
-  const indicator = id => {
+  const indicator = (id, showAll) => {
     const flag = flags[id];
     if (!flag) return nothing;
     const group = groups.get(flag.group_id);
     if (!group) return html`${fundSwatch(flag)} ${flag.title} `;
-    return group.show ? html`<span class="badge" title=${group.title}>${fundSwatch(group)} ${group.symbol} ${flag.title}</span> ` : nothing;
+    return showAll || group.show ? html`<span class="badge" title=${group.title}>${fundSwatch(group)} ${group.symbol} ${flag.title}</span> ` : nothing;
   };
 
   const marks = editing ? fundUnitMarks(data) : {};
@@ -642,7 +657,10 @@ function fundUnitsTab(data, editing, rerender, go) {
           <button class="ghost" @click=${e => { e.target.closest('details').open = false; finish(); }}>Завершить выбор</button>
         </div>
       </details>
-      ${fundSeriesButtons(snap, rerender)}
+      <details class="fund-pick-menu">
+        <summary>Операции с сериями</summary>
+        <div class="row">${fundSeriesButtons(snap, rerender)}</div>
+      </details>
       <button class="btn btn-sm btn-primary" id="fund-unit-add" @click=${() => openFundUnitForm(null, snap, rerender)}>+ Объект</button>
       <button class="btn btn-sm" id="fund-edit-selected" ?disabled=${!picked}
         @click=${() => openSelectedUnits(snap, selected().map(u => u.id), rerender, finish)}>Изменить выбранные (${picked})</button>
@@ -656,7 +674,9 @@ function fundUnitsTab(data, editing, rerender, go) {
         <tr class="fund-floor-row"><th colspan=${editing ? 8 : 7}>${f === null ? 'Выведенные номера' : f ? 'Этаж ' + f : 'Без этажа'} · ${byFloor.get(f).length}</th></tr>
         ${byFloor.get(f).map(u => html`<tr data-fund-unit=${u.id} class=${u.retired ? 'fund-retired' : ''}>
         ${editing ? html`<td>${u.retired ? nothing : html`<input type="checkbox" aria-label=${'Выбрать номер ' + u.label} data-fund-pick=${u.id} .checked=${fundUI.picked.has(u.id)} @change=${e => pick(e, u.id)}>`}</td>` : nothing}
-        <td>${editing && !u.retired ? html`<button class="ghost" data-fund-edit=${u.id}
+        <td>${!editing ? html`<button class="ghost"
+          @click=${() => openFundUnitCard(snap, u, cats.get(u.category_id), unitOf.get(u.linked_unit_id), indicator)}>${u.label}</button>`
+          : !u.retired ? html`<button class="ghost" data-fund-edit=${u.id}
           @click=${() => openFundUnitForm(u, snap, rerender)}>${u.label}</button>` : html`<b>${u.label}</b>`} ${fundId(u.id)} ${fundMark(marks[u.id], since)}
           <small class="fund-details">${[
             u.area != null && u.area + ' м²', u.bedrooms != null && 'Спален · ' + u.bedrooms,
@@ -664,7 +684,7 @@ function fundUnitsTab(data, editing, rerender, go) {
           ].filter(Boolean).join(' · ')}</small></td>
         <td>${cats.get(u.category_id)?.title || '—'}</td>
         <td title=${fundGroupTitle(snap, u.group_id)}>${fundGroupTitle(snap, u.group_id)}</td><td>${u.floor || ''}</td>
-        <td>${(u.flags || []).map(indicator)}</td>
+        <td>${(u.flags || []).map(id => indicator(id, false))}</td>
         <td>${fundEscort(snap, u) ? 'Да' : 'Нет'}</td><td class="num fund-acts">${editing && !u.retired ? html`
           <button class="btn btn-sm btn-ghost" data-fund-relabel=${u.id} @click=${() => fundRelabelForm(u, snap.version, rerender)}>Сменить номер</button>
           <button class="btn btn-sm btn-ghost" data-fund-split=${u.id} @click=${() => openFundSplitForm(u, snap, rerender)}>Разделить</button>
@@ -864,7 +884,7 @@ function openFundMergeForm(unitIds, snapshot, onSaved) {
   const units = unitIds.map(id => snapshot.units.find(u => u.id === id)).filter(Boolean);
   if (units.length < 2) { toast('Отметьте хотя бы два объекта', 'err'); return; }
   const same = key => units.every(u => u[key] === units[0][key]);
-  const ask = [!same('category_id') && 'категория', !same('group_id') && 'узел'].filter(Boolean);
+  const ask = [!same('category_id') && 'категория', !same('group_id') && 'узел', !same('floor') && 'этаж'].filter(Boolean);
   fundForm(`Объединить ${units.map(u => u.label).join(' + ')}`, html`
     ${ask.length ? html`<div class="dict-banner gold"><span>⚠</span><span>У выбранных разные: ${ask.join(', ')} — выберите для нового объекта</span></div>` : nothing}
     <div class="grid-2">
@@ -989,7 +1009,7 @@ function openFundPublish({ versions, draftSnap }, onDone) {
           closeModal();
           const moved = r.result.transfers.length;
           toast(`Фонд опубликован с ${dateRu(r.result.version.valid_from)}${moved ? ` · переведено броней: ${moved}` : ''}`);
-          fundUI.view = null;
+          fundUI.view = r.result.version.id;
           onDone();
         } catch (e) { report(m, e); }
       };

@@ -285,6 +285,7 @@ export async function fundScenario({ LOGIN = 'admin' } = {}) {
     window.navigate('settings');
     await waitFor(() => !!$('#st-nav'));
     await go('stays_fund');
+    change($('#fund-view'), 'current');
     await tab('home');
     showTools();
     check('кнопки «Выгрузить фонд» и «Перейти к импорту»', !!$('#fund-export') && !!$('#fund-upload'));

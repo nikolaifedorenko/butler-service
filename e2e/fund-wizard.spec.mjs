@@ -16,9 +16,9 @@ async function setup(page, configure = () => {}) {
     flags: ['Сад', 'Парк'].map((title, i) => ({ id: i + 1, title, color: '#123456', group_id: 5 })),
   };
   const diff = { units: [], groups: [], flags: [], categories: [] };
-  configure(snapshot, diff);
-  const writes = [];
   const versions = [version];
+  configure(snapshot, diff, versions);
+  const writes = [];
   await page.route('**/api/stays/fund**', route => {
     const req = route.request();
     if (req.method() === 'POST' && req.url().endsWith('/fund/draft')) {
@@ -71,6 +71,8 @@ test('фильтры списка ограничивают выбор и сбр�
   await page.locator('[data-fund-tab=units]').click();
   await page.locator('#fund-floor').selectOption('1');
   await expect(page.locator('[data-fund-unit]')).toHaveCount(2);
+  await page.locator('#fund-search').fill('21');
+  await expect(page.getByRole('cell', { name: 'Объектов в узле нет' })).toHaveAttribute('colspan', '8');
   await page.locator('#fund-search').fill('12');
   await expect(page.locator('[data-fund-unit]')).toHaveCount(1);
   await page.locator('[data-fund-pick="12"]').check();
@@ -126,12 +128,16 @@ test('скрытая группа доступна при редактирова
 test('из списка открываются все три режима серии, из мастера доступна одиночная карточка', async ({ page }) => {
   await setup(page);
   await page.locator('[data-fund-tab=units]').click();
+  await expect(page.locator('#fund-series')).toBeAttached();
+  await expect(page.locator('#fund-series')).toBeHidden();
+  await expect(page.locator('#fund-edit-selected')).toBeHidden();
+  await page.getByText('Операции с сериями', { exact: true }).click();
   for (const [button, name] of [['series', 'category'], ['copy', 'source'], ['assign', 'action']]) {
     await page.locator('#fund-' + button).click();
     await expect(page.locator('#modal [name=' + name + ']')).toBeVisible();
     await page.locator('#modal').getByText('Отмена', { exact: true }).click();
   }
-  await page.locator('[data-fund-tab=add]').click();
+  await page.locator('#fund-tab-body').getByRole('button', { name: '+ Номера', exact: true }).click();
   await expect(page.locator('[data-fund-tab="add"]')).toHaveAttribute('aria-current', 'page');
   await page.locator('#fund-unit-add').click();
   await expect(page.locator('#fu-area')).toHaveValue('');
@@ -259,6 +265,7 @@ test('у смежных объектов без этажа проверяютс�
 test('проверка старой версии без групп и поиск по выведенным объектам без флагов', async ({ page }) => {
   await setup(page, (snapshot, diff) => {
     delete snapshot.flag_groups;
+    Object.assign(snapshot.units[1], { group_id: null, path: [] });
     diff.units.push({ id: 44, kind: 'retired', before: { label: 'Старый', category_id: 3, group_id: 8 }, after: {} },
       { id: 11, kind: 'added', from: ['Старый'], after: { label: '11' }, before: {} });
   });
@@ -268,6 +275,7 @@ test('проверка старой версии без групп и поиск
   await page.locator('#fund-reset-filters').click();
   await expect(page.locator('[data-fund-unit="11"]')).toContainText('из Старый');
   await page.locator('[data-fund-tab="review"]').click();
+  await expect(page.locator('#fund-review')).toContainText('Без раздела · 1.');
   await expect(page.locator('#fund-review')).toContainText('Ошибок выбора особенностей нет');
 });
 
@@ -294,7 +302,7 @@ test('поиск по названию категории и массовый в
   await expect(content.locator('[data-fund-unit]')).toHaveCount(3);
   await page.locator('#fund-floor').selectOption('1');
   const checked = content.locator('[data-fund-pick]:checked');
-  await content.locator('.fund-pick-menu > summary').click();
+  await content.getByText('Выбрать несколько', { exact: true }).click();
   await button('Все').click();
   await expect(checked).toHaveCount(2);
   await button('Чётные').click();
@@ -340,3 +348,32 @@ for (const [start, to] of [['пустой', 'home'], ['с категориями
     }
   });
 }
+
+test('из матрицы флагов открывается карточка выбранного номера с его особенностями', async ({ page }) => {
+  await setup(page);
+  await page.locator('[data-fund-tab=flags]').click();
+  await page.locator('[data-fund-edit="12"]').click();
+  await expect(page.locator('#fu-label')).toHaveValue('12');
+  await expect(page.locator('[data-fu-flag="1"]')).toBeChecked();
+  await expect(page.locator('[data-fu-flag="2"]')).not.toBeChecked();
+});
+
+test('нехватка мест при подтверждении удаления версии блокирует повторное удаление', async ({ page }) => {
+  await setup(page, (snapshot, diff, versions) => {
+    Object.assign(snapshot.version, { status: 'published', valid_from: '2020-01-01' });
+    versions.push({ id: 6, rev: 1, status: 'published', valid_from: '2099-03-01' });
+  });
+  const message = 'После проверки мест не осталось';
+  await page.route('**/api/stays/fund/versions/6?published=1*', route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('preview')) return route.fulfill({ json: { diff: {} } });
+    return route.fulfill({ status: 409, json: { detail: { overbook: true, message, diff: {} } } });
+  });
+  await page.locator('#fund-tools > summary').click();
+  await page.locator('[data-fund-vdel="6"]').click();
+  const save = page.locator('#modal [data-save]');
+  await save.click();
+  await expect(page.locator('#fvd-out')).toContainText(message);
+  await expect(save).toBeDisabled();
+  await expect(page.locator('[data-fund-ver="6"]')).toBeAttached();
+});

@@ -219,7 +219,7 @@ async function mountInline(page, snap = snapshot, node = null) {
     host.className = 'fund-v2';
     document.body.prepend(host);
     render(fundSeriesView(s, tab => { host.dataset.go = tab; }), host);
-    mountFundSeries(host, s, () => host.remove(), selected);
+    mountFundSeries(host, s, () => host.remove(), selected ?? undefined);
   }, [snap, node]);
 }
 
