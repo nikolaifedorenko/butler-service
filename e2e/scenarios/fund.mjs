@@ -46,7 +46,7 @@ export async function fundScenario({ LOGIN = 'admin' } = {}) {
     netLog.push(`${method} ${url} → ${res.status}`);
     return { status: res.status, ok: res.ok, headers: res.headers, raw, text: async () => text, json: async () => JSON.parse(text) };
   }
-const $ = s => window.document.querySelector(s);
+  const $ = s => window.document.querySelector(s);
   const $$ = s => [...window.document.querySelectorAll(s)];
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const text = s => ($(s)?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -67,11 +67,22 @@ const $ = s => window.document.querySelector(s);
     return false;
   }
   async function go(screen) {
+    if ($('.fund-v2')) {
+      click($('.fund-v2 header .demo'));
+      await waitFor(() => !$('.fund-v2'));
+    }
     click($(`#st-nav [data-st="${screen}"]`));
-    await waitFor(() => {
-      const t = text('#st-body');
-      return t && !t.includes('Загрузка…') && !$('#st-body .skel-wrap');
-    });
+    await waitFor(() => !!$('#st-body #fund-view'));
+  }
+  async function tab(name) {
+    const selector = `[data-fund-tab="${name}"]`;
+    const active = () => name === 'flags' ? !!$('#fund-tab-body .fund-side') : !!$(selector + '[aria-current="page"]');
+    if (!active()) click($(selector));
+    check('открыт раздел ' + name, await waitFor(active));
+  }
+  function showTools() {
+    if (!$('#fund-tools')?.open) $('#fund-tools > summary')?.click();
+    check('видны версии и действия', !!$('#fund-history')?.getClientRects().length);
   }
   async function apiJson(method, url, body) {
     const r = await proxy(method, url, { body: body ? JSON.stringify(body) : undefined,
@@ -114,11 +125,15 @@ const $ = s => window.document.querySelector(s);
     window.navigate('settings');
     await waitFor(() => !!$('#st-nav'));
     await go('stays_fund');
+    await tab('tree');
     check('дерево фонда отрисовано', await waitFor(() => $$('#st-body [data-fund-node]').length > 5
       && text('#st-body').includes('Винные виллы') && text('#st-body').includes('Корпус')));
-    check('объекты справа, #id мелким', text('#st-body').includes('12134') && $('#st-body').innerHTML.includes(`#${connect.id}`));
-    check('вкладки «Объекты / Флаги объектов / Категории / Виды»',
-      ['units', 'flags', 'cats', 'kinds'].every(t => !!$(`#st-body [data-fund-tab="${t}"]`)));
+    await tab('units');
+    const unit = `#st-body [data-fund-unit="${connect.id}"]`;
+    check('номер и его ID в списке', text(unit).includes('12134') && text(unit + ' small').includes(`#${connect.id}`));
+    check('восемь экранов фонда и матрица флагов',
+      ['home', 'directories', 'tree', 'features', 'add', 'excel', 'units', 'review', 'flags'].every(t => !!$(`#st-body [data-fund-tab="${t}"]`)));
+    showTools();
     check('история версий: исходная, действующая и будущая', $$('#fund-history [data-fund-ver]').length >= 2
       && text('#fund-history').includes('будущая') && text('#fund-history').includes('действует'), text('#fund-history'));
   
@@ -150,13 +165,15 @@ const $ = s => window.document.querySelector(s);
       && text('#st-body').includes('12134B') && [...text('#st-body').matchAll(/новый · из 12134/g)].length === 2), text('#st-body').slice(0, 400));
     check(`исходный объект — «выведен с ${ru(tomorrow)}»`,
       (($(`#st-body [data-fund-unit="${connect.id}"]`)?.textContent) || '').includes('выведен с ' + ru(tomorrow)));
+    showTools();
+    $('#fund-draft-bar details > summary').click();
     check('плашка: число изменений и список', /изменений: [1-9]/.test(text('#fund-draft-bar')) && text('#fund-draft-bar').includes('12134A'),
       text('#fund-draft-bar'));
   
     console.log('\n3 · 409 и флаг по узлу');
+    await tab('flags');
     click($(`[data-fund-node="${connect.group_id}"]`));
     await waitFor(() => $(`[data-fund-node="${connect.group_id}"]`)?.classList.contains('active'));
-    click($('[data-fund-tab="flags"]'));
     check('матрица флагов', await waitFor(() => !!$(`[data-fund-flag-all="${flag.id}"]`)));
     /* экран уже загрузил rev — коллега меняет черновик после этого */
     const drafts = (await apiJson('GET', '/api/stays/fund/versions')).body.find(v => v.status === 'draft');
@@ -216,7 +233,7 @@ const $ = s => window.document.querySelector(s);
   
     console.log('\n3b · Узел с сопровождением');
     click($(`#st-body [data-fund-node="${first.id}"]`));
-    await waitFor(() => !!$('#fund-node-edit'));
+    await waitFor(() => !!$('#fund-node-edit') && $(`[data-fund-node="${first.id}"]`)?.classList.contains('active'));
     click($('#fund-node-edit'));
     check('в карточке узла — галочка «С сопровождением»', await waitFor(() => !!$('#fg-escorted')) && $('#fg-escorted').checked === false);
     $('#fg-escorted').checked = true;
@@ -227,6 +244,7 @@ const $ = s => window.document.querySelector(s);
       text('#fund-draft-bar'));
   
     console.log('\n4 · Предпросмотр, перевод брони, публикация');
+    showTools();
     click($('#fund-publish'));
     check('предпросмотр: бронь коннекта без объекта', await waitFor(() => !!$(`[data-fp-transfer="${rid}"]`)
       && text('#fp-out').includes('без объекта') && text('#fp-out').includes('CX' + uniq)), text('#fp-out'));
@@ -267,8 +285,9 @@ const $ = s => window.document.querySelector(s);
     window.navigate('settings');
     await waitFor(() => !!$('#st-nav'));
     await go('stays_fund');
-    await waitFor(() => !!$('#fund-export'));
-    check('кнопки «Выгрузить фонд» и «Загрузить фонд»', !!$('#fund-export') && !!$('#fund-upload'));
+    await tab('home');
+    showTools();
+    check('кнопки «Выгрузить фонд» и «Перейти к импорту»', !!$('#fund-export') && !!$('#fund-upload'));
     check('переключатель «Шахматка в эксплуатации» виден администратору (выключен)',
       !!$('#fund-in-prod') && $('#fund-in-prod').checked === false);
     const n0 = requests.length;
@@ -280,12 +299,19 @@ const $ = s => window.document.querySelector(s);
     if (!exp || exp.status !== 200) return;
   
     click($('#fund-upload'));
-    check('окно «Загрузить фонд»: режимы черновик и начальная загрузка', await waitFor(() => !!$('#fu-mode'))
+    check('экран «Импорт Excel»: режимы черновик и начальная загрузка', await waitFor(() => !!$('#fu-mode'))
       && [...$('#fu-mode').options].map(o => o.value).join() === 'draft,reset');
     input($('#fu-date'), today); change($('#fu-date'));
     pickFile($('#fu-file'), exp.buf, `fund-${today}.xlsx`);
-    click($('#fu-go'));
+    $('#fu-go').click();
+    check('предпросмотр Excel без изменений', await waitFor(() => text('#fu-out').includes('Проверка пройдена')
+      && text('#fu-go') === 'Применить файл') && requests.some(r => r.path === '/api/stays/fund/import/preview' && r.status === 200)
+      && $$('#fu-out tbody td').length === 9 && $$('#fu-out tbody td').every(cell => cell.textContent === '0'), text('#fu-out'));
+    check('проверка Excel не создала черновик', !(await apiJson('GET', '/api/stays/fund/versions')).body.some(v => v.status === 'draft'));
+    $('#fu-go').click();
     check('черновик из файла без правок: изменений 0', await waitFor(() => toastHas('изменений: 0')), text('#toast-host'));
+    check('импорт открывает список номеров', await waitFor(() => !!$('[data-fund-tab="units"][aria-current="page"]')));
+    showTools();
     check('экран показывает черновик, плашка «изменений: 0»',
       await waitFor(() => $('#fund-view')?.value === 'draft' && text('#fund-draft-bar').includes('изменений: 0')), text('#fund-draft-bar'));
     const draft = (await apiJson('GET', '/api/stays/fund/versions')).body.find(v => v.status === 'draft');
@@ -297,37 +323,39 @@ const $ = s => window.document.querySelector(s);
     window.navigate('settings');
     await waitFor(() => !!$('#st-nav'));
     await go('stays_fund');
-    await waitFor(() => !!$('#fund-upload') && !$('#fund-draft-bar'));
+    await waitFor(() => !!$('#fund-view') && !$('#fund-draft-bar'));
   
     const resBefore = (await apiJson('GET', `/api/stays/board/units?first=${today}&last=${addDays(today, 30)}`)).body.bars.length;
     const verBefore = (await apiJson('GET', '/api/stays/fund/versions')).body.length;
-    click($('#fund-upload'));
+    await tab('excel');
     await waitFor(() => !!$('#fu-mode'));
     change($('#fu-mode'), 'reset');
     check('режим «заменить всё»: предупреждение, кнопка «Проверить»', !$('#fu-reset').hidden && text('#fu-go') === 'Проверить');
     pickFile($('#fu-file'), exp.buf, 'real.xlsx');
-    click($('#fu-go'));
+    $('#fu-go').click();
     check('предпросмотр: «Будет удалено» и «Будет загружено»', await waitFor(() => text('#fu-out').includes('Будет удалено')
       && text('#fu-out').includes('Будет загружено') && /\d+ броней/.test(text('#fu-out'))), text('#fu-out'));
     check('предпросмотр: ID в файле будут проигнорированы', text('#fu-out').includes('ID в файле будут проигнорированы'));
     check('без слова ЗАМЕНИТЬ кнопка «Заменить всё» недоступна', text('#fu-go') === 'Заменить всё' && $('#fu-go').disabled === true);
     input($('#fu-word'), 'заменить');
     check('слово в другом регистре — кнопка недоступна', $('#fu-go').disabled === true);
-    click($('[data-close]'));
+    click($('#fu-cancel'));
+    check('предпросмотр отменён', !$('#fu-word') && text('#fu-go') === 'Проверить');
     const resAfter = (await apiJson('GET', `/api/stays/board/units?first=${today}&last=${addDays(today, 30)}`)).body.bars.length;
     check('без подтверждения ничего не удалено', resAfter === resBefore && resBefore > 0
       && (await apiJson('GET', '/api/stays/fund/versions')).body.length === verBefore, `${resBefore} → ${resAfter}`);
   
     /* «в эксплуатации» убирает начальную загрузку; снять — снова доступна */
+    showTools();
     const prod = $('#fund-in-prod');
     prod.checked = true; change(prod);
     await waitFor(() => !!$('[data-yes]'));
     click($('[data-yes]'));
     check('в эксплуатации: отметка сохранена', await waitFor(() => $('#fund-in-prod')?.checked === true));
-    click($('#fund-upload'));
+    await tab('excel');
     await waitFor(() => !!$('#fu-mode'));
     check('в эксплуатации: режима «заменить всё» нет', [...$('#fu-mode').options].map(o => o.value).join() === 'draft');
-    click($('[data-close]'));
+    showTools();
     const prod2 = $('#fund-in-prod');
     prod2.checked = false; change(prod2);
     await waitFor(() => !!$('[data-yes]'));
@@ -340,10 +368,9 @@ const $ = s => window.document.querySelector(s);
     console.log('\n6 · Справочник видов категорий');
     const kindsOf = async () => (await apiJson('GET', '/api/stays/fund/snapshot?date=' + serverToday())).body.kinds;
     await go('stays_fund');
-    await waitFor(() => !!$('[data-fund-tab="kinds"]'));
-    click($('[data-fund-tab="kinds"]'));
-    check('вкладка «Виды»: четыре вида демо', await waitFor(() => ['вилла', 'имение', 'апартаменты', 'номер']
-      .every(t => text('#st-body').includes(t))), text('#fund-tab-body'));
+    await tab('directories');
+    check('типы и категории: четыре вида демо', await waitFor(() => ['вилла', 'имение', 'апартаменты', 'номер']
+      .every(t => $$('[data-fund-kind] b').some(el => el.textContent === t))), text('#fund-tab-body'));
     click($('#fund-kind-add'));
     check('форма вида', await waitFor(() => !!$('#fk-title')));
     const title = 'Шале ' + uniq;
@@ -365,8 +392,7 @@ const $ = s => window.document.querySelector(s);
       await go('stays_fund');
       await waitFor(() => !!$('#fund-view'));
       if ($('#fund-view')?.value !== 'draft') change($('#fund-view'), 'draft');
-      await waitFor(() => !!$('[data-fund-tab="cats"]'));
-      click($('[data-fund-tab="cats"]'));
+      await tab('directories');
       const editable = await waitFor(() => !!$('#fund-cat-add'));
       check('категории черновика доступны для правки', editable);
       click($('#fund-cat-add'));
@@ -384,8 +410,7 @@ const $ = s => window.document.querySelector(s);
     }
   
     await go('stays_fund');
-    await waitFor(() => !!$('[data-fund-tab="kinds"]'));
-    click($('[data-fund-tab="kinds"]'));
+    await tab('directories');
     await waitFor(() => !!$(`[data-fund-kind-del="${kind.id}"]`));
     click($(`[data-fund-kind-del="${kind.id}"]`));
     await waitFor(() => !!$('[data-yes]'));

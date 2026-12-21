@@ -3,6 +3,11 @@ import { click, fail, prepare, toast } from './visits.mjs';
 
 const base = '**/api/stays/fund';
 const tab = (page, name) => click(page, '[data-fund-tab=' + name + ']');
+const openTools = page => click(page, '#fund-tools > summary');
+async function openTree(page) {
+  await tab(page, 'flags');
+  await expect(page.locator('.fund-tree')).toBeVisible();
+}
 const close = page => click(page, '#modal [data-close]');
 const empty = { categories: [], groups: [], flags: [], units: [], kinds: [] };
 const past = { id: 11, status: 'published', valid_from: '2000-01-01', rev: 1 };
@@ -36,25 +41,28 @@ test('пустые справочники и черновик объясняют
   const body = page.locator('#fund-tab-body');
   await tab(page, 'flags');
   await expect(body).toContainText('Флагов нет');
-  await tab(page, 'kinds');
-  await expect(body).toContainText('Видов пока нет');
-  await tab(page, 'cats');
-  await expect(body).toContainText('Категорий пока нет');
-  await click(page, '#fund-cat-add');
-  await expect(page.locator('#modal')).toContainText('Сначала заведите вид');
-  await close(page);
+  await tab(page, 'directories');
+  await expect(body.getByRole('heading', { name: 'Типы размещения' })).toBeVisible();
+  await expect(body.locator('[data-fund-kind], [data-fund-cat]')).toHaveCount(0);
+  await expect(body).toContainText('Сначала добавьте тип размещения выше.');
+  await expect(body.locator('#fund-cat-add')).toBeDisabled();
+  await openTools(page);
   await click(page, '#fund-flags-dict');
   await expect(page.locator('#modal')).toContainText('Флагов пока нет');
 });
 
 test('архивная версия сбрасывает выбранный узел, выгружается с датой начала и доступна для чтения', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   await click(page, '[data-fund-node="2"]');
   await expect(page.locator('#fund-node-edit')).toBeVisible();
+  await openTools(page);
   await expect(page.locator('[data-fund-ver="11"] .badge')).toHaveClass(/muted/);
   await click(page, '[data-fund-open="11"]');
-  await expect(page.locator('#fund-tab-body td.empty')).toHaveAttribute('colspan', '6');
+  await expect(page.locator('#fund-view')).toHaveValue('v:11');
   await expect(page.locator('[data-fund-node=""]')).toHaveClass(/active/);
+  await tab(page, 'units');
+  await expect(page.locator('#fund-tab-body td.empty')).toHaveAttribute('colspan', '7');
   const url = base + '/export?date=' + past.valid_from;
   await page.route(url, r => r.fulfill({ body: 'file' }));
   const [download] = await Promise.all([page.waitForEvent('download'), click(page, '#fund-export')]);
@@ -64,7 +72,8 @@ test('архивная версия сбрасывает выбранный уз
 });
 
 test('архивные флаг и вид доступны в прежних назначениях, но скрыты для новых', async ({ page }) => {
-  await setup(page);
+  await setup(page, { ...snapshot, kinds: [...snapshot.kinds, { id: 2, title: 'Номер', archived: false, sort_order: 2 }] });
+  await tab(page, 'units');
   await click(page, '[data-fund-pick="21"]');
   await expect(page.locator('#fund-merge')).toContainText('(1)');
   await click(page, '[data-fund-pick="21"]');
@@ -76,20 +85,20 @@ test('архивные флаг и вид доступны в прежних н�
   await click(page, '#fund-unit-add');
   await expect(page.locator('[data-fu-flag]')).toHaveCount(0);
   await close(page);
-  await tab(page, 'cats');
+  await tab(page, 'directories');
   await click(page, '[data-fund-cat-edit="31"]');
   await expect(page.locator('#fc-kind option:checked')).toHaveText('Домик (архив)');
   await close(page);
   await click(page, '#fund-cat-add');
+  await expect(page.locator('#fc-kind')).toContainText('Номер');
   await expect(page.locator('#fc-kind')).not.toContainText('Домик');
 });
 
 test('в пустом узле нет объектов для назначения флагов', async ({ page }) => {
   await setup(page, { ...snapshot, flags: [{ ...snapshot.flags[0], archived: false }] });
+  await openTree(page);
   await click(page, '[data-fund-node="3"]');
   await expect(page.locator('#fund-node-edit')).toBeVisible();
-  await tab(page, 'flags');
-  // Пока вкладка загружается, тот же текст ещё виден в таблице объектов.
   const body = page.locator('#fund-tab-body');
   await expect(body.locator('[data-fund-flag-all="71"]')).toBeVisible();
   await expect(body.locator('td.empty')).toHaveText('Объектов в узле нет');
@@ -98,15 +107,21 @@ test('в пустом узле нет объектов для назначени
 
 test('импорт объясняет запрет второго черновика', async ({ page }) => {
   await setup(page);
-  await click(page, '#fund-upload');
+  await click(page, '[data-fund-tab=excel]');
   await expect(page.locator('#fu-draft')).toContainText('черновик один');
   await expect(page.locator('#fu-go')).toBeDisabled();
+  await page.locator('#fu-mode').selectOption('reset');
+  await expect(page.locator('#fu-reset')).toBeVisible();
+  await page.locator('#fu-mode').selectOption('draft');
+  await expect(page.locator('#fu-go')).toBeDisabled();
+  await page.locator('#fu-draft button').click();
+  await expect(page.locator('[data-fund-tab=units]')).toHaveAttribute('aria-current', 'page');
 });
 
 test('импорт показывает ошибки целого файла и текстового ответа прокси, затем число выводимых объектов', async ({ page }) => {
   const versions = [past, active];
   await setup(page, snapshot, empty, versions);
-  await click(page, '#fund-upload');
+  await click(page, '[data-fund-tab=excel]');
   await click(page, '#fu-go');
   await toast(page, 'Выберите файл');
   await page.locator('#fu-file').setInputFiles({ name: 'rooms.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('test') });
@@ -115,9 +130,13 @@ test('импорт показывает ошибки целого файла и 
     versions.push(draft);
     return r.fulfill({ json: { valid_from: draft.valid_from, diff: empty, retired: [21] } });
   });
-  await page.route(url, r => r.fulfill({ status: 422, json: { errors: [{ message: 'Неверный формат' }] } }), { times: 1 });
-  await page.route(url, r => r.fulfill({ status: 502, body: 'Bad gateway' }), { times: 1 });
-  for (const msg of ['Ошибка 502', 'файл: Неверный формат', 'будут выведены: 1']) {
+  const zero = { added: 0, changed: 0, retired: 0 };
+  await page.route(url + '/preview', r => r.fulfill({ json: { counts: {
+    units: { ...zero, retired: 1 }, categories: zero, groups: zero, flags: { created: 0, renamed: 0, recoloured: 0 },
+  } } }));
+  await page.route(url + '/preview', r => r.fulfill({ status: 422, json: { errors: [{ message: 'Неверный формат' }] } }), { times: 1 });
+  await page.route(url + '/preview', r => r.fulfill({ status: 502, body: 'Bad gateway' }), { times: 1 });
+  for (const msg of ['Ошибка 502', 'файл: Неверный формат', 'Проверка пройдена', 'будут выведены: 1']) {
     await click(page, '#fu-go');
     await expect(page.locator(msg.includes('выведены') ? '#toast-host' : '#fu-out')).toContainText(msg);
   }
@@ -126,6 +145,7 @@ test('импорт показывает ошибки целого файла и 
 
 test('объекты без узла с общей категорией объединяются без предупреждения', async ({ page }) => {
   await setup(page);
+  await tab(page, 'units');
   await click(page, '[data-fund-pick="21"]');
   await expect(page.locator('#fund-merge')).toContainText('(1)');
   await click(page, '[data-fund-pick="22"]');
@@ -148,6 +168,8 @@ test('при смене версии показаны выведенные уз�
     flags: [{ id: 23, before: { flags: [72] }, after: { flags: [] } }],
   };
   await setup(page, snapshot, diff);
+  await tab(page, 'units');
+  await openTools(page);
   await click(page, '#fund-draft-bar summary');
   const bar = page.locator('#fund-draft-bar');
   await expect(bar).toContainText('Категория МН — выведена');
@@ -164,6 +186,7 @@ test('при смене версии показаны выведенные уз�
 test('публикация последней версии без переводов не предлагает применять изменения к поздним датам', async ({ page }) => {
   const versions = [past, active, draft];
   await setup(page, snapshot, empty, versions);
+  await openTools(page);
   const warning = { reservation_id: 123, text: 'Бронь 123' };
   const result = { version: { ...draft, status: 'published' }, fund_diff: empty, transfers: [],
     affected: { unassigned: [warning], category_missing: [warning] }, propagated: [], kept: [], skipped: [] };
@@ -186,6 +209,7 @@ test('публикация последней версии без перевод
 
 test('перетаскивание узла на себя и в своё место не пишет изменения, перенос в конец меняет порядок', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   const record = [];
   await page.route(base + '/draft/groups/*', r => {
     record.push(r.request().postDataJSON());
@@ -204,6 +228,7 @@ test('перетаскивание узла на себя и в своё мес�
 test('устаревшая ревизия при переносе узла обновляет фонд один раз', async ({ page }) => {
   const versions = [past, active, draft];
   await setup(page, snapshot, empty, versions);
+  await openTree(page);
   const requests = [];
   await page.route(base + '/versions', r => { requests.push('reload'); return r.fulfill({ json: versions }); });
   await page.route(base + '/draft/groups/2', r => {
@@ -219,6 +244,7 @@ test('устаревшая ревизия при переносе узла об�
 
 test('запоздалая запись объекта не закрывает новую форму и не переносит в неё конфликт', async ({ page }) => {
   await setup(page);
+  await tab(page, 'units');
   for (const error of [false, true]) {
     const gate = Promise.withResolvers();
     const url = base + '/draft/units/21';
@@ -243,6 +269,7 @@ test('запоздалая запись объекта не закрывает �
 
 test('первый отказ переноса не помечает ни один объект перенесённым, повтор отправляет всю выборку', async ({ page }) => {
   await setup(page);
+  await tab(page, 'units');
   await click(page, '[data-fund-pick="21"]');
   await expect(page.locator('#fund-merge')).toContainText('(1)');
   await click(page, '[data-fund-pick="22"]');
@@ -265,6 +292,7 @@ test('первый отказ переноса не помечает ни оди
 test('поле с собственной правкой будущей версии не показывает пустую причину', async ({ page }) => {
   const later = { ...active, id: 15, valid_from: '2097-12-01' };
   await setup(page, snapshot, empty, [past, active, draft, later]);
+  await openTools(page);
   const change = { entity: 'unit', id: 21, field: 'floor', name: 'Дом 21', value: '3', valid_from: later.valid_from };
   const result = {
     version: { ...draft, status: 'published' }, fund_diff: empty, transfers: [], propagated: [], kept: [change], skipped: [{ entity: 'zone', id: 34, reason: 'нет в версии', valid_from: later.valid_from }],
@@ -278,6 +306,7 @@ test('поле с собственной правкой будущей верс�
 
 test('возврат мыши к исходному узлу без переноса не меняет дерево', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   const writes = [];
   await page.route(base + '/draft/groups/*', r => { writes.push(r.request().method()); return fail(r, 'Лишняя запись'); });
   const source = page.locator('[data-fund-node="2"]');
@@ -296,6 +325,7 @@ test('возврат мыши к исходному узлу без перено
 
 test('ответ на вывод узла не сбрасывает выбор соседнего узла', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   await click(page, '[data-fund-node="2"]');
   await click(page, '#fund-node-retire');
   const gate = Promise.withResolvers();
@@ -316,6 +346,7 @@ test('ответ на вывод узла не сбрасывает выбор �
 
 test('при перетаскивании текста на узел не предлагается перенос поддерева', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   const target = page.locator('[data-fund-node="2"]');
   await expect(target.drop({ data: { 'text/plain': '3' } })).rejects.toThrow(/did not accept the drop/);
   await expect(target).not.toHaveClass(/drop/);
@@ -323,6 +354,7 @@ test('при перетаскивании текста на узел не пре
 
 test('при отказе переноса узла перечитывается дерево и сохраняется текущий черновик', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   await page.route(base + '/draft/groups/2', r => fail(r, 'Перенос узла недоступен'));
   const reload = page.waitForResponse(base + '/versions');
   await page.locator('[data-fund-node="2"]').dragTo(page.locator('[data-fund-node="3"]'));
@@ -334,6 +366,7 @@ test('при отказе переноса узла перечитывается
 
 test('устаревший ответ не запускает обновление фонда после ухода в другой раздел настроек', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   const gate = Promise.withResolvers();
   const url = base + '/draft/groups/2';
   let reloads = 0;
@@ -345,7 +378,7 @@ test('устаревший ответ не запускает обновлени
   const source = page.locator('[data-fund-node="2"]');
   const [req] = await Promise.all([page.waitForRequest(url), source.dragTo(page.locator('[data-fund-node="3"]'))]);
   try {
-    await page.locator('[data-st=overview]').press('Enter');
+    await page.getByRole('button', { name: '← Настройки', exact: true }).press('Enter');
     await expect(page.locator('#fund-view')).toHaveCount(0);
   } finally { gate.resolve(); }
   await (await req.response()).finished();
@@ -356,6 +389,7 @@ test('устаревший ответ не запускает обновлени
 
 test('при снятии отметки объединение проверяет актуальный выбор до обновления кнопки', async ({ page }) => {
   await setup(page);
+  await tab(page, 'units');
   const merge = page.locator('#fund-merge');
   await click(page, '[data-fund-pick="21"]');
   await expect(merge).toContainText('(1)');
@@ -381,6 +415,7 @@ test('при снятии отметки объединение проверяе
 test('черновик без сравнения и с неполным справочником открывается для проверки', async ({ page }) => {
   const unit = { ...snapshot.units[0], group_id: 2, path: [99, 2], flags: [72], label: '' };
   await setup(page, { ...snapshot, groups: [{ ...group, path: unit.path }], units: [unit] }, null);
+  await tab(page, 'units');
   await expect(page.locator('#fund-draft-bar')).toContainText('изменений: 0');
   const row = page.locator('[data-fund-unit="21"]');
   await expect(row.locator('[title=" / Лес"]')).toHaveText('Лес');
@@ -393,6 +428,7 @@ test('черновик без сравнения и с неполным спра
 
 test('события переноса без узла-источника не записывают дерево в черновике и опубликованной версии', async ({ page }) => {
   await setup(page);
+  await openTree(page);
   let requests = 0;
   await page.route(base + '/draft/groups/**', r => { requests++; return fail(r, 'Перенос не ожидался'); });
   const source = page.locator('[data-fund-node=""]');

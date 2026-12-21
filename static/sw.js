@@ -1,14 +1,14 @@
 /* Service Worker «Батлер Сервис».
    Статика (оболочка приложения) — из кэша, с фоновым обновлением; API — всегда сеть:
    отметки и табель никогда не берутся из кэша. Версию меняйте вместе с ?v= в index.html. */
-const VERSION = 'tt-2026-12-19b';
-// содержимое оболочки: 616045b670076388
+const VERSION = 'tt-2026-12-21a';
+// содержимое оболочки: 4c8bf92f0dd21ee5
 const SHELL = [
   '/',
-  '/static/css/app.css?v=2026-12-19b',
-  '/static/css/base.css?v=2026-12-19b',
-  '/static/css/components.css?v=2026-12-19b',
-  '/static/css/tokens.css?v=2026-12-19b',
+  '/static/css/app.css?v=2026-12-21a',
+  '/static/css/base.css?v=2026-12-21a',
+  '/static/css/components.css?v=2026-12-21a',
+  '/static/css/tokens.css?v=2026-12-21a',
   '/static/js/app.js',
   '/static/js/bootstrap.js',
   '/static/js/core.js',
@@ -54,7 +54,9 @@ const SHELL = [
   '/static/js/modules/stays_filters.js',
   '/static/js/modules/stays_forms.js',
   '/static/js/modules/stays_fund.js',
+  '/static/js/modules/stays_fund_directories.js',
   '/static/js/modules/stays_fund_features.js',
+  '/static/js/modules/stays_fund_import.js',
   '/static/js/modules/stays_fund_series.js',
   '/static/js/modules/stays_guests.js',
   '/static/js/modules/stays_mine.js',
@@ -73,9 +75,9 @@ const SHELL = [
   '/static/js/modules/timesheet_layers.js',
   '/static/js/modules/today.js',
   '/static/js/passwords.js',
-  '/static/js/print-page.js?v=2026-12-19b',
+  '/static/js/print-page.js?v=2026-12-21a',
   '/static/js/registry.js',
-  '/static/js/security-fragment.js?v=2026-12-19b',
+  '/static/js/security-fragment.js?v=2026-12-21a',
   '/static/js/ui/data_state.js',
   '/static/js/ui/design_demo.js',
   '/static/js/ui/form.js',
@@ -83,7 +85,7 @@ const SHELL = [
   '/static/js/ui/html.js',
   '/static/js/ui/palette.js',
   '/static/js/ui/period_nav.js',
-  '/static/js/ui/theme.js?v=2026-12-19b',
+  '/static/js/ui/theme.js?v=2026-12-21a',
   '/static/vendor/lit-html/directive.js',
   '/static/vendor/lit-html/lit-html.js',
   '/manifest.webmanifest',

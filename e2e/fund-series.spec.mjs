@@ -210,3 +210,136 @@ test('После конфликта ревизии повторная запис
   await disabled(page);
   expect(writes).toEqual([]);
 });
+
+async function mountInline(page, snap = snapshot, node = null) {
+  await page.evaluate(async ([s, selected]) => {
+    const { fundSeriesView, mountFundSeries } = await import('/static/js/modules/stays_fund_series.js');
+    const { render } = await import('/static/js/ui/html.js');
+    const host = document.createElement('div');
+    host.className = 'fund-v2';
+    document.body.prepend(host);
+    render(fundSeriesView(s, tab => { host.dataset.go = tab; }), host);
+    mountFundSeries(host, s, () => host.remove(), selected);
+  }, [snap, node]);
+}
+
+test('Встроенное добавление с предпросмотром и исправлением исключений', async ({ page }) => {
+  await login(page, 'admin');
+  await mountInline(page);
+  const form = page.locator('[data-fund-series-form]');
+  const preview = form.locator('#series-preview');
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText('Выбрано 30 из 30');
+  const change = name => form.locator('[name=' + name + ']');
+  await change('rule').selectOption('step');
+  await change('skip').fill('103, 107–111, 151');
+  await change('ends').fill('13');
+  await expect(preview).toContainText('Вне последовательности: 151');
+  await expect(preview).toContainText('Выбрано 10 из 15');
+  await preview.getByText('103', { exact: true }).click();
+  await preview.getByText('109', { exact: true }).click({ modifiers: ['Shift'] });
+  await expect(preview).toContainText('Выбрано 13 из 15');
+  await preview.getByText('Снять ручные правки').click();
+  await expect(preview).toContainText('Выбрано 10 из 15');
+  await change('rule').selectOption('odd');
+  await form.locator('[data-series-mode=floors]').click();
+  await expect(preview).toContainText('Этаж 3');
+  await disabled(page);
+  await change('rule').selectOption('even');
+  await expect(preview).toContainText('202');
+  await form.locator('[data-series-mode=list]').click();
+  await change('names').fill('Вилла А, вилла а');
+  await disabled(page);
+  await change('names').fill('Вилла А, Вилла Б');
+  await form.getByLabel('Лес').check();
+  await form.getByLabel('Парк').check();
+  const request = page.waitForRequest('**/draft/series');
+  await page.route('**/draft/series', route => route.fulfill({ json: { ids: [4, 5], rev: 8 } }));
+  await save(page);
+  expect((await request).postDataJSON().units).toEqual(['Вилла А', 'Вилла Б'].map(label =>
+    ({ label, floor: '1', category_id: 4, group_id: null, flags: [3] })));
+  await expect(form).toHaveCount(0);
+});
+
+test('Выбранные номера сохраняют категорию и особенности одной командой', async ({ page }) => {
+  await login(page, 'admin');
+  const writes = [];
+  await page.route('**/draft/assign-features', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { rev: 8 } });
+  });
+  for (const action of ['keep', 'replace', 'add', 'remove']) {
+    await page.evaluate(async s => {
+      const { openSelectedUnits } = await import('/static/js/modules/stays_fund_series.js');
+      openSelectedUnits(s, [1, 3], () => {});
+    }, snapshot);
+    const modal = page.locator('#modal');
+    const submit = modal.getByRole('button', { name: 'Сохранить' });
+    await expect(submit).toBeDisabled();
+    if (action !== 'remove') await field(page, 'category').selectOption('4');
+    if (action !== 'keep') await field(page, 'action').selectOption(action);
+    if (['add', 'remove'].includes(action)) await modal.getByLabel('Балкон').check();
+    await submit.click();
+    await expect(submit).toHaveCount(0);
+    expect(writes.at(-1)).toEqual({ draft_id: 12, rev: 7, unit_ids: [1, 3], action,
+      ...(action === 'remove' ? {} : { category_id: 4 }),
+      ...(action === 'keep' ? {} : { flags: action === 'replace' ? [] : [1] }) });
+  }
+});
+
+test('Добавление из раздела и переходы в справочник и фонд', async ({ page }) => {
+  await login(page, 'admin');
+  await mountInline(page, { ...snapshot, categories: [] });
+  const empty = page.locator('.fund-v2').filter({ hasText: 'Нужна категория' });
+  await empty.getByText('Типы и категории →').click();
+  await expect(empty).toHaveAttribute('data-go', 'directories');
+  await mountInline(page, { ...snapshot, categories: [{ id: 4, code: 'STD', title: 'Стандарт' }],
+    flag_groups: [{ id: 3, title: 'Вид', required: true, multiple: false, color: '#227755' },
+      { id: 10, title: 'Пустая', multiple: true }] }, 1);
+  const form = page.locator('[data-fund-series-form]');
+  await expect(form.locator('[name=node]')).toHaveValue('1');
+  await expect(form.locator('[name=category]')).toContainText('STD · Стандарт');
+  await expect(form.locator('.pick')).toContainText('Вид *');
+  await form.getByLabel('Лес').check();
+  await form.getByLabel('Лес').uncheck();
+  await form.getByText('Открыть фонд · 3').click();
+  await expect(page.locator('[data-go=units]')).toHaveCount(1);
+});
+
+test('Ошибка массового изменения разрешает повтор, конфликт ревизии блокирует его', async ({ page }) => {
+  await login(page, 'admin');
+  let attempts = 0;
+  await page.route('**/draft/assign-features', route => route.fulfill({ status: 409, json: { detail: ++attempts === 1
+    ? 'Проверьте выбор' : { code: 'stale_fund_draft', message: 'Изменена версия' } } }));
+  await page.evaluate(async s => {
+    const { openSelectedUnits } = await import('/static/js/modules/stays_fund_series.js');
+    openSelectedUnits(s, new Set([2]), () => {});
+  }, snapshot);
+  const submit = page.locator('#modal [data-assignment-save]');
+  await field(page, 'action').selectOption('replace');
+  await submit.click();
+  await expect(page.locator('.fund-assignment')).toContainText('Проверьте выбор');
+  await submit.click();
+  await expect(page.locator('.fund-assignment')).toContainText('Изменена версия');
+  await expect(submit).toBeDisabled();
+});
+
+test('Ответ на массовое изменение не закрывает следующее окно', async ({ page }) => {
+  await login(page, 'admin');
+  await page.evaluate(async s => {
+    const { openSelectedUnits } = await import('/static/js/modules/stays_fund_series.js');
+    openSelectedUnits(s, [1], () => { document.body.dataset.assignment = 'saved'; });
+  }, snapshot);
+  await page.route('**/draft/assign-features', async route => {
+    await page.keyboard.press('Escape');
+    await page.evaluate(async s => {
+      const { openSelectedUnits } = await import('/static/js/modules/stays_fund_series.js');
+      openSelectedUnits(s, [2, 3], () => {});
+    }, snapshot);
+    await route.fulfill({ json: { rev: 8 } });
+  });
+  await field(page, 'category').selectOption('4');
+  await page.locator('[data-assignment-save]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-assignment', 'saved');
+  await expect(page.locator('#modal-title')).toContainText('Выбрано номеров · 2');
+});

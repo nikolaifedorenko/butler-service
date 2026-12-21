@@ -47,7 +47,7 @@ test('мастер ведёт к исправлению обязательной
   const writes = await setup(page);
   await page.locator('#fund-manual').click();
   await expect(page.locator('#fund-kind-add')).toBeVisible();
-  for (const selector of ['#fund-cat-add', '#fund-tree-step', '#fund-feature-step', '#fund-series', '#fund-search', '#fund-review']) {
+  for (const selector of ['#fund-tree-step', '#fund-feature-step', '#series-save', '#fund-search', '#fund-review']) {
     await page.locator('#fund-next').click();
     await expect(page.locator(selector)).toBeVisible();
   }
@@ -68,6 +68,7 @@ test('мастер ведёт к исправлению обязательной
 
 test('фильтры списка ограничивают выбор и сбрасываются вместе с ним', async ({ page }) => {
   await setup(page);
+  await page.locator('[data-fund-tab=units]').click();
   await page.locator('#fund-floor').selectOption('1');
   await expect(page.locator('[data-fund-unit]')).toHaveCount(2);
   await page.locator('#fund-search').fill('12');
@@ -88,6 +89,7 @@ test('перенос на другой этаж требует явного сн
     Object.assign(snapshot.units[0], { area: 47.2, linked_unit_id: 12 });
     snapshot.units[1].linked_unit_id = 11;
   });
+  await page.locator('[data-fund-tab=units]').click();
   await page.locator('[data-fund-edit="11"]').click();
   await expect(page.locator('#fu-link')).toHaveValue('12');
   await page.locator('#fu-area').fill('0');
@@ -108,6 +110,7 @@ test('скрытая группа доступна при редактирова
     snapshot.flag_groups[0].show = false;
     snapshot.units[0].flags = [1, 2];
   });
+  await page.locator('[data-fund-tab=units]').click();
   await expect(page.locator('[data-fund-unit="11"]')).not.toContainText('Парк');
   await page.locator('[data-fund-tab="review"]').click();
   await expect(page.locator('#fund-review')).toContainText('оставьте один вариант');
@@ -122,13 +125,14 @@ test('скрытая группа доступна при редактирова
 
 test('из списка открываются все три режима серии, из мастера доступна одиночная карточка', async ({ page }) => {
   await setup(page);
+  await page.locator('[data-fund-tab=units]').click();
   for (const [button, name] of [['series', 'category'], ['copy', 'source'], ['assign', 'action']]) {
     await page.locator('#fund-' + button).click();
     await expect(page.locator('#modal [name=' + name + ']')).toBeVisible();
     await page.locator('#modal').getByText('Отмена', { exact: true }).click();
   }
-  await page.locator('#fund-back').click();
-  await expect(page.locator('[data-fund-tab="add"]')).toHaveAttribute('aria-current', 'step');
+  await page.locator('[data-fund-tab=add]').click();
+  await expect(page.locator('[data-fund-tab="add"]')).toHaveAttribute('aria-current', 'page');
   await page.locator('#fund-unit-add').click();
   await expect(page.locator('#fu-area')).toHaveValue('');
   await expect(page.locator('#fu-link')).toHaveValue('');
@@ -136,6 +140,7 @@ test('из списка открываются все три режима сер
 
 test('при снятии последней отметки перенос не открывает устаревший список', async ({ page }) => {
   await setup(page);
+  await page.locator('[data-fund-tab=units]').click();
   const pick = page.locator('[data-fund-pick="11"]');
   const move = page.locator('#fund-move');
   await pick.check();
@@ -198,21 +203,22 @@ test('опубликованная версия доступна для пров
   });
   await page.locator('[data-fund-tab="tree"]').click();
   await expect(page.locator('#fund-tree-step')).toBeVisible();
-  await expect(page.locator('#fund-tree-step button')).toHaveCount(0);
+  await expect(page.locator('#fund-tree-step #fund-node-add, #fund-tree-step [data-add-inside]')).toHaveCount(0);
   await page.locator('[data-fund-tab="features"]').click();
   await expect(page.locator('#fund-feature-step')).toContainText('Удобства');
   await page.locator('[data-fund-tab="add"]').click();
-  await expect(page.locator('#fund-tab-body')).toContainText('Добавление объектов');
+  await expect(page.locator('#fund-tab-body')).toContainText('Добавление номеров');
   await expect(page.locator('#fund-unit-add')).toHaveCount(0);
   await page.locator('[data-fund-tab="review"]').click();
   await expect(page.locator('#fund-review')).toContainText('выберите особенность');
   await expect(page.locator('#fund-review button')).toHaveCount(0);
-  await page.locator('[data-fund-tab="cats"]').click();
+  await page.locator('[data-fund-tab="directories"]').click();
   await expect(page.locator('[data-fund-cat="3"]')).toBeVisible();
   await expect(page.locator('#fund-cat-add')).toHaveCount(0);
   await page.locator('#fund-new-draft').click();
   await expect(page.locator('#fd-date')).toBeVisible();
   await page.keyboard.press('Escape');
+  await page.locator('[data-fund-tab=home]').click();
   await page.locator('#fund-manual').click();
   await page.locator('#fd-date').fill('2099-03-01');
   await page.locator('#modal [data-save]').click();
@@ -230,6 +236,8 @@ test('у смежных объектов без этажа проверяютс�
     diff.units.push({ id: 11, kind: 'changed', before: { label: '11', linked_unit_id: null },
       after: { label: '11', linked_unit_id: 12 } });
   });
+  await page.locator('[data-fund-tab=units]').click();
+  await page.locator('#fund-tools > summary').click();
   await page.locator('#fund-draft-bar summary').click();
   await expect(page.locator('#fund-draft-bar')).toContainText('смежный объект: — → 12');
   const row = page.locator('[data-fund-unit="11"]');
@@ -251,10 +259,25 @@ test('проверка старой версии без групп и поиск
     diff.units.push({ id: 44, kind: 'retired', before: { label: 'Старый', category_id: 3, group_id: 8 }, after: {} },
       { id: 11, kind: 'added', from: ['Старый'], after: { label: '11' }, before: {} });
   });
+  await page.locator('[data-fund-tab=units]').click();
   await page.locator('#fund-search').fill('старый');
   await expect(page.locator('[data-fund-unit="44"]')).toContainText('выведен');
   await page.locator('#fund-reset-filters').click();
   await expect(page.locator('[data-fund-unit="11"]')).toContainText('из Старый');
   await page.locator('[data-fund-tab="review"]').click();
   await expect(page.locator('#fund-review')).toContainText('Ошибок выбора особенностей нет');
+});
+
+test('восемь экранов V2 открываются с главной страницы фонда', async ({ page }) => {
+  await setup(page);
+  const menu = page.getByRole('navigation', { name: 'Настройка отеля' });
+  await expect(menu.locator('button')).toHaveText([
+    'Начало', /Типы и категории/, /Структура отеля/, 'Особенности', 'Добавление номеров',
+    'Импорт Excel', /Номерной фонд/, 'Проверка и публикация',
+  ]);
+  await expect(page.locator('#fund-manual')).toBeVisible();
+  await expect(page.locator('#fund-history')).toBeHidden();
+  await page.locator('#fund-manual').click();
+  await expect(page.locator('#fund-kind-add')).toBeVisible();
+  await expect(page.locator('#fund-cat-add')).toBeVisible();
 });

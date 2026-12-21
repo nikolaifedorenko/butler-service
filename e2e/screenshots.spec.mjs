@@ -27,3 +27,11 @@ for (const username of ROLES) {
     });
   }
 }
+
+test('Фонд V2 — парные снимки восьми экранов, диалогов и состояний', async ({ browser, page }) => {
+  test.setTimeout(300_000);
+  const { captureFundParity } = await import('./fund-parity-shots.mjs');
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await login(page, 'admin');
+  await captureFundParity(browser, page, OUT);
+});

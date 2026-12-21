@@ -104,25 +104,34 @@ function copies(snap, f, node) {
   });
 }
 
-function exceptions(f) {
-  const ends = parts(f.ends);
+function exceptions(f, missed) {
+  const ends = parts(f.ends || "");
   if (ends.some(v => !/^\d+$/.test(v))) throw Error('В окончаниях допустимы только цифры.');
-  const rules = parts(f.skip).map(text => {
+  const rules = parts(f.skip || "").map(text => {
+    missed.add(text);
     const match = /^(\d+)\s*[-–—]\s*(\d+)$/.exec(text);
-    if (!match) return r => r.label === text || r.raw === text;
+    if (!match) return [text, r => r.label === text || r.raw === text];
     if (+match[1] > +match[2]) throw Error('Проверьте границы исключения.');
-    return r => +r.raw >= +match[1] && +r.raw <= +match[2];
+    return [text, r => +r.raw >= +match[1] && +r.raw <= +match[2]];
   });
-  return r => ends.some(s => r.label.endsWith(s)) || rules.some(test => test(r));
+  return r => {
+    let off = ends.some(s => r.label.endsWith(s));
+    for (const [text, matches] of rules) if (matches(r)) {
+      missed.delete(text);
+      off = true;
+    }
+    return off;
+  };
 }
 
 function bindSeries(modal, snap, mode, rerender) {
-  const form = modal.querySelector('form');
+  const inline = modal.matches('[data-fund-series-form]');
+  const form = inline ? modal : modal.querySelector('form');
   const panel = modal.querySelector('#series-preview');
   const save = modal.querySelector('#series-save');
   const assigning = mode === 'assign';
   const existing = new Map(snap.units.map(u => [assigning ? u.label : key(u.label), u]));
-  let manual = new Map();
+  const manual = new Set();
   let anchor = -1;
   let command;
   function preview() {
@@ -132,25 +141,34 @@ function bindSeries(modal, snap, mode, rerender) {
     for (const block of form.querySelectorAll('[data-for]')) {
       block.hidden = !block.dataset.for.split(' ').includes(f.layout);
     }
-    if (mode !== 'copy') form.querySelector('[data-step]').hidden = f.rule !== 'step';
+    if (inline) {
+      save.textContent = 'Добавить номера · 0';
+      if (form.elements.step) form.elements.step.disabled = f.rule !== 'step';
+      f.step = form.elements.step?.value;
+    } else if (mode !== 'copy') form.querySelector('[data-step]').hidden = f.rule !== 'step';
     try {
       if ([...form.querySelectorAll('input:invalid')].some(el => !el.closest('[hidden]'))) {
         throw Error('Проверьте границы, шаг и количество цифр.');
       }
       const node = f.node === '' ? null : Number(f.node);
-      const flags = [...form.querySelectorAll('[data-feature]:checked')].map(el => Number(el.value));
+      const flags = selectedFlags(form);
       const rows = mode === 'copy' ? copies(snap, f, node) : generate(f);
       if (rows.length > limit) throw Error('До 3 000 номеров за раз.');
-      const excluded = exceptions(f);
-      const selected = rows.map((r, i) => manual.get(i) ?? !excluded({ raw: r.label, ...r }));
+      const missed = new Set();
+      const excluded = exceptions(f, missed);
+      const selected = rows.map((r, i) => excluded({ raw: r.label, ...r }) === manual.has(i));
       const chosen = rows.filter((_, i) => selected[i]);
       const labels = new Set();
       const ids = [];
       const errors = new Set();
+      const duplicates = new Set();
       for (const r of chosen) {
         const k = assigning ? r.label : key(r.label);
         const unit = existing.get(k);
-        if (labels.has(k) || (!assigning && unit)) errors.add('Повторяется номер ' + r.label);
+        if (labels.has(k) || (!assigning && unit)) {
+          duplicates.add(r);
+          errors.add('Повторяется номер ' + r.label);
+        }
         if (r.label.length > 40 || r.floor.length > 8) errors.add('До 40 знаков в номере и 8 в этаже.');
         labels.add(k);
         if (assigning) {
@@ -167,11 +185,34 @@ function bindSeries(modal, snap, mode, rerender) {
       if (mode === 'create' && !f.category) errors.add('Сначала создайте категорию.');
       const toggle = (event, i) => {
         const from = event.shiftKey && anchor >= 0 ? anchor : i;
-        for (let j = Math.min(i, from); j <= Math.max(i, from); j++) manual.set(j, !selected[i]);
+        const value = from === i ? !selected[i] : selected[from];
+        for (let j = Math.min(i, from); j <= Math.max(i, from); j++) {
+          if (selected[j] === value) continue;
+          if (manual.has(j)) manual.delete(j);
+          else manual.add(j);
+        }
         anchor = i;
         preview();
       };
-      render(html`<p id="series-summary" aria-live="polite">Выбрано ${chosen.length} из ${rows.length}
+      if (inline) {
+        save.textContent = 'Добавить номера · ' + chosen.length;
+        const reset = () => {
+          manual.clear();
+          anchor = -1;
+          preview();
+        };
+        render(html`<div class="stack">
+          <div class="between" id="series-summary"><b aria-live="polite">Выбрано ${chosen.length} из ${rows.length}</b>
+            <small>Исключено ${rows.length - chosen.length}</small></div>
+          <div role="status" class="note" ?hidden=${!errors.size}>${[...errors].slice(0, 5).join(' · ')}</div>
+          ${missed.size ? html`<small>Вне последовательности: ${[...missed].join(', ')}</small>` : nothing}
+          <div class="numlist">${rows.map((r, i) => html`
+            ${f.layout === 'floors' && rows[i - 1]?.floor !== r.floor ? html`<b class="full">Этаж ${r.floor}</b>` : nothing}
+            <button type="button" data-series-item class=${!selected[i] ? 'off' : duplicates.has(r) ? 'dup' : 'on'}
+              aria-pressed=${selected[i]} @click=${e => toggle(e, i)}>${r.label}</button>`)}</div>
+          <div class="row"><button type="button" class="mini" ?disabled=${!manual.size} @click=${reset}>Снять ручные правки</button>
+            <small>Перечёркнутые не добавятся</small></div></div>`, panel);
+      } else render(html`<p id="series-summary" aria-live="polite">Выбрано ${chosen.length} из ${rows.length}
         · Исключено ${rows.length - chosen.length}</p>
         <div class="series-grid">${rows.map((r, i) => html`<button type="button" class="btn btn-sm"
           data-series-item aria-pressed=${selected[i]} @click=${e => toggle(e, i)}><span>${r.label}</span></button>`)}</div>
@@ -192,7 +233,7 @@ function bindSeries(modal, snap, mode, rerender) {
     if (['layout', 'names', 'rule', 'start', 'end', 'step', 'low', 'high', 'prefix', 'digits',
       'skip', 'ends', 'source', 'targets', 'format'].includes(event.target.name)
         || (mode === 'copy' && event.target.name === 'node')) {
-      manual = new Map();
+      manual.clear();
       anchor = -1;
     }
     preview();
@@ -204,13 +245,15 @@ function bindSeries(modal, snap, mode, rerender) {
     try {
       if (assigning) await api('/api/stays/fund/draft/assign-features', { method: 'PUT', body });
       else await api('/api/stays/fund/draft/series', { method: 'POST', body });
-      if (save.isConnected) closeModal();
+      if (!inline && save.isConnected) closeModal();
       toast('Черновик фонда обновлён');
       rerender();
     } catch (error) {
       if (error.payload?.code === 'stale_fund_draft') rerender();
       else save.disabled = form.inert = false;
-      panel.querySelector('[role=status]').textContent = error.message;
+      const status = panel.querySelector('[role=status]');
+      status.hidden = false;
+      status.textContent = error.message;
     }
   };
   preview();
@@ -227,5 +270,150 @@ export function openFundSeries(snapshot, rerender, mode) {
     footer: html`<button type="button" class="btn" @click=${closeModal}>Отмена</button>
       <button type="button" class="btn btn-primary" id="series-save">Применить к черновику</button>`,
     onMount: modal => bindSeries(modal, snapshot, mode, rerender),
+  });
+}
+
+function featurePicker(snap) {
+  const groups = [...snap.flag_groups, { id: null, title: 'Без группы', multiple: true }];
+  return html`<div class="stack pick">${groups.map(group => {
+    const flags = snap.flags.filter(f => !f.archived && (f.group_id ?? null) === group.id);
+    if (!flags.length) return nothing;
+    const color = group.color || '#32604e';
+    function choose(event) {
+      if (group.multiple || !event.target.checked) return;
+      for (const input of event.currentTarget.querySelectorAll('input')) input.checked = input === event.target;
+    }
+    return html`<div class="stack" style=${'--c:' + color}>
+      <b><i class="dot"></i>${group.title}${group.required ? ' *' : ''}
+        <small>${group.multiple ? '' : 'один вариант'}</small></b>
+      <div class="row" @input=${choose}>${flags.map(f => html`<label class="choice2">
+        <input type="checkbox" data-feature value=${f.id}><span>${f.title}</span></label>`)}</div>
+    </div>`;
+  })}</div>`;
+}
+
+const selectedFlags = form => [...form.querySelectorAll('[data-feature]:checked')].map(el => Number(el.value));
+const dropdown = (name, title, options) => html`<label>${title}<select name=${name}>
+  ${options.map(([id, label]) => html`<option value=${id}>${label}</option>`)}</select></label>`;
+const categories = snap => snap.categories.map(c => [c.id, c.code ? c.code + ' · ' + c.title : c.title]);
+
+function numbering(layout) {
+  const floors = layout === 'floors';
+  const floor = html`<label>Этаж<input name="floor" value="1" maxlength="8"></label>`;
+  const prefix = html`<label>Префикс<input name="prefix" placeholder="А-" maxlength="30"></label>`;
+  const num = (name, label, value, min = 0, max = 999999) => html`<label>${label}
+    <input type="number" name=${name} value=${value} min=${min} max=${max} required></label>`;
+  if (layout === 'list') return html`${floor}
+    <textarea rows="5" name="names" aria-label="Список номеров" placeholder="101, 102, Villa 01&#10;или по одному на строке"></textarea>`;
+  return html`<div class="fields">
+    ${floors ? num('low', 'Первый этаж', 1) : floor}
+    ${floors ? num('high', 'Последний этаж', 3) : prefix}
+    ${num('start', floors ? 'Номера от' : 'От', floors ? 1 : 101)}
+    ${num('end', 'До', floors ? 20 : 130)}
+    ${dropdown('rule', 'Нумерация', [['all', 'Все номера'], ['even', 'Чётные'], ['odd', 'Нечётные'], ['step', 'С шагом']])}
+    ${num('step', 'Шаг от первого номера', 2, 1)}
+    ${floors ? prefix : nothing}
+    ${num('digits', floors ? 'Цифр после этажа' : 'Минимум цифр', floors ? 2 : 1, 1, 12)}
+    <label>Исключить окончания<input name="ends" placeholder="13, 14" maxlength="500"></label>
+    <label>Исключить номера или диапазоны<input name="skip" placeholder="103, 107–111" maxlength="5000"></label>
+  </div><small>Шаг 2 — через один. На каждом этаже последовательность начинается заново. Исключения можно указать без префикса.</small>`;
+}
+
+export function fundSeriesView(snap, go) {
+  if (!snap.categories.length) return html`<div class="card stack"><div class="empty">
+    <h2>Нужна категория</h2><p>Добавьте тип размещения и категорию.</p>
+    <button class="primary" @click=${() => go('directories')}>Типы и категории →</button></div></div>`;
+  const nodes = new Map(snap.groups.map(g => [g.id, g.title]));
+  const groups = snap.groups.map(g => [g.id, g.path.map(id => nodes.get(id)).join(' / ')]);
+  return html`<div class="stack">
+    <div class="section stack"><h1>Добавление номеров</h1>
+      <p>Нажимайте на номера в предпросмотре, чтобы исключать и возвращать их. С Shift можно выбрать целый интервал.</p></div>
+    <form data-fund-series-form class="grid">
+      <div class="stack"><div class="card stack"><h2>Параметры группы</h2>
+        <div class="fields">${dropdown('node', 'Расположение', [['', 'Весь отель · без раздела'], ...groups])}
+          ${dropdown('category', 'Категория', categories(snap))}</div>
+        <input type="hidden" name="layout" value="range">
+        <div class="row">${[['range', 'Диапазон'], ['list', 'Список'], ['floors', 'По этажам']].map(([mode, label]) =>
+          html`<button type="button" data-series-mode=${mode}>${label}</button>`)}</div>
+        <div class="stack" data-numbering></div></div>
+        <div class="card stack"><div class="between"><h2>Особенности</h2><small>Для всей группы</small></div>
+          ${featurePicker(snap)}</div>
+      </div>
+      <div class="card stack sticky"><h2>Предпросмотр</h2><div id="series-preview"></div>
+        <button type="button" class="primary" id="series-save" disabled></button>
+        <button type="button" class="ghost" @click=${() => go('units')}>Открыть фонд · ${snap.units.length}</button>
+      </div>
+    </form></div>`;
+}
+
+export function mountFundSeries(host, snap, rerender, node = null) {
+  const form = host.querySelector('[data-fund-series-form]');
+  if (!form) return;
+  if (snap.groups.some(group => group.id === node)) form.elements.node.value = String(node);
+  const modes = form.querySelectorAll('[data-series-mode]');
+  const layout = form.elements.layout;
+  function activate(mode) {
+    const previous = new FormData(form);
+    layout.value = mode;
+    for (const button of modes) {
+      const active = button.dataset.seriesMode === mode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    const container = form.querySelector('[data-numbering]');
+    render(numbering(mode), container);
+    for (const control of container.querySelectorAll('input')) control.value = control.defaultValue;
+    for (const name of ['prefix', 'floor', 'rule', 'ends', 'step']) {
+      if (previous.has(name) && form.elements[name]) form.elements[name].value = previous.get(name);
+    }
+  }
+  for (const button of modes) button.onclick = () => {
+    activate(button.dataset.seriesMode);
+    layout.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  activate(layout.value);
+  bindSeries(form, snap, 'create', rerender);
+}
+
+export function openSelectedUnits(snap, ids, rerender) {
+  const unit_ids = [...ids];
+  openModal({
+    title: 'Выбрано номеров · ' + unit_ids.length,
+    body: html`<form class="fund-assignment stack">
+      <div class="fields">${dropdown('category', 'Категория', [['', 'Оставить'], ...categories(snap)])}
+        ${dropdown('action', 'Особенности', [['add', 'Добавить'], ['remove', 'Снять'], ['replace', 'Заменить все']])}</div>
+      <small>В группах с одним значением новый выбор заменит прежний.</small>
+      ${featurePicker(snap)}<div role="alert"></div>
+    </form>`,
+    footer: html`<button type="button" class="btn" @click=${closeModal}>Отмена</button>
+      <button type="button" class="btn btn-primary" data-assignment-save disabled>Сохранить</button>`,
+    onMount(modal) {
+      const form = modal.querySelector('.fund-assignment');
+      const save = modal.querySelector('[data-assignment-save]');
+      const error = form.querySelector('[role=alert]');
+      form.oninput = () => {
+        error.textContent = '';
+        save.disabled = !form.elements.category.value && form.elements.action.value !== 'replace' && !selectedFlags(form).length;
+      };
+      save.onclick = async () => {
+        const category = form.elements.category.value;
+        const flags = selectedFlags(form);
+        const action = flags.length || form.elements.action.value === 'replace' ? form.elements.action.value : 'keep';
+        const body = { draft_id: snap.version.id, rev: snap.version.rev, unit_ids, action };
+        if (category) body.category_id = Number(category);
+        if (action !== 'keep') body.flags = flags;
+        form.inert = save.disabled = true;
+        try {
+          await api('/api/stays/fund/draft/assign-features', { method: 'PUT', body });
+          if (save.isConnected) closeModal();
+          toast('Изменено номеров: ' + unit_ids.length);
+          rerender();
+        } catch (e) {
+          error.textContent = e.message;
+          if (e.payload?.code === 'stale_fund_draft') rerender();
+          else form.inert = save.disabled = false;
+        }
+      };
+    },
   });
 }

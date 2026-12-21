@@ -64,6 +64,7 @@ async function pickBoth(page) {
 
 test('повтор частичного переноса продолжает с первого несохранённого объекта', async ({ page }) => {
   const { actions, writes, draft } = await openFund(page);
+  await click(page, '[data-fund-tab=units]');
   for (const id of [21, 22]) actions.set('PUT /draft/units/' + id, route => {
     if (writes.length === 2) return route.fulfill({ status: 422, json: { detail: 'Ошибка второго объекта' } });
     return route.fulfill({ json: { id, rev: ++draft.rev } });
@@ -83,6 +84,7 @@ test('повтор частичного переноса продолжает с
 
 test('удаление будущей версии недоступно после ошибки предпросмотра', async ({ page }) => {
   const { actions } = await openFund(page);
+  await click(page, '#fund-tools > summary');
   actions.set('DELETE /versions/2?published=1&preview=1', route =>
     route.fulfill({ status: 503, json: { detail: 'Предпросмотр недоступен' } }));
   await click(page, '[data-fund-vdel="2"]');
@@ -91,7 +93,7 @@ test('удаление будущей версии недоступно посл
 });
 
 async function selectReset(page) {
-  await click(page, '#fund-upload');
+  await click(page, '[data-fund-tab=excel]');
   await page.locator('#fu-mode').selectOption('reset');
   await page.locator('#fu-file').setInputFiles(file('first.xlsx'));
 }
@@ -137,6 +139,7 @@ const approve = (page, selector) => async () => {
 
 test('новый объект сохраняет категорию, этаж, узел и выбранный флаг', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=units]');
   await click(page, '#fund-unit-add');
   await page.locator('#fu-label').fill('Б1');
   await page.locator('#fu-cat').selectOption('32');
@@ -160,6 +163,7 @@ test('новый объект сохраняет категорию, этаж, �
 
 test('выведенный объект остаётся в списке изменений без кнопок редактирования', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=units]');
   await retry(page, state, 'DELETE /draft/units/21?draft_id=3&rev=7',
     approve(page, '[data-fund-retire="21"]'), null, () => {
       const before = state.snapshot.units.shift();
@@ -174,6 +178,7 @@ test('выведенный объект остаётся в списке изм�
 
 test('разделение сохраняет параметры оставшихся частей после удаления средней', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=units]');
   await click(page, '[data-fund-split="21"]');
   await click(page, '#sp-add');
   await page.locator('[data-sp-label="2"]').fill('Б');
@@ -190,6 +195,7 @@ test('разделение сохраняет параметры оставши�
 
 test('объединение разных категорий показывает предупреждение и сбрасывает выбор', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=units]');
   Object.assign(state.snapshot.units[1], { category_id: 32, group_id: 12, path: [12] });
   await pickBoth(page);
   await click(page, '#fund-merge');
@@ -205,6 +211,7 @@ test('объединение разных категорий показывае�
 
 test('переименование не сбрасывает этаж, категорию и узел', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=units]');
   await click(page, '[data-fund-relabel="21"]');
   await page.locator('#fu-label').fill('А99');
   await retry(page, state, 'PUT /draft/units/21', () => save(page), {
@@ -214,9 +221,9 @@ test('переименование не сбрасывает этаж, кате�
 
 test('отказ массовой установки флага возвращает галочку, повтор отмечает объекты узла', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=flags]');
   await click(page, '[data-fund-node="11"]');
   await expect(page.locator('#fund-node-retire')).toBeVisible();
-  await click(page, '[data-fund-tab=flags]');
   const all = page.locator('[data-fund-flag-all="51"]');
   await retry(page, state, 'PUT /draft/flags', async () => {
     await expect(all).not.toBeChecked();
@@ -235,7 +242,7 @@ test('отказ массовой установки флага возвраща
 
 test('категория сохраняет вес, вид и сопровождение в черновике', async ({ page }) => {
   const state = await openFund(page);
-  await click(page, '[data-fund-tab=cats]');
+  await click(page, '[data-fund-tab=directories]');
   await click(page, '#fund-cat-add');
   await page.locator('#fc-code').fill('V');
   await page.locator('#fc-title').fill('Вилла');
@@ -262,7 +269,8 @@ for (const [entity, id, selector, text] of [
 ]) {
   test('вывод из фонда с проверкой ревизии — ' + text, async ({ page }) => {
     const state = await openFund(page);
-    await click(page, entity === 'groups' ? '[data-fund-node="12"]' : '[data-fund-tab=cats]');
+    if (entity === 'groups') await click(page, '[data-fund-tab=flags]');
+    await click(page, entity === 'groups' ? '[data-fund-node="12"]' : '[data-fund-tab=directories]');
     await retry(page, state, 'DELETE /draft/' + entity + '/' + id + '?draft_id=3&rev=7',
       approve(page, selector), null, () => {
         state.snapshot[entity] = state.snapshot[entity].filter(row => row.id !== id);
@@ -285,7 +293,8 @@ for (const flag of [true, false]) {
     const state = await openFund(page, false);
     const list = flag ? state.snapshot.flags : state.snapshot.kinds;
     const record = { id, ...fields, archived: false };
-    await click(page, flag ? '#fund-flags-dict' : '[data-fund-tab=kinds]');
+    if (flag) await click(page, '#fund-tools > summary');
+    await click(page, flag ? '#fund-flags-dict' : '[data-fund-tab=directories]');
     await click(page, flag ? '#ff-add' : '#fund-kind-add');
     await page.locator('#' + prefix + '-title').fill(title);
     await retry(page, state, 'POST ' + path, () => save(page), fields, () => {
@@ -317,6 +326,7 @@ for (const flag of [true, false]) {
 
 test('переключение между историей и черновиком не меняет адрес удаления', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '#fund-tools > summary');
   await click(page, '[data-fund-open="2"]');
   await expect(page.locator('#fund-view')).toHaveValue('v:2');
   await click(page, '#fund-draft-open');
@@ -335,6 +345,7 @@ test('переключение между историей и черновико
 
 test('после отказа из-за овербукинга удалить версию можно лишь после новой проверки', async ({ page }) => {
   const state = await openFund(page, false);
+  await click(page, '#fund-tools > summary');
   const url = 'DELETE /versions/2?published=1';
   const preview = { preview: true, result: {}, diff: {}, overbook_refused: 'Не хватает мест' };
   state.actions.set(url + '&preview=1', route => route.fulfill({ json: preview }));
@@ -358,6 +369,7 @@ test('после отказа из-за овербукинга удалить в
 
 test('устаревший черновик блокирует обе кнопки публикации и обновляет экран', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '#fund-tools > summary');
   state.actions.set('POST /draft/publish?preview=1', route => {
     state.versions.pop();
     return route.fulfill({ status: 409, json: {
@@ -374,6 +386,7 @@ test('устаревший черновик блокирует обе кнопк
 
 test('повторная проверка публикации сохраняет перевод брони и выбор поздних версий', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '#fund-tools > summary');
   const change = { entity: 'unit', id: 21, name: 'А21', field: 'label', valid_from: '2094-09-01' };
   const result = {
     version: { ...state.draft, status: 'published' }, transfers: [], fund_diff: state.diff,
@@ -458,6 +471,7 @@ test('замена фонда требует новой проверки пос�
 
 test('дата черновика меняется из режима просмотра действующей версии', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '#fund-tools > summary');
   await page.locator('#fund-view').selectOption('current');
   await expect(page.locator('#fund-draft-open')).toBeVisible();
   await click(page, '#fund-draft-date');
@@ -473,6 +487,7 @@ test('дата черновика меняется из режима просм�
 
 test('узел создаётся внутри выбранного корпуса и отображается в разнице', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=flags]');
   await click(page, '[data-fund-node="11"]');
   await expect(page.locator('#fund-node-edit')).toBeVisible();
   await click(page, '#fund-node-add');
@@ -490,6 +505,7 @@ test('узел создаётся внутри выбранного корпус
 
 test('перетаскивание узла в другой корпус не оставляет подсветку', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=flags]');
   state.actions.set('PUT /draft/groups/12', route => {
     Object.assign(state.snapshot.groups[1], { parent_id: 11, path: [11, 12], sort_order: 10 });
     return route.fulfill({ json: { id: 12, rev: ++state.draft.rev } });
@@ -508,6 +524,7 @@ test('перетаскивание узла в другой корпус не о
 test('ошибка режима эксплуатации не скрывает начальную загрузку', async ({ page }) => {
   const state = await openFund(page, false);
   const prod = page.locator('#fund-in-prod');
+  await click(page, '#fund-tools > summary');
   await retry(page, state, 'PUT /in-production', async () => {
     await expect(prod).not.toBeChecked();
     await prod.locator('..').click();
@@ -517,8 +534,8 @@ test('ошибка режима эксплуатации не скрывает �
     return { in_production: true };
   }, 'Шахматка в эксплуатации');
   await expect(prod).toBeChecked();
-  await click(page, '#fund-upload');
-  await page.getByText('Как заполнить Excel', { exact: true }).click();
+  await click(page, '[data-fund-tab=excel]');
+  await page.getByText('Как заполнить четыре листа', { exact: true }).click();
   await expect(page.locator('#fu-guide')).toContainText('Площадь можно оставить пустой');
   await expect(page.locator('#fu-guide')).toContainText('Если убрать строку');
   await expect(page.locator('#fu-mode option')).toHaveCount(1);
@@ -546,6 +563,7 @@ test('индивидуальный флаг меняет только выбра
 
 test('при отказе публикации введённые параметры можно проверить повторно', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '#fund-tools > summary');
   const result = { affected: { unassigned: [], category_missing: [] }, propagated: [], kept: [],
     skipped: [], transfers: [], fund_diff: state.diff, version: state.draft };
   state.actions.set('POST /draft/publish?preview=1', route => route.fulfill({ json: { result, diff: {} } }));
@@ -562,6 +580,7 @@ test('при отказе публикации введённые парамет
 
 test('уход с цели перетаскивания снимает подсветку без изменения дерева', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=flags]');
   const from = page.locator('[data-fund-node="12"]');
   const to = page.locator('[data-fund-node="11"]');
   await from.hover();
@@ -580,10 +599,12 @@ test('уход с цели перетаскивания снимает подс�
 
 test('неизвестный тип изменения не помечает действующий объект как новый или выведенный', async ({ page }) => {
   const state = await openFund(page);
+  await click(page, '[data-fund-tab=flags]');
   // DiffEntryOut.kind — строка. Проверяем старый клиент при расширении ответа сервера.
   state.diff.units.push({ id: 21, kind: 'future_kind', before: { label: 'А21' }, after: { label: 'А21' } });
   await click(page, '[data-fund-node="11"]');
   await expect(page.locator('#fund-draft-bar')).toContainText('изменений: 1');
+  await click(page, '[data-fund-tab=units]');
   const row = page.locator('[data-fund-unit="21"]');
   await expect(row.locator('.badge')).toHaveCount(0);
   await expect(row.locator('[data-fund-edit]')).toBeEnabled();
@@ -591,6 +612,7 @@ test('неизвестный тип изменения не помечает д�
 
 test('План отеля возвращает к черновику и к выбранной вкладке шахматки', async ({ page }) => {
   const { writes } = await openFund(page);
+  await click(page, '#fund-tools > summary');
   const editor = page.getByRole('button', { name: 'Визуальный редактор' });
   const preview = page.getByRole('dialog', { name: 'План отеля' });
   await expect(editor).toBeVisible();
@@ -611,4 +633,79 @@ test('План отеля возвращает к черновику и к вы�
   await page.keyboard.press('Escape');
   await expect(plan).toBeFocused();
   await expect(active).toHaveText(title);
+});
+
+test('импорт Excel отклоняет устаревшую проверку и открывает появившийся черновик', async ({ page }) => {
+  const { actions, writes, versions, draft } = await openFund(page, false);
+  const pending = Promise.withResolvers();
+  const zero = { added: 0, changed: 0, retired: 0 };
+  actions.set('POST /import/preview', async route => {
+    await pending.promise;
+    await route.fulfill({ json: { counts: {
+      units: { ...zero, added: 3 }, groups: zero, categories: zero, flags: { created: 1, renamed: 0, recoloured: 0 },
+    } } });
+  });
+  actions.set('POST /import', route => {
+    versions.push(draft);
+    return route.fulfill({ status: 409, json: { detail: 'Черновик уже существует' } });
+  });
+  await click(page, '[data-fund-tab=excel]');
+  await expect(page.getByRole('heading', { name: '1. Подготовьте файл' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '2. Проверьте данные' })).toBeVisible();
+  await page.getByText('Пример', { exact: true }).click();
+  await expect(page.locator('#fu-sample')).toContainText('Корпус А');
+  const template = page.getByRole('button', { name: 'Шаблон с текущим фондом' });
+  await page.route('**/api/stays/fund/export?date=*', r => r.fulfill({ body: 'example' }));
+  const [download] = await Promise.all([page.waitForEvent('download'), template.click()]);
+  expect(download.suggestedFilename()).toMatch(/^fund-.*\.xlsx$/);
+  const go = page.locator('#fu-go');
+  await page.locator('#fu-file').setInputFiles(file('first.xlsx'));
+  await go.click();
+  await expect.poll(() => writes.length).toBe(1);
+  await page.locator('#fu-date').fill('2093-01-01');
+  pending.resolve();
+  await expect(page.locator('#loading')).toBeHidden();
+  await expect(go).toHaveText('Проверить');
+  for (const change of [
+    () => click(page, '#fu-cancel'),
+    () => page.locator('#fu-file').setInputFiles(file('second.xlsx')),
+    () => page.locator('#fu-mode').selectOption('reset'),
+    () => page.locator('#fu-mode').selectOption('draft'),
+  ]) {
+    if (await page.locator('#fu-mode').inputValue() === 'draft') {
+      await go.click();
+      await expect(go).toHaveText('Применить файл');
+      await expect(page.locator('#fu-out')).toContainText('Проверка пройдена');
+    }
+    await change();
+    await expect(page.locator('#fu-out')).toBeEmpty();
+    await expect(go).toHaveText('Проверить');
+  }
+  await go.click();
+  await expect(go).toHaveText('Применить файл');
+  await go.click();
+  await page.getByRole('button', { name: 'Открыть черновик', exact: true }).last().click();
+  await expect(page.locator('#fund-view')).toHaveValue('draft');
+  expect(writes.filter(r => r.url().endsWith('/import'))).toHaveLength(1);
+});
+
+test('запоздалая ошибка проверки Excel не заменяет результат нового файла', async ({ page }) => {
+  const { actions, writes } = await openFund(page, false);
+  const pending = Promise.withResolvers();
+  actions.set('POST /import/preview', async route => {
+    if (writes.length === 1) await pending.promise;
+    await route.fulfill({ status: 422, json: { errors: [
+      { sheet: 'Объекты', row: 2, message: 'Нет категории' },
+    ] } });
+  });
+  await click(page, '[data-fund-tab=excel]');
+  await page.locator('#fu-file').setInputFiles(file('first.xlsx'));
+  await click(page, '#fu-go');
+  await expect.poll(() => writes.length).toBe(1);
+  await page.locator('#fu-file').setInputFiles(file('second.xlsx'));
+  pending.resolve();
+  await expect(page.locator('#loading')).toBeHidden();
+  await expect(page.locator('#fu-out')).toBeEmpty();
+  await click(page, '#fu-go');
+  await expect(page.locator('#fu-out')).toContainText('Объекты, строка 2: Нет категории');
 });
