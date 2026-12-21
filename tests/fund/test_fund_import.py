@@ -506,3 +506,26 @@ def test_preview_invalid_file_without_writes(manager_role_client, db):
         if content:
             assert error["sheet"] == "Объекты" and error["row"] == 2
     assert _state(db) == before
+
+
+def test_preview_counts_changed_flag_assignments_once_per_unit(manager_role_client, db):
+    c = manager_role_client
+    s = _seed(c)
+    title = _title(db, s["flag"])
+
+    def edit(wb):
+        ws = wb["Объекты"]
+        col = _col(ws, title)
+        ws.cell(_row(ws, s["u1"]), col, "нет")
+        ws.cell(_row(ws, s["u2"]), col, "да")
+        ws.cell(_row(ws, s["u2"]), 5, "3")
+
+    data = _edit(_export(c), edit)
+    response = _preview(c, data)
+    assert response.status_code == 200, response.text
+    counts = response.json()["counts"]
+    assert counts["units"] == {"added": 0, "changed": 2, "retired": 0}
+    assert counts["flags"] == {"created": 0, "renamed": 0, "recoloured": 0}
+    diff = _upload(c, data).json()["diff"]
+    assert _units(diff, "changed") == [s["u2"]]
+    assert {entry["id"] for entry in diff["flags"]} == {s["u1"], s["u2"]}

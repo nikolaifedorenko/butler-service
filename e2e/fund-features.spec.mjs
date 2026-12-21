@@ -181,3 +181,113 @@ test('перенос раздела в структуре V2 обновляет 
   await expect(page.locator('[data-fund-series-form] [name=node]')).toHaveValue('2');
   expect(writes).toEqual([['/draft/groups/2', { draft_id: 1, rev: 1, title: 'Крыло', parent_id: 1, sort_order: 10 }]]);
 });
+
+async function openLocalDraft(page, groups, onWrite) {
+  await login(page, 'admin');
+  const published = { id: 2, rev: 1, status: 'published', valid_from: '2020-01-01' };
+  const draft = { id: 3, rev: 7, status: 'draft', valid_from: '2099-01-01' };
+  const snap = {
+    groups, units: [], flags: [], kinds: [], categories: [{ id: 5, code: 'STE', title: 'Люкс', kind_id: 9 }],
+    flag_groups: [{ id: 8, title: 'Вид', symbol: '◇', color: '#123456', multiple: true, required: false, show: false }],
+  };
+  const writes = [];
+  await page.route('**/api/stays/fund**', route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.slice('/api/stays/fund'.length);
+    if (req.method() !== 'GET') {
+      writes.push([req.method(), path]);
+      if (onWrite) return onWrite(route, snap);
+      return route.fulfill({ status: 400, json: { detail: 'Неожиданная запись' } });
+    }
+    const version = url.searchParams.get('version_id') === String(draft.id) ? draft : published;
+    return route.fulfill({ json: {
+      '': {}, '/versions': [published, draft], '/snapshot': { ...snap, version },
+      '/draft/diff': { units: [], groups: [], categories: [], flags: [] },
+    }[path] });
+  });
+  await page.goto('/#/settings/stays_fund');
+  await expect(page.locator('#fund-view')).toHaveValue('draft');
+  return writes;
+}
+
+test('действующая версия при открытом черновике не позволяет создавать разделы и переставлять их', async ({ page }) => {
+  const writes = await openLocalDraft(page, [{ id: 1, path: [1], title: 'Корпус', escorted: true }]);
+  await page.locator('#fund-view').selectOption('current');
+  await expect(page.locator('#fund-draft-open')).toBeAttached();
+  await page.locator('[data-fund-tab=directories]').click();
+  await expect(page.locator('[data-fund-cat="5"]')).toContainText('#9');
+  await expect(page.locator('#fund-cat-add, [data-start-category]')).toHaveCount(0);
+  await page.locator('[data-fund-tab=tree]').click();
+  const node = page.locator('[data-fund-node="1"]');
+  await expect(node).toContainText('с батлером');
+  await expect(page.locator('#fund-node-add, [data-start-section]')).toHaveCount(0);
+  await node.dispatchEvent('dragstart');
+  const root = page.locator('[data-fund-node=""]');
+  await root.dispatchEvent('dragover');
+  await expect(root).not.toHaveClass(/drop/);
+  await root.dispatchEvent('drop');
+  await node.click();
+  await expect(node).toHaveClass(/active/);
+  await root.click();
+  await expect(node).not.toHaveClass(/active/);
+  expect(writes).toEqual([]);
+});
+
+test('первый корпус создаётся в корне, настройки пустой группы и удаление доступны в карточке', async ({ page }) => {
+  const writes = await openLocalDraft(page, [], (route, snap) => {
+    snap.flag_groups = [];
+    return route.fulfill({ json: { id: 8 } });
+  });
+  await page.locator('[data-fund-tab=tree]').click();
+  await page.getByRole('button', { name: 'Добавить первый корпус' }).click();
+  await expect(page.locator('#fg-parent')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-fund-tab=features]').click();
+  const card = page.locator('[data-feature-group="8"]');
+  await expect(card).toContainText('скрыто на карточках');
+  await card.locator('[data-fg-edit]').click();
+  await expect(page.locator('#fg-title')).toHaveValue('Вид');
+  await expect(page.locator('#fg-show')).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await card.locator('[data-fg-del]').click();
+  await expect(page.locator('#fund-feature-step')).toContainText('Группы · 0');
+  expect(writes).toEqual([['DELETE', '/flag-groups/8']]);
+});
+
+test('перенос на себя и перед собой не записывает изменения, вывод раздела требует подтверждения', async ({ page }) => {
+  const writes = await openLocalDraft(page, [{ id: 1, path: [1], title: 'Корпус' }]);
+  await page.locator('[data-fund-tab=tree]').click();
+  const node = page.locator('[data-fund-node="1"]');
+  for (const target of [node, page.locator('[data-fund-before="1"]')]) {
+    await node.dispatchEvent('dragstart');
+    await target.dispatchEvent('dragover');
+    await expect(target).toHaveClass(/drop/);
+    await Promise.all([page.waitForResponse('**/api/stays/fund/versions'), target.dispatchEvent('drop')]);
+    await expect(target).not.toHaveClass(/drop/);
+  }
+  await page.locator('[data-retire-node="1"]').click();
+  await expect(page.locator('#modal')).toContainText('Вывести узел из фонда?');
+  await page.keyboard.press('Escape');
+  expect(writes).toEqual([]);
+});
+
+for (const stale of [false, true]) {
+  test('перенос раздела перечитывает структуру после ' + (stale ? 'конфликта ревизии' : 'отказа сервера'), async ({ page }) => {
+    const groups = ['Корпус', 'Крыло'].map((title, i) => ({ id: i + 1, path: [i + 1], title }));
+    const message = stale ? 'Черновик изменился' : 'Перенос запрещён';
+    const writes = await openLocalDraft(page, groups, (route, snap) => {
+      snap.groups[1].title = 'Крыло после обновления';
+      return route.fulfill({ status: stale ? 409 : 422,
+        json: { detail: stale ? { code: 'stale_fund_draft', message } : message } });
+    });
+    await page.locator('[data-fund-tab=tree]').click();
+    const wing = page.locator('[data-fund-node="2"]');
+    await wing.dispatchEvent('dragstart');
+    await page.locator('[data-fund-node="1"]').dispatchEvent('drop');
+    await expect(page.locator('#toast-host')).toContainText(message);
+    await expect(wing).toContainText('Крыло после обновления');
+    await expect(wing).not.toContainText('Корпус /');
+    expect(writes).toEqual([['PUT', '/draft/groups/2']]);
+  });
+}

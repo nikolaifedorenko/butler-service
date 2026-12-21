@@ -249,8 +249,19 @@ function bindSeries(modal, snap, mode, rerender) {
       toast('Черновик фонда обновлён');
       rerender();
     } catch (error) {
-      if (error.payload?.code === 'stale_fund_draft') rerender();
-      else save.disabled = form.inert = false;
+      if (error.payload?.code !== 'stale_fund_draft') save.disabled = form.inert = false;
+      else if (inline) {
+        // Старая ревизия остаётся доступной для сверки и копирования до явного перехода.
+        form.inert = false;
+        const refresh = form.querySelector('[data-series-refresh]');
+        for (const field of form.querySelectorAll('input:not([type=checkbox]), textarea')) field.readOnly = true;
+        for (const field of form.querySelectorAll('input[type=checkbox], select, button:not([data-series-refresh])')) {
+          field.disabled = true;
+        }
+        refresh.querySelector('[data-series-current]').hidden = true;
+        refresh.querySelector('[data-series-latest]').hidden = false;
+        refresh.focus();
+      } else rerender();
       const status = panel.querySelector('[role=status]');
       status.hidden = false;
       status.textContent = error.message;
@@ -341,7 +352,10 @@ export function fundSeriesView(snap, go) {
       </div>
       <div class="card stack sticky"><h2>Предпросмотр</h2><div id="series-preview"></div>
         <button type="button" class="primary" id="series-save" disabled></button>
-        <button type="button" class="ghost" @click=${() => go('units')}>Открыть фонд · ${snap.units.length}</button>
+        <button type="button" class="ghost" data-series-refresh @click=${() => go('units')}>
+          <span data-series-current>Открыть фонд · ${snap.units.length}</span>
+          <span data-series-latest hidden>Открыть актуальный список</span>
+        </button>
       </div>
     </form></div>`;
 }
@@ -375,7 +389,7 @@ export function mountFundSeries(host, snap, rerender, node = null) {
   bindSeries(form, snap, 'create', rerender);
 }
 
-export function openSelectedUnits(snap, ids, rerender) {
+export function openSelectedUnits(snap, ids, rerender, onSaved = rerender) {
   const unit_ids = [...ids];
   openModal({
     title: 'Выбрано номеров · ' + unit_ids.length,
@@ -407,7 +421,7 @@ export function openSelectedUnits(snap, ids, rerender) {
           await api('/api/stays/fund/draft/assign-features', { method: 'PUT', body });
           if (save.isConnected) closeModal();
           toast('Изменено номеров: ' + unit_ids.length);
-          rerender();
+          onSaved();
         } catch (e) {
           error.textContent = e.message;
           if (e.payload?.code === 'stale_fund_draft') rerender();

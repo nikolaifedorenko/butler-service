@@ -293,6 +293,7 @@ test('Добавление из раздела и переходы в справ
   const empty = page.locator('.fund-v2').filter({ hasText: 'Нужна категория' });
   await empty.getByText('Типы и категории →').click();
   await expect(empty).toHaveAttribute('data-go', 'directories');
+  await empty.evaluate(node => node.remove());
   await mountInline(page, { ...snapshot, categories: [{ id: 4, code: 'STD', title: 'Стандарт' }],
     flag_groups: [{ id: 3, title: 'Вид', required: true, multiple: false, color: '#227755' },
       { id: 10, title: 'Пустая', multiple: true }] }, 1);
@@ -313,7 +314,8 @@ test('Ошибка массового изменения разрешает по
     ? 'Проверьте выбор' : { code: 'stale_fund_draft', message: 'Изменена версия' } } }));
   await page.evaluate(async s => {
     const { openSelectedUnits } = await import('/static/js/modules/stays_fund_series.js');
-    openSelectedUnits(s, new Set([2]), () => {});
+    openSelectedUnits(s, new Set([2]), () => { document.body.dataset.refreshed = 'yes'; },
+      () => { document.body.dataset.saved = 'yes'; });
   }, snapshot);
   const submit = page.locator('#modal [data-assignment-save]');
   await field(page, 'action').selectOption('replace');
@@ -321,6 +323,8 @@ test('Ошибка массового изменения разрешает по
   await expect(page.locator('.fund-assignment')).toContainText('Проверьте выбор');
   await submit.click();
   await expect(page.locator('.fund-assignment')).toContainText('Изменена версия');
+  await expect(page.locator('body')).toHaveAttribute('data-refreshed', 'yes');
+  await expect(page.locator('body')).not.toHaveAttribute('data-saved');
   await expect(submit).toBeDisabled();
 });
 
@@ -342,4 +346,45 @@ test('Ответ на массовое изменение не закрывае�
   await page.locator('[data-assignment-save]').click();
   await expect(page.locator('body')).toHaveAttribute('data-assignment', 'saved');
   await expect(page.locator('#modal-title')).toContainText('Выбрано номеров · 2');
+});
+
+test('Конфликт встроенной серии сохраняет ввод до явного перехода к актуальному списку', async ({ page }) => {
+  await login(page, 'admin');
+  await mountInline(page);
+  const form = page.locator('[data-fund-series-form]');
+  await form.locator('[name=prefix]').fill('В-');
+  await form.locator('[name=skip]').fill('103');
+  await form.getByLabel('Парк').check();
+  await form.getByText('В-105', { exact: true }).click();
+  const attempts = [];
+  await page.route('**/draft/series', route => {
+    attempts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { detail: { code: 'stale_fund_draft', message: 'Изменена версия' } } });
+  });
+  await save(page);
+  await expect(form.getByRole('status')).toContainText('Изменена версия');
+  await expect(form.locator('[name=prefix]')).toHaveValue('В-');
+  await expect(form.locator('[name=prefix]')).not.toBeEditable();
+  await expect(form.locator('[name=skip]')).toHaveValue('103');
+  await expect(form.getByLabel('Парк')).toBeChecked();
+  await expect(form.locator('#series-summary')).toContainText('Выбрано 28 из 30');
+  await expect(form.getByText('В-105', { exact: true })).toBeDisabled();
+  await disabled(page);
+  await form.getByRole('button', { name: 'Открыть актуальный список' }).click();
+  await expect(page.locator('[data-go=units]')).toHaveCount(1);
+  expect(attempts).toHaveLength(1);
+});
+
+test('Только успешное изменение выбранных номеров вызывает обработчик сохранения', async ({ page }) => {
+  await login(page, 'admin');
+  await page.route('**/draft/assign-features', route => route.fulfill({ json: { rev: 8 } }));
+  await page.evaluate(async s => {
+    const { openSelectedUnits } = await import('/static/js/modules/stays_fund_series.js');
+    openSelectedUnits(s, [1], () => { document.body.dataset.refreshed = 'yes'; },
+      () => { document.body.dataset.saved = 'yes'; });
+  }, snapshot);
+  await field(page, 'category').selectOption('4');
+  await page.locator('[data-assignment-save]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-saved', 'yes');
+  await expect(page.locator('body')).not.toHaveAttribute('data-refreshed');
 });

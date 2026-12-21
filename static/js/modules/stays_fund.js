@@ -161,7 +161,7 @@ function fundGroupTitle(snapshot, gid) {
   const g = snapshot.groups.find(x => x.id === gid);
   if (!g) return '';
   const byId = Object.fromEntries(snapshot.groups.map(x => [x.id, x.title]));
-  return g.path.map(id => byId[id] || '').join(' / ');
+  return g.path.map(id => byId[id]).filter(Boolean).join(' / ');
 }
 function fundGroupOptions(snapshot, exclude = null) {
   /* exclude — узел и его потомки (родителем узла их выбрать нельзя: цикл) */
@@ -460,8 +460,7 @@ function drawStaysFund(host, data) {
     }, 'Вывести'),
   };
   const manual = () => {
-    if (!draft) return newDraft('directories');
-    fundUI.view = 'draft';
+    if (draft) fundUI.view = 'draft';
     go('directories');
   };
   render(html`<div class="fund-v2">
@@ -566,7 +565,7 @@ function fundMark(e, since, female = false) {
 
 function fundUnitsTab(data, editing, rerender, go) {
   const { snap } = data;
-  const cats = Object.fromEntries(snap.categories.map(c => [c.id, c.code]));
+  const cats = new Map(snap.categories.map(c => [c.id, c]));
   const flags = Object.fromEntries(snap.flags.map(f => [f.id, f]));
   const groups = new Map((snap.flag_groups || []).map(g => [g.id, g]));
   const all = fundScopeUnits(data, editing);
@@ -584,7 +583,7 @@ function fundUnitsTab(data, editing, rerender, go) {
     (!filters.floor || (u.floor || '') === filters.floor) &&
     (!filters.category || u.category_id === Number(filters.category)) &&
     (!filters.flag || u.flags?.includes(Number(filters.flag))) &&
-    (!search || [u.label, cats[u.category_id], fundGroupTitle(snap, u.group_id), u.floor,
+    (!search || [u.label, cats.get(u.category_id)?.code, cats.get(u.category_id)?.title, fundGroupTitle(snap, u.group_id), u.floor,
       ...(u.flags || []).map(id => flags[id]?.title)].join(' ').toLocaleLowerCase('ru').includes(search)));
   const byFloor = Map.groupBy(units, u => u.retired ? null : u.floor || '');
   const sections = [...floors, null].filter(f => byFloor.has(f));
@@ -602,6 +601,15 @@ function fundUnitsTab(data, editing, rerender, go) {
   // До обновления кнопок пользователь уже может снять отметку.
   const selected = () => units.filter(u => !u.retired && fundUI.picked.has(u.id));
   const picked = selected().length;
+  const choose = predicate => {
+    fundUI.picked = new Set(units.filter(u => !u.retired && predicate(u)).map(u => u.id));
+    drawStaysFund(fundUI.host, data);
+  };
+  const odd = u => /[13579]$/.test(u.label);
+  const finish = () => {
+    fundUI.picked.clear();
+    rerender();
+  };
   const pick = (e, id) => { (e.target.checked ? fundUI.picked.add(id) : fundUI.picked.delete(id)); rerender(); };
   const retire = u => confirmDialog(`Вывести объект ${u.label || ''}?`, 'Объект уйдёт из фонда с даты черновика.', async () => {
     try { await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/units/${u.id}`); toast('Объект выведен'); rerender(); }
@@ -625,10 +633,19 @@ function fundUnitsTab(data, editing, rerender, go) {
       <button class="btn btn-sm btn-ghost" id="fund-reset-filters" @click=${() => update(emptyFilters())}>Сбросить</button>
     </div>
     ${editing ? html`<div class="sb-toolbar">
+      <details class="fund-pick-menu">
+        <summary>Выбрать несколько</summary>
+        <div class="row">
+          <button @click=${() => choose(() => true)}>Все</button>
+          <button @click=${() => choose(u => !odd(u))}>Чётные</button>
+          <button @click=${() => choose(odd)}>Нечётные</button>
+          <button class="ghost" @click=${e => { e.target.closest('details').open = false; finish(); }}>Завершить выбор</button>
+        </div>
+      </details>
       ${fundSeriesButtons(snap, rerender)}
       <button class="btn btn-sm btn-primary" id="fund-unit-add" @click=${() => openFundUnitForm(null, snap, rerender)}>+ Объект</button>
       <button class="btn btn-sm" id="fund-edit-selected" ?disabled=${!picked}
-        @click=${() => openSelectedUnits(snap, selected().map(u => u.id), rerender)}>Изменить выбранные (${picked})</button>
+        @click=${() => openSelectedUnits(snap, selected().map(u => u.id), rerender, finish)}>Изменить выбранные (${picked})</button>
       <button class="btn btn-sm" id="fund-merge"  ?disabled=${picked < 2}
         @click=${() => openFundMergeForm(selected().map(u => u.id), snap, rerender)}>Объединить (${picked})</button>
       <button class="btn btn-sm" id="fund-move" ?disabled=${picked < 1}
@@ -645,7 +662,7 @@ function fundUnitsTab(data, editing, rerender, go) {
             u.area != null && u.area + ' м²', u.bedrooms != null && 'Спален · ' + u.bedrooms,
             u.capacity != null && 'Мест · ' + u.capacity, u.linked_unit_id != null && 'Дверь ↔ ' + unitOf.get(u.linked_unit_id)?.label,
           ].filter(Boolean).join(' · ')}</small></td>
-        <td>${snap.categories.find(c => c.id === u.category_id)?.title || '—'}</td>
+        <td>${cats.get(u.category_id)?.title || '—'}</td>
         <td title=${fundGroupTitle(snap, u.group_id)}>${fundGroupTitle(snap, u.group_id)}</td><td>${u.floor || ''}</td>
         <td>${(u.flags || []).map(indicator)}</td>
         <td>${fundEscort(snap, u) ? 'Да' : 'Нет'}</td><td class="num fund-acts">${editing && !u.retired ? html`

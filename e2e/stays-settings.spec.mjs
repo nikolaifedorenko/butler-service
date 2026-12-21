@@ -67,7 +67,7 @@ test('«Фонд и категории»: дерево, вкладки, спра
   await view.locator('#fu-mode').selectOption('reset');
   await expect(view.locator('#fu-reset')).toBeVisible();
   await expect(view.locator('#fu-go')).toHaveText('Проверить');
-  await view.locator('#fu-cancel').click();
+  await view.locator('[data-fund-tab=home]').click();
   expect(errors).toEqual([]);
 });
 
@@ -87,7 +87,7 @@ test('правка из старого черновика сохраняет в�
     await view.locator('[data-fund-relabel]').first().click();
     const modal = page.locator('#modal');
     const typed = 'Введённый новый номер';
-    await view.locator('#fu-label').fill(typed);
+    await modal.locator('#fu-label').fill(typed);
     current = await create('2094-05-01', original);
     expect(current.rev).toBe(original.rev);
     const saved = page.waitForResponse(r => r.url().includes('/api/stays/fund/draft/units/') && r.request().method() === 'PUT');
@@ -95,7 +95,7 @@ test('правка из старого черновика сохраняет в�
     const response = await saved;
     expect(response.request().postDataJSON().draft_id).toBe(original.id);
     expect(response.status()).toBe(409);
-    await expect(view.locator('#fu-label')).toHaveValue(typed);
+    await expect(modal.locator('#fu-label')).toHaveValue(typed);
     await expect(modal.getByRole('alert')).toContainText('Черновик изменился или закрыт');
     await expect(modal.getByRole('button', { name: 'Сохранить', exact: true })).toBeDisabled();
     await expect(view.locator('#fund-draft-bar')).toContainText('01.05.2094');

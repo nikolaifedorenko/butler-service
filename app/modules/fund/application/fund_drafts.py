@@ -961,7 +961,10 @@ def file_counts(db: DraftStore, base_id: int, parsed: ParsedFund) -> dict[str, d
         old, new = have.rows[kind], want.rows[kind]
         counts[key] = {
             "added": len(new.keys() - old.keys()),
-            "changed": sum(old[i] != new[i] for i in old.keys() & new.keys()),
+            "changed": sum(
+                old[i] != new[i] or (kind == "unit" and have.flags[i] != want.flags[i])
+                for i in old.keys() & new.keys()
+            ),
             "retired": len(old.keys() - new.keys()),
         }
     counts["flags"] = {"created": sum(fid is None for fid in plan.column.values()),

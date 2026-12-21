@@ -418,7 +418,7 @@ test('черновик без сравнения и с неполным спра
   await tab(page, 'units');
   await expect(page.locator('#fund-draft-bar')).toContainText('изменений: 0');
   const row = page.locator('[data-fund-unit="21"]');
-  await expect(row.locator('[title=" / Лес"]')).toHaveText('Лес');
+  await expect(row.locator('[title="Лес"]')).toHaveText('Лес');
   await expect(row.locator('td').nth(5)).toBeEmpty();
   await click(page, '[data-fund-retire="21"]');
   await expect(page.locator('#modal')).toContainText('Вывести объект');
