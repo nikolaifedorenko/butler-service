@@ -227,3 +227,27 @@ test('задержка проверки расчёта не блокирует �
     delayed.resolve();
   }
 });
+
+test('после выхода из фонда подсказка основного меню следует за фокусом при прокрутке', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 420 });
+  await login(page, 'admin');
+  await page.goto('/#/settings/stays_fund');
+  await page.getByRole('button', { name: '← Настройки', exact: true }).click();
+  await expect(page.locator('.fund-v2')).toHaveCount(0);
+  const nav = page.locator('#sidenav');
+  await nav.locator('#sidenav-fold').focus();
+  await page.keyboard.press('Tab');
+  const focused = nav.locator('.nav-item:focus-visible');
+  const tooltip = page.locator('#sidenav-tooltip');
+  await expect(tooltip).toBeVisible();
+  const before = await tooltip.boundingBox();
+  await nav.evaluate(node => { node.scrollTop += 12; });
+  await expect.poll(async () => (await tooltip.boundingBox())?.y).toBeLessThan(before.y);
+  await expect(tooltip).toHaveText(await focused.getAttribute('aria-label'));
+  await page.keyboard.press('Escape');
+  await nav.evaluate(node => new Promise(resolve => {
+    node.addEventListener('scroll', () => resolve(), { once: true });
+    node.scrollTop = 0;
+  }));
+  await expect(tooltip).toBeHidden();
+});

@@ -1,6 +1,7 @@
 """Загрузка файла фонда черновиком с даты (спецификация stays-fund-versions §9.2–9.3)."""
 from __future__ import annotations
 
+import datetime as dt
 import io
 
 from openpyxl import load_workbook
@@ -44,8 +45,8 @@ def _export(c) -> bytes:
     return r.content
 
 
-def _upload(c, data: bytes, day: str | None = None):
-    return c.post(f"{API}/fund/import", data={"valid_from": day or _today()},
+def _upload(c, data: bytes, day: str | None = None, **fields):
+    return c.post(f"{API}/fund/import", data={"valid_from": day or _today(), **fields},
                   files={"file": ("fund.xlsx", data, XLSX)})
 
 
@@ -248,6 +249,7 @@ def test_import_and_export_require_setup(manager_client, names_client):
     for cl in (manager_client, names_client):
         assert cl.get(f"{API}/fund/export", params={"date": _today()}).status_code == 403
         assert _upload(cl, b"x").status_code == 403
+        assert _preview(cl, b"x").status_code == 403
 
 
 # ── справочник флагов через файл ───────────────────────────────────────────
@@ -426,3 +428,133 @@ def test_old_tree_format_rejected(manager_role_client, db):
     assert r.status_code == 422, r.text
     assert any(e["sheet"] == "Дерево" and "выгрузите фонд заново" in e["message"] for e in r.json()["errors"])
     assert _draft(db) is None
+
+
+def _preview(c, data: bytes):
+    return c.post(f"{API}/fund/import/preview", data={"valid_from": _today()},
+                  files={"file": ("fund.xlsx", data, XLSX)})
+
+
+def _state(db):
+    return tuple(db.execute(select(model.__table__).order_by(model.id)).all()
+                 for model in (FundVersion, UnitFlag, Category, Unit, AuditLog))
+
+
+def test_preview_matches_import_without_writes(manager_role_client, db):
+    c = manager_role_client
+    s = _seed(c)
+
+    def edit(wb):
+        ws = wb["Объекты"]
+        ws.delete_rows(_row(ws, s["u2"]))
+        ws.cell(_row(ws, s["u1"]), 5, "4")
+        cats = wb["Категории"]
+        kind = cats.cell(_row(cats, s["cat"]), 4).value
+        cats.append([None, s["code"] + "X", "Новая", kind, 1, "нет", 1])
+        ws.append([None, s["code"] + "-3", s["code"] + "X", "Флигель"])
+        wb["Дерево"].append([None, "Флигель", None, "нет", 9])
+        flags = wb["Флаги"]
+        row = _row(flags, s["flag"])
+        flags.cell(row, 2, "апи-флаг-" + uniq())
+        flags.cell(row, 3, "#abcdef")
+        flags.append([None, "апи-флаг-" + uniq(), "#abcdef"])
+
+    data = _edit(_export(c), edit)
+    before = _state(db)
+    response = _preview(c, data)
+    assert response.status_code == 200, response.text
+    assert _state(db) == before
+    counts = response.json()["counts"]
+    assert counts == {
+        "units": {"added": 1, "changed": 1, "retired": 1},
+        "groups": {"added": 1, "changed": 0, "retired": 0},
+        "categories": {"added": 1, "changed": 0, "retired": 0},
+        "flags": {"created": 1, "renamed": 1, "recoloured": 1},
+    }
+    result = _upload(c, data).json()
+    for entity in ("units", "groups", "categories"):
+        kinds = [e["kind"] for e in result["diff"][entity]]
+        assert counts[entity] == {kind: kinds.count(kind) for kind in counts[entity]}
+    assert counts["flags"] == {kind: len(rows) for kind, rows in result["flags"].items()}
+
+
+def test_preview_legacy_then_draft_conflict(manager_role_client, db):
+    c = manager_role_client
+    _seed(c)
+    data = _edit(_export(c), lambda wb: wb["Дерево"].delete_cols(4))
+    before = _state(db)
+    response = _preview(c, data)
+    assert response.status_code == 200, response.text
+    assert not any(response.json()["counts"]["groups"].values())
+    assert _state(db) == before
+    FundDraft(c)
+    before = _state(db)
+    assert _upload(c, data).status_code == 409
+    assert _preview(c, data).status_code == 409
+    assert _state(db) == before
+
+
+def test_preview_invalid_file_without_writes(manager_role_client, db):
+    c = manager_role_client
+    _seed(c)
+    data = _edit(_export(c), lambda wb: wb["Объекты"].cell(2, 1, 999999999))
+    before = _state(db)
+    for content in (b"", data):
+        response = _preview(c, content)
+        assert response.status_code == 422, response.text
+        error = response.json()["errors"][0]
+        assert set(error) == {"sheet", "row", "message"}
+        if content:
+            assert error["sheet"] == "Объекты" and error["row"] == 2
+    assert _state(db) == before
+
+
+def test_preview_counts_changed_flag_assignments_once_per_unit(manager_role_client, db):
+    c = manager_role_client
+    s = _seed(c)
+    title = _title(db, s["flag"])
+
+    def edit(wb):
+        ws = wb["Объекты"]
+        col = _col(ws, title)
+        ws.cell(_row(ws, s["u1"]), col, "нет")
+        ws.cell(_row(ws, s["u2"]), col, "да")
+        ws.cell(_row(ws, s["u2"]), 5, "3")
+
+    data = _edit(_export(c), edit)
+    response = _preview(c, data)
+    assert response.status_code == 200, response.text
+    counts = response.json()["counts"]
+    assert counts["units"] == {"added": 0, "changed": 2, "retired": 0}
+    assert counts["flags"] == {"created": 0, "renamed": 0, "recoloured": 0}
+    diff = _upload(c, data).json()["diff"]
+    assert _units(diff, "changed") == [s["u2"]]
+    assert {entry["id"] for entry in diff["flags"]} == {s["u1"], s["u2"]}
+
+
+def test_preview_token_binds_file_date_and_flag_values(manager_role_client, db):
+    c = manager_role_client
+    s = _seed(c)
+
+    def edit(wb):
+        ws = wb["Флаги"]
+        ws.cell(_row(ws, s["flag"]), 3, "#abcdef")
+
+    original = _export(c)
+    data = _edit(original, edit)
+    preview = _preview(c, data).json()
+    token = preview["preview_token"]
+    tomorrow = (fd.local_date() + dt.timedelta(days=1)).isoformat()
+    before = _state(db)
+    assert _upload(c, original, preview_token=token).status_code == 412
+    assert _upload(c, data, tomorrow, preview_token=token).status_code == 412
+    assert _state(db) == before
+
+    flag = {"title": _title(db, s["flag"]), "color": "#445566"}
+    assert c.put(f"{API}/fund/flags/{s['flag']}", json=flag).status_code == 200
+    current = _preview(c, data).json()
+    assert current["counts"] == preview["counts"]
+    before = _state(db)
+    assert _upload(c, data, preview_token=token).status_code == 412
+    assert _state(db) == before
+    assert _upload(c, data, preview_token=current["preview_token"]).status_code == 200

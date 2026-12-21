@@ -102,6 +102,7 @@ test('после возврата из режима сотрудника ран�
   const fund = async () => {
     await page.evaluate(async () => (await import('/static/js/modules/settings.js')).settingsOpen('stays_fund'));
     await expect(page.locator('#fund-view')).toHaveValue('draft');
+    await click(page, '[data-fund-tab=units]');
   };
   await fund();
   for (const id of [21, 22]) {

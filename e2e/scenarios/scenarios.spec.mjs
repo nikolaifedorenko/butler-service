@@ -64,8 +64,7 @@ test('Мастер фонда сохраняет и перечитывает с�
     await page.goto('/#/settings/stays_fund');
     await expect(page.locator('#fund-view')).toHaveValue('draft');
     await page.locator('[data-fund-tab=add]').click();
-    await page.locator('#fund-series').click();
-    const form = page.locator('#modal form');
+    const form = page.locator('[data-fund-series-form]');
     await form.locator('[name=start]').fill('101');
     await form.locator('[name=end]').fill('109');
     await form.locator('[name=prefix]').fill('ТестV2-');

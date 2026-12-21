@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 from dataclasses import asdict
 
 from pydantic import BaseModel
@@ -16,6 +18,7 @@ from app.core.principal import Principal
 from ..ports.drafts import DraftStore
 from . import fund_drafts as fd
 from . import fund_xlsx as fx
+from .fund import StaleFundPreview
 from .fund_forms import (
     DraftCategoryIn,
     DraftGroupIn,
@@ -111,17 +114,51 @@ def set_flags(db: DraftStore, principal: Principal, payload: FlagValueIn) -> dic
                      {"units": payload.unit_ids, "value": payload.value})
 
 
+def _parse_file(db: DraftStore, version_id: int, data: bytes) -> fx.ParsedFund:
+    parsed, errors = fx.parse_fund(data, known_unit_ids=set(db.snapshot(version_id).units))
+    if parsed is None:
+        raise fd.FundFileError(errors)
+    return parsed
+
+
+def _preview_token(db: DraftStore, base_id: int, valid_from: dt.date, data: bytes) -> str:
+    """Отпечаток исходных данных импорта. Порядок строк в выборках не влияет на результат."""
+    fund = db.load_fund(base_id)
+    state = {
+        "date": valid_from.isoformat(),
+        "base": base_id,
+        "rows": fund.rows,
+        "assignments": {uid: sorted(flags) for uid, flags in fund.flags.items()},
+        "flags": sorted((f.id, f.title, f.color, f.archived, f.group_id) for f in db.flags()),
+        "kinds": sorted((k.id, k.title, k.archived) for k in db.kinds()),
+    }
+    digest = hashlib.sha256(data)
+    digest.update(json.dumps(state, sort_keys=True, default=str).encode())
+    return digest.hexdigest()
+
+
+def preview_import(db: DraftStore, valid_from: dt.date, data: bytes) -> dict[str, str | dict[str, dict[str, int]]]:
+    with db.transaction():
+        db.lock()
+        base = fd.draft_base(db, valid_from)
+        counts = fd.file_counts(db, base.id, _parse_file(db, base.id, data))
+        return {"counts": counts, "preview_token": _preview_token(db, base.id, valid_from, data)}
+
+
 def import_file(db: DraftStore, principal: Principal, valid_from: dt.date, filename: str | None,
-                data: bytes) -> dict:
+                data: bytes, preview_token: str | None = None) -> dict:
     """«Загрузить как черновик с даты» (§9.3): открывает черновик на ``valid_from`` (409, если
     он уже есть) и применяет к нему файл. Ошибки файла — ``FundFileError`` (422 со списком), и
     тогда не остаётся ничего, даже черновика: всё — одна транзакция. ``flags`` — правки
     справочника флагов {created, renamed, recoloured}: справочник не версионируется."""
     with db.transaction():
+        if preview_token is not None:
+            db.lock()
+            base = fd.draft_base(db, valid_from)
+            if preview_token != _preview_token(db, base.id, valid_from, data):
+                raise StaleFundPreview("Файл, дата или фонд изменились. Повторите проверку Excel.")
         draft = fd.open_draft(db, valid_from, principal.user.id)
-        parsed, errors = fx.parse_fund(data, known_unit_ids=set(db.snapshot(draft.id).units))
-        if parsed is None:
-            raise fd.FundFileError(errors)
+        parsed = _parse_file(db, draft.id, data)
         result, flags = fd.apply_file(db, draft.id, draft.rev, parsed)
         change = asdict(result)
         names = {"unit": "label", "category": "code", "group": "title"}

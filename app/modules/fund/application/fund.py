@@ -23,6 +23,12 @@ class FundConflict(FundError):
     status_code = 409
 
 
+class StaleFundPreview(FundError):
+    """Подтверждение относится к другой проверке файла или состояния фонда."""
+
+    status_code = 412
+
+
 class StaleFundDraft(FundConflict):
     def __init__(self) -> None:
         super().__init__("Черновик изменился или закрыт. Откройте актуальный черновик и проверьте свои изменения.")

@@ -143,6 +143,30 @@ class FlagChangesOut(ApiModel):
     recoloured: list[JsonDict]
 
 
+class EntityCountsOut(ApiModel):
+    added: int
+    changed: int
+    retired: int
+
+
+class FlagCountsOut(ApiModel):
+    created: int
+    renamed: int
+    recoloured: int
+
+
+class FundImportCountsOut(ApiModel):
+    units: EntityCountsOut
+    groups: EntityCountsOut
+    categories: EntityCountsOut
+    flags: FlagCountsOut
+
+
+class FundImportPreviewOut(ApiModel):
+    counts: FundImportCountsOut
+    preview_token: str
+
+
 class FundImportOut(ApiModel):
     id: int
     valid_from: str

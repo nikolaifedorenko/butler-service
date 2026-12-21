@@ -13,33 +13,76 @@
    ══════════════════════════════════════════════════════════════════════ */
 'use strict';
 
-import { openFundFeatures } from './stays_fund_features.js';
-import { openFundSeries } from './stays_fund_series.js';
+import { openFundFeatures, fundFeatureStep } from './stays_fund_features.js';
+import { fundDirectories, fundTreeStep } from './stays_fund_directories.js';
+import { fundExcel } from './stays_fund_import.js';
+import { fundSeriesView, mountFundSeries, openSelectedUnits, openFundSeries } from './stays_fund_series.js';
 import { openHotelPlan } from './stays_views.js';
 import { can } from '../app.js';
 import { registerModule } from '../registry.js';
 import {
-  $, $$, api, closeModal, confirmDialog, dateRu, downloadBlob, expireAuthContext, getCookie, loadGenerationFor, loading,
-  openModal, requireAuthOwnership, subscribeAuthContext, subscribeSessionRejection, toast,
+  $, $$, api, closeModal, confirmDialog, dateRu, downloadBlob, loadGenerationFor,
+  openModal, subscribeAuthContext, subscribeSessionRejection, toast,
 } from '../core.js';
 import { html, mount, nothing, render } from '../ui/html.js';
 import { checkField, fieldRow, optionView, selectField, textInput } from '../ui/form.js';
 import { renderPreview, staysBindGatedFoot } from './stays_forms.js';
-import { settingsHeadView, settingsPanelView } from './settings.js';
+import { settingsGo, settingsPanelView } from './settings.js';
 import { staysAddDays, staysToday } from './stays_values.js';
 
 registerModule({ screens: { stays_fund: { render: renderStaysFund, icon: 'home' } } });
 
 const FUND_STATUS = { draft: 'черновик', future: 'будущая', current: 'действует', archive: 'архив' };
 const FUND_ENTITY = { unit: 'объект', group: 'узел', category: 'категория' };
+const fundIcons = ['M3 11 12 3l9 8v10H3z M9 21v-8h6v8',
+  'M3 21V5h12v16M15 10h6v11M7 9h4M7 13h4M7 17h4M2 21h20',
+  'M12 3v5M5 14V9h14v5M2 14h6v6H2zM16 14h6v6h-6zM9 2h6v4H9z',
+  'M3 19V5m0 12h18v3m0-3v-6H9v6M5 11h2v3H5z',
+  'M5 2h10l4 4v16H5zM14 2v6h5M8 12h8m-8 4h8m-4-4v8',
+  'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'M20 12a8 8 0 1 1-5-7M8 11l4 4 9-10',
+  'M5 12h14m-6-6 6 6-6 6',
+  'M12 4v16M4 12h16',
+  'M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4',
+  'M4 4l16 16M20 4 4 20',
+  'M4 8h16v13H4zM8 8V5a4 4 0 0 1 8 0v3M12 13v3',
+  'M5 14v6h14v-6M12 3v12m-5-5 5 5 5-5'];
+const fundIcon = (id, width = 18) => html`<svg width=${width} height=${width} aria-hidden="true" viewBox="0 0 24 24"
+  fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <path d=${fundIcons[id]}></path></svg>`;
 const FUND_TABS = [
-  ['kinds', 'Виды', fundKindsTab], ['cats', 'Категории', fundCatsTab], ['tree', 'Дерево', fundTreeStep],
-  ['features', 'Особенности', fundFeatureStep], ['add', 'Добавление', fundAddStep],
-  ['units', 'Объекты', fundUnitsTab], ['review', 'Проверка', fundReview],
+  ['home', 'Начало', fundHome, 0],
+  ['directories', 'Типы и категории', fundDirectories, 1, 'categories'],
+  ['tree', 'Структура отеля', fundTreeStep, 2, 'groups'],
+  ['features', 'Особенности', fundFeatureStep, 8],
+  ['add', 'Добавление номеров', fundAddStep, 3],
+  ['excel', 'Импорт Excel', fundExcel, 4],
+  ['units', 'Номерной фонд', fundUnitsTab, 5, 'units'],
+  ['review', 'Проверка и публикация', fundReview, 6],
 ];
+function fundHome({ snap }, editing, rerender, go, setView, manual) {
+  const active = snap.units.length || snap.categories.length || snap.groups.length;
+  return html`<div class="hero"><div class="stack">
+    <div class="kicker">Гранд-отель　 /　 Номерной фонд</div>
+    <h1>${active ? 'Ваш номерной фонд' : 'Создайте номерной фонд'}</h1>
+    <p>${active ? `У вас ${snap.categories.length} категорий, ${snap.groups.length} разделов и ${snap.units.length} номеров.`
+      : 'Опишите, где расположены номера и к каким категориям они относятся. Перед публикацией вы увидите весь отель по этажам.'}</p>
+    ${active ? html`<button class="primary" @click=${() => go(snap.units.length ? 'units' : snap.categories.length ? 'tree' : 'directories')}>Продолжить ${fundIcon(7)}</button>` : nothing}
+    </div></div>
+    <div class="miniMenu">${['Развёртка', 'План этажа', 'Территория'].map((name, i) =>
+      html`<button @click=${openHotelPlan}>${fundIcon([1, 2, 0][i], 22)}<span>${name}<small>Будет позже</small></span></button>`)}</div>
+    <div class="grid">
+      <div class="choice card"><div class="icon">${fundIcon(1, 26)}</div><h2>Создать вручную</h2>
+        <p>Добавляйте корпуса и этажи, создавайте номера по одному или сразу целыми диапазонами.</p>
+        <button class="primary" id="fund-manual" @click=${manual}>${active ? 'Типы и категории' : 'Начать настройку'} ${fundIcon(7)}</button></div>
+      <div class="choice card"><div class="icon">${fundIcon(4, 26)}</div><h2>Загрузить из Excel</h2>
+        <p>Скачайте шаблон, заполните его и проверьте данные до добавления в схему отеля.</p>
+        <button id="fund-upload" @click=${() => go('excel')}>Перейти к импорту ${fundIcon(7)}</button></div>
+    </div>`;
+}
 const emptyFilters = () => ({ search: '', floor: '', category: '', flag: '' });
 /* что открыто на экране: view — 'current' | 'draft' | id версии; node — узел дерева */
-const initialFundUI = () => ({ view: null, node: null, tab: 'units', filters: emptyFilters(), picked: new Set(), host: null, data: null, drag: null });
+const initialFundUI = () => ({ view: null, node: null, tab: 'home', filters: emptyFilters(), picked: new Set(), host: null, data: null, drag: null });
 const fundUI = initialFundUI();
 const clearFundUI = () => Object.assign(fundUI, initialFundUI());
 subscribeAuthContext(clearFundUI);
@@ -118,7 +161,7 @@ function fundGroupTitle(snapshot, gid) {
   const g = snapshot.groups.find(x => x.id === gid);
   if (!g) return '';
   const byId = Object.fromEntries(snapshot.groups.map(x => [x.id, x.title]));
-  return g.path.map(id => byId[id] || '').join(' / ');
+  return g.path.map(id => byId[id]).filter(Boolean).join(' / ');
 }
 function fundGroupOptions(snapshot, exclude = null) {
   /* exclude — узел и его потомки (родителем узла их выбрать нельзя: цикл) */
@@ -251,45 +294,22 @@ async function fundMoveGroup(snapshot, id, parent, before) {
 }
 
 /* ─────────────── экран ─────────────── */
-function fundTreeStep({ snap }, editing, rerender) {
-  const selected = snap.groups.find(g => g.id === fundUI.node);
-  return html`<section class="panel" id="fund-tree-step">
-    <h3 class="panel-title">${selected ? fundGroupTitle(snap, selected.id) : 'Структура отеля'}</h3>
-    <p>Выберите родительский узел в дереве. Например, внутри корпуса можно создать крылья или секции.
-      Этаж указывается в карточке объекта или при создании серии.</p>
-    ${editing ? html`<button class="btn" @click=${() => openFundGroupForm(null, snap, rerender)}>
-      ${selected ? 'Добавить вложенный узел' : 'Добавить корневой узел'}</button>` : nothing}
-  </section>`;
-}
-
-function fundFeatureStep({ snap }) {
-  return html`<section class="panel" id="fund-feature-step">
-    <h3 class="panel-title">Группы и особенности</h3>
-    <p>Например, создайте группу «Вид из окна» и добавьте варианты «Море» и «Сад».
-      Настройки справочника меняются сразу. Обязательные группы проверяются при публикации.</p>
-    ${(snap.flag_groups || []).map(g => html`<p><b>${fundSwatch(g)} ${g.symbol} ${g.title}</b>
-      · ${g.multiple ? 'несколько' : 'одна'}${g.required ? ' · обязательно' : ''}
-      <br>${snap.flags.filter(f => f.group_id === g.id && !f.archived).map(f => f.title).join(' · ')}</p>`)}
-    <button class="btn" @click=${openFundFlagsDict}>Настроить группы и особенности</button>
-  </section>`;
-}
-
 function fundSeriesButtons(snap, rerender) {
   return html`<button class="btn btn-sm" id="fund-series" @click=${() => openFundSeries(snap, rerender, 'create')}>Создать серию</button>
     <button class="btn btn-sm" id="fund-copy" @click=${() => openFundSeries(snap, rerender, 'copy')}>Скопировать этаж</button>
     <button class="btn btn-sm" id="fund-assign" @click=${() => openFundSeries(snap, rerender, 'assign')}>Массовое назначение</button>`;
 }
 
-function fundAddStep({ snap }, editing, rerender) {
-  return html`<section class="panel">
-    <h3 class="panel-title">Добавление объектов</h3>
-    <p>Заполните карточку одного объекта или создайте серию по диапазону номеров.
-      Для повторяющейся планировки скопируйте готовый этаж.</p>
-    <div class="sb-toolbar">
-      ${editing ? html`<button class="btn btn-sm btn-primary" id="fund-unit-add" @click=${() => openFundUnitForm(null, snap, rerender)}>+ Объект</button>
-        ${fundSeriesButtons(snap, rerender)}` : nothing}
-      <button class="btn btn-sm" @click=${openFundFlagsDict}>Добавить особенность</button>
-    </div></section>`;
+function fundAddStep({ snap }, editing, rerender, go) {
+  if (editing) return html`${fundSeriesView(snap, go)}
+    <button id="fund-unit-add" @click=${() => openFundUnitForm(null, snap, rerender)}>+ Один номер</button>`;
+  return html`<div class="card empty"><h2>Добавление номеров</h2>
+    <p>Для изменения номеров откройте черновик или выберите «Изменить с даты…».</p></div>`;
+}
+
+function fundEscort(snap, unit) {
+  return snap.categories.some(c => c.id === unit.category_id && c.escorted) ||
+    snap.groups.some(g => g.escorted && unit.path?.includes(g.id));
 }
 
 function fundReview(data, editing, rerender) {
@@ -306,12 +326,18 @@ function fundReview(data, editing, rerender) {
       }
     }
   }
-  return html`<section class="panel" id="fund-review">
-    <h3 class="panel-title">Состав всего фонда · ${snap.units.length} объектов</h3>
-    <ul>${snap.categories.map(c => html`<li>${c.code} · ${c.title} · ${fundKindTitle(snap, c.kind_id)}
-      — ${snap.units.filter(u => u.category_id === c.id).length}</li>`)}</ul>
-    <p>Без узла · ${snap.units.filter(u => u.group_id == null).length}. Это допустимо для единого корпуса.</p>
-    ${issues.length ? html`<ul class="sp-warn">${issues}</ul>` : html`<p>${snap.units.length
+  const stats = [['Номеров', snap.units.length], ['Категорий', snap.categories.length],
+    ['Разделов', snap.groups.length], ['С батлером', snap.units.filter(u => fundEscort(snap, u)).length]];
+  return html`<div class="section"><h1>Проверка и публикация</h1>
+    <p>Перед публикацией проверьте состав фонда и влияние изменений на бронирования.</p></div>
+    <div class="stats">${stats.map(([title, value]) => html`<div class="box stat"><small>${title}</small><div class="big">${value}</div></div>`)}</div>
+    <section class="card stack" id="fund-review">
+    <h2>Состав фонда</h2>
+    <table><thead><tr><th>Категория</th><th>Тип</th><th>Номеров</th></tr></thead>
+      <tbody>${snap.categories.map(c => html`<tr><td>${c.title}</td><td>${fundKindTitle(snap, c.kind_id)}</td>
+        <td>${snap.units.filter(u => u.category_id === c.id).length}</td></tr>`)}</tbody></table>
+    ${snap.units.some(u => u.group_id == null) ? html`<p class="note">Без раздела · ${snap.units.filter(u => u.group_id == null).length}. Это допустимо для единого корпуса.</p>` : nothing}
+    ${issues.length ? html`<ul class="note">${issues}</ul>` : html`<p class="note ok">${snap.units.length
       ? 'Ошибок выбора особенностей нет.' : 'В этой версии нет объектов.'}</p>`}
     ${editing ? html`<button class="btn btn-primary" ?disabled=${!!issues.length}
       @click=${() => openFundPublish(data, rerender)}>Проверить брони и перейти к публикации с ${dateRu(snap.version.valid_from)}</button>` : nothing}
@@ -344,8 +370,14 @@ function drawStaysFund(host, data) {
   const viewValue = typeof fundUI.view === 'number' ? `v:${fundUI.view}` : fundUI.view;
   const lines = fundDiffLines(diff, data.draftSnap);
   const step = FUND_TABS.findIndex(([id]) => id === fundUI.tab);
+  const next = FUND_TABS[step + (fundUI.tab === 'add' ? 2 : 1)];
+  const back = FUND_TABS[step - (fundUI.tab === 'units' ? 2 : 1)];
   const activeTab = step < 0 ? fundFlagsTab : FUND_TABS[step][2];
-  const go = id => { fundUI.tab = id; rerender(); };
+  const go = id => {
+    fundUI.tab = id;
+    $('.fund-v2', host).scrollTop = 0;
+    return rerender();
+  };
 
   const onView = e => {
     const v = e.target.value;
@@ -395,8 +427,7 @@ function drawStaysFund(host, data) {
     fieldRow('С даты', textInput('fd-date', draft.valid_from, 'date')),
     async m => { await fundWrite(draftVersion, 'PATCH', '/api/stays/fund/draft', { valid_from: $('#fd-date', m).value }); toast('Дата черновика изменена'); },
     rerender);
-  const retireNode = () => {
-    const node = fundUI.node;
+  const retireNode = node => {
     confirmDialog('Вывести узел из фонда?', 'Нельзя, пока в узле есть объекты или подузлы.', async () => {
       try {
         await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/groups/${node}`);
@@ -407,14 +438,48 @@ function drawStaysFund(host, data) {
     }, 'Вывести');
   };
 
-  render(html`
-    ${settingsHeadView('Фонд и категории', 'Категории, дерево узлов, объекты и их флаги — версиями с даты. Менять фонд можно черновиком «с даты».',
-    html`<label class="field fund-view"><span>Фонд на дату</span><select id="fund-view" @change=${onView}>${fundOptions(viewOpts, viewValue)}</select></label>
-      <button class="btn btn-sm" id="fund-flags-dict" @click=${openFundFlagsDict}>Флаги объектов (справочник)</button>
-      ${draft ? nothing : html`<button class="btn btn-sm btn-primary" id="fund-new-draft" @click=${() => newDraft()}>Изменить с даты…</button>`}
+  const setNode = id => {
+    fundUI.node = id;
+    fundUI.filters = emptyFilters();
+    fundUI.picked.clear();
+  };
+  const actions = {
+    node: fundUI.node, move: fundMoveGroup, fail: fundFail, mark: fundMark, retireNode,
+    select(id) { setNode(id); rerender(); },
+    rooms(id) { setNode(id); go('add'); },
+    group: (group, parent) => openFundGroupForm(group, snap, rerender, parent),
+    kind: item => fundKindForm(item, rerender),
+    category: item => fundCategoryForm(item, data, rerender),
+    newDraft: draft ? null : () => newDraft(),
+    retireCategory: c => confirmDialog('Вывести категорию?', 'Нельзя, пока в черновике есть её объекты.', async () => {
+      try {
+        await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/categories/${c.id}`);
+        toast('Категория выведена');
+        rerender();
+      } catch (e) { fundFail(e); }
+    }, 'Вывести'),
+  };
+  const manual = () => {
+    if (draft) fundUI.view = 'draft';
+    go('directories');
+  };
+  render(html`<div class="fund-v2">
+    <header><div class="between"><div class="row">
+      <div class="brand row"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M3 29h30M5 25h26a13 13 0 0 0-26 0ZM18 12V9M15 8h6M10 21q1-5 6-6"/>
+        <circle cx="18" cy="18" r="17" opacity=".35"/></svg> Батлер Сервис</div><small class="hide">НОМЕРНОЙ ФОНД</small></div>
+      <button class="demo" @click=${() => settingsGo('overview')}>← Настройки</button></div></header>
+    <div class="crumb"><div class="between">
+      <div><span class="trail">Настройки　/　Номерной фонд　/　</span><b>${step < 0 ? 'Флаги объектов' : FUND_TABS[step][1]}</b></div>
+      <div class="row"><label class="field fund-view"><select aria-label="Фонд на дату" id="fund-view" @change=${onView}>${fundOptions(viewOpts, viewValue)}</select></label>
+      ${draft ? nothing : html`<button id="fund-new-draft" @click=${() => newDraft()}>Изменить с даты…</button>`}
+      <button data-fund-tab="flags" @click=${() => go('flags')}>Флаги объектов</button>
+      </div></div>
+      <details id="fund-tools" ><summary>Версии и действия</summary><div class="stack card fund-tools"><div class="row">
+      <button class="btn btn-sm" id="fund-flags-dict"  @click=${openFundFlagsDict}>Флаги объектов (справочник)</button>
       <button type="button" class="btn btn-sm" aria-haspopup="dialog" @click=${openHotelPlan}>Визуальный редактор</button>
       <button class="btn btn-sm" id="fund-export" @click=${exportFund}>Выгрузить фонд</button>
-      ${can('stays.reset') ? html`<label class="chk"><input id="fund-in-prod" type="checkbox" .checked=${!!data.dicts.in_production} @change=${toggleProd}> Шахматка в эксплуатации</label>` : nothing}`)}
+      ${can('stays.reset') ? html`<label class="chk"><input id="fund-in-prod" type="checkbox" .checked=${!!data.dicts.in_production} @change=${toggleProd}> Шахматка в эксплуатации</label>` : nothing}</div>
     ${draft ? html`<div class="dict-banner gold fund-draft-bar" id="fund-draft-bar"><span>✎</span>
       <div class="fund-draft-text">Черновик фонда с <b>${dateRu(draft.valid_from)}</b> · изменений: ${lines.length}
         ${lines.length ? html`<details><summary>список изменений</summary><ul>${lines.map(l => html`<li>${l}</li>`)}</ul></details>` : nothing}</div>
@@ -425,39 +490,6 @@ function drawStaysFund(host, data) {
         <button class="btn btn-sm btn-primary" id="fund-publish" @click=${() => openFundPublish(data, rerender)}>Опубликовать</button>
         <button class="btn btn-sm btn-ghost" id="fund-draft-del" @click=${deleteDraft}>Удалить</button></div></div>`
     : html`<div class="dict-banner"><span>ℹ</span><span>Фонд только показывается; чтобы изменить его — «Изменить с даты…»</span></div>`}
-    <section class="panel fund-wizard">
-      <div class="fund-start">
-        <div><h3 class="panel-title">${snap.units.length ? 'Номерной фонд' : 'Создайте номерной фонд'}</h3>
-          <span class="muted">Категорий · ${snap.categories.length}　Узлов · ${snap.groups.length}　Объектов · ${snap.units.length}</span></div>
-        <button class="btn" id="fund-manual" @click=${() => {
-          if (!draft) return newDraft('kinds');
-          fundUI.view = 'draft';
-          go('kinds');
-        }}>Создать вручную</button>
-        <button class="btn" id="fund-upload" @click=${() => openFundUpload(data, rerender)}>Загрузить из Excel</button>
-      </div>
-      <nav aria-label="Настройка фонда">${FUND_TABS.map(([id, t], i) =>
-        html`<button class=${`btn btn-sm${step === i ? ' btn-primary' : ''}`} aria-current=${step === i ? 'step' : nothing}
-          data-fund-tab=${id} @click=${() => go(id)}>${i + 1} · ${t}</button>`)}</nav>
-    </section>
-    <div class="fund-layout">
-      <div class="panel fund-side"><h3 class="panel-title">Дерево ${editing
-        ? html`<button class="btn btn-sm btn-ghost" id="fund-node-add" title="Новый узел внутри выбранного" @click=${() => openFundGroupForm(null, snap, rerender)}>+</button>` : nothing}</h3>
-        ${staysFundTree(snap, fundUI.node, editing, rerender)}
-        ${editing ? html`<p class="hint">Перетащите узел на другой — станет его подузлом; между узлами — сменит порядок.</p>` : nothing}
-        ${editing && fundUI.node != null ? html`<div class="sb-line fund-node-actions">
-          <button class="btn btn-sm btn-ghost" id="fund-node-edit" @click=${() => openFundGroupForm(snap.groups.find(g => g.id === fundUI.node), snap, rerender)}>Изменить узел</button>
-          <button class="btn btn-sm btn-ghost" id="fund-node-retire" @click=${retireNode}>Вывести узел</button></div>` : nothing}</div>
-      <div class="fund-main">
-        <div class="fund-step-actions">
-          <button class=${`btn btn-sm${step < 0 ? ' btn-primary' : ''}`} data-fund-tab="flags" @click=${() => go('flags')}>Флаги объектов</button>
-          ${step > 0 ? html`<button class="btn btn-sm btn-ghost" id="fund-back" @click=${() => go(FUND_TABS[step - 1][0])}>← Назад</button>` : nothing}
-          ${step >= 0 && step + 1 < FUND_TABS.length ? html`<button class="btn btn-sm" id="fund-next"
-            @click=${() => go(FUND_TABS[step + 1][0])}>Далее · ${FUND_TABS[step + 1][1]} →</button>` : nothing}
-        </div>
-        <div id="fund-tab-body">${activeTab(data, editing, rerender)}</div>
-      </div>
-    </div>
     ${settingsPanelView('История версий', html`<div class="table-wrap" tabindex="0" id="fund-history"><table class="data">
       <thead><tr><th>С даты</th><th>Статус</th><th>Автор</th><th>Примечание</th><th></th></tr></thead>
       <tbody>${versions.slice().reverse().map(v => {
@@ -467,8 +499,35 @@ function drawStaysFund(host, data) {
           <td>${v.author || '—'}</td><td>${v.note || ''}</td>
           <td class="num"><button class="btn btn-sm btn-ghost" data-fund-open=${v.id} @click=${() => openVersion(v.id)}>Открыть</button>
             ${st === 'draft' || st === 'future' ? html`<button class="btn btn-sm btn-ghost" data-fund-vdel=${v.id} @click=${() => deleteVersion(v)}>Удалить</button>` : nothing}</td></tr>`;
-      })}</tbody></table></div>`)}`,
+      })}</tbody></table></div>`)}
+      </div></details></div>
+    <div class="fund-content">
+      <nav aria-label="Настройка отеля"><div class="kicker">Настройка отеля</div>
+      ${FUND_TABS.map(([id, title, , icon, key], i) => html`
+        ${id === 'units' ? html`<hr>` : nothing}
+        <button class=${step === i ? 'active' : ''} aria-current=${step === i ? 'page' : nothing}
+          data-fund-tab=${id} @click=${() => go(id)}>${fundIcon(icon)}${title}
+          ${key && snap[key].length ? html`<b>${snap[key].length}</b>` : nothing}</button>`)}
+      </nav>
+      <section class="fill stack" id="fund-tab-body">
+        ${step < 0 ? html`      <div class="panel fund-side"><h3 class="panel-title">Дерево ${editing
+        ? html`<button class="btn btn-sm btn-ghost" id="fund-node-add" title="Новый узел внутри выбранного" @click=${() => openFundGroupForm(null, snap, rerender)}>+</button>` : nothing}</h3>
+        ${staysFundTree(snap, fundUI.node, editing, rerender)}
+        ${editing ? html`<p class="hint">Перетащите узел на другой — станет его подузлом; между узлами — сменит порядок.</p>` : nothing}
+        ${editing && fundUI.node != null ? html`<div class="sb-line fund-node-actions">
+          <button class="btn btn-sm btn-ghost" id="fund-node-edit" @click=${() => openFundGroupForm(snap.groups.find(g => g.id === fundUI.node), snap, rerender)}>Изменить узел</button>
+          <button class="btn btn-sm btn-ghost" id="fund-node-retire" @click=${() => retireNode(fundUI.node)}>Вывести узел</button></div>` : nothing}</div>
+` : nothing}
+        ${activeTab(data, editing, rerender, ['directories', 'tree'].includes(fundUI.tab) ? actions : go, value => { fundUI.view = value; }, manual)}
+        ${step > 0 ? html`<div class="fund-pages">
+          <button class="ghost" id="fund-back" @click=${() => go(back[0])}>← Назад</button>
+          ${next ? html`<button class="primary" id="fund-next"
+            @click=${() => go(next[0])}>Далее · ${next[1]} →</button>` : nothing}
+        </div>` : nothing}
+      </section>
+    </div></div>`,
   mount(host));
+  if (editing && fundUI.tab === 'add') mountFundSeries(host, snap, () => go('units'), fundUI.node);
   /* Сверяем переключатель по значению, поскольку пользователь мог выбрать другой пункт,
      а атрибут selected остаётся прежним. */
   $('#fund-view', host).value = viewValue;
@@ -504,9 +563,24 @@ function fundMark(e, since, female = false) {
   return nothing;
 }
 
-function fundUnitsTab(data, editing, rerender) {
+function openFundUnitCard(snap, unit, category, linked, indicator) {
+  openModal({
+    title: 'Номер ' + unit.label,
+    body: html`<div class="stack">
+      <p>${fundGroupTitle(snap, unit.group_id) || 'Весь отель'} · ${unit.floor ? 'Этаж ' + unit.floor : 'Без этажа'}</p>
+      <strong>${category.title}</strong>
+      <div class="row">${unit.flags.map(id => indicator(id, true))}</div>
+      <p>Батлер · ${fundEscort(snap, unit) ? 'Да' : 'Нет'} · Вес ${category.weight}</p>
+      <p>Площадь ${unit.area ?? '—'} м² · Спален ${unit.bedrooms ?? '—'} · Гостей ${unit.capacity ?? '—'}</p>
+      ${linked ? html`<p>Соединён с ${linked.label}</p>` : nothing}
+    </div>`,
+    footer: html`<button class="btn btn-primary" data-close @click=${closeModal}>Закрыть</button>`,
+  });
+}
+
+function fundUnitsTab(data, editing, rerender, go) {
   const { snap } = data;
-  const cats = Object.fromEntries(snap.categories.map(c => [c.id, c.code]));
+  const cats = new Map(snap.categories.map(c => [c.id, c]));
   const flags = Object.fromEntries(snap.flags.map(f => [f.id, f]));
   const groups = new Map((snap.flag_groups || []).map(g => [g.id, g]));
   const all = fundScopeUnits(data, editing);
@@ -524,15 +598,16 @@ function fundUnitsTab(data, editing, rerender) {
     (!filters.floor || (u.floor || '') === filters.floor) &&
     (!filters.category || u.category_id === Number(filters.category)) &&
     (!filters.flag || u.flags?.includes(Number(filters.flag))) &&
-    (!search || [u.label, cats[u.category_id], fundGroupTitle(snap, u.group_id), u.floor,
+    (!search || [u.label, cats.get(u.category_id)?.code, cats.get(u.category_id)?.title, fundGroupTitle(snap, u.group_id), u.floor,
       ...(u.flags || []).map(id => flags[id]?.title)].join(' ').toLocaleLowerCase('ru').includes(search)));
-  const byFloor = Map.groupBy(units, u => u.floor || '');
-  const indicator = id => {
+  const byFloor = Map.groupBy(units, u => u.retired ? null : u.floor || '');
+  const sections = [...floors, null].filter(f => byFloor.has(f));
+  const indicator = (id, showAll) => {
     const flag = flags[id];
     if (!flag) return nothing;
     const group = groups.get(flag.group_id);
     if (!group) return html`${fundSwatch(flag)} ${flag.title} `;
-    return group.show ? html`<span class="badge" title=${group.title}>${fundSwatch(group)} ${group.symbol} ${flag.title}</span> ` : nothing;
+    return showAll || group.show ? html`<span class="badge" title=${group.title}>${fundSwatch(group)} ${group.symbol} ${flag.title}</span> ` : nothing;
   };
 
   const marks = editing ? fundUnitMarks(data) : {};
@@ -541,12 +616,30 @@ function fundUnitsTab(data, editing, rerender) {
   // До обновления кнопок пользователь уже может снять отметку.
   const selected = () => units.filter(u => !u.retired && fundUI.picked.has(u.id));
   const picked = selected().length;
+  const choose = predicate => {
+    fundUI.picked = new Set(units.filter(u => !u.retired && predicate(u)).map(u => u.id));
+    drawStaysFund(fundUI.host, data);
+  };
+  const odd = u => /[13579]$/.test(u.label);
+  const finish = () => {
+    fundUI.picked.clear();
+    rerender();
+  };
   const pick = (e, id) => { (e.target.checked ? fundUI.picked.add(id) : fundUI.picked.delete(id)); rerender(); };
   const retire = u => confirmDialog(`Вывести объект ${u.label || ''}?`, 'Объект уйдёт из фонда с даты черновика.', async () => {
     try { await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/units/${u.id}`); toast('Объект выведен'); rerender(); }
     catch (e) { fundFail(e); }
   }, 'Вывести');
-  return html`<div class="fund-filters">
+  return html`<div class="between"><h1>Номерной фонд</h1>
+    <div class="row"><button @click=${() => go('excel')}>${fundIcon(12)} Excel</button>
+    ${editing ? html`<button class="primary" @click=${() => go('add')}>+ Номера</button>` : nothing}</div></div>
+    <div class="row"><button class="primary" aria-current="page">${fundIcon(5)} Таблица</button>
+      ${['Развёртка', 'План этажа', 'Территория'].map((name, i) =>
+        html`<button @click=${openHotelPlan}>${fundIcon([1, 2, 0][i])}${name}</button>`)}</div>
+    <div class="card stack"><div class="between">
+      <select aria-label="Раздел отеля" @change=${e => { fundUI.node = fundNum(e.target.value); update(emptyFilters()); }}>
+        ${fundOptions([['', 'Весь отель'], ...snap.groups.map(g => [g.id, fundGroupTitle(snap, g.id)])], fundUI.node)}</select>
+      <small>Найдено · ${units.filter(u => !u.retired).length}</small></div><div class="fund-filters">
       ${fieldRow('Поиск', html`<input id="fund-search" type="search" placeholder="Номер, узел, особенность"
         .value=${filters.search} @input=${e => update({ search: e.target.value })}>`)}
       ${fieldRow('Этаж', select('floor', [['', 'Все этажи'], ...floors.filter(Boolean).map(f => [f, f])]))}
@@ -555,31 +648,48 @@ function fundUnitsTab(data, editing, rerender) {
       <button class="btn btn-sm btn-ghost" id="fund-reset-filters" @click=${() => update(emptyFilters())}>Сбросить</button>
     </div>
     ${editing ? html`<div class="sb-toolbar">
-      ${fundSeriesButtons(snap, rerender)}
+      <details class="fund-pick-menu">
+        <summary>Выбрать несколько</summary>
+        <div class="row">
+          <button @click=${() => choose(() => true)}>Все</button>
+          <button @click=${() => choose(u => !odd(u))}>Чётные</button>
+          <button @click=${() => choose(odd)}>Нечётные</button>
+          <button class="ghost" @click=${e => { e.target.closest('details').open = false; finish(); }}>Завершить выбор</button>
+        </div>
+      </details>
+      <details class="fund-pick-menu">
+        <summary>Операции с сериями</summary>
+        <div class="row">${fundSeriesButtons(snap, rerender)}</div>
+      </details>
       <button class="btn btn-sm btn-primary" id="fund-unit-add" @click=${() => openFundUnitForm(null, snap, rerender)}>+ Объект</button>
-      <button class="btn btn-sm" id="fund-merge" ?disabled=${picked < 2}
+      <button class="btn btn-sm" id="fund-edit-selected" ?disabled=${!picked}
+        @click=${() => openSelectedUnits(snap, selected().map(u => u.id), rerender, finish)}>Изменить выбранные (${picked})</button>
+      <button class="btn btn-sm" id="fund-merge"  ?disabled=${picked < 2}
         @click=${() => openFundMergeForm(selected().map(u => u.id), snap, rerender)}>Объединить (${picked})</button>
       <button class="btn btn-sm" id="fund-move" ?disabled=${picked < 1}
         @click=${() => fundMoveForm(selected(), snap, rerender)}>Сменить узел…</button></div>` : nothing}
     <div class="table-wrap" tabindex="0" style="max-height:520px"><table class="data">
-      <thead><tr>${editing ? html`<th></th>` : nothing}<th>Объект</th><th>Категория</th><th>Узел</th><th>Этаж</th><th>Особенности</th><th></th></tr></thead>
-      <tbody>${units.length ? floors.filter(f => byFloor.has(f)).map(f => html`
-        <tr class="fund-floor-row"><th colspan=${editing ? 7 : 6}>${f ? 'Этаж ' + f : 'Без этажа'} · ${byFloor.get(f).length}</th></tr>
+      <thead><tr>${editing ? html`<th></th>` : nothing}<th>Номер</th><th>Категория</th><th>Расположение</th><th>Этаж</th><th>Особенности</th><th>Батлер</th><th></th></tr></thead>
+      <tbody>${units.length ? sections.map(f => html`
+        <tr class="fund-floor-row"><th colspan=${editing ? 8 : 7}>${f === null ? 'Выведенные номера' : f ? 'Этаж ' + f : 'Без этажа'} · ${byFloor.get(f).length}</th></tr>
         ${byFloor.get(f).map(u => html`<tr data-fund-unit=${u.id} class=${u.retired ? 'fund-retired' : ''}>
-        ${editing ? html`<td>${u.retired ? nothing : html`<input type="checkbox" data-fund-pick=${u.id} .checked=${fundUI.picked.has(u.id)} @change=${e => pick(e, u.id)}>`}</td>` : nothing}
-        <td><b>${u.label}</b> ${fundId(u.id)} ${fundMark(marks[u.id], since)}
+        ${editing ? html`<td>${u.retired ? nothing : html`<input type="checkbox" aria-label=${'Выбрать номер ' + u.label} data-fund-pick=${u.id} .checked=${fundUI.picked.has(u.id)} @change=${e => pick(e, u.id)}>`}</td>` : nothing}
+        <td>${!editing ? html`<button class="ghost"
+          @click=${() => openFundUnitCard(snap, u, cats.get(u.category_id), unitOf.get(u.linked_unit_id), indicator)}>${u.label}</button>`
+          : !u.retired ? html`<button class="ghost" data-fund-edit=${u.id}
+          @click=${() => openFundUnitForm(u, snap, rerender)}>${u.label}</button>` : html`<b>${u.label}</b>`} ${fundId(u.id)} ${fundMark(marks[u.id], since)}
           <small class="fund-details">${[
             u.area != null && u.area + ' м²', u.bedrooms != null && 'Спален · ' + u.bedrooms,
             u.capacity != null && 'Мест · ' + u.capacity, u.linked_unit_id != null && 'Дверь ↔ ' + unitOf.get(u.linked_unit_id)?.label,
           ].filter(Boolean).join(' · ')}</small></td>
-        <td>${cats[u.category_id] || '—'}</td>
-        <td title=${fundGroupTitle(snap, u.group_id)}>${snap.groups.find(g => g.id === u.group_id)?.title || '—'}</td><td>${u.floor || ''}</td>
-        <td>${(u.flags || []).map(indicator)}</td>
-        <td class="num fund-acts">${editing && !u.retired ? html`<button class="btn btn-sm btn-ghost" data-fund-edit=${u.id} @click=${() => openFundUnitForm(u, snap, rerender)}>Изменить</button>
+        <td>${cats.get(u.category_id)?.title || '—'}</td>
+        <td title=${fundGroupTitle(snap, u.group_id)}>${fundGroupTitle(snap, u.group_id)}</td><td>${u.floor || ''}</td>
+        <td>${(u.flags || []).map(id => indicator(id, false))}</td>
+        <td>${fundEscort(snap, u) ? 'Да' : 'Нет'}</td><td class="num fund-acts">${editing && !u.retired ? html`
           <button class="btn btn-sm btn-ghost" data-fund-relabel=${u.id} @click=${() => fundRelabelForm(u, snap.version, rerender)}>Сменить номер</button>
           <button class="btn btn-sm btn-ghost" data-fund-split=${u.id} @click=${() => openFundSplitForm(u, snap, rerender)}>Разделить</button>
           <button class="btn btn-sm btn-ghost" data-fund-retire=${u.id} @click=${() => retire(u)}>Вывести</button>` : nothing}</td>
-      </tr>`)}`) : html`<tr><td colspan=${editing ? 7 : 6} class="empty">Объектов в узле нет</td></tr>`}</tbody></table></div>`;
+      </tr>`)}`) : html`<tr><td colspan=${editing ? 8 : 7} class="empty">Объектов в узле нет</td></tr>`}</tbody></table></div></div>`;
 }
 
 function fundFlagsTab(data, editing, rerender) {
@@ -598,59 +708,11 @@ function fundFlagsTab(data, editing, rerender) {
       <thead><tr><th>Объект</th>${flags.map(f => html`<th>${fundSwatch(f)} ${f.title}${editing
         ? html`<br><label class="chk"><input type="checkbox" data-fund-flag-all=${f.id} .checked=${!!units.length && units.every(u => u.flags.includes(f.id))}
           @change=${e => setFlag(e.target, f.id, units.map(u => u.id))}> все в узле</label>` : nothing}</th>`)}</tr></thead>
-      <tbody>${units.length ? units.map(u => html`<tr><td><b>${u.label}</b> ${fundId(u.id)}</td>${flags.map(f =>
+      <tbody>${units.length ? units.map(u => html`<tr><td>${editing && !u.retired ? html`<button class="ghost" data-fund-edit=${u.id}
+          @click=${() => openFundUnitForm(u, snap, rerender)}>${u.label}</button>` : html`<b>${u.label}</b>`} ${fundId(u.id)}</td>${flags.map(f =>
         html`<td><input type="checkbox" data-fund-flag=${f.id} data-unit=${u.id} .checked=${u.flags.includes(f.id)} ?disabled=${!editing}
           @change=${e => setFlag(e.target, f.id, [u.id])}></td>`)}</tr>`)
-        : html`<tr><td colspan=${flags.length + 1} class="empty">Объектов в узле нет</td></tr>`}</tbody></table></div>`;
-}
-
-function fundCatsTab(data, editing, rerender) {
-  const { snap } = data;
-  const marks = {};
-  if (editing && data.diff) data.diff.categories.forEach(e => { marks[e.id] = e; });
-  const since = data.draft ? dateRu(data.draft.valid_from).slice(0, 5) : '';
-  const retire = c => confirmDialog('Вывести категорию?', 'Нельзя, пока в черновике есть её объекты.', async () => {
-    try { await fundWrite(snap.version, 'DELETE', `/api/stays/fund/draft/categories/${c.id}`); toast('Категория выведена'); rerender(); }
-    catch (e) { fundFail(e); }
-  }, 'Вывести');
-  return html`${editing ? html`<div class="sb-toolbar"><button class="btn btn-sm btn-primary" id="fund-cat-add" @click=${() => fundCategoryForm(null, data, rerender)}>+ Категория</button></div>` : nothing}
-    <div class="table-wrap" tabindex="0"><table class="data">
-      <thead><tr><th>Код</th><th>Название</th><th>Вид</th><th>Сопровождение</th><th class="num">Вес</th><th class="num">Объектов</th><th></th></tr></thead>
-      <tbody>${snap.categories.length ? snap.categories.map(c => html`<tr data-fund-cat=${c.id}>
-        <td><b>${c.code}</b> ${fundId(c.id)} ${fundMark(marks[c.id], since, true)}</td>
-        <td>${c.title}</td><td>${fundKindTitle(snap, c.kind_id)}</td>
-        <td>${c.escorted ? html`<span class="badge ok">с сопровождением</span>` : html`<span class="muted">нет</span>`}</td>
-        <td class="num">${String(c.weight)}</td><td class="num">${snap.units.filter(u => u.category_id === c.id).length}</td>
-        <td class="num">${editing ? html`<button class="btn btn-sm btn-ghost" data-fund-cat-edit=${c.id} @click=${() => fundCategoryForm(c, data, rerender)}>Изменить</button>
-          <button class="btn btn-sm btn-ghost" data-fund-cat-retire=${c.id} @click=${() => retire(c)}>Вывести</button>` : nothing}</td></tr>`)
-        : html`<tr><td colspan="7" class="empty">Категорий пока нет</td></tr>`}</tbody></table></div>`;
-}
-
-/* справочник видов — вне черновика, правится сразу (права stays.setup — у самого экрана) */
-function fundKindsTab(data, _editing, rerender) {
-  const { snap } = data;
-  const used = new Set(snap.categories.map(c => c.kind_id));
-  const archive = async k => {
-    try { await api(`/api/stays/fund/kinds/${k.id}/archive`, { method: 'PUT', body: { archived: !k.archived } }); rerender(); }
-    catch (e) { toast(e.message, 'err'); }
-  };
-  const remove = k => confirmDialog('Удалить вид?', 'Вид, который стоит у категории, удалить нельзя — только в архив.', async () => {
-    try { await api(`/api/stays/fund/kinds/${k.id}`, { method: 'DELETE' }); toast('Вид удалён'); rerender(); }
-    catch (e) { toast(e.message, 'err'); }
-  }, 'Удалить');
-  const kinds = snap.kinds;
-  return html`<p class="hint">Справочник правится сразу, без черновика. «Раскрывать» — раздел дерева шахматки с категорией
-      этого вида открыт по умолчанию. Использованный вид удалить нельзя — только в архив.</p>
-    <div class="sb-toolbar"><button class="btn btn-sm btn-primary" id="fund-kind-add" @click=${() => fundKindForm(null, rerender)}>+ Вид</button></div>
-    <div class="table-wrap" tabindex="0"><table class="data">
-      <thead><tr><th>Название</th><th class="num">Порядок</th><th>Раскрывать</th><th></th></tr></thead>
-      <tbody>${kinds.length ? kinds.map(k => html`<tr data-fund-kind=${k.id} class=${k.archived ? 'fund-retired' : ''}>
-        <td><b>${k.title}</b> ${fundId(k.id)}${k.archived ? html` <span class="badge muted">архив</span>` : nothing}${used.has(k.id) ? nothing : html` <span class="muted">не используется</span>`}</td>
-        <td class="num">${String(k.sort_order)}</td><td>${k.expanded ? 'да' : html`<span class="muted">нет</span>`}</td>
-        <td class="num"><button class="btn btn-sm btn-ghost" data-fund-kind-edit=${k.id} @click=${() => fundKindForm(k, rerender)}>Изменить</button>
-          <button class="btn btn-sm btn-ghost" data-fund-kind-arch=${k.id} @click=${() => archive(k)}>${k.archived ? 'Из архива' : 'В архив'}</button>
-          <button class="btn btn-sm btn-ghost" data-fund-kind-del=${k.id} @click=${() => remove(k)}>Удалить</button></td></tr>`)
-        : html`<tr><td colspan="4" class="empty">Видов пока нет</td></tr>`}</tbody></table></div>`;
+        : html`<tr><td colspan=${flags.length + 1} class="empty">Объектов в узле нет</td></tr>`}</tbody></table></div></div>`;
 }
 
 function fundKindForm(kind, onSaved) {
@@ -713,9 +775,9 @@ function openFundUnitForm(unit, snapshot, onSaved) {
     render(fundOptions(options, value), link);
     link.value = value ?? '';
   };
-  fundForm(unit ? `Объект ${unit.label}` : 'Новый объект', html`
+  fundForm(unit ? `Номер ${unit.label}` : 'Новый номер', html`
     <div class="grid-2">
-      ${fieldRow('Обозначение', textInput('fu-label', unit?.label))}
+      ${fieldRow('Номер', textInput('fu-label', unit?.label))}
       ${fieldRow('Категория', selectField('fu-cat', fundCatOptions(snapshot), unit?.category_id))}
       ${fieldRow('Узел', selectField('fu-group', fundGroupOptions(snapshot), unit ? unit.group_id ?? '' : fundUI.node ?? ''))}
       ${fieldRow('Этаж', textInput('fu-floor', unit?.floor))}
@@ -822,7 +884,7 @@ function openFundMergeForm(unitIds, snapshot, onSaved) {
   const units = unitIds.map(id => snapshot.units.find(u => u.id === id)).filter(Boolean);
   if (units.length < 2) { toast('Отметьте хотя бы два объекта', 'err'); return; }
   const same = key => units.every(u => u[key] === units[0][key]);
-  const ask = [!same('category_id') && 'категория', !same('group_id') && 'узел'].filter(Boolean);
+  const ask = [!same('category_id') && 'категория', !same('group_id') && 'узел', !same('floor') && 'этаж'].filter(Boolean);
   fundForm(`Объединить ${units.map(u => u.label).join(' + ')}`, html`
     ${ask.length ? html`<div class="dict-banner gold"><span>⚠</span><span>У выбранных разные: ${ask.join(', ')} — выберите для нового объекта</span></div>` : nothing}
     <div class="grid-2">
@@ -839,8 +901,8 @@ function openFundMergeForm(unitIds, snapshot, onSaved) {
   }, onSaved);
 }
 
-function openFundGroupForm(group, snapshot, onSaved) {
-  const parent = group ? group.parent_id : fundUI.node;
+function openFundGroupForm(group, snapshot, onSaved, parentId = fundUI.node) {
+  const parent = group ? group.parent_id : parentId;
   fundForm(group ? `Узел «${group.title}»` : 'Новый узел', html`
     ${fieldRow('Название', textInput('fg-title', group?.title))}
     ${fieldRow('Родитель', selectField('fg-parent', fundGroupOptions(snapshot, group?.id ?? null).map(([v, t]) => [v, v === '' ? '— корень дерева' : t]), parent ?? ''))}
@@ -947,7 +1009,7 @@ function openFundPublish({ versions, draftSnap }, onDone) {
           closeModal();
           const moved = r.result.transfers.length;
           toast(`Фонд опубликован с ${dateRu(r.result.version.valid_from)}${moved ? ` · переведено броней: ${moved}` : ''}`);
-          fundUI.view = null;
+          fundUI.view = r.result.version.id;
           onDone();
         } catch (e) { report(m, e); }
       };
@@ -992,136 +1054,6 @@ function openFundVersionDelete(v, onDone) {
 
 /* ─────────────── файл фонда (§9) ─────────────── */
 /* multipart-запрос: api() шлёт только JSON. Ошибки файла — 422 {errors: [{sheet, row, message}]} */
-async function fundPostFile(url, fields) {
-  const fd = new FormData();
-  Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
-  loading(true);
-  try {
-    const started = requireAuthOwnership();
-    const res = await fetch(url, { method: 'POST', credentials: 'same-origin', body: fd,
-      headers: { 'X-CSRF-Token': getCookie('tt_csrf') } });
-    if (res.status === 401) { await expireAuthContext(started); throw new Error('Требуется вход'); }
-    const d = await res.json().catch(() => ({}));
-    requireAuthOwnership(started);
-    if (!res.ok) {
-      const e = new Error(typeof d.detail === 'string' ? d.detail : d.errors ? 'В файле есть ошибки' : `Ошибка ${res.status}`);
-      e.status = res.status;
-      e.errors = d.errors || null;
-      throw e;
-    }
-    return d;
-  } finally { loading(false); }
-}
-
-const FUND_RESET_COUNTS = [['units', 'объектов'], ['reservations', 'броней'], ['guests', 'гостей'],
-  ['coverage', 'назначений батлеров'], ['ooo', 'OOO'], ['blocks', 'блоков'], ['versions', 'версий фонда'],
-  ['categories', 'категорий'], ['groups', 'узлов'], ['flags', 'флагов']];
-const FUND_LOAD_COUNTS = [['categories', 'категорий'], ['groups', 'узлов'], ['flags', 'флагов'], ['units', 'объектов']];
-
-function fundFileErrors(e) {
-  if (!e.errors) return html`<div class="sp-warn">${e.message}</div>`;
-  return html`<div class="sp-head">Файл не загружен — ошибки:</div><ul>${e.errors.map(x =>
-    html`<li class="sp-warn">${x.sheet || 'файл'}${x.row ? `, строка ${x.row}` : ''}: ${x.message}</li>`)}</ul>`;
-}
-
-/* «Загрузить фонд»: черновиком с даты (stays.setup) или начальной загрузкой (stays.reset).
-   Начальная загрузка: «Проверить» — предпросмотр и отпечаток; «Заменить всё» — только со словом
-   ЗАМЕНИТЬ; после замены копия прежних данных сразу скачивается. */
-function openFundUpload(data, onDone) {
-  const resetOk = can('stays.reset') && !data.dicts.in_production;
-  const modes = [['draft', 'Черновиком с даты'], ...(resetOk ? [['reset', 'Начальная загрузка (заменить всё)']] : [])];
-  let checked = null;                              // предпросмотр замены для выбранного файла
-  openModal({
-    title: 'Загрузить фонд', subtitle: 'Файл — как «Выгрузить фонд»: листы «Категории», «Дерево», «Флаги», «Объекты»', wide: true,
-    body: html`<details id="fu-guide"><summary>Как заполнить Excel</summary>
-      <ol>
-        <li>Нажмите «Выгрузить фонд» на экране настроек и работайте с копией файла.
-          При просмотре черновика выгружается опубликованный фонд на сегодня.</li>
-        <li>Заполните «Категории», затем «Дерево» и «Флаги». Сохраните заголовки и ID существующих строк.
-          У новых записей оставьте ID пустым.</li>
-        <li>На листе «Объекты» укажите номер, код категории и путь в дереве. Площадь можно оставить пустой.
-          Для двери укажите номер соседа, для флагов — «да» или «нет».</li>
-        <li>Если убрать строку существующего номера, он будет выведен из фонда с даты версии.
-          Загрузите файл черновиком и проверьте изменения перед публикацией.</li>
-      </ol></details>
-      ${fieldRow('Режим', selectField('fu-mode', modes, 'draft'))}
-      <div id="fu-draft">${data.draft
-        ? html`<div class="dict-banner gold"><span>✎</span><span>Черновик с ${dateRu(data.draft.valid_from)} уже есть — откройте или удалите его, черновик один</span></div>`
-        : fieldRow('С даты', textInput('fu-date', staysAddDays(staysToday(), 1), 'date'))}</div>
-      <div id="fu-reset" hidden><div class="dict-banner gold"><span>⚠</span><span>Все брони, гости, назначения батлеров,
-        OOO и блоки и все версии фонда будут удалены; фонд — из файла. Метки, настраиваемые поля, сопровождение,
-        надбавки и лимит остаются. Перед заменой сохраняется копия.</span></div></div>
-      ${fieldRow('Файл Excel', html`<input id="fu-file" type="file" accept=".xlsx">`)}
-      <div id="fu-out" class="sp-out"></div>`,
-    footer: html`<button class="btn btn-ghost" data-close @click=${closeModal}>Отмена</button>
-      <button class="btn btn-primary" id="fu-go">Загрузить</button>`,
-    onMount(m) {
-      const mode = () => $('#fu-mode', m).value;
-      const file = () => $('#fu-file', m).files?.[0] || null;
-      const out = () => mount($('#fu-out', m));
-      const go = $('#fu-go', m);
-      const sync = () => {
-        const reset = mode() === 'reset';
-        $('#fu-draft', m).hidden = reset;
-        $('#fu-reset', m).hidden = !reset;
-        go.textContent = reset ? (checked ? 'Заменить всё' : 'Проверить') : 'Загрузить';
-        go.className = `btn ${reset && checked ? 'btn-danger' : 'btn-primary'}`;
-        go.disabled = reset ? !!checked && $('#fu-word', m)?.value !== 'ЗАМЕНИТЬ' : !!data.draft;
-      };
-      let generation = 0;
-      const drop = () => { generation++; checked = null; render(nothing, out()); sync(); };
-      $('#fu-mode', m).onchange = drop;
-      $('#fu-file', m).onchange = drop;
-      const preview = async request => {
-        const p = await fundPostFile('/api/stays/fund/reset?preview=1', { file: file() });
-        if (request !== generation || !go.isConnected) return;
-        checked = p;
-        const list = (pairs, counts) => pairs.map(([k, t]) => `${counts[k] ?? 0} ${t}`).join(', ');
-        render(html`<div class="sp-head">Будет удалено</div><div>${list(FUND_RESET_COUNTS, p.counts)}</div>
-          <div class="sp-head">Будет загружено</div><div>${list(FUND_LOAD_COUNTS, p.will_load)}</div>
-          ${p.detached_tasks > 0 ? html`<div class="sp-warn">Задачи останутся. Количество задач,
-            которые потеряют связь с гостем или бронью — ${p.detached_tasks}. Прежние связи будут в листе «Связи задач».</div>` : nothing}
-          ${p.warnings.map(w => html`<div class="sp-warn">${w}</div>`)}
-          ${fieldRow('Для замены введите слово ЗАМЕНИТЬ', textInput('fu-word'))}`, out());
-        $('#fu-word', m).oninput = sync;
-        sync();
-      };
-      const replace = async () => {
-        const r = await fundPostFile('/api/stays/fund/reset', { file: file(), confirm: $('#fu-word', m).value, fingerprint: checked.fingerprint });
-        closeModal();
-        toast(`Фонд заменён: объектов ${r.loaded.units} · копия ${r.backup}`);
-        downloadBlob(r.backup_url, r.backup);
-        fundUI.view = null;
-        onDone();
-      };
-      const draft = async () => {
-        const r = await fundPostFile('/api/stays/fund/import', { file: file(), valid_from: $('#fu-date', m).value });
-        closeModal();
-        const n = ['units', 'categories', 'groups', 'flags'].reduce((s, k) => s + (r.diff[k]?.length || 0), 0);
-        toast(`Черновик с ${dateRu(r.valid_from)} · изменений: ${n}${r.retired.length ? ` · будут выведены: ${r.retired.length}` : ''}`);
-        fundUI.view = 'draft';
-        onDone();
-      };
-      go.onclick = async () => {
-        if (!file()) { toast('Выберите файл', 'err'); return; }
-        const request = ++generation;
-        try {
-          if (mode() === 'draft') await draft();
-          else if (checked) await replace();
-          else await preview(request);
-        } catch (e) {
-          if (!go.isConnected || request !== generation) return;
-          checked = null;  // форма подтверждения заменяется сообщением об ошибке
-          render(fundFileErrors(e), out());
-          sync();
-        }
-      };
-      sync();
-    },
-  });
-}
-
-/* ─────────────── справочник флагов (вне черновика, сразу) ─────────────── */
 function openFundFlagsDict() {
   openFundFeatures(fundUI.data.snap, async () => {
     await renderStaysFund(fundUI.host);

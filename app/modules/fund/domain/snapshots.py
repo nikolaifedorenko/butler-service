@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
+from typing import Literal
 
 INITIAL_DATE = dt.date(2000, 1, 1)
 
@@ -160,3 +161,15 @@ def group_depth(groups: dict[int, dict], gid: int | None) -> int:
         seen.add(gid)
         gid, n = groups[gid]["parent_id"], n + 1
     return n
+
+
+def assigned_flags(
+    current: frozenset[int], flags: set[int], action: Literal["add", "remove", "replace"], single: dict[int, int],
+) -> set[int]:
+    """Добавление в одиночную группу заменяет её прежнее значение."""
+    if action == "replace":
+        return flags
+    if action == "remove":
+        return set(current - flags)
+    changed = {single[f] for f in flags if f in single}
+    return flags | {f for f in current if single.get(f) not in changed}

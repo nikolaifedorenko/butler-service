@@ -229,10 +229,11 @@ test('менеджер настраивает фонд без права сбр�
   await page.goto('/#/settings/stays_fund');
   await expect(page.locator('#fund-view')).toHaveValue('draft');
   await expect(page.locator('#fund-in-prod')).toHaveCount(0);
+  await click(page, '[data-fund-tab=tree]');
   await click(page, '#fund-node-add');
   await expect(page.locator('#fg-parent')).toHaveValue('');
   await page.keyboard.press('Escape');
-  await click(page, '#fund-upload');
+  await click(page, '[data-fund-tab=excel]');
   await expect(page.locator('#fu-mode option')).toHaveCount(1);
   await expect(page.locator('#fu-mode')).toHaveValue('draft');
 });

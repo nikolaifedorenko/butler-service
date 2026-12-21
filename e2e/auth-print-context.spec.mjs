@@ -680,7 +680,7 @@ for (const source of ['render', 'template', 'fund']) {
     await login(page, 'admin');
     const before = await serverContext(page);
     await fixturePrints(page, before);
-    const target = { render: '**/api/docs/render', template: '**/api/docs/templates?**', fund: '**/api/stays/fund/import' }[source];
+    const target = { render: '**/api/docs/render', template: '**/api/docs/templates?**', fund: '**/api/stays/fund/import/preview' }[source];
     const send = async () => {
       if (source === 'render') {
         await page.route('**/api/schedule/absence-period?**', route => route.fulfill({ json: { doc_type: 'fixture' } }));
@@ -695,7 +695,7 @@ for (const source of ['render', 'template', 'fund']) {
         if (!await page.locator('#fu-file').count()) {
           await page.evaluate(() => window.navigate('settings'));
           await page.locator('#view-settings [data-st=stays_fund]').click();
-          await page.locator('#fund-upload').click();
+          await page.locator('[data-fund-tab=excel]').click();
         }
         await page.locator('#fu-file').setInputFiles({ name: 'fixture.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.alloc(1) });
         await page.locator('#fu-go').click();

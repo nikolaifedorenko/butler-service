@@ -420,7 +420,37 @@ def test_series_assign_replaces_only_selected_group(admin_client):
         assert result.status_code == 200
         row = next(u for u in admin_client.get(url).json()["units"] if u["id"] == saved["ids"][0])
         assert set(row["flags"]) == set(flags[1:])
+        for action in ("add", "replace"):
+            rejected = admin_client.put(root + "/draft/assign-features", json={
+                **target, "rev": result.json()["rev"], "unit_ids": saved["ids"],
+                "action": action, "flags": flags[:2],
+            })
+            assert rejected.status_code == 422
+        changed = admin_client.put(root + "/draft/assign-features", json={
+            **target, "rev": result.json()["rev"], "unit_ids": saved["ids"],
+            "action": "add", "flags": [flags[0]],
+        })
+        assert changed.status_code == 200
+        row = next(u for u in admin_client.get(url).json()["units"] if u["id"] == saved["ids"][0])
+        assert set(row["flags"]) == {flags[0], flags[2]}
     finally:
         for fid in flags[:2]:
             admin_client.put(f"{root}/flags/{fid}", json={"title": "апи-флаг-" + uniq(), "group_id": None})
         admin_client.delete(f"{root}/flag-groups/{group}")
+
+
+def test_assign_features_rejects_mixed_and_incomplete_payloads(admin_client, names_client):
+    url = f"{API}/fund/draft/assign-features"
+    target = {"draft_id": 999999999, "rev": 1, "unit_ids": [1]}
+    keep = {"action": "keep", "category_id": 1}
+    assert names_client.put(url, json={**target, **keep}).status_code == 403
+    for invalid in (
+        {"action": "keep"}, {**keep, "flags": []}, {**keep, "extra": 1},
+        {**keep, "unit_ids": []}, {**keep, "unit_ids": [1] * 3001},
+        {"action": "add", "flags": []}, {"action": "remove", "flags": []},
+        {"action": "replace"}, {"action": "replace", "flags": None},
+        {"action": "replace", "flags": [], "category_id": None},
+        {"action": "add", "flags": [1], "remove": False},
+        {"category_id": 1, "flags": [1]}, {"action": None, "flags": [1]},
+    ):
+        assert admin_client.put(url, json={**target, **invalid}).status_code == 422, invalid

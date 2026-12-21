@@ -13,9 +13,10 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
+from itertools import count
 
 from app.core.time import local_date, local_now
 
@@ -45,8 +46,7 @@ def bump(draft: VersionRow) -> None:
     draft.rev += 1
 
 
-def open_draft(db: DraftStore, valid_from: dt.date, author_id: int | None, note: str = "") -> VersionRow:
-    db.lock()
+def draft_base(db: DraftStore, valid_from: dt.date) -> VersionRow:
     if current_draft(db) is not None:
         raise FundConflict("черновик фонда уже существует — работайте в нём или дождитесь коллегу")
     if valid_from < local_date():
@@ -55,6 +55,12 @@ def open_draft(db: DraftStore, valid_from: dt.date, author_id: int | None, note:
     base = same or db.latest(valid_from) or db.earliest()
     if base is None:
         raise FundError("в фонде нет ни одной версии")
+    return base
+
+
+def open_draft(db: DraftStore, valid_from: dt.date, author_id: int | None, note: str = "") -> VersionRow:
+    db.lock()
+    base = draft_base(db, valid_from)
     draft = db.new_draft(valid_from, base.id, author_id, note)
     db.copy_states(base.id, draft.id)
     db.flush()
@@ -836,17 +842,8 @@ def _plan_flags(parsed: ParsedFund, dictionary: dict[int, FlagRow], err) -> _Fla
     return plan
 
 
-def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> tuple[FundDiff, dict]:
-    """Разобранный файл фонда → снимок черновика (§9.2): строка с ID — та же сущность (меняется
-    всё, что изменено), пустой ID — новая, сущность черновика без строки в файле выводится,
-    «Из чего» у новой строки — lineage. ID, которого нет в черновике (на листе «Флаги» — в
-    справочнике), — ошибка. Сначала проверка всего файла, затем запись; при любой ошибке —
-    FundFileError и ничего не записано. Справочник флагов не версионируется: переименование и
-    цвет флага и новые флаги применяются к нему сразу, как правка справочника, и при удалении
-    черновика не откатываются; флаг без строки в файле не удаляется. Возвращает разницу
-    черновика с его базой и правки справочника {created, renamed, recoloured}."""
-    draft = require_draft(db, draft_id, rev)
-    have = db.load_fund(draft.id)
+def _plan_file(parsed: ParsedFund, have: MutableFund, dictionary: dict[int, FlagRow],
+               kinds: Sequence[KindRow]) -> tuple[_FlagPlan, dict[int, dict]]:
     hc, hg, hu = have.rows["category"], have.rows["group"], have.rows["unit"]
     errors: list[FileError] = []
 
@@ -856,9 +853,7 @@ def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> t
     def unknown(sheet: str, row: int, i: int) -> None:
         err(sheet, row, f"ID {i} нет в фонде на дату черновика — ID не меняют; новой записи оставьте ID пустым")
 
-    dictionary = {f.id: f for f in db.flags()}
     plan = _plan_flags(parsed, dictionary, err)
-    kinds = db.kinds()
     kind_by_title = {k.title.casefold(): k for k in kinds}
 
     cats: dict[int, dict] = {}                   # ParsedCategory.row_no → поля
@@ -915,6 +910,81 @@ def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> t
     if errors:
         raise FundFileError(errors)
 
+    return plan, cats
+
+
+def _file_snapshot(parsed: ParsedFund, have: MutableFund, cats: dict[int, dict], flag_ids: dict[str, int],
+                   new_category_id: Callable[[], int], new_group_id: Callable[[], int],
+                   new_unit_id: Callable[[], int]) -> tuple[MutableFund, list[tuple[int, int]]]:
+    hu = have.rows["unit"]
+    by_id = {u.id for u in parsed.units if u.id is not None}
+    want = MutableFund({"category": {}, "group": {}, "unit": {}}, {})
+    code_id: dict[str, int] = {}
+    for c in parsed.categories:
+        cid = c.id if c.id is not None else new_category_id()
+        want.rows["category"][cid] = cats[c.row_no]
+        code_id[c.code] = cid
+    path_id: dict[tuple[str, ...], int] = {}
+    for g in sorted(parsed.groups, key=lambda g: len(g.path)):         # родитель раньше потомка
+        gid = g.id if g.id is not None else new_group_id()
+        path_id[g.path] = gid
+        want.rows["group"][gid] = {"parent_id": path_id[g.path[:-1]] if len(g.path) > 1 else None,
+                                   "title": g.path[-1], "sort_order": g.sort_order, "escorted": g.escorted}
+    lineage: list[tuple[int,int]] = []
+    unit_ids = {u.label: u.id if u.id is not None else new_unit_id() for u in parsed.units}
+    for u in parsed.units:
+        uid = unit_ids[u.label]
+        previous = hu.get(uid, {})
+        linked = previous.get("linked_unit_id")
+        if linked not in by_id:
+            linked = None
+        want.rows["unit"][uid] = {"label": u.label, "category_id": code_id[u.category_code],
+                                  "group_id": path_id[u.group_path] if u.group_path else None, "floor": u.floor,
+                                  "area": u.area if "area" in u.detail_fields else previous.get("area"),
+                                  "bedrooms": u.bedrooms if "bedrooms" in u.detail_fields else previous.get("bedrooms"),
+                                  "capacity": u.capacity if "capacity" in u.detail_fields else previous.get("capacity"),
+                                  "linked_unit_id": unit_ids.get(u.linked_label or "") if "linked_label" in u.detail_fields else linked}
+        want.flags[uid] = {flag_ids[t] for t in u.flags}
+        lineage += [(uid, p) for p in dict.fromkeys(u.predecessors)]
+    return want, lineage
+
+
+def file_counts(db: DraftStore, base_id: int, parsed: ParsedFund) -> dict[str, dict[str, int]]:
+    """Новые строки получают временные отрицательные ID, не занимая номера в БД."""
+    have = db.load_fund(base_id)
+    plan, cats = _plan_file(parsed, have, {f.id: f for f in db.flags()}, db.kinds())
+    allocate = count(-1, -1).__next__
+    flag_ids = {title: fid if fid is not None else allocate() for title, fid in plan.column.items()}
+    want, _ = _file_snapshot(parsed, have, cats, flag_ids, allocate, allocate, allocate)
+    counts = {}
+    for key, kind in (("units", "unit"), ("categories", "category"), ("groups", "group")):
+        old, new = have.rows[kind], want.rows[kind]
+        counts[key] = {
+            "added": len(new.keys() - old.keys()),
+            "changed": sum(
+                old[i] != new[i] or (kind == "unit" and have.flags[i] != want.flags[i])
+                for i in old.keys() & new.keys()
+            ),
+            "retired": len(old.keys() - new.keys()),
+        }
+    counts["flags"] = {"created": sum(fid is None for fid in plan.column.values()),
+                       "renamed": len(plan.rename), "recoloured": len(plan.recolour)}
+    return counts
+
+
+def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> tuple[FundDiff, dict]:
+    """Разобранный файл фонда → снимок черновика (§9.2): строка с ID — та же сущность (меняется
+    всё, что изменено), пустой ID — новая, сущность черновика без строки в файле выводится,
+    «Из чего» у новой строки — lineage. ID, которого нет в черновике (на листе «Флаги» — в
+    справочнике), — ошибка. Сначала проверка всего файла, затем запись; при любой ошибке —
+    FundFileError и ничего не записано. Справочник флагов не версионируется: переименование и
+    цвет флага и новые флаги применяются к нему сразу, как правка справочника, и при удалении
+    черновика не откатываются; флаг без строки в файле не удаляется. Возвращает разницу
+    черновика с его базой и правки справочника {created, renamed, recoloured}."""
+    draft = require_draft(db, draft_id, rev)
+    have = db.load_fund(draft.id)
+    dictionary = {f.id: f for f in db.flags()}
+    plan, cats = _plan_file(parsed, have, dictionary, db.kinds())
     # запись: справочник флагов, новые id, снимок черновика целиком, lineage
     changes: dict[str, list[dict]] = {"created": [], "renamed": [], "recoloured": []}
     was = {fid: dictionary[fid].title for fid in plan.rename}
@@ -935,34 +1005,7 @@ def apply_file(db: DraftStore, draft_id: int, rev: int, parsed: ParsedFund) -> t
             flag_ids[title] = save_flag(db, {"title": title, **({"color": new_color} if new_color else {})}, None)
             changes["created"].append({"id": flag_ids[title], "title": title})
 
-    want = MutableFund({"category": {}, "group": {}, "unit": {}}, {})
-    code_id: dict[str, int] = {}
-    for c in parsed.categories:
-        cid = c.id if c.id is not None else db.new_category_id()
-        want.rows["category"][cid] = cats[c.row_no]
-        code_id[c.code] = cid
-    path_id: dict[tuple[str, ...], int] = {}
-    for g in sorted(parsed.groups, key=lambda g: len(g.path)):         # родитель раньше потомка
-        gid = g.id if g.id is not None else db.new_group_id()
-        path_id[g.path] = gid
-        want.rows["group"][gid] = {"parent_id": path_id[g.path[:-1]] if len(g.path) > 1 else None,
-                                   "title": g.path[-1], "sort_order": g.sort_order, "escorted": g.escorted}
-    lineage: list[tuple[int,int]] = []
-    unit_ids = {u.label: u.id if u.id is not None else db.new_unit_id() for u in parsed.units}
-    for u in parsed.units:
-        uid = unit_ids[u.label]
-        previous = hu.get(uid, {})
-        linked = previous.get("linked_unit_id")
-        if linked not in by_id:
-            linked = None
-        want.rows["unit"][uid] = {"label": u.label, "category_id": code_id[u.category_code],
-                                  "group_id": path_id[u.group_path] if u.group_path else None, "floor": u.floor,
-                                  "area": u.area if "area" in u.detail_fields else previous.get("area"),
-                                  "bedrooms": u.bedrooms if "bedrooms" in u.detail_fields else previous.get("bedrooms"),
-                                  "capacity": u.capacity if "capacity" in u.detail_fields else previous.get("capacity"),
-                                  "linked_unit_id": unit_ids.get(u.linked_label or "") if "linked_label" in u.detail_fields else linked}
-        want.flags[uid] = {flag_ids[t] for t in u.flags}
-        lineage += [(uid, p) for p in dict.fromkeys(u.predecessors)]
+    want, lineage = _file_snapshot(parsed, have, cats, flag_ids, db.new_category_id, db.new_group_id, db.new_unit_id)
     if want != have:                     # без правок снимок не трогаем
         db.store_fund(draft.id, want)
     db.add_lineage(draft.id, lineage)

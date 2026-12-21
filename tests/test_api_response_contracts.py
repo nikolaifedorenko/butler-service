@@ -299,7 +299,7 @@ def test_fund_upload_validation_forms_and_size_limit(app_stack, admin_client, mo
     from app.modules.fund.application import fund_xlsx
 
     contract = app_stack["app"].openapi()
-    for path in ("/api/stays/fund/import", "/api/stays/fund/reset"):
+    for path in ("/api/stays/fund/import", "/api/stays/fund/import/preview", "/api/stays/fund/reset"):
         responses = contract["paths"][path]["post"]["responses"]
         missing = admin_client.post(path)
         assert missing.status_code == 422 and isinstance(missing.json()["detail"], list)

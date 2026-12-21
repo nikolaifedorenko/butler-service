@@ -41,6 +41,7 @@ for (const username of ROLES) {
         await page.locator(`#st-nav [data-st="${id}"]`).click();
         const html = await rendered(page, '#st-body', `экран настроек «${id}»`);
         if (JUNK.test(html.replace(/<[^>]*>/g, ' '))) junk.push(`settings/${id}`);
+        if (id === 'stays_fund') await page.getByRole('button', { name: '← Настройки', exact: true }).click();
       }
     }
     expect(junk, 'в разметке остался undefined / NaN / [object Object]').toEqual([]);
