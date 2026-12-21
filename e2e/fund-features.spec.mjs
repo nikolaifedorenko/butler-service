@@ -265,14 +265,18 @@ test('первый корпус создаётся в корне, настрой
 });
 
 test('перенос на себя и перед собой не записывает изменения, вывод раздела требует подтверждения', async ({ page }) => {
-  const writes = await openLocalDraft(page, [{ id: 1, path: [1], title: 'Корпус' }]);
+  const group = { id: 1, path: [1], title: 'Корпус' };
+  const writes = await openLocalDraft(page, [group]);
   await page.locator('[data-fund-tab=tree]').click();
   const node = page.locator('[data-fund-node="1"]');
   for (const target of [node, page.locator('[data-fund-before="1"]')]) {
     await node.dispatchEvent('dragstart');
     await target.dispatchEvent('dragover');
     await expect(target).toHaveClass(/drop/);
-    await Promise.all([page.waitForResponse('**/api/stays/fund/versions'), target.dispatchEvent('drop')]);
+    // После /versions загружается снимок. Следующий перенос начинаем уже в обновлённом дереве.
+    group.title = target === node ? 'Корпус после первого переноса' : 'Корпус после второго переноса';
+    await target.dispatchEvent('drop');
+    await expect(node).toContainText(group.title);
     await expect(target).not.toHaveClass(/drop/);
   }
   await page.locator('[data-retire-node="1"]').click();
