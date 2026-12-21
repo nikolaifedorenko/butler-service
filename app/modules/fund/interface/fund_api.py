@@ -225,12 +225,19 @@ def preview_import(valid_from: dt.date = Form(...), file: UploadFile = File(...)
     return fund_draft_edit.preview_import(draft_store(db), valid_from, read_upload(file, fund_xlsx.MAX_FILE_BYTES))
 
 
-@router.post("/fund/import", response_model=FundImportOut, responses=_IMPORT_RESPONSES)
+@router.post("/fund/import", response_model=FundImportOut, responses={
+    **_IMPORT_RESPONSES,
+    412: {"model": ErrorOut, "description": "Файл, дата или фонд изменились после проверки Excel"},
+})
 def import_fund(valid_from: dt.date = Form(...), file: UploadFile = File(...),
+                preview_token: str | None = Form(None, description="Значение из /fund/import/preview. "
+                                                 "При пропуске — прямой импорт без сверки с предпросмотром."),
                 principal: Principal = Depends(SETUP), db: Session = Depends(get_db)):
     """«Загрузить как черновик с даты» (§9.3). Ошибки файла — 422 {errors: [{sheet, row, message}]},
     и тогда не остаётся ничего, даже черновика."""
-    return fund_draft_edit.import_file(draft_store(db), principal, valid_from, file.filename, read_upload(file, fund_xlsx.MAX_FILE_BYTES))
+    return fund_draft_edit.import_file(
+        draft_store(db), principal, valid_from, file.filename, read_upload(file, fund_xlsx.MAX_FILE_BYTES), preview_token,
+    )
 
 
 @router.post("/fund/flag-groups", response_model=IdOut)

@@ -1,6 +1,7 @@
 """Загрузка файла фонда черновиком с даты (спецификация stays-fund-versions §9.2–9.3)."""
 from __future__ import annotations
 
+import datetime as dt
 import io
 
 from openpyxl import load_workbook
@@ -44,8 +45,8 @@ def _export(c) -> bytes:
     return r.content
 
 
-def _upload(c, data: bytes, day: str | None = None):
-    return c.post(f"{API}/fund/import", data={"valid_from": day or _today()},
+def _upload(c, data: bytes, day: str | None = None, **fields):
+    return c.post(f"{API}/fund/import", data={"valid_from": day or _today(), **fields},
                   files={"file": ("fund.xlsx", data, XLSX)})
 
 
@@ -529,3 +530,31 @@ def test_preview_counts_changed_flag_assignments_once_per_unit(manager_role_clie
     diff = _upload(c, data).json()["diff"]
     assert _units(diff, "changed") == [s["u2"]]
     assert {entry["id"] for entry in diff["flags"]} == {s["u1"], s["u2"]}
+
+
+def test_preview_token_binds_file_date_and_flag_values(manager_role_client, db):
+    c = manager_role_client
+    s = _seed(c)
+
+    def edit(wb):
+        ws = wb["Флаги"]
+        ws.cell(_row(ws, s["flag"]), 3, "#abcdef")
+
+    original = _export(c)
+    data = _edit(original, edit)
+    preview = _preview(c, data).json()
+    token = preview["preview_token"]
+    tomorrow = (fd.local_date() + dt.timedelta(days=1)).isoformat()
+    before = _state(db)
+    assert _upload(c, original, preview_token=token).status_code == 412
+    assert _upload(c, data, tomorrow, preview_token=token).status_code == 412
+    assert _state(db) == before
+
+    flag = {"title": _title(db, s["flag"]), "color": "#445566"}
+    assert c.put(f"{API}/fund/flags/{s['flag']}", json=flag).status_code == 200
+    current = _preview(c, data).json()
+    assert current["counts"] == preview["counts"]
+    before = _state(db)
+    assert _upload(c, data, preview_token=token).status_code == 412
+    assert _state(db) == before
+    assert _upload(c, data, preview_token=current["preview_token"]).status_code == 200

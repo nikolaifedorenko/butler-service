@@ -1991,6 +1991,18 @@
             "title": "File",
             "type": "string"
           },
+          "preview_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Значение из /fund/import/preview. При пропуске — прямой импорт без сверки с предпросмотром.",
+            "title": "Preview Token"
+          },
           "valid_from": {
             "format": "date",
             "title": "Valid From",
@@ -9440,10 +9452,15 @@
         "properties": {
           "counts": {
             "$ref": "#/components/schemas/FundImportCountsOut"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
           }
         },
         "required": [
-          "counts"
+          "counts",
+          "preview_token"
         ],
         "title": "FundImportPreviewOut",
         "type": "object"
@@ -39072,6 +39089,16 @@
               }
             },
             "description": "Черновик уже открыт или состояние фонда изменилось"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Файл, дата или фонд изменились после проверки Excel"
           },
           "413": {
             "content": {

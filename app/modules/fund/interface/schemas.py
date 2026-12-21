@@ -164,6 +164,7 @@ class FundImportCountsOut(ApiModel):
 
 class FundImportPreviewOut(ApiModel):
     counts: FundImportCountsOut
+    preview_token: str
 
 
 class FundImportOut(ApiModel):

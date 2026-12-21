@@ -125,7 +125,7 @@ export function fundExcel(data, editing, rerender, go, setView) {
         setView(null);
         go('units');
       } else {
-        const r = await fundPostFile('/api/stays/fund/import', fields);
+        const r = await fundPostFile('/api/stays/fund/import', { ...fields, preview_token: checked.preview_token });
         const n = ['units', 'categories', 'groups', 'flags'].reduce((s, k) => s + (r.diff[k]?.length || 0), 0);
         toast(`Черновик с ${dateRu(r.valid_from)} · изменений: ${n}${r.retired.length ? ` · будут выведены: ${r.retired.length}` : ''}`);
         openDraft();
